@@ -122,18 +122,26 @@ fun DetailNovelScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${novel.rating}/5.0",
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${novel.totalVotes} votes",
-                                color = TextSecondary,
-                                fontSize = 12.sp
-                            )
+                            if (novel.totalVotes > 0) {
+                                Text(
+                                    text = "${novel.rating}/5.0",
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${novel.totalVotes} votes",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                Text(
+                                    text = "Belum ada rating",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -372,13 +380,14 @@ fun DetailNovelScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                novel.chaptersList.take(5).forEach { chapter ->
+                val isLoadingCh = NovelRepository.isLoadingChaptersFor(novel.id)
+                if (novel.chaptersList.isEmpty()) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clickable {
-                                onReadChapter(novel.id, chapter.number)
+                                if (!isLoadingCh) onReadChapter(novel.id, 1)
                             },
                         color = CardDark,
                         shape = RoundedCornerShape(10.dp),
@@ -387,32 +396,74 @@ fun DetailNovelScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = chapter.title,
-                                    color = TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
+                            if (isLoadingCh) {
+                                CircularProgressIndicator(
+                                    color = MintPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${chapter.reads} · ${chapter.readTime}",
-                                    color = TextMuted,
-                                    fontSize = 11.sp
+                                    text = "Memuat daftar chapter...",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                Text(
+                                    text = "Mulai baca Chapter 1 ›",
+                                    color = CyanAccent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = LiterateIcons.ChevronRight,
-                                contentDescription = null,
-                                tint = CyanAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        }
+                    }
+                } else {
+                    novel.chaptersList.take(5).forEach { chapter ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clickable {
+                                    onReadChapter(novel.id, chapter.number)
+                                },
+                            color = CardDark,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = chapter.title,
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = chapter.readTime,
+                                        color = TextMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = LiterateIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = CyanAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -433,6 +484,31 @@ fun DetailNovelScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
+                if (novel.reviews.isEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onRateNowClick(novel) },
+                        color = CardDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "Belum ada ulasan untuk novel ini.",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Jadilah yang pertama menulis ulasan ›",
+                                color = MintSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else {
                 novel.reviews.take(2).forEach { review ->
                     val isHiddenSpoiler = review.isSpoiler && review.id !in revealedSpoilers
                     Surface(
@@ -504,6 +580,7 @@ fun DetailNovelScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -758,7 +835,7 @@ fun DetailNovelScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (NovelRepository.isLoadingChapters) "Memuat chapter..." else "Muat Chapter Berikutnya ›",
+                                            text = if (NovelRepository.isLoadingChaptersFor(novel.id)) "Memuat chapter..." else "Muat Chapter Berikutnya ›",
                                             color = CyanAccent,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold

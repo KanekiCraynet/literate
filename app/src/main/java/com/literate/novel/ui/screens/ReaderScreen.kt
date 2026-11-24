@@ -25,7 +25,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.ChapterItem
+import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.data.ReaderPrefs
 import com.literate.novel.data.SakuraNovelApi
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.launch
@@ -87,11 +89,27 @@ fun ReaderScreen(
     var loadError by remember { mutableStateOf(false) }
     var retryKey by remember { mutableStateOf(0) }
 
-    // Reader preferences
-    var themeMode by remember { mutableStateOf(ReaderThemeMode.DARK) }
-    var fontSizeSp by remember { mutableStateOf(16) }
-    var lineHeightMultiplier by remember { mutableStateOf(1.7f) }
-    var useSerifFont by remember { mutableStateOf(false) }
+    // Persisted Reader preferences (saved locally on device)
+    val initialPrefs = remember { GuestStorage.loadReaderPrefs() }
+    var themeMode by remember {
+        mutableStateOf(
+            ReaderThemeMode.entries.find { it.name == initialPrefs.themeName } ?: ReaderThemeMode.DARK
+        )
+    }
+    var fontSizeSp by remember { mutableStateOf(initialPrefs.fontSizeSp) }
+    var lineHeightMultiplier by remember { mutableStateOf(initialPrefs.lineHeightMultiplier) }
+    var useSerifFont by remember { mutableStateOf(initialPrefs.useSerifFont) }
+
+    LaunchedEffect(themeMode, fontSizeSp, lineHeightMultiplier, useSerifFont) {
+        GuestStorage.saveReaderPrefs(
+            ReaderPrefs(
+                themeName = themeMode.name,
+                fontSizeSp = fontSizeSp,
+                lineHeightMultiplier = lineHeightMultiplier,
+                useSerifFont = useSerifFont
+            )
+        )
+    }
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showChapterListDialog by remember { mutableStateOf(false) }
@@ -99,43 +117,61 @@ fun ReaderScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    // Ensure SakuraNovel chapters are fetched if this novel is Sakura-backed
-    LaunchedEffect(novelId) {
-        NovelRepository.loadSakuraChaptersIfNeeded(novelId)
-    }
-
     val currentIndex = remember(chapters, currentChapterNumber) {
         val exact = chapters.indexOfFirst { it.number == currentChapterNumber }
         if (exact >= 0) exact else 0
     }
     val currentChapter: ChapterItem? = chapters.getOrNull(currentIndex)
+    val isLoadingChaptersForThis = NovelRepository.isLoadingChaptersFor(novelId)
 
-    // Load current chapter content whenever chapter or postId changes
-    LaunchedEffect(novelId, currentChapter?.number, currentChapter?.postId, retryKey) {
-        val ch = currentChapter ?: return@LaunchedEffect
+    // Single sequential loader: fetch chapter list first if needed, then fetch chapter text.
+    // Eliminates race conditions and infinite buffering!
+    LaunchedEffect(novelId, currentChapterNumber, retryKey) {
         isLoadingContent = true
         loadError = false
+        chapterText = null
         listState.scrollToItem(0)
 
-        NovelRepository.updateReadingProgress(novelId, ch.number)
+        try {
+            var latestNovel = NovelRepository.getNovelById(novelId)
+            val needsSakuraList = latestNovel != null &&
+                (latestNovel.sakuraSeriId != null || novelId.startsWith("sn_")) &&
+                latestNovel.chaptersList.none { it.postId != null }
 
-        val loaded = NovelRepository.loadChapterContent(novelId, ch)
-        if (!loaded.isNullOrBlank()) {
-            chapterText = loaded
-            loadError = false
-        } else {
+            if (needsSakuraList) {
+                NovelRepository.loadSakuraChaptersIfNeeded(novelId)
+                latestNovel = NovelRepository.getNovelById(novelId)
+            }
+
+            val latestChapters = latestNovel?.chaptersList.orEmpty()
+            val targetCh = latestChapters.find { it.number == currentChapterNumber }
+                ?: latestChapters.firstOrNull()
+                ?: ChapterItem(currentChapterNumber, "Chapter $currentChapterNumber", "—", "8 min read")
+
+            val loaded = NovelRepository.loadChapterContent(novelId, targetCh)
+            if (!loaded.isNullOrBlank()) {
+                chapterText = loaded
+                loadError = false
+                NovelRepository.updateReadingProgress(novelId, targetCh.number)
+
+                // Pre-fetch next chapter in background for instant navigation
+                val idx = latestChapters.indexOfFirst { it.number == targetCh.number }
+                val nextCh = if (idx >= 0) latestChapters.getOrNull(idx + 1) else null
+                if (nextCh?.postId != null) {
+                    try {
+                        SakuraNovelApi.fetchChapterContent(nextCh.postId)
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                chapterText = null
+                loadError = true
+            }
+        } catch (_: Exception) {
             chapterText = null
             loadError = true
-        }
-        isLoadingContent = false
-
-        // Background pre-fetch next chapter for instant page turns
-        val nextCh = chapters.getOrNull(currentIndex + 1)
-        if (nextCh?.postId != null) {
-            try {
-                SakuraNovelApi.fetchChapterContent(nextCh.postId)
-            } catch (_: Exception) {
-            }
+        } finally {
+            isLoadingContent = false
         }
     }
 
@@ -372,7 +408,7 @@ fun ReaderScreen(
                                 }
                                 Button(
                                     onClick = goToNextChapter,
-                                    enabled = hasNext && !NovelRepository.isLoadingChapters,
+                                    enabled = hasNext && !isLoadingChaptersForThis,
                                     modifier = Modifier.weight(1f),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MintPrimary,
@@ -383,7 +419,7 @@ fun ReaderScreen(
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text(
-                                        text = if (NovelRepository.isLoadingChapters) "Memuat..." else "Selanjutnya ›",
+                                        text = if (isLoadingChaptersForThis) "Memuat..." else "Selanjutnya ›",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -439,7 +475,7 @@ fun ReaderScreen(
 
                 TextButton(
                     onClick = goToNextChapter,
-                    enabled = hasNext && !NovelRepository.isLoadingChapters
+                    enabled = hasNext && !isLoadingChaptersForThis
                 ) {
                     Text(
                         text = "Next ›",
@@ -690,7 +726,7 @@ fun ReaderScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = if (NovelRepository.isLoadingChapters) "Memuat chapter..." else "Muat Chapter Berikutnya ›",
+                                        text = if (isLoadingChaptersForThis) "Memuat chapter..." else "Muat Chapter Berikutnya ›",
                                         color = CyanAccent,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold

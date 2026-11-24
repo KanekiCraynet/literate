@@ -34,8 +34,7 @@ fun ProfilScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val profile = NovelRepository.userProfile
-    val myReview = NovelRepository.myReview
-    val lotmNovel = NovelRepository.getNovelById("lotm") ?: NovelRepository.novels.first()
+    val latestReviewPair = NovelRepository.myReviewsList.firstOrNull()
     var showAllMyReviewsDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
@@ -172,23 +171,31 @@ fun ProfilScreen(
         item {
             SectionHeader(title = "Genre Favorit")
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                profile.favoriteGenres.forEach { genre ->
-                    Surface(
-                        modifier = Modifier.clickable { onGenreClick(genre) },
-                        color = InputBg,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = genre,
-                            color = CyanAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
+            if (profile.favoriteGenres.isEmpty()) {
+                Text(
+                    text = "Belum ada genre favorit. Mulai baca novel untuk mengisi otomatis.",
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    profile.favoriteGenres.take(4).forEach { genre ->
+                        Surface(
+                            modifier = Modifier.clickable { onGenreClick(genre) },
+                            color = InputBg,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = genre,
+                                color = CyanAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -199,74 +206,96 @@ fun ProfilScreen(
         item {
             SectionHeader(
                 title = "Rating & Ulasan Saya",
-                trailingText = "Lihat semua ›",
+                trailingText = if (NovelRepository.myReviewsList.isNotEmpty()) "Lihat semua ›" else null,
                 onTrailingClick = { showAllMyReviewsDialog = true }
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CardDark,
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
+            if (latestReviewPair == null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CardDark,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                 ) {
-                    // Cover Thumbnail
-                    Surface(
+                    Text(
+                        text = "Belum ada rating atau ulasan. Buka novel lalu ketuk Rate Now untuk memberi ulasan!",
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                val (revTitle, revItem) = latestReviewPair
+                val reviewedNovel = NovelRepository.novels.find { it.title == revTitle }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CardDark,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                ) {
+                    Row(
                         modifier = Modifier
-                            .size(width = 52.dp, height = 72.dp)
-                            .clickable { onNovelClick("lotm") },
-                        shape = RoundedCornerShape(6.dp)
+                            .fillMaxWidth()
+                            .padding(12.dp)
                     ) {
-                        NetworkImage(
-                            url = lotmNovel.coverUrl,
-                            contentDescription = lotmNovel.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = lotmNovel.title,
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            for (i in 1..5) {
-                                Text(text = "★", color = GoldStar, fontSize = 12.sp)
+                        if (reviewedNovel != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(width = 52.dp, height = 72.dp)
+                                    .clickable { onNovelClick(reviewedNovel.id) },
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                NetworkImage(
+                                    url = reviewedNovel.coverUrl,
+                                    contentDescription = reviewedNovel.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "5.0",
-                                color = GoldStar,
-                                fontSize = 12.sp,
+                                text = revTitle,
+                                color = TextPrimary,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                for (i in 1..5) {
+                                    Text(
+                                        text = "★",
+                                        color = if (revItem.stars >= i) GoldStar else TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${revItem.stars}",
+                                    color = GoldStar,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = revItem.content,
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Ubah ulasan ›",
+                                color = MintSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable(onClick = onEditReviewClick)
+                            )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = myReview.content,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Ubah ulasan ›",
-                            color = MintSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable(onClick = onEditReviewClick)
-                        )
                     }
                 }
             }

@@ -24,6 +24,7 @@ data class SakuraChaptersPageResult(
 object SakuraNovelApi {
     private const val SERI_ENDPOINT = "https://sakuranovel.id/wp-json/wp/v2/seri"
     private const val POSTS_ENDPOINT = "https://sakuranovel.id/wp-json/wp/v2/posts"
+    private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
     suspend fun fetchNovels(
         page: Int = 1,
@@ -45,10 +46,11 @@ object SakuraNovelApi {
 
         val conn = (URL(requestUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 6000
+            instanceFollowRedirects = true
+            connectTimeout = 8000
+            readTimeout = 10000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) LiterateApp/1.0")
+            setRequestProperty("User-Agent", USER_AGENT)
         }
 
         try {
@@ -121,16 +123,14 @@ object SakuraNovelApi {
 
             val inferredGenres = inferGenresFromTitle(title)
             val status = if (chapterCount >= 400) "Tamat" else "Ongoing"
-            val rating = (4.3 + ((wpId % 6) * 0.1)).coerceAtMost(4.9)
-            val votes = (chapterCount * 2 + (wpId % 350)).coerceAtLeast(85)
 
             list.add(
                 Novel(
                     id = "sn_$wpId",
                     title = title,
                     coverUrl = "",
-                    rating = (kotlin.math.round(rating * 10.0) / 10.0),
-                    totalVotes = votes,
+                    rating = 0.0,
+                    totalVotes = 0,
                     status = status,
                     chapters = chapterCount,
                     genres = inferredGenres,
@@ -138,20 +138,8 @@ object SakuraNovelApi {
                     originalLanguage = "Bahasa Indonesia (TL)",
                     releaseYear = 2024,
                     synopsis = synopsis,
-                    chaptersList = listOf(
-                        ChapterItem(1, "Chapter 1: Awal Cerita", "1.5k reads", "8 min read"),
-                        ChapterItem(2, "Chapter 2: Pertemuan Baru", "1.2k reads", "9 min read"),
-                        ChapterItem(3, "Chapter 3: Rahasia Terungkap", "1.0k reads", "8 min read")
-                    ),
-                    reviews = listOf(
-                        ReviewItem(
-                            id = "rev_sn_${wpId}_1",
-                            userName = "PembacaSakura",
-                            avatarColor = 0xFF6366F1,
-                            stars = 4.5f,
-                            content = "Terjemahan enak dibaca dan alurnya bikin betah maraton!"
-                        )
-                    ),
+                    chaptersList = emptyList(),
+                    reviews = emptyList(),
                     sakuraSeriId = wpId
                 )
             )
@@ -166,10 +154,10 @@ object SakuraNovelApi {
     suspend fun fetchChaptersForSeri(
         wpSeriId: Int,
         page: Int = 1,
-        perPage: Int = 50
+        perPage: Int = 25
     ): SakuraChaptersPageResult = withContext(Dispatchers.IO) {
-        val url = "$POSTS_ENDPOINT?seri=$wpSeriId&per_page=$perPage&page=$page&orderby=date&order=asc&_fields=id,title,date"
-        val cacheKey = "sakura_chapters_v2_${wpSeriId}_p${page}_n${perPage}"
+        val url = "$POSTS_ENDPOINT?seri=$wpSeriId&per_page=$perPage&page=$page&orderby=date&order=asc&_fields=id,title"
+        val cacheKey = "sakura_chapters_v3_${wpSeriId}_p${page}_n${perPage}"
 
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { cached ->
             parseCachedChaptersPayload(cached, page, perPage)?.let { return@withContext it }
@@ -177,10 +165,11 @@ object SakuraNovelApi {
 
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 6000
-            readTimeout = 8000
+            instanceFollowRedirects = true
+            connectTimeout = 10000
+            readTimeout = 14000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) LiterateApp/1.0")
+            setRequestProperty("User-Agent", USER_AGENT)
         }
         try {
             if (conn.responseCode !in 200..299) {
@@ -279,10 +268,11 @@ object SakuraNovelApi {
         val url = "$POSTS_ENDPOINT?include=$postId&_fields=id,title,content"
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 7000
-            readTimeout = 10000
+            instanceFollowRedirects = true
+            connectTimeout = 10000
+            readTimeout = 14000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) LiterateApp/1.0")
+            setRequestProperty("User-Agent", USER_AGENT)
         }
         try {
             if (conn.responseCode !in 200..299) return@withContext null

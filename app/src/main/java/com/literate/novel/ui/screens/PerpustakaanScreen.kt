@@ -164,8 +164,24 @@ fun PerpustakaanScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            // Cards for currently reading (Lord of The Mysteries & A Will Eternal)
             val readingNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.CURRENTLY_READING }
+            if (readingNovels.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = CardDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    ) {
+                        Text(
+                            text = "Belum ada novel yang sedang dibaca. Buka novel apa saja lalu ketuk Mulai Baca!",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
             items(readingNovels.size) { index ->
                 val novel = readingNovels[index]
                 val progress = novel.readingProgress
@@ -309,6 +325,23 @@ fun PerpustakaanScreen(
             }
 
             val savedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
+            if (savedNovels.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = CardDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    ) {
+                        Text(
+                            text = "Belum ada novel disimpan. Ketuk Bookmark di halaman detail novel untuk menyimpan.",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
             items(savedNovels.size) { index ->
                 val novel = savedNovels[index]
                 Surface(
@@ -380,8 +413,24 @@ fun PerpustakaanScreen(
                 SectionHeader(title = "Selesai Dibaca")
                 Spacer(modifier = Modifier.height(10.dp))
 
-                val finishedNovel = NovelRepository.novels.find { it.bookshelf == BookshelfType.READ }
-                    ?: NovelRepository.novels.first()
+                val finishedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.READ }
+                if (finishedNovels.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = CardDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    ) {
+                        Text(
+                            text = "Belum ada novel yang selesai dibaca.",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(30.dp))
+                } else {
+                val finishedNovel = finishedNovels.first()
 
                 Surface(
                     modifier = Modifier
@@ -477,6 +526,7 @@ fun PerpustakaanScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(30.dp))
+                }
             }
         }
     }

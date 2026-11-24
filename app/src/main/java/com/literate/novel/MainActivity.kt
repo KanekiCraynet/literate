@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
@@ -54,9 +55,10 @@ enum class AppSubScreen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Initialize 2-layer RAM + persistent Disk Cache (up to 150 MB) & bundled offline covers
+        // Initialize 2-layer RAM + persistent Disk Cache (up to 150 MB) & local Guest storage
         LiterateCache.init(applicationContext)
-        NovelRepository.loadBundledSakuraCatalog()
+        GuestStorage.init(applicationContext)
+        NovelRepository.initGuestData()
         setContent {
             LiterateTheme {
                 LiterateApp()
@@ -72,6 +74,11 @@ fun LiterateApp() {
     var selectedNovelId by remember { mutableStateOf("lotm") }
     var selectedJelajahGenre by remember { mutableStateOf("Semua") }
     var readingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    // Load bundled SakuraNovel catalog off the main UI thread for smooth startup
+    LaunchedEffect(Unit) {
+        NovelRepository.loadBundledSakuraCatalogAsync()
+    }
 
     // Full-screen Novel Reader Mode
     val activeReading = readingTarget

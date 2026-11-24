@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-apk:
-    name: Build & Release APK
+    name: Build & Release Optimized APK
     runs-on: ubuntu-latest
 
     steps:
@@ -28,14 +28,26 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Generate Release Keystore (for R8 Optimized Release APK)
+        run: |
+          if [ ! -f app/literate-release.jks ]; then
+            keytool -genkeypair -v \
+              -keystore app/literate-release.jks \
+              -alias literate_release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "Literate2026!" \
+              -keypass "Literate2026!" \
+              -dname "CN=LITERATE, OU=App, O=LITERATE, L=Jakarta, S=DKI, C=ID"
+          fi
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build Optimized Release APK
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Prepare APK filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/LITERATE.apk
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/LITERATE.apk
 
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -43,15 +55,15 @@ jobs:
           tag_name: latest
           name: LITERATE Latest APK (Build #${{ github.run_number }})
           body: |
-            Build otomatis terbaru dari branch `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+            Build **Release (R8 Optimized)** terbaru dari branch `${{ github.ref_name }}` (commit `${{ github.sha }}`).
 
             Klik **LITERATE.apk** di bagian **Assets** di bawah untuk langsung download & install di HP Android.
-          files: app/build/outputs/apk/debug/LITERATE.apk
+          files: app/build/outputs/apk/release/LITERATE.apk
           make_latest: true
 
       - name: Upload APK Artifact (Backup)
         uses: actions/upload-artifact@v4
         with:
           name: LITERATE-apk
-          path: app/build/outputs/apk/debug/LITERATE.apk
+          path: app/build/outputs/apk/release/LITERATE.apk
           retention-days: 30

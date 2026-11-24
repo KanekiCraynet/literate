@@ -4,19 +4,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 
 object NovelRepository {
 
-    // All 12 novels & cover URLs sourced directly from https://www.novelupdates.com / cdn.novelupdates.com
+    // Catalog of 12 featured novels — ZERO dummy ratings, reviews, bookshelves, or reading progress.
     private val initialNovels = listOf(
         Novel(
             id = "lotm",
             title = "Lord of The Mysteries",
             coverUrl = "asset://covers/lotm.jpg",
-            rating = 4.7,
-            totalVotes = 2421,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 1432,
             genres = listOf("Drama", "Horror", "Mature", "Mystery", "Psychological", "Seinen", "Supranatural"),
@@ -25,32 +27,13 @@ object NovelRepository {
             releaseYear = 2018,
             synopsis = "Di dunia era uap yang dipenuhi mesin, ritual, dan kekuatan gaib, Zhou Mingrui terbangun sebagai Klein Moretti. Pencarian jawaban membawanya menelusuri rahasia para Beyonder, organisasi tersembunyi, dan dewa-dewi kuno. Untuk bertahan hidup, ia harus mengungkap misteri di balik dunia yang kini menjadi rumahnya.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Transmigration", "2.4k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: The Clown Potion", "1.8k reads", "10 min read"),
-                ChapterItem(3, "Chapter 3: Sequence 9 — Seer", "1.5k reads", "9 min read")
+                ChapterItem(1, "Chapter 1: Crimson", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: Situation", "—", "10 min read"),
+                ChapterItem(3, "Chapter 3: Melissa", "—", "9 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev1",
-                    userName = "Hendrik Nurcahyo",
-                    avatarColor = 0xFF8B5CF6,
-                    stars = 5.0f,
-                    content = "Novel terbaik yang pernah kubaca! Dunia building-nya luar biasa detail dan karakternya sangat kompleks."
-                ),
-                ReviewItem(
-                    id = "rev2",
-                    userName = "KleinFanatic",
-                    avatarColor = 0xFFD97706,
-                    stars = 4.0f,
-                    content = "Plotnya sangat misterius dan unpredictable. Sangat direkomendasikan untuk pecinta dark fantasy!"
-                )
-            ),
-            readingProgress = ReadingProgress(
-                currentChapter = 358,
-                totalChapters = 1432,
-                lastReadText = "Terakhir dibaca hari ini"
-            ),
-            bookshelf = BookshelfType.CURRENTLY_READING,
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
             isWeeklyPopular = true,
             weeklyRank = 1,
             sakuraSeriId = 1843
@@ -59,8 +42,8 @@ object NovelRepository {
             id = "reverend",
             title = "Reverend Insanity",
             coverUrl = "asset://covers/reverend.jpg",
-            rating = 4.8,
-            totalVotes = 1890,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 1621,
             genres = listOf("Xianxia", "Dark", "Mystery", "Action", "Fantasy"),
@@ -69,28 +52,13 @@ object NovelRepository {
             releaseYear = 2012,
             synopsis = "Manusia memiliki ribuan cara untuk menjadi cerdik, sedangkan Gu adalah inti sejati dari Langit dan Bumi. Fang Yuan, seorang kultivator berusia 500 tahun, menggunakan Spring Autumn Cicada untuk kembali ke masa mudanya dan mengejar keabadian tanpa terikat moralitas konvensional.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Heart of a Demon Never Has Regret", "3.1k reads", "7 min read"),
-                ChapterItem(2, "Chapter 2: Spring Autumn Cicada", "2.6k reads", "8 min read"),
-                ChapterItem(3, "Chapter 3: Playing with a Youth", "2.1k reads", "9 min read")
+                ChapterItem(1, "Chapter 1: The Heart of a Demon Never Has Regret", "—", "7 min read"),
+                ChapterItem(2, "Chapter 2: Spring Autumn Cicada", "—", "8 min read"),
+                ChapterItem(3, "Chapter 3: Playing with a Youth", "—", "9 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_ri1",
-                    userName = "FangYuanEnjoyer",
-                    avatarColor = 0xFFEF4444,
-                    stars = 5.0f,
-                    content = "Protagonis paling rasional dan tak terduga di dunia web novel. Sistem kekuatan Gu sangat unik!"
-                ),
-                ReviewItem(
-                    id = "rev_ri2",
-                    userName = "DaoSeeker",
-                    avatarColor = 0xFF10B981,
-                    stars = 5.0f,
-                    content = "Filosofi dan strategi politik antar klan di sini benar-benar di level berbeda."
-                )
-            ),
+            reviews = emptyList(),
             readingProgress = null,
-            bookshelf = BookshelfType.WANT_TO_READ,
+            bookshelf = null,
             isWeeklyPopular = true,
             weeklyRank = 2
         ),
@@ -98,8 +66,8 @@ object NovelRepository {
             id = "mechanic",
             title = "The Legendary Mechanic",
             coverUrl = "asset://covers/mechanic.jpg",
-            rating = 4.6,
-            totalVotes = 1520,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 1463,
             genres = listOf("Sci-Fi", "Action", "Reincarnation", "Comedy"),
@@ -108,35 +76,20 @@ object NovelRepository {
             releaseYear = 2017,
             synopsis = "Han Xiao, seorang power leveler profesional, terbangun di dalam game galaksi kesukaannya sebagai seorang NPC sebelum game tersebut resmi diluncurkan. Dengan pengetahuan masa depannya, ia membangun faksi mekanik raksasa dan bersiap menyambut kedatangan para pemain.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Germinal Organization", "1.9k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: Basic Assembly", "1.6k reads", "7 min read"),
-                ChapterItem(3, "Chapter 3: Escape from the Lab", "1.4k reads", "9 min read")
+                ChapterItem(1, "Chapter 1: The Germinal Organization", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: Basic Assembly", "—", "7 min read"),
+                ChapterItem(3, "Chapter 3: Escape from the Lab", "—", "9 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_tlm1",
-                    userName = "BlackStarFan",
-                    avatarColor = 0xFF3B82F6,
-                    stars = 5.0f,
-                    content = "Interaksi Han Xiao dengan para player kocak banget! World building sci-fi-nya juga epik."
-                ),
-                ReviewItem(
-                    id = "rev_tlm2",
-                    userName = "MechaReader",
-                    avatarColor = 0xFF06B6D4,
-                    stars = 4.5f,
-                    content = "Salah satu novel sci-fi + game elements terbaik dari awal sampai ending."
-                )
-            ),
+            reviews = emptyList(),
             readingProgress = null,
-            bookshelf = BookshelfType.WANT_TO_READ
+            bookshelf = null
         ),
         Novel(
             id = "magus",
             title = "Warlock of the Magus World",
             coverUrl = "asset://covers/magus.jpg",
-            rating = 4.5,
-            totalVotes = 1340,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 1200,
             genres = listOf("Sci-Fi", "Dark", "Fantasy", "Action"),
@@ -145,39 +98,20 @@ object NovelRepository {
             releaseYear = 2015,
             synopsis = "Seorang ilmuwan dari era futuristik bereinkarnasi ke dunia sihir abad pertengahan dengan A.I. Chip canggih yang menyatu di dalam jiwanya. Dingin, kalkulatif, dan pragmatis, Leylin Farlier meneliti rahasia Magi dan garis keturunan makhluk mistis demi meraih keabadian.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: Leylin Farlier", "1.7k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: The A.I. Chip", "1.5k reads", "7 min read"),
-                ChapterItem(3, "Chapter 3: Abyssal Bone Forest", "1.3k reads", "9 min read")
+                ChapterItem(1, "Chapter 1: Leylin Farlier", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: The A.I. Chip", "—", "7 min read"),
+                ChapterItem(3, "Chapter 3: Abyssal Bone Forest", "—", "9 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_wmw1",
-                    userName = "LeylinID",
-                    avatarColor = 0xFF7C3AED,
-                    stars = 4.5f,
-                    content = "Kombinasi logika ilmiah dengan dunia sihir gelap terasa sangat memuaskan."
-                ),
-                ReviewItem(
-                    id = "rev_wmw2",
-                    userName = "DarkMage99",
-                    avatarColor = 0xFF6366F1,
-                    stars = 4.5f,
-                    content = "Pacing stabil dan ending-nya mantap. Wajib baca kalau suka MC realistis."
-                )
-            ),
-            readingProgress = ReadingProgress(
-                currentChapter = 1200,
-                totalChapters = 1200,
-                lastReadText = "1200 / 1200 chapters · 100% selesai"
-            ),
-            bookshelf = BookshelfType.READ
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null
         ),
         Novel(
             id = "eternal",
             title = "A Will Eternal",
             coverUrl = "asset://covers/eternal.jpg",
-            rating = 4.4,
-            totalVotes = 1210,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Ongoing",
             chapters = 1314,
             genres = listOf("Xianxia", "Comedy", "Action", "Fantasy"),
@@ -186,67 +120,33 @@ object NovelRepository {
             releaseYear = 2016,
             synopsis = "Satu kehendak menciptakan samudera, satu kehendak memusnahkan iblis. Bai Xiaochun, pemuda yang sangat takut mati dan terobsesi hidup abadi, menempuh jalan kultivasi penuh kekacauan kocak namun tetap menjunjung tinggi persahabatan.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: I am Bai Xiaochun", "2.0k reads", "7 min read"),
-                ChapterItem(2, "Chapter 2: The Ovens", "1.7k reads", "8 min read"),
-                ChapterItem(3, "Chapter 3: Spirit Stream Sect", "1.4k reads", "8 min read")
+                ChapterItem(1, "Chapter 1: I am Bai Xiaochun", "—", "7 min read"),
+                ChapterItem(2, "Chapter 2: The Ovens", "—", "8 min read"),
+                ChapterItem(3, "Chapter 3: Spirit Stream Sect", "—", "8 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_awe1",
-                    userName = "BaiXiaochunFans",
-                    avatarColor = 0xFFF59E0B,
-                    stars = 5.0f,
-                    content = "Komedinya bikin ngakak terus, tapi saat arc perang tetap merinding dan emosional!"
-                ),
-                ReviewItem(
-                    id = "rev_awe2",
-                    userName = "ErGenLover",
-                    avatarColor = 0xFF14B8A6,
-                    stars = 4.0f,
-                    content = "Xianxia paling ringan dan menghibur karya Er Gen."
-                )
-            ),
-            readingProgress = ReadingProgress(
-                currentChapter = 105,
-                totalChapters = 1314,
-                lastReadText = "Terakhir dibaca kemarin"
-            ),
-            bookshelf = BookshelfType.CURRENTLY_READING
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null
         ),
         Novel(
             id = "orv",
             title = "Omniscient Reader's Viewpoint",
             coverUrl = "asset://covers/orv.jpg",
-            rating = 4.9,
-            totalVotes = 3150,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
-            chapters = 551,
+            chapters = 552,
             genres = listOf("Action", "Fantasy", "Mystery", "Psychological"),
             author = "Sing-Shong",
             originalLanguage = "Korean",
             releaseYear = 2018,
             synopsis = "Kim Dokja adalah satu-satunya pembaca setia web novel 'Three Ways to Survive the Apocalypse' selama sepuluh tahun. Ketika dunia nyata tiba-tiba berubah menjadi skenario mematikan persis seperti isi novel tersebut, hanya Dokja yang mengetahui akhir ceritanya.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: Prologue — Three Ways to Survive", "4.2k reads", "9 min read"),
-                ChapterItem(2, "Chapter 2: Starting the Paid Service", "3.6k reads", "8 min read"),
-                ChapterItem(3, "Chapter 3: The First Scenario", "3.2k reads", "10 min read")
+                ChapterItem(1, "Chapter 1: Prologue — Three Ways to Survive", "—", "9 min read"),
+                ChapterItem(2, "Chapter 2: Starting the Paid Service", "—", "8 min read"),
+                ChapterItem(3, "Chapter 3: The First Scenario", "—", "10 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_orv1",
-                    userName = "DokjaCompany",
-                    avatarColor = 0xFF0EA5E9,
-                    stars = 5.0f,
-                    content = "Masterpiece Korea! Epilognya benar-benar membekas di hati dan bikin susah move on."
-                ),
-                ReviewItem(
-                    id = "rev_orv2",
-                    userName = "ConstellationReader",
-                    avatarColor = 0xFF6366F1,
-                    stars = 5.0f,
-                    content = "Konsep rasi bintang dan meta-narasi tentang pembaca & penulis sangat jenius."
-                )
-            ),
+            reviews = emptyList(),
             isWeeklyPopular = true,
             weeklyRank = 3,
             sakuraSeriId = 1815
@@ -255,8 +155,8 @@ object NovelRepository {
             id = "sololeveling",
             title = "Solo Leveling",
             coverUrl = "asset://covers/sololeveling.jpg",
-            rating = 4.6,
-            totalVotes = 2890,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 270,
             genres = listOf("Action", "Fantasy", "Dark"),
@@ -265,33 +165,18 @@ object NovelRepository {
             releaseYear = 2016,
             synopsis = "Sung Jin-Woo dikenal sebagai Hunter Rank-E terlemah di dunia. Setelah nyaris tewas di dalam Double Dungeon rahasia, ia mendapatkan 'System' misterius yang memungkinkannya naik level tanpa batas dan membangkitkan pasukan bayangan.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Weakest Hunter", "3.8k reads", "7 min read"),
-                ChapterItem(2, "Chapter 2: The Double Dungeon", "3.3k reads", "9 min read"),
-                ChapterItem(3, "Chapter 3: Player Qualification", "2.9k reads", "8 min read")
+                ChapterItem(1, "Chapter 1: The Weakest Hunter", "—", "7 min read"),
+                ChapterItem(2, "Chapter 2: The Double Dungeon", "—", "9 min read"),
+                ChapterItem(3, "Chapter 3: Player Qualification", "—", "8 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_sl1",
-                    userName = "ShadowMonarch",
-                    avatarColor = 0xFF8B5CF6,
-                    stars = 5.0f,
-                    content = "Aksi cepat, hype tiada henti, dan momen 'Arise' selalu bikin merinding!"
-                ),
-                ReviewItem(
-                    id = "rev_sl2",
-                    userName = "HunterGuild",
-                    avatarColor = 0xFFEC4899,
-                    stars = 4.5f,
-                    content = "Cocok banget buat pembaca baru yang suka power fantasy penuh adrenalin."
-                )
-            )
+            reviews = emptyList()
         ),
         Novel(
             id = "tcf",
             title = "Trash of the Count's Family",
             coverUrl = "asset://covers/tcf.jpg",
-            rating = 4.7,
-            totalVotes = 1980,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Ongoing",
             chapters = 776,
             genres = listOf("Fantasy", "Action", "Comedy", "Adventure"),
@@ -300,69 +185,39 @@ object NovelRepository {
             releaseYear = 2018,
             synopsis = "Kim Rok Soo terbangun di dalam tubuh Cale Henituse, bangsawan pembuat onar dari novel 'The Birth of a Hero'. Impian Cale sangat sederhana: hidup santai sebagai orang kaya tanpa terlibat perang. Namun rencananya justru menjadikannya pahlawan terbesar kerajaan.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: Waking Up as Cale Henituse", "2.3k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: The Indestructible Shield", "1.9k reads", "9 min read"),
-                ChapterItem(3, "Chapter 3: Meeting Choi Han", "1.7k reads", "8 min read")
+                ChapterItem(1, "Chapter 1: Waking Up as Cale Henituse", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: The Indestructible Shield", "—", "9 min read"),
+                ChapterItem(3, "Chapter 3: Meeting Choi Han", "—", "8 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_tcf1",
-                    userName = "SlackerLife",
-                    avatarColor = 0xFFEF4444,
-                    stars = 5.0f,
-                    content = "Found family terbaik! Interaksi Cale dengan Raon, On, dan Hong sangat menggemaskan."
-                ),
-                ReviewItem(
-                    id = "rev_tcf2",
-                    userName = "CaleHenituse",
-                    avatarColor = 0xFF10B981,
-                    stars = 4.5f,
-                    content = "Niatnya cuma mau rebahan, malah menyelamatkan benua berkali-kali."
-                )
-            )
+            reviews = emptyList()
         ),
         Novel(
             id = "rtw",
             title = "Release That Witch",
             coverUrl = "asset://covers/rtw.jpg",
-            rating = 4.6,
-            totalVotes = 1760,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
-            chapters = 1498,
+            chapters = 1492,
             genres = listOf("Fantasy", "Sci-Fi", "Action"),
             author = "Er Mu",
             originalLanguage = "Chinese (Mandarin)",
             releaseYear = 2016,
             synopsis = "Chen Yan, seorang insinyur mesin modern, bereinkarnasi menjadi Pangeran Keempat Roland Wimbledon di dunia abad pertengahan tempat para penyihir diburu. Ia menyelamatkan para penyihir dan menggabungkan sihir mereka dengan teknologi industri modern.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Witch's Execution", "2.1k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: Anna's Green Flame", "1.8k reads", "9 min read"),
-                ChapterItem(3, "Chapter 3: Steam Engine Blueprint", "1.6k reads", "8 min read")
+                ChapterItem(1, "Chapter 1: The Witch's Execution", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: Anna's Green Flame", "—", "9 min read"),
+                ChapterItem(3, "Chapter 3: Steam Engine Blueprint", "—", "8 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_rtw1",
-                    userName = "BorderTownMayor",
-                    avatarColor = 0xFF3B82F6,
-                    stars = 5.0f,
-                    content = "Kingdom building terbaik! Revolusi industri melawan monster iblis terasa sangat logis."
-                ),
-                ReviewItem(
-                    id = "rev_rtw2",
-                    userName = "SteamEngineer",
-                    avatarColor = 0xFFF59E0B,
-                    stars = 4.5f,
-                    content = "Pengembangan kota dan karakter para penyihir ditulis dengan penuh perhatian."
-                )
-            ),
+            reviews = emptyList(),
             sakuraSeriId = 1149
         ),
         Novel(
             id = "tne",
             title = "The Novel's Extra",
             coverUrl = "asset://covers/tne.jpg",
-            rating = 4.5,
-            totalVotes = 1640,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 398,
             genres = listOf("Action", "Fantasy", "Mystery", "Comedy"),
@@ -371,69 +226,39 @@ object NovelRepository {
             releaseYear = 2018,
             synopsis = "Kim Hajin terbangun di dalam novel yang ia tulis sendiri—bukan sebagai tokoh utama, melainkan karakter figuran tanpa nama. Ia harus bertahan hidup di Akademi Cube sembari menyadari bahwa alur ceritanya telah diubah oleh sosok misterius.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: Inside My Own Novel", "1.9k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: Cube Academy", "1.6k reads", "8 min read"),
-                ChapterItem(3, "Chapter 3: The Co-Author", "1.5k reads", "9 min read")
+                ChapterItem(1, "Chapter 1: Inside My Own Novel", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: Cube Academy", "—", "8 min read"),
+                ChapterItem(3, "Chapter 3: The Co-Author", "—", "9 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_tne1",
-                    userName = "ChameleonTroupe",
-                    avatarColor = 0xFF14B8A6,
-                    stars = 4.5f,
-                    content = "Arc akademinya legendaris! Gaya bertarung sniper Hajin juga beda dari MC biasa."
-                ),
-                ReviewItem(
-                    id = "rev_tne2",
-                    userName = "NovelWatcher",
-                    avatarColor = 0xFF8B5CF6,
-                    stars = 4.5f,
-                    content = "Premis penulis masuk ke dunianya sendiri dieksekusi dengan sangat seru."
-                )
-            )
+            reviews = emptyList()
         ),
         Novel(
             id = "scog",
             title = "The Second Coming of Gluttony",
             coverUrl = "asset://covers/scog.jpg",
-            rating = 4.7,
-            totalVotes = 1830,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
-            chapters = 489,
+            chapters = 549,
             genres = listOf("Action", "Fantasy", "Dark", "Psychological"),
             author = "Ro Yu-jin",
             originalLanguage = "Korean",
             releaseYear = 2017,
             synopsis = "Setelah menghancurkan hidupnya sendiri dan menyesali segalanya di ambang kematian, Seol Jihu diberi kesempatan kedua untuk mengirim perasaannya ke masa lalu. Berbekal mata sembilan warna, ia memasuki dunia Paradise untuk menebus dosanya.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Last Wish", "2.2k reads", "9 min read"),
-                ChapterItem(2, "Chapter 2: Nine Eyes", "1.9k reads", "8 min read"),
-                ChapterItem(3, "Chapter 3: Tutorial Zone", "1.7k reads", "10 min read")
+                ChapterItem(1, "Chapter 1: The Last Wish", "—", "9 min read"),
+                ChapterItem(2, "Chapter 2: Nine Eyes", "—", "8 min read"),
+                ChapterItem(3, "Chapter 3: Tutorial Zone", "—", "10 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_scog1",
-                    userName = "ParadiseSpear",
-                    avatarColor = 0xFFD97706,
-                    stars = 5.0f,
-                    content = "Perkembangan karakter Seol Jihu dari titik terendah hingga jadi pahlawan sangat menyentuh."
-                ),
-                ReviewItem(
-                    id = "rev_scog2",
-                    userName = "GluttonyReader",
-                    avatarColor = 0xFFEF4444,
-                    stars = 4.5f,
-                    content = "Adegan pertempuran dan ketegangannya ditulis sangat intens!"
-                )
-            ),
+            reviews = emptyList(),
             sakuraSeriId = 1837
         ),
         Novel(
             id = "ri_xianni",
             title = "Renegade Immortal",
             coverUrl = "asset://covers/ri_xianni.jpg",
-            rating = 4.6,
-            totalVotes = 1490,
+            rating = 0.0,
+            totalVotes = 0,
             status = "Tamat",
             chapters = 2088,
             genres = listOf("Xianxia", "Action", "Dark", "Fantasy"),
@@ -442,41 +267,91 @@ object NovelRepository {
             releaseYear = 2009,
             synopsis = "Wang Lin adalah pemuda biasa dengan bakat kultivasi pas-pasan yang menemukan manik misterius pengubah takdir. Menentang langit dan nasib, ia menapaki jalan keabadian yang sunyi, brutal, dan penuh pengorbanan demi melindungi orang-orang yang dicintainya.",
             chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: Leaving Home", "1.8k reads", "8 min read"),
-                ChapterItem(2, "Chapter 2: Heng Yue Sect", "1.5k reads", "8 min read"),
-                ChapterItem(3, "Chapter 3: The Heaven Defying Bead", "1.4k reads", "9 min read")
+                ChapterItem(1, "Chapter 1: Leaving Home", "—", "8 min read"),
+                ChapterItem(2, "Chapter 2: Heng Yue Sect", "—", "8 min read"),
+                ChapterItem(3, "Chapter 3: The Heaven Defying Bead", "—", "9 min read")
             ),
-            reviews = listOf(
-                ReviewItem(
-                    id = "rev_xn1",
-                    userName = "WangLinDao",
-                    avatarColor = 0xFF6366F1,
-                    stars = 5.0f,
-                    content = "Karya klasik xianxia yang emosional dan dalam. Arc mortal Wang Lin tak tertandingi."
-                ),
-                ReviewItem(
-                    id = "rev_xn2",
-                    userName = "ImmortalPath",
-                    avatarColor = 0xFF0EA5E9,
-                    stars = 4.5f,
-                    content = "Atmosfer gelap dan tekad Wang Lin membuat novel ini tetap relevan sampai sekarang."
-                )
-            )
+            reviews = emptyList()
         )
     )
 
     var novels by mutableStateOf(initialNovels)
         private set
 
+    // Saved guest state maps (mirrored with GuestStorage)
+    private val savedBookshelves = mutableMapOf<String, BookshelfType>()
+    private val savedProgress = mutableMapOf<String, ReadingProgress>()
+    private val savedReviewsByNovel = mutableMapOf<String, MutableList<ReviewItem>>()
+
+    private var guestInitialized = false
     private var bundledLoaded = false
 
-    fun loadBundledSakuraCatalog() {
+    fun initGuestData() {
+        if (guestInitialized) return
+        guestInitialized = true
+
+        val (prof, loggedIn, avText, avColor) = GuestStorage.loadProfile()
+        userProfile = prof
+        isLoggedIn = loggedIn
+        avatarText = avText
+        avatarColor = avColor
+        notificationSettings = GuestStorage.loadNotificationSettings()
+        privacySettings = GuestStorage.loadPrivacySettings()
+
+        savedBookshelves.clear()
+        savedBookshelves.putAll(GuestStorage.loadBookshelves())
+
+        savedProgress.clear()
+        savedProgress.putAll(GuestStorage.loadReadingProgress())
+
+        savedReviewsByNovel.clear()
+        val loadedReviews = GuestStorage.loadUserReviews()
+        for (entry in loadedReviews) {
+            savedReviewsByNovel.getOrPut(entry.novelId) { mutableListOf() }.add(entry.review)
+        }
+        myReviewsList = loadedReviews.map { it.novelTitle to it.review }
+        myReview = loadedReviews.firstOrNull()?.review
+
+        novels = novels.map { applySavedState(it) }
+    }
+
+    private fun applySavedState(novel: Novel): Novel {
+        val shelf = savedBookshelves[novel.id]
+        val prog = savedProgress[novel.id]
+        val userRevs = savedReviewsByNovel[novel.id].orEmpty()
+        if (shelf == null && prog == null && userRevs.isEmpty()) return novel
+        val avgRating = if (userRevs.isNotEmpty()) {
+            val avg = userRevs.map { it.stars.toDouble() }.average()
+            (kotlin.math.round(avg * 10.0) / 10.0)
+        } else novel.rating
+        return novel.copy(
+            bookshelf = shelf ?: novel.bookshelf,
+            readingProgress = prog ?: novel.readingProgress,
+            reviews = if (userRevs.isNotEmpty()) userRevs else novel.reviews,
+            rating = avgRating,
+            totalVotes = if (userRevs.isNotEmpty()) userRevs.size else novel.totalVotes
+        )
+    }
+
+    suspend fun loadBundledSakuraCatalogAsync() {
         if (bundledLoaded) return
         bundledLoaded = true
-        val rawJson = LiterateCache.readAssetText("sakura_catalog.json") ?: return
-        try {
-            val arr = JSONArray(rawJson)
+        val added = withContext(Dispatchers.IO) {
+            val rawJson = LiterateCache.readAssetText("sakura_catalog.json") ?: return@withContext emptyList<Novel>()
+            parseBundledSakuraJson(rawJson)
+        }
+        if (added.isNotEmpty()) {
             val existingTitles = novels.map { it.title.lowercase() }.toMutableSet()
+            val deduped = added.filter { existingTitles.add(it.title.lowercase()) }.map { applySavedState(it) }
+            if (deduped.isNotEmpty()) {
+                novels = novels + deduped
+            }
+        }
+    }
+
+    private fun parseBundledSakuraJson(rawJson: String): List<Novel> {
+        return try {
+            val arr = JSONArray(rawJson)
             val added = ArrayList<Novel>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -488,12 +363,12 @@ object NovelRepository {
                     .replace("&#038;", "&")
                     .replace("&amp;", "&")
                     .trim()
-                if (title.isBlank() || !existingTitles.add(title.lowercase())) continue
+                if (title.isBlank()) continue
 
                 val chapterCount = obj.optInt("count", 1).coerceAtLeast(1)
                 val rawDesc = obj.optString("description", "").replace(Regex("<[^>]*>"), "").trim()
                 val synopsis = rawDesc.ifBlank {
-                    "Novel terjemahan Bahasa Indonesia dari katalog SakuraNovel dengan total $chapterCount chapter. Tambahkan ke perpustakaan dan bagikan ulasanmu bersama komunitas LITERATE."
+                    "Novel terjemahan Bahasa Indonesia dari katalog SakuraNovel dengan total $chapterCount chapter."
                 }
                 val lower = title.lowercase()
                 val genres = mutableListOf<String>()
@@ -506,16 +381,14 @@ object NovelRepository {
                 if (genres.isEmpty() || !genres.contains("Fantasy")) genres.add(0, "Fantasy")
 
                 val status = if (chapterCount >= 400) "Tamat" else "Ongoing"
-                val rating = (4.3 + ((wpId % 6) * 0.1)).coerceAtMost(4.9)
-                val votes = (chapterCount * 2 + (wpId % 350)).coerceAtLeast(85)
 
                 added.add(
                     Novel(
                         id = "sn_$wpId",
                         title = title,
                         coverUrl = "asset://covers/sn_$wpId.jpg",
-                        rating = (kotlin.math.round(rating * 10.0) / 10.0),
-                        totalVotes = votes,
+                        rating = 0.0,
+                        totalVotes = 0,
                         status = status,
                         chapters = chapterCount,
                         genres = genres.take(3),
@@ -523,28 +396,15 @@ object NovelRepository {
                         originalLanguage = "Bahasa Indonesia (TL)",
                         releaseYear = 2024,
                         synopsis = synopsis,
-                        chaptersList = listOf(
-                            ChapterItem(1, "Chapter 1: Awal Cerita", "1.5k reads", "8 min read"),
-                            ChapterItem(2, "Chapter 2: Pertemuan Baru", "1.2k reads", "9 min read"),
-                            ChapterItem(3, "Chapter 3: Rahasia Terungkap", "1.0k reads", "8 min read")
-                        ),
-                        reviews = listOf(
-                            ReviewItem(
-                                id = "rev_sn_${wpId}_1",
-                                userName = "PembacaSakura",
-                                avatarColor = 0xFF6366F1,
-                                stars = 4.5f,
-                                content = "Terjemahan enak dibaca dan alurnya bikin betah maraton!"
-                            )
-                        ),
+                        chaptersList = emptyList(),
+                        reviews = emptyList(),
                         sakuraSeriId = wpId
                     )
                 )
             }
-            if (added.isNotEmpty()) {
-                novels = novels + added
-            }
+            added
         } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -590,14 +450,13 @@ object NovelRepository {
         remoteError = false
         try {
             val nextPage = currentRemotePage + 1
-            val result = withTimeoutOrNull(6500L) {
+            val result = withTimeoutOrNull(10000L) {
                 SakuraNovelApi.fetchNovels(
                     page = nextPage,
                     perPage = 20,
                     search = search.ifBlank { null }
                 )
             }
-            // Ignore stale response if a newer search/filter started
             if (myRequestId != activeRequestId) return
 
             if (result == null) {
@@ -608,12 +467,14 @@ object NovelRepository {
 
             if (result.novels.isNotEmpty()) {
                 val existingTitles = (novels + remoteNovels).map { it.title.lowercase() }.toSet()
-                val deduped = result.novels.filter { n ->
-                    val notDup = n.title.lowercase() !in existingTitles
-                    val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
-                    val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
-                    notDup && matchGenre && matchStatus
-                }
+                val deduped = result.novels
+                    .filter { n ->
+                        val notDup = n.title.lowercase() !in existingTitles
+                        val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
+                        val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
+                        notDup && matchGenre && matchStatus
+                    }
+                    .map { applySavedState(it) }
                 remoteNovels = remoteNovels + deduped
                 currentRemotePage = nextPage
                 hasMoreRemote = result.hasNextPage
@@ -627,34 +488,34 @@ object NovelRepository {
                 }
             }
         } finally {
-            // ALWAYS clear loading state even on coroutine cancellation or timeout!
             if (myRequestId == activeRequestId) {
                 isLoadingRemote = false
             }
         }
     }
 
-    var isLoadingChapters by mutableStateOf(false)
-        private set
+    // Per-novel chapter loading state (prevents cross-novel blocking or infinite spinners)
+    private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
     private val loadedChapterPages = mutableMapOf<String, Int>()
     private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
 
+    fun isLoadingChaptersFor(novelId: String): Boolean = loadingChapterNovels[novelId] == true
     fun hasMoreChapters(novelId: String): Boolean = hasMoreChaptersMap[novelId] == true
 
-    suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false) {
-        val target = getNovelById(novelId) ?: return
-        val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return
+    suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false): Boolean {
+        val target = getNovelById(novelId) ?: return false
+        val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return true
 
         val currentPage = loadedChapterPages[novelId] ?: 0
-        if (!loadNextPage && currentPage > 0) return
-        if (loadNextPage && hasMoreChaptersMap[novelId] == false) return
-        if (isLoadingChapters) return
+        if (!loadNextPage && currentPage > 0) return true
+        if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
+        if (loadingChapterNovels[novelId] == true) return false
 
         val nextPage = currentPage + 1
-        isLoadingChapters = true
-        try {
-            val result = withTimeoutOrNull(8500L) {
-                SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = 50)
+        loadingChapterNovels[novelId] = true
+        return try {
+            val result = withTimeoutOrNull(15000L) {
+                SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = 25)
             }
             if (result != null && result.chapters.isNotEmpty()) {
                 loadedChapterPages[novelId] = nextPage
@@ -675,18 +536,20 @@ object NovelRepository {
                 }
                 novels = novels.map(updater)
                 remoteNovels = remoteNovels.map(updater)
-            } else if (loadNextPage) {
-                hasMoreChaptersMap[novelId] = false
+                true
+            } else {
+                if (loadNextPage) hasMoreChaptersMap[novelId] = false
+                false
             }
         } finally {
-            isLoadingChapters = false
+            loadingChapterNovels[novelId] = false
         }
     }
 
     suspend fun loadChapterContent(novelId: String, chapter: ChapterItem): String? {
         chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
         if (chapter.postId != null) {
-            val fetched = withTimeoutOrNull(12000L) {
+            val fetched = withTimeoutOrNull(15000L) {
                 SakuraNovelApi.fetchChapterContent(chapter.postId)
             }
             if (!fetched.isNullOrBlank()) return fetched
@@ -694,45 +557,30 @@ object NovelRepository {
         return LocalNovelChapters.getChapterContent(novelId, chapter.number)
     }
 
-    var isLoggedIn by mutableStateOf(true)
+    // --- Guest / User State (Starts at ZERO, persisted locally in GuestStorage) ---
+
+    var isLoggedIn by mutableStateOf(false)
     var avatarColor by mutableStateOf(0xFF1F1E2E)
-    var avatarText by mutableStateOf("[ Foto ]")
+    var avatarText by mutableStateOf("G")
 
     var userProfile by mutableStateOf(
         UserProfile(
-            name = "Pembaca Novel",
-            username = "@pembacanovel",
-            email = "pembaca@example.com",
-            bio = "Mencari cerita yang sulit dilupakan.",
-            totalCollections = 5,
-            totalReading = 2,
-            totalFinished = 1,
-            favoriteGenres = listOf("Mystery", "Fantasy", "Psychological")
+            name = "Tamu (Guest)",
+            username = "@guest",
+            email = "",
+            bio = "Data bacaanmu tersimpan otomatis di perangkat ini.",
+            totalCollections = 0,
+            totalReading = 0,
+            totalFinished = 0,
+            favoriteGenres = emptyList()
         )
     )
 
     var notificationSettings by mutableStateOf(NotificationSettings())
     var privacySettings by mutableStateOf(PrivacySettings())
 
-    var myReview by mutableStateOf(
-        ReviewItem(
-            id = "my_lotm_review",
-            userName = "Pembaca Novel",
-            stars = 5.0f,
-            content = "Misterinya bikin penasaran. Dunia dan karakternya terasa hidup."
-        )
-    )
-
-    var myReviewsList by mutableStateOf(
-        listOf(
-            "Lord of The Mysteries" to ReviewItem(
-                id = "my_lotm_review",
-                userName = "Pembaca Novel",
-                stars = 5.0f,
-                content = "Misterinya bikin penasaran. Dunia dan karakternya terasa hidup."
-            )
-        )
-    )
+    var myReview by mutableStateOf<ReviewItem?>(null)
+    var myReviewsList by mutableStateOf<List<Pair<String, ReviewItem>>>(emptyList())
 
     val collectionCount: Int
         get() = novels.count { it.bookshelf != null }
@@ -745,30 +593,54 @@ object NovelRepository {
     val ratedCount: Int
         get() = myReviewsList.size
 
+    private fun persistProfile() {
+        GuestStorage.saveProfile(userProfile, isLoggedIn, avatarText, avatarColor)
+    }
+
     fun signIn(email: String) {
         isLoggedIn = true
         if (email.isNotBlank()) {
-            userProfile = userProfile.copy(email = email.trim())
+            val derivedName = email.trim().substringBefore("@").ifBlank { userProfile.name }
+            userProfile = userProfile.copy(
+                name = if (userProfile.name == "Tamu (Guest)") derivedName else userProfile.name,
+                username = if (userProfile.username == "@guest") "@$derivedName" else userProfile.username,
+                email = email.trim()
+            )
+            if (avatarText == "G") {
+                avatarText = userProfile.name.take(1).uppercase()
+            }
         }
+        persistProfile()
     }
 
     fun signUp(username: String, email: String) {
         isLoggedIn = true
+        val cleanName = username.trim().removePrefix("@").ifBlank { userProfile.name }
         val cleanUser = username.trim().let { if (it.startsWith("@")) it else "@$it" }
         userProfile = userProfile.copy(
-            name = username.trim().removePrefix("@").ifBlank { userProfile.name },
+            name = cleanName,
             username = if (cleanUser.length > 1) cleanUser else userProfile.username,
             email = email.trim().ifBlank { userProfile.email }
         )
+        avatarText = cleanName.take(1).uppercase().ifBlank { "G" }
+        persistProfile()
     }
 
     fun signOut() {
         isLoggedIn = false
+        userProfile = userProfile.copy(
+            name = "Tamu (Guest)",
+            username = "@guest",
+            email = ""
+        )
+        avatarText = "G"
+        persistProfile()
     }
 
     fun updateAvatar(label: String, colorHex: Long) {
         avatarText = label
         avatarColor = colorHex
+        persistProfile()
     }
 
     fun updateReadingProgress(novelId: String, chapterNumber: Int) {
@@ -780,6 +652,21 @@ object NovelRepository {
             lastReadText = "Terakhir dibaca baru saja"
         )
         val newShelf = if (clamped >= target.chapters) BookshelfType.READ else BookshelfType.CURRENTLY_READING
+
+        savedProgress[novelId] = newProgress
+        savedBookshelves[novelId] = newShelf
+        GuestStorage.saveReadingProgress(savedProgress)
+        GuestStorage.saveBookshelves(savedBookshelves)
+
+        // Update favorite genres organically from novels the user reads
+        if (target.genres.isNotEmpty()) {
+            val mergedGenres = (userProfile.favoriteGenres + target.genres).distinct().take(5)
+            if (mergedGenres != userProfile.favoriteGenres) {
+                userProfile = userProfile.copy(favoriteGenres = mergedGenres)
+                persistProfile()
+            }
+        }
+
         val updater: (Novel) -> Novel = { n ->
             if (n.id == novelId) n.copy(readingProgress = newProgress, bookshelf = newShelf) else n
         }
@@ -810,6 +697,13 @@ object NovelRepository {
         novels.find { it.id == id } ?: remoteNovels.find { it.id == id }
 
     fun updateBookshelf(novelId: String, shelf: BookshelfType?) {
+        if (shelf != null) {
+            savedBookshelves[novelId] = shelf
+        } else {
+            savedBookshelves.remove(novelId)
+        }
+        GuestStorage.saveBookshelves(savedBookshelves)
+
         val inLocal = novels.any { it.id == novelId }
         if (inLocal) {
             novels = novels.map {
@@ -829,30 +723,42 @@ object NovelRepository {
         val newRev = ReviewItem(
             id = "rev_${System.currentTimeMillis()}",
             userName = userProfile.name,
+            avatarColor = avatarColor,
             stars = stars,
             content = content,
             isSpoiler = isSpoiler,
             progressTag = progressTag
         )
+        val novelTitle = getNovelById(novelId)?.title ?: "Novel"
+
+        val listForNovel = savedReviewsByNovel.getOrPut(novelId) { mutableListOf() }
+        listForNovel.add(0, newRev)
+
+        val allSaved = mutableListOf<SavedUserReview>()
+        for ((nid, revs) in savedReviewsByNovel) {
+            val t = getNovelById(nid)?.title ?: if (nid == novelId) novelTitle else "Novel"
+            for (r in revs) {
+                allSaved.add(SavedUserReview(nid, t, r))
+            }
+        }
+        GuestStorage.saveUserReviews(allSaved)
+
         val updater: (Novel) -> Novel = {
             if (it.id == novelId) {
                 val updatedReviews = listOf(newRev) + it.reviews
-                val newVotes = it.totalVotes + 1
-                val newAvg = ((it.rating * it.totalVotes) + stars) / newVotes
+                val newVotes = updatedReviews.size
+                val newAvg = updatedReviews.map { r -> r.stars.toDouble() }.average()
                 it.copy(
                     reviews = updatedReviews,
                     totalVotes = newVotes,
-                    rating = String.format("%.1f", newAvg).toDoubleOrNull() ?: it.rating
+                    rating = (kotlin.math.round(newAvg * 10.0) / 10.0)
                 )
             } else it
         }
         novels = novels.map(updater)
         remoteNovels = remoteNovels.map(updater)
-        val novelTitle = getNovelById(novelId)?.title ?: "Novel"
         myReviewsList = listOf(novelTitle to newRev) + myReviewsList.filterNot { it.first == novelTitle }
-        if (novelId == "lotm") {
-            myReview = newRev
-        }
+        myReview = newRev
     }
 
     fun updateUserProfile(name: String, username: String, email: String, bio: String) {
@@ -862,13 +768,16 @@ object NovelRepository {
             email = email,
             bio = bio
         )
+        persistProfile()
     }
 
     fun updateNotificationSettings(settings: NotificationSettings) {
         notificationSettings = settings
+        GuestStorage.saveNotificationSettings(settings)
     }
 
     fun updatePrivacySettings(settings: PrivacySettings) {
         privacySettings = settings
+        GuestStorage.savePrivacySettings(settings)
     }
 }
