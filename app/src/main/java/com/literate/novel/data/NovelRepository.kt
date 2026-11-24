@@ -1,6 +1,7 @@
 package com.literate.novel.data
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,7 +52,8 @@ object NovelRepository {
             ),
             bookshelf = BookshelfType.CURRENTLY_READING,
             isWeeklyPopular = true,
-            weeklyRank = 1
+            weeklyRank = 1,
+            sakuraSeriId = 1843
         ),
         Novel(
             id = "reverend",
@@ -246,7 +248,8 @@ object NovelRepository {
                 )
             ),
             isWeeklyPopular = true,
-            weeklyRank = 3
+            weeklyRank = 3,
+            sakuraSeriId = 1815
         ),
         Novel(
             id = "sololeveling",
@@ -351,7 +354,8 @@ object NovelRepository {
                     stars = 4.5f,
                     content = "Pengembangan kota dan karakter para penyihir ditulis dengan penuh perhatian."
                 )
-            )
+            ),
+            sakuraSeriId = 1149
         ),
         Novel(
             id = "tne",
@@ -421,7 +425,8 @@ object NovelRepository {
                     stars = 4.5f,
                     content = "Adegan pertempuran dan ketegangannya ditulis sangat intens!"
                 )
-            )
+            ),
+            sakuraSeriId = 1837
         ),
         Novel(
             id = "ri_xianni",
@@ -531,7 +536,8 @@ object NovelRepository {
                                 stars = 4.5f,
                                 content = "Terjemahan enak dibaca dan alurnya bikin betah maraton!"
                             )
-                        )
+                        ),
+                        sakuraSeriId = wpId
                     )
                 )
             }
@@ -628,19 +634,64 @@ object NovelRepository {
         }
     }
 
-    suspend fun loadSakuraChaptersIfNeeded(novelId: String) {
-        if (!novelId.startsWith("sn_")) return
-        val wpId = novelId.removePrefix("sn_").toIntOrNull() ?: return
-        val chapters = withTimeoutOrNull(5500L) {
-            SakuraNovelApi.fetchChaptersForSeri(wpId)
-        }
-        if (!chapters.isNullOrEmpty()) {
-            val updater: (Novel) -> Novel = { n ->
-                if (n.id == novelId) n.copy(chaptersList = chapters) else n
+    var isLoadingChapters by mutableStateOf(false)
+        private set
+    private val loadedChapterPages = mutableMapOf<String, Int>()
+    private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
+
+    fun hasMoreChapters(novelId: String): Boolean = hasMoreChaptersMap[novelId] == true
+
+    suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false) {
+        val target = getNovelById(novelId) ?: return
+        val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return
+
+        val currentPage = loadedChapterPages[novelId] ?: 0
+        if (!loadNextPage && currentPage > 0) return
+        if (loadNextPage && hasMoreChaptersMap[novelId] == false) return
+        if (isLoadingChapters) return
+
+        val nextPage = currentPage + 1
+        isLoadingChapters = true
+        try {
+            val result = withTimeoutOrNull(8500L) {
+                SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = 50)
             }
-            novels = novels.map(updater)
-            remoteNovels = remoteNovels.map(updater)
+            if (result != null && result.chapters.isNotEmpty()) {
+                loadedChapterPages[novelId] = nextPage
+                hasMoreChaptersMap[novelId] = result.hasNextPage
+                val updater: (Novel) -> Novel = { n ->
+                    if (n.id == novelId) {
+                        val merged = if (nextPage == 1) {
+                            result.chapters
+                        } else {
+                            val existingPostIds = n.chaptersList.mapNotNull { it.postId }.toSet()
+                            n.chaptersList + result.chapters.filter { it.postId == null || it.postId !in existingPostIds }
+                        }
+                        n.copy(
+                            chaptersList = merged,
+                            chapters = if (result.totalCount > 0) result.totalCount else n.chapters
+                        )
+                    } else n
+                }
+                novels = novels.map(updater)
+                remoteNovels = remoteNovels.map(updater)
+            } else if (loadNextPage) {
+                hasMoreChaptersMap[novelId] = false
+            }
+        } finally {
+            isLoadingChapters = false
         }
+    }
+
+    suspend fun loadChapterContent(novelId: String, chapter: ChapterItem): String? {
+        chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
+        if (chapter.postId != null) {
+            val fetched = withTimeoutOrNull(12000L) {
+                SakuraNovelApi.fetchChapterContent(chapter.postId)
+            }
+            if (!fetched.isNullOrBlank()) return fetched
+        }
+        return LocalNovelChapters.getChapterContent(novelId, chapter.number)
     }
 
     var isLoggedIn by mutableStateOf(true)

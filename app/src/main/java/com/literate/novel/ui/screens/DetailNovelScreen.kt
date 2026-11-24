@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,11 +27,13 @@ import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
+import kotlinx.coroutines.launch
 
 @Composable
 fun DetailNovelScreen(
     novelId: String = "lotm",
     onNovelClick: (String) -> Unit = {},
+    onReadChapter: (String, Int) -> Unit = { _, _ -> },
     onRateNowClick: (Novel) -> Unit = {},
     onBookmarkClick: (Novel) -> Unit = {},
     onShowMessage: (String) -> Unit = {}
@@ -40,6 +43,7 @@ fun DetailNovelScreen(
     var showAllChaptersDialog by remember { mutableStateOf(false) }
     var showAllReviewsDialog by remember { mutableStateOf(false) }
     var revealedSpoilers by remember { mutableStateOf(setOf<String>()) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(novelId) {
         NovelRepository.loadSakuraChaptersIfNeeded(novelId)
@@ -167,20 +171,34 @@ fun DetailNovelScreen(
             }
         }
 
-        // 2. Action Buttons (Rate Now & Bookmark)
+        // 2. Action Buttons (Mulai Baca + Rate Now & Bookmark)
         item {
-            Row(
+            val resumeChapterNum = remember(novel.readingProgress, novel.chaptersList) {
+                val savedCh = novel.readingProgress?.currentChapter
+                if (savedCh != null && novel.chaptersList.any { it.number == savedCh }) {
+                    savedCh
+                } else {
+                    novel.chaptersList.firstOrNull()?.number ?: 1
+                }
+            }
+            val readButtonLabel = if (novel.readingProgress != null) {
+                "Lanjut Baca · Ch. $resumeChapterNum"
+            } else {
+                "Mulai Baca · Ch. $resumeChapterNum"
+            }
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Rate Now Button (Mint)
+                // Primary Read Now Button (Mint)
                 Button(
-                    onClick = { onRateNowClick(novel) },
+                    onClick = { onReadChapter(novel.id, resumeChapterNum) },
                     modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp),
+                        .fillMaxWidth()
+                        .height(48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
                         contentColor = Color.Black
@@ -194,36 +212,67 @@ fun DetailNovelScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Rate Now",
+                        text = readButtonLabel,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
                 }
 
-                // Bookmark Button (Dark)
-                Button(
-                    onClick = { onBookmarkClick(novel) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ButtonDarkBg,
-                        contentColor = TextPrimary
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder)
+                // Secondary Row: Rate Now & Bookmark
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = LiterateIcons.Bookmark,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Bookmark",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+                    Button(
+                        onClick = { onRateNowClick(novel) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ButtonDarkBg,
+                            contentColor = TextPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = GoldStar,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Rate Now",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    Button(
+                        onClick = { onBookmarkClick(novel) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ButtonDarkBg,
+                            contentColor = TextPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder)
+                    ) {
+                        Icon(
+                            imageVector = LiterateIcons.Bookmark,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Bookmark",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         }
@@ -323,14 +372,13 @@ fun DetailNovelScreen(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
-                novel.chaptersList.take(3).forEach { chapter ->
+                novel.chaptersList.take(5).forEach { chapter ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clickable {
-                                NovelRepository.updateReadingProgress(novel.id, chapter.number)
-                                onShowMessage("Progres ditandai sampai ${chapter.title}")
+                                onReadChapter(novel.id, chapter.number)
                             },
                         color = CardDark,
                         shape = RoundedCornerShape(10.dp),
@@ -343,12 +391,13 @@ fun DetailNovelScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = chapter.title,
                                     color = TextPrimary,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
@@ -357,10 +406,11 @@ fun DetailNovelScreen(
                                     fontSize = 11.sp
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Icon(
                                 imageVector = LiterateIcons.ChevronRight,
                                 contentDescription = null,
-                                tint = TextMuted,
+                                tint = CyanAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -621,14 +671,14 @@ fun DetailNovelScreen(
         }
     }
 
-    // All Chapters Dialog (Tapping any chapter updates reading progress)
+    // All Chapters Dialog (Scrollable & Paginated — tapping any chapter opens ReaderScreen)
     if (showAllChaptersDialog) {
         AlertDialog(
             onDismissRequest = { showAllChaptersDialog = false },
             containerColor = CardDark,
             title = {
                 Text(
-                    text = "Daftar Chapter (${novel.chapters} ch)",
+                    text = "Daftar Chapter (${novel.chaptersList.size} / ${novel.chapters} ch)",
                     color = TextPrimary,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
@@ -637,25 +687,84 @@ fun DetailNovelScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Ketuk chapter untuk menandai progres bacaanmu:",
+                        text = "Ketuk chapter untuk langsung membaca:",
                         color = TextSecondary,
                         fontSize = 12.sp
                     )
-                    novel.chaptersList.forEach { ch ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    NovelRepository.updateReadingProgress(novel.id, ch.number)
-                                    onShowMessage("Progres diperbarui ke ${ch.title}")
-                                    showAllChaptersDialog = false
-                                },
-                            color = InputBg,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(text = ch.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(text = "${ch.reads} · ${ch.readTime}", color = TextMuted, fontSize = 11.sp)
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(novel.chaptersList) { ch ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showAllChaptersDialog = false
+                                        onReadChapter(novel.id, ch.number)
+                                    },
+                                color = InputBg,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ch.title,
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2
+                                        )
+                                        Text(
+                                            text = "${ch.reads} · ${ch.readTime}",
+                                            color = TextMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = LiterateIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = CyanAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (NovelRepository.hasMoreChapters(novel.id)) {
+                            item {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            scope.launch {
+                                                NovelRepository.loadSakuraChaptersIfNeeded(novel.id, loadNextPage = true)
+                                            }
+                                        },
+                                    color = ButtonDarkBg,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (NovelRepository.isLoadingChapters) "Memuat chapter..." else "Muat Chapter Berikutnya ›",
+                                            color = CyanAccent,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

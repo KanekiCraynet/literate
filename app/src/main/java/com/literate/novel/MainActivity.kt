@@ -71,6 +71,18 @@ fun LiterateApp() {
     var currentSubScreen by remember { mutableStateOf(AppSubScreen.NONE) }
     var selectedNovelId by remember { mutableStateOf("lotm") }
     var selectedJelajahGenre by remember { mutableStateOf("Semua") }
+    var readingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    // Full-screen Novel Reader Mode
+    val activeReading = readingTarget
+    if (activeReading != null) {
+        ReaderScreen(
+            novelId = activeReading.first,
+            initialChapterNumber = activeReading.second,
+            onBackClick = { readingTarget = null }
+        )
+        return
+    }
 
     // Dialog states
     var ratingNovelTarget by remember { mutableStateOf<Novel?>(null) }
@@ -415,6 +427,9 @@ fun LiterateApp() {
                         DetailNovelScreen(
                             novelId = selectedNovelId,
                             onNovelClick = { id -> selectedNovelId = id },
+                            onReadChapter = { id, chapterNum ->
+                                readingTarget = id to chapterNum
+                            },
                             onRateNowClick = { novel -> ratingNovelTarget = novel },
                             onBookmarkClick = { novel -> bookmarkNovelTarget = novel },
                             onShowMessage = showMessage
@@ -434,6 +449,10 @@ fun LiterateApp() {
                             onNovelClick = { id ->
                                 selectedNovelId = id
                                 currentTab = NavigationTab.BERANDA
+                            },
+                            onReadChapter = { id, chapterNum ->
+                                selectedNovelId = id
+                                readingTarget = id to chapterNum
                             },
                             onReviewClick = { novel -> ratingNovelTarget = novel },
                             onBookmarkClick = { novel -> bookmarkNovelTarget = novel },

@@ -4,7 +4,9 @@ data class ChapterItem(
     val number: Int,
     val title: String,
     val reads: String,
-    val readTime: String
+    val readTime: String,
+    val postId: Int? = null,
+    val content: String? = null
 )
 
 data class ReviewItem(
@@ -52,7 +54,8 @@ data class Novel(
     val readingProgress: ReadingProgress? = null,
     val bookshelf: BookshelfType? = null,
     val isWeeklyPopular: Boolean = false,
-    val weeklyRank: Int? = null
+    val weeklyRank: Int? = null,
+    val sakuraSeriId: Int? = null
 )
 
 data class UserProfile(

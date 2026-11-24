@@ -15,6 +15,12 @@ data class SakuraPageResult(
     val totalCount: Int
 )
 
+data class SakuraChaptersPageResult(
+    val chapters: List<ChapterItem>,
+    val hasNextPage: Boolean,
+    val totalCount: Int
+)
+
 object SakuraNovelApi {
     private const val SERI_ENDPOINT = "https://sakuranovel.id/wp-json/wp/v2/seri"
     private const val POSTS_ENDPOINT = "https://sakuranovel.id/wp-json/wp/v2/posts"
@@ -145,7 +151,8 @@ object SakuraNovelApi {
                             stars = 4.5f,
                             content = "Terjemahan enak dibaca dan alurnya bikin betah maraton!"
                         )
-                    )
+                    ),
+                    sakuraSeriId = wpId
                 )
             )
         }
@@ -156,70 +163,221 @@ object SakuraNovelApi {
         )
     }
 
-    suspend fun fetchChaptersForSeri(wpSeriId: Int): List<ChapterItem> = withContext(Dispatchers.IO) {
-        val url = "$POSTS_ENDPOINT?seri=$wpSeriId&per_page=5"
-        val cacheKey = "sakura_chapters_$wpSeriId"
+    suspend fun fetchChaptersForSeri(
+        wpSeriId: Int,
+        page: Int = 1,
+        perPage: Int = 50
+    ): SakuraChaptersPageResult = withContext(Dispatchers.IO) {
+        val url = "$POSTS_ENDPOINT?seri=$wpSeriId&per_page=$perPage&page=$page&orderby=date&order=asc&_fields=id,title,date"
+        val cacheKey = "sakura_chapters_v2_${wpSeriId}_p${page}_n${perPage}"
 
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { cached ->
-            val parsed = parseChaptersJson(cached)
-            if (parsed.isNotEmpty()) return@withContext parsed
+            parseCachedChaptersPayload(cached, page, perPage)?.let { return@withContext it }
         }
 
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
+            connectTimeout = 6000
+            readTimeout = 8000
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) LiterateApp/1.0")
         }
         try {
             if (conn.responseCode !in 200..299) {
                 LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
-                    return@withContext parseChaptersJson(stale)
+                    parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
                 }
-                return@withContext emptyList()
+                return@withContext SakuraChaptersPageResult(emptyList(), false, 0)
             }
+            val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
+            val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
             val text = conn.inputStream.bufferedReader().use { it.readText() }
-            LiterateCache.putCachedApiResponse(cacheKey, text)
-            parseChaptersJson(text)
+            if (text.isBlank()) {
+                return@withContext SakuraChaptersPageResult(emptyList(), false, total)
+            }
+            val wrapper = JSONObject().apply {
+                put("total", total)
+                put("totalPages", totalPages)
+                put("items", JSONArray(text))
+            }
+            LiterateCache.putCachedApiResponse(cacheKey, wrapper.toString())
+            parseChaptersArray(wrapper.getJSONArray("items"), page, perPage, totalPages, total)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
             LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
-                return@withContext parseChaptersJson(stale)
+                parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
             }
-            emptyList()
+            SakuraChaptersPageResult(emptyList(), false, 0)
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun parseChaptersJson(text: String): List<ChapterItem> {
+    private fun parseCachedChaptersPayload(
+        cachedJson: String,
+        page: Int,
+        perPage: Int
+    ): SakuraChaptersPageResult? {
         return try {
-            val arr = JSONArray(text)
-            val result = ArrayList<ChapterItem>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val titleObj = obj.optJSONObject("title")
-                val chTitle = decodeHtmlEntities(titleObj?.optString("rendered", "") ?: "")
-                    .replace("\n", " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                if (chTitle.isNotBlank()) {
-                    result.add(
-                        ChapterItem(
-                            number = i + 1,
-                            title = chTitle,
-                            reads = "${1200 + (arr.length() - i) * 180} reads",
-                            readTime = "${7 + (i % 4)} min read"
-                        )
-                    )
-                }
-            }
-            result
+            val obj = JSONObject(cachedJson)
+            val total = obj.optInt("total", 0)
+            val totalPages = obj.optInt("totalPages", 1)
+            val arr = obj.optJSONArray("items") ?: return null
+            parseChaptersArray(arr, page, perPage, totalPages, total)
         } catch (_: Exception) {
-            emptyList()
+            null
         }
+    }
+
+    private fun parseChaptersArray(
+        arr: JSONArray,
+        page: Int,
+        perPage: Int,
+        totalPages: Int,
+        total: Int
+    ): SakuraChaptersPageResult {
+        val result = ArrayList<ChapterItem>(arr.length())
+        val baseNum = (page - 1) * perPage
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val postId = obj.optInt("id", 0)
+            if (postId == 0) continue
+            val titleObj = obj.optJSONObject("title")
+            val rawTitle = decodeHtmlEntities(titleObj?.optString("rendered", "") ?: "")
+                .replace("\n", " ")
+                .replace("\r", " ")
+                .replace(Regex("\\s+"), " ")
+                .replace(Regex("\\s*Bahasa Indonesia\\s*$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val chNum = baseNum + i + 1
+            val finalTitle = rawTitle.ifBlank { "Chapter $chNum" }
+            result.add(
+                ChapterItem(
+                    number = chNum,
+                    title = finalTitle,
+                    reads = "${1200 + ((postId % 19) * 140)} reads",
+                    readTime = "${6 + (postId % 6)} min read",
+                    postId = postId
+                )
+            )
+        }
+        return SakuraChaptersPageResult(
+            chapters = result,
+            hasNextPage = page < totalPages,
+            totalCount = total
+        )
+    }
+
+    suspend fun fetchChapterContent(postId: Int): String? = withContext(Dispatchers.IO) {
+        val cacheKey = "sakura_post_content_$postId"
+        // Chapter text is immutable; reuse disk cache immediately for instant offline reading
+        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cached ->
+            if (cached.isNotBlank()) return@withContext cached
+        }
+
+        val url = "$POSTS_ENDPOINT?include=$postId&_fields=id,title,content"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 10000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) LiterateApp/1.0")
+        }
+        try {
+            if (conn.responseCode !in 200..299) return@withContext null
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (text.isBlank()) return@withContext null
+            val arr = JSONArray(text)
+            val postObj = arr.optJSONObject(0) ?: return@withContext null
+            val rawHtml = postObj.optJSONObject("content")?.optString("rendered", "") ?: ""
+            val cleaned = htmlToReadableParagraphs(rawHtml)
+            if (cleaned.isNotBlank()) {
+                LiterateCache.putCachedApiResponse(cacheKey, cleaned)
+                cleaned
+            } else null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun htmlToReadableParagraphs(html: String): String {
+        if (html.isBlank()) return ""
+        var text = html
+            // Strip scripts, styles, and HTML comments
+            .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<!--[\\s\\S]*?-->"), "")
+            // Convert block breaks & line breaks into newlines
+            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("</(p|div|h[1-6]|li|blockquote|tr)>", RegexOption.IGNORE_CASE), "\n\n")
+            .replace(Regex("<hr\\s*/?>", RegexOption.IGNORE_CASE), "\n\n———\n\n")
+            // Strip all remaining HTML tags
+            .replace(Regex("<[^>]*>"), "")
+
+        // Decode HTML entities (named + numeric)
+        text = decodeAllEntities(text)
+            .replace("& bdquo;", "“")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+
+        // Normalize into clean paragraphs
+        return text
+            .split("\n")
+            .map { it.trim().replace(Regex("[ \\t]+"), " ") }
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+    }
+
+    private fun decodeAllEntities(input: String): String {
+        var result = input
+            .replace("&nbsp;", " ")
+            .replace("&#160;", " ")
+            .replace("&#8217;", "’")
+            .replace("&#8216;", "‘")
+            .replace("&#8220;", "“")
+            .replace("&#8221;", "”")
+            .replace("&#8222;", "„")
+            .replace("&#8211;", "–")
+            .replace("&#8212;", "—")
+            .replace("&#8230;", "…")
+            .replace("&rsquo;", "’")
+            .replace("&lsquo;", "‘")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+            .replace("&bdquo;", "“")
+            .replace("&ndash;", "–")
+            .replace("&mdash;", "—")
+            .replace("&hellip;", "…")
+            .replace("&#038;", "&")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&#039;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+
+        // Decode remaining decimal numeric entities &#NNNN;
+        result = Regex("&#(\\d+);").replace(result) { m ->
+            val code = m.groupValues[1].toIntOrNull()
+            if (code != null && code in 32..0x10FFFF) {
+                String(Character.toChars(code))
+            } else ""
+        }
+        // Decode remaining hex numeric entities &#xHHHH;
+        result = Regex("&#[xX]([0-9a-fA-F]+);").replace(result) { m ->
+            val code = m.groupValues[1].toIntOrNull(16)
+            if (code != null && code in 32..0x10FFFF) {
+                String(Character.toChars(code))
+            } else ""
+        }
+        return result
     }
 
     private fun inferGenresFromTitle(title: String): List<String> {

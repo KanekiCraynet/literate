@@ -29,6 +29,7 @@ import com.literate.novel.ui.theme.*
 @Composable
 fun PerpustakaanScreen(
     onNovelClick: (String) -> Unit = {},
+    onReadChapter: (String, Int) -> Unit = { _, _ -> },
     onReviewClick: (Novel) -> Unit = {},
     onBookmarkClick: (Novel) -> Unit = {},
     onManageSavedClick: () -> Unit = {}
@@ -191,14 +192,31 @@ fun PerpustakaanScreen(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.5.sp
                             )
-                            Icon(
-                                imageVector = LiterateIcons.MoreHoriz,
-                                contentDescription = "Atur rak buku",
-                                tint = TextMuted,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clickable { onBookmarkClick(novel) }
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Baca ›",
+                                    color = MintPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable {
+                                        val ch = progress?.currentChapter?.takeIf { c ->
+                                            novel.chaptersList.any { it.number == c }
+                                        } ?: 1
+                                        onReadChapter(novel.id, ch)
+                                    }
+                                )
+                                Icon(
+                                    imageVector = LiterateIcons.MoreHoriz,
+                                    contentDescription = "Atur rak buku",
+                                    tint = TextMuted,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clickable { onBookmarkClick(novel) }
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
