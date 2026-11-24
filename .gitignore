@@ -11,6 +11,7 @@
 .cxx
 *.jks
 *.keystore
-!LITERATE.apk
-!README.md
-!prd_aplikasi_rating_komunitas_novel.md
+*.apk
+.env
+README.md
+prd_aplikasi_rating_komunitas_novel.md
