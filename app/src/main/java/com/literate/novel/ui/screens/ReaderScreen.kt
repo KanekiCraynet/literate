@@ -6,9 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -114,7 +114,8 @@ fun ReaderScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showChapterListDialog by remember { mutableStateOf(false) }
 
-    val listState = rememberLazyListState()
+    // Fresh scroll state per chapter (avoids calling scrollToItem while LazyColumn is unattached!)
+    val listState = remember(novelId, currentChapterNumber) { LazyListState() }
     val scope = rememberCoroutineScope()
 
     val currentIndex = remember(chapters, currentChapterNumber) {
@@ -125,18 +126,16 @@ fun ReaderScreen(
     val isLoadingChaptersForThis = NovelRepository.isLoadingChaptersFor(novelId)
 
     // Single sequential loader: fetch chapter list first if needed, then fetch chapter text.
-    // Eliminates race conditions and infinite buffering!
     LaunchedEffect(novelId, currentChapterNumber, retryKey) {
         isLoadingContent = true
         loadError = false
         chapterText = null
-        listState.scrollToItem(0)
 
         try {
             var latestNovel = NovelRepository.getNovelById(novelId)
-            val needsSakuraList = latestNovel != null &&
-                (latestNovel.sakuraSeriId != null || novelId.startsWith("sn_")) &&
-                latestNovel.chaptersList.none { it.postId != null }
+            val wpSeriId = latestNovel?.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull()
+            val needsSakuraList = wpSeriId != null &&
+                latestNovel?.chaptersList.orEmpty().none { it.postId != null }
 
             if (needsSakuraList) {
                 NovelRepository.loadSakuraChaptersIfNeeded(novelId)
@@ -144,23 +143,37 @@ fun ReaderScreen(
             }
 
             val latestChapters = latestNovel?.chaptersList.orEmpty()
-            val targetCh = latestChapters.find { it.number == currentChapterNumber }
-                ?: latestChapters.firstOrNull()
+            var targetCh = latestChapters.find { it.number == currentChapterNumber }
+                ?: if (currentChapterNumber == 1) latestChapters.firstOrNull() else null
+
+            // If jumping directly to a chapter beyond page 1 on a SakuraNovel series, fetch that exact page
+            if ((targetCh == null || targetCh.postId == null) && wpSeriId != null) {
+                val targetPage = ((currentChapterNumber - 1) / 25) + 1
+                val indexInPage = (currentChapterNumber - 1) % 25
+                val pageResult = SakuraNovelApi.fetchChaptersForSeri(wpSeriId, page = targetPage, perPage = 25)
+                targetCh = pageResult.chapters.getOrNull(indexInPage)
+                    ?: pageResult.chapters.firstOrNull()
+                    ?: targetCh
+            }
+
+            val resolvedCh = targetCh
                 ?: ChapterItem(currentChapterNumber, "Chapter $currentChapterNumber", "—", "8 min read")
 
-            val loaded = NovelRepository.loadChapterContent(novelId, targetCh)
+            val loaded = NovelRepository.loadChapterContent(novelId, resolvedCh)
             if (!loaded.isNullOrBlank()) {
                 chapterText = loaded
                 loadError = false
-                NovelRepository.updateReadingProgress(novelId, targetCh.number)
+                NovelRepository.updateReadingProgress(novelId, resolvedCh.number)
 
                 // Pre-fetch next chapter in background for instant navigation
-                val idx = latestChapters.indexOfFirst { it.number == targetCh.number }
+                val idx = latestChapters.indexOfFirst { it.number == resolvedCh.number }
                 val nextCh = if (idx >= 0) latestChapters.getOrNull(idx + 1) else null
                 if (nextCh?.postId != null) {
-                    try {
-                        SakuraNovelApi.fetchChapterContent(nextCh.postId)
-                    } catch (_: Exception) {
+                    scope.launch {
+                        try {
+                            SakuraNovelApi.fetchChapterContent(nextCh.postId)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
             } else {

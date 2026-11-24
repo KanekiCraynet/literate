@@ -4,10 +4,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import java.util.concurrent.ConcurrentHashMap
 
 object NovelRepository {
 
@@ -494,7 +499,10 @@ object NovelRepository {
         }
     }
 
-    // Per-novel chapter loading state (prevents cross-novel blocking or infinite spinners)
+    // Per-novel chapter loading state backed by non-cancelling repoScope so navigating
+    // from DetailNovelScreen -> ReaderScreen awaits the in-flight request instead of cancelling/skipping it!
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inflightChapterJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
     private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
     private val loadedChapterPages = mutableMapOf<String, Int>()
     private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
@@ -506,44 +514,60 @@ object NovelRepository {
         val target = getNovelById(novelId) ?: return false
         val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return true
 
+        // If a fetch for this novel is already in progress, await it instead of returning false!
+        inflightChapterJobs[novelId]?.let { activeJob ->
+            if (activeJob.isActive) {
+                return activeJob.await()
+            }
+        }
+
         val currentPage = loadedChapterPages[novelId] ?: 0
         if (!loadNextPage && currentPage > 0) return true
         if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
-        if (loadingChapterNovels[novelId] == true) return false
 
         val nextPage = currentPage + 1
         loadingChapterNovels[novelId] = true
-        return try {
-            val result = withTimeoutOrNull(15000L) {
-                SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = 25)
-            }
-            if (result != null && result.chapters.isNotEmpty()) {
-                loadedChapterPages[novelId] = nextPage
-                hasMoreChaptersMap[novelId] = result.hasNextPage
-                val updater: (Novel) -> Novel = { n ->
-                    if (n.id == novelId) {
-                        val merged = if (nextPage == 1) {
-                            result.chapters
-                        } else {
-                            val existingPostIds = n.chaptersList.mapNotNull { it.postId }.toSet()
-                            n.chaptersList + result.chapters.filter { it.postId == null || it.postId !in existingPostIds }
-                        }
-                        n.copy(
-                            chaptersList = merged,
-                            chapters = if (result.totalCount > 0) result.totalCount else n.chapters
-                        )
-                    } else n
+
+        val deferred = repoScope.async {
+            try {
+                val result = withTimeoutOrNull(15000L) {
+                    SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = 25)
                 }
-                novels = novels.map(updater)
-                remoteNovels = remoteNovels.map(updater)
-                true
-            } else {
-                if (loadNextPage) hasMoreChaptersMap[novelId] = false
-                false
+                withContext(Dispatchers.Main) {
+                    if (result != null && result.chapters.isNotEmpty()) {
+                        loadedChapterPages[novelId] = nextPage
+                        hasMoreChaptersMap[novelId] = result.hasNextPage
+                        val updater: (Novel) -> Novel = { n ->
+                            if (n.id == novelId) {
+                                val merged = if (nextPage == 1) {
+                                    result.chapters
+                                } else {
+                                    val existingPostIds = n.chaptersList.mapNotNull { it.postId }.toSet()
+                                    n.chaptersList + result.chapters.filter { it.postId == null || it.postId !in existingPostIds }
+                                }
+                                n.copy(
+                                    chaptersList = merged,
+                                    chapters = if (result.totalCount > 0) result.totalCount else n.chapters
+                                )
+                            } else n
+                        }
+                        novels = novels.map(updater)
+                        remoteNovels = remoteNovels.map(updater)
+                        true
+                    } else {
+                        if (loadNextPage) hasMoreChaptersMap[novelId] = false
+                        false
+                    }
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    loadingChapterNovels[novelId] = false
+                }
+                inflightChapterJobs.remove(novelId)
             }
-        } finally {
-            loadingChapterNovels[novelId] = false
         }
+        inflightChapterJobs[novelId] = deferred
+        return deferred.await()
     }
 
     suspend fun loadChapterContent(novelId: String, chapter: ChapterItem): String? {
