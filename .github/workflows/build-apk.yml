@@ -7,9 +7,12 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
-    name: Build Debug APK
+    name: Build & Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -32,11 +35,23 @@ jobs:
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Prepare APK filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/LITERATE-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/LITERATE.apk
 
-      - name: Upload APK Artifact
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LITERATE Latest APK (Build #${{ github.run_number }})
+          body: |
+            Build otomatis terbaru dari branch `${{ github.ref_name }}` (commit `${{ github.sha }}`).
+
+            Klik **LITERATE.apk** di bagian **Assets** di bawah untuk langsung download & install di HP Android.
+          files: app/build/outputs/apk/debug/LITERATE.apk
+          make_latest: true
+
+      - name: Upload APK Artifact (Backup)
         uses: actions/upload-artifact@v4
         with:
-          name: LITERATE-debug-apk
-          path: app/build/outputs/apk/debug/LITERATE-debug.apk
+          name: LITERATE-apk
+          path: app/build/outputs/apk/debug/LITERATE.apk
           retention-days: 30
