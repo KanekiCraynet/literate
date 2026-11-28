@@ -37,6 +37,7 @@ object SupabaseSync {
     private var lastCollectionsSnapshot: String = ""
     @Volatile
     private var realtimeSyncJob: kotlinx.coroutines.Job? = null
+    private val refreshLock = Any()
     private val baseUrl: String = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val anonKey: String = BuildConfig.SUPABASE_ANON_KEY.trim()
 
@@ -1449,7 +1450,59 @@ object SupabaseSync {
         }
     }
 
+    private fun refreshAccessTokenSync(failedBearer: String): String? {
+        synchronized(refreshLock) {
+            val latest = currentAccessToken()
+            if (latest.isNotBlank() && latest != failedBearer) {
+                return latest
+            }
+            val refresh = GuestStorage.loadSupabaseRefreshToken().trim()
+            if (refresh.isBlank() || !isConfigured) return null
+            return try {
+                val body = JSONObject().apply { put("refresh_token", refresh) }.toString()
+                val (code, resp) = executeRequestJson(
+                    method = "POST",
+                    url = "$baseUrl/auth/v1/token?grant_type=refresh_token",
+                    bearer = null,
+                    prefer = null,
+                    body = body
+                )
+                if (code !in 200..299) return null
+                val json = JSONObject(resp)
+                val newAccess = json.optString("access_token", "").trim()
+                val newRefresh = json.optString("refresh_token", "").trim().ifBlank { refresh }
+                val uid = json.optJSONObject("user")?.optString("id", "")?.trim()
+                    ?.ifBlank { currentUserId() } ?: currentUserId()
+                if (newAccess.isNotBlank() && uid.isNotBlank()) {
+                    GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)
+                    newAccess
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     private fun requestJson(
+        method: String,
+        url: String,
+        bearer: String? = null,
+        prefer: String? = null,
+        body: String? = null
+    ): Pair<Int, String> {
+        val first = executeRequestJson(method, url, bearer, prefer, body)
+        if (first.first == 401 && !bearer.isNullOrBlank() && !url.contains("grant_type=refresh_token")) {
+            val freshToken = refreshAccessTokenSync(bearer)
+            if (!freshToken.isNullOrBlank()) {
+                return executeRequestJson(method, url, freshToken, prefer, body)
+            }
+        }
+        return first
+    }
+
+    private fun executeRequestJson(
         method: String,
         url: String,
         bearer: String? = null,
