@@ -485,6 +485,19 @@ fun AuthDialog(
                         if (!SupabaseSync.isConfigured) {
                             errorMsg = "Hubungkan SUPABASE_URL & aktifkan Google OAuth di Supabase untuk login Google."
                         } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
+                            fun launchGoogleOAuthFallback() {
+                                val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                                try {
+                                    val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                                        .setShowTitle(true)
+                                        .build()
+                                    customTabs.launchUrl(context, oauthUri)
+                                } catch (_: Exception) {
+                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
+                                }
+                                onDismiss()
+                            }
+
                             isSubmitting = true
                             errorMsg = null
                             scope.launch {
@@ -493,19 +506,21 @@ fun AuthDialog(
                                     val digest = java.security.MessageDigest.getInstance("SHA-256")
                                         .digest(rawNonce.toByteArray(Charsets.UTF_8))
                                     val hashedNonce = digest.joinToString("") { "%02x".format(it) }
-                                    val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
-                                        .setFilterByAuthorizedAccounts(false)
-                                        .setServerClientId(com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID)
-                                        .setAutoSelectEnabled(false)
+                                    val signInWithGoogleOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+                                        .Builder(com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID)
                                         .setNonce(hashedNonce)
                                         .build()
                                     val credRequest = androidx.credentials.GetCredentialRequest.Builder()
-                                        .addCredentialOption(googleIdOption)
+                                        .addCredentialOption(signInWithGoogleOption)
                                         .build()
-                                    val credentialManager = androidx.credentials.CredentialManager.create(context)
+                                    var actCtx: android.content.Context = context
+                                    while (actCtx is android.content.ContextWrapper && actCtx !is android.app.Activity) {
+                                        actCtx = actCtx.baseContext
+                                    }
+                                    val credentialManager = androidx.credentials.CredentialManager.create(actCtx)
                                     val result = credentialManager.getCredential(
                                         request = credRequest,
-                                        context = context
+                                        context = actCtx
                                     )
                                     val googleCred = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(
                                         result.credential.data
@@ -518,33 +533,12 @@ fun AuthDialog(
                                     }.onFailure { err ->
                                         errorMsg = err.message ?: "Gagal masuk dengan Google."
                                     }
-                                } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
+                                } catch (_: androidx.credentials.exceptions.GetCredentialCancellationException) {
                                     isSubmitting = false
                                     errorMsg = "Login Google dibatalkan."
-                                } catch (e: androidx.credentials.exceptions.GetCredentialProviderConfigurationException) {
+                                } catch (_: androidx.credentials.exceptions.GetCredentialException) {
                                     isSubmitting = false
-                                    val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
-                                    try {
-                                        val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
-                                            .setShowTitle(true)
-                                            .build()
-                                        customTabs.launchUrl(context, oauthUri)
-                                    } catch (_: Exception) {
-                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
-                                    }
-                                    onDismiss()
-                                } catch (e: androidx.credentials.exceptions.NoCredentialException) {
-                                    isSubmitting = false
-                                    val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
-                                    try {
-                                        val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
-                                            .setShowTitle(true)
-                                            .build()
-                                        customTabs.launchUrl(context, oauthUri)
-                                    } catch (_: Exception) {
-                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
-                                    }
-                                    onDismiss()
+                                    launchGoogleOAuthFallback()
                                 } catch (e: Exception) {
                                     isSubmitting = false
                                     errorMsg = e.message ?: "Gagal memuat akun Google."
