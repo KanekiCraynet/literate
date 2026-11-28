@@ -1400,10 +1400,11 @@ object NovelRepository {
         cloudAvatarColor: Long = 0L,
         cloudBannerColor: Long = 0L
     ) {
+        val cleanDisplayEmail = email.replace("+literate@", "@", ignoreCase = true)
         userProfile = userProfile.copy(
             name = name.ifBlank { userProfile.name },
             username = username.ifBlank { userProfile.username },
-            email = email.ifBlank { userProfile.email },
+            email = cleanDisplayEmail.ifBlank { userProfile.email },
             bio = bio.ifBlank { userProfile.bio },
             favoriteGenres = if (favoriteGenres.isNotEmpty()) {
                 favoriteGenres.map { normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct()

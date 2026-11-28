@@ -65,6 +65,45 @@ fun AuthDialog(
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    val googleSignInLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        val task = com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(activityResult.data)
+        try {
+            val account = task.getResult(com.google.android.gms.common.api.ApiException::class.java)
+            val idToken = account?.idToken
+            if (idToken.isNullOrBlank()) {
+                isSubmitting = false
+                errorMsg = "ID Token Google kosong. Pastikan GOOGLE_WEB_CLIENT_ID benar."
+                return@rememberLauncherForActivityResult
+            }
+            scope.launch {
+                val authRes = SupabaseSync.signInWithGoogleIdToken(idToken, null)
+                isSubmitting = false
+                authRes.onSuccess { needsUser ->
+                    onDismiss()
+                    if (!needsUser) onSuccess("Berhasil masuk dengan Google!")
+                }.onFailure { err ->
+                    errorMsg = err.message ?: "Gagal masuk dengan Google."
+                }
+            }
+        } catch (e: com.google.android.gms.common.api.ApiException) {
+            isSubmitting = false
+            errorMsg = when (e.statusCode) {
+                com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED ->
+                    "Login Google dibatalkan."
+                10 ->
+                    "Login Google gagal (Code 10: SHA-1 atau Package Name di Google Cloud Console belum cocok dengan APK ini)."
+                12500 ->
+                    "Login Google gagal (Code 12500: Periksa OAuth Consent Screen / Support Email di Google Cloud Console)."
+                else ->
+                    "Login Google gagal (Code ${e.statusCode}: ${e.localizedMessage ?: "Play Services error"})."
+            }
+        } catch (e: Exception) {
+            isSubmitting = false
+            errorMsg = e.message ?: "Gagal memuat akun Google."
+        }
+    }
 
     LaunchedEffect(username, signUpMode) {
         if (!signUpMode) return@LaunchedEffect
@@ -316,6 +355,30 @@ fun AuthDialog(
                         color = Color(0xFFF87171),
                         fontSize = 12.sp
                     )
+                    if (errorMsg!!.contains("Login Google", ignoreCase = true)) {
+                        TextButton(
+                            onClick = {
+                                val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                                try {
+                                    val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                                        .setShowTitle(true)
+                                        .build()
+                                    customTabs.launchUrl(context, oauthUri)
+                                } catch (_: Exception) {
+                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
+                                }
+                                onDismiss()
+                            },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Login Google via Browser →",
+                                color = MintSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -485,69 +548,22 @@ fun AuthDialog(
                         if (!SupabaseSync.isConfigured) {
                             errorMsg = "Hubungkan SUPABASE_URL & aktifkan Google OAuth di Supabase untuk login Google."
                         } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
-                            fun launchGoogleOAuthFallback() {
-                                val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
-                                try {
-                                    val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
-                                        .setShowTitle(true)
-                                        .build()
-                                    customTabs.launchUrl(context, oauthUri)
-                                } catch (_: Exception) {
-                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
-                                }
-                                onDismiss()
-                            }
-
                             isSubmitting = true
                             errorMsg = null
-                            scope.launch {
-                                try {
-                                    val rawNonce = java.util.UUID.randomUUID().toString()
-                                    val digest = java.security.MessageDigest.getInstance("SHA-256")
-                                        .digest(rawNonce.toByteArray(Charsets.UTF_8))
-                                    val hashedNonce = digest.joinToString("") { "%02x".format(it) }
-                                    val signInWithGoogleOption = com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-                                        .Builder(com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID)
-                                        .setNonce(hashedNonce)
-                                        .build()
-                                    val credRequest = androidx.credentials.GetCredentialRequest.Builder()
-                                        .addCredentialOption(signInWithGoogleOption)
-                                        .build()
-                                    var actCtx: android.content.Context = context
-                                    while (actCtx is android.content.ContextWrapper && actCtx !is android.app.Activity) {
-                                        actCtx = actCtx.baseContext
-                                    }
-                                    val credentialManager = androidx.credentials.CredentialManager.create(actCtx)
-                                    val result = credentialManager.getCredential(
-                                        request = credRequest,
-                                        context = actCtx
-                                    )
-                                    val googleCred = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(
-                                        result.credential.data
-                                    )
-                                    val authRes = SupabaseSync.signInWithGoogleIdToken(googleCred.idToken, rawNonce)
-                                    isSubmitting = false
-                                    authRes.onSuccess { needsUser ->
-                                        onDismiss()
-                                        if (!needsUser) onSuccess("Berhasil masuk dengan Google!")
-                                    }.onFailure { err ->
-                                        errorMsg = err.message ?: "Gagal masuk dengan Google."
-                                    }
-                                } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
-                                    isSubmitting = false
-                                    val msg = e.message.orEmpty()
-                                    if (msg.contains("cancelled by the user", ignoreCase = true) || msg.isBlank()) {
-                                        errorMsg = "Login Google dibatalkan."
-                                    } else {
-                                        launchGoogleOAuthFallback()
-                                    }
-                                } catch (_: androidx.credentials.exceptions.GetCredentialException) {
-                                    isSubmitting = false
-                                    launchGoogleOAuthFallback()
-                                } catch (e: Exception) {
-                                    isSubmitting = false
-                                    errorMsg = e.message ?: "Gagal memuat akun Google."
+                            try {
+                                val gso = com.google.android.gms.auth.api.signin.GoogleSignInOptions.Builder(
+                                    com.google.android.gms.auth.api.signin.GoogleSignInOptions.DEFAULT_SIGN_IN
+                                )
+                                    .requestIdToken(com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                                    .requestEmail()
+                                    .build()
+                                val client = com.google.android.gms.auth.api.signin.GoogleSignIn.getClient(context, gso)
+                                client.signOut().addOnCompleteListener {
+                                    googleSignInLauncher.launch(client.signInIntent)
                                 }
+                            } catch (e: Exception) {
+                                isSubmitting = false
+                                errorMsg = e.message ?: "Gagal membuka Google Sign-In."
                             }
                         } else {
                             val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))

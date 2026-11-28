@@ -194,7 +194,7 @@ object SupabaseSync {
                     NovelRepository.userProfile.copy(
                         name = fullName.trim(),
                         username = cleanUser,
-                        email = email.trim(),
+                        email = authEmail,
                         usernameUpdatedAtMs = System.currentTimeMillis()
                     )
                 )
@@ -213,14 +213,15 @@ object SupabaseSync {
         if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
         try {
             val trimmed = identifier.trim()
-            val resolvedEmail = if (trimmed.contains("@") && !trimmed.startsWith("@")) {
+            val isEmailInput = trimmed.contains("@") && !trimmed.startsWith("@")
+            val resolvedEmail = if (isEmailInput) {
                 trimmed
             } else {
                 resolveEmailByUsername(trimmed).getOrElse {
                     return@withContext Result.failure(IllegalStateException("Username tidak ditemukan."))
                 }
             }
-            val primaryAuthEmail = toEmailAuthAlias(resolvedEmail)
+            val primaryAuthEmail = if (isEmailInput) toEmailAuthAlias(resolvedEmail) else resolvedEmail.trim()
             var usedAuthEmail = primaryAuthEmail
             var (code, body) = requestJson(
                 method = "POST",
@@ -230,7 +231,7 @@ object SupabaseSync {
                     put("password", password)
                 }.toString()
             )
-            if (code !in 200..299 && !primaryAuthEmail.equals(resolvedEmail.trim(), ignoreCase = true)) {
+            if (code !in 200..299 && isEmailInput && !primaryAuthEmail.equals(resolvedEmail.trim(), ignoreCase = true)) {
                 val (fbCode, fbBody) = requestJson(
                     method = "POST",
                     url = "$baseUrl/auth/v1/token?grant_type=password",
@@ -1108,7 +1109,9 @@ object SupabaseSync {
                 put("user_id", uid)
                 put("name", profile.name)
                 put("username", profile.username)
-                put("email", profile.email)
+                if (profile.email.contains("+literate@", ignoreCase = true)) {
+                    put("email", profile.email)
+                }
                 put("bio", profile.bio)
                 put("avatar_color", NovelRepository.avatarColor)
                 put("banner_color", NovelRepository.bannerColor)
