@@ -28,12 +28,6 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache Release Keystore (Keep Same Signature Across Updates)
-        uses: actions/cache@v4
-        with:
-          path: app/literate-release.jks
-          key: literate-signing-keystore-v1
-
       - name: Restore or Generate Release Keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
