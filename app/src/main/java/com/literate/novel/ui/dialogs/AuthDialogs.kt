@@ -533,9 +533,14 @@ fun AuthDialog(
                                     }.onFailure { err ->
                                         errorMsg = err.message ?: "Gagal masuk dengan Google."
                                     }
-                                } catch (_: androidx.credentials.exceptions.GetCredentialCancellationException) {
+                                } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
                                     isSubmitting = false
-                                    errorMsg = "Login Google dibatalkan."
+                                    val msg = e.message.orEmpty()
+                                    if (msg.contains("cancelled by the user", ignoreCase = true) || msg.isBlank()) {
+                                        errorMsg = "Login Google dibatalkan."
+                                    } else {
+                                        launchGoogleOAuthFallback()
+                                    }
                                 } catch (_: androidx.credentials.exceptions.GetCredentialException) {
                                     isSubmitting = false
                                     launchGoogleOAuthFallback()
