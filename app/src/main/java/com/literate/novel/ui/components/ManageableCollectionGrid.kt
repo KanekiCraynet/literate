@@ -57,11 +57,12 @@ fun ManageCollectionToolbar(
     onToggleSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clickable(onClick = onToggleSelectAll)
@@ -92,20 +93,13 @@ fun ManageCollectionToolbar(
                 text = if (allSelected) "Batal Pilih Semua" else "Pilih Semua",
                 color = TextPrimary,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
             )
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "Tahan & geser untuk urutkan",
-                color = TextMuted,
-                fontSize = 11.sp
-            )
-            val deleteColor = if (selectedCount > 0) Color(0xFFEF4444) else TextMuted
+        val deleteColor = if (selectedCount > 0) Color(0xFFEF4444) else TextMuted
             var showDeleteConfirm by remember { mutableStateOf(false) }
 
             Row(
@@ -125,7 +119,9 @@ fun ManageCollectionToolbar(
                     text = "Hapus ($selectedCount)",
                     color = deleteColor,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -187,6 +183,12 @@ fun ManageCollectionToolbar(
                 )
             }
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Tahan & geser untuk urutkan",
+            color = TextMuted,
+            fontSize = 11.sp
+        )
     }
 }
 
