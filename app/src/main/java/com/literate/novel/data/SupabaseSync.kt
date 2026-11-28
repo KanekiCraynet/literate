@@ -222,6 +222,11 @@ object SupabaseSync {
                 }
             }
             val primaryAuthEmail = if (isEmailInput) toEmailAuthAlias(resolvedEmail) else resolvedEmail.trim()
+            val fallbackAuthEmail = if (primaryAuthEmail.contains("+literate@", ignoreCase = true)) {
+                primaryAuthEmail.replace("+literate@", "@", ignoreCase = true)
+            } else {
+                toEmailAuthAlias(primaryAuthEmail)
+            }
             var usedAuthEmail = primaryAuthEmail
             var (code, body) = requestJson(
                 method = "POST",
@@ -231,19 +236,19 @@ object SupabaseSync {
                     put("password", password)
                 }.toString()
             )
-            if (code !in 200..299 && isEmailInput && !primaryAuthEmail.equals(resolvedEmail.trim(), ignoreCase = true)) {
+            if (code !in 200..299 && !fallbackAuthEmail.equals(primaryAuthEmail, ignoreCase = true)) {
                 val (fbCode, fbBody) = requestJson(
                     method = "POST",
                     url = "$baseUrl/auth/v1/token?grant_type=password",
                     body = JSONObject().apply {
-                        put("email", resolvedEmail.trim())
+                        put("email", fallbackAuthEmail)
                         put("password", password)
                     }.toString()
                 )
                 if (fbCode in 200..299) {
                     code = fbCode
                     body = fbBody
-                    usedAuthEmail = resolvedEmail.trim()
+                    usedAuthEmail = fallbackAuthEmail
                 }
             }
             if (code !in 200..299) {
@@ -261,7 +266,7 @@ object SupabaseSync {
             val mfaOn = fetchEmailMfaEnabled(userId, accessToken)
             isEmailMfaEnabled = mfaOn
             if (mfaOn) {
-                val otpRes = sendEmailOtp(usedAuthEmail)
+                val otpRes = sendEmailOtp(usedAuthEmail, useAlias = false)
                 if (otpRes.isFailure) {
                     return@withContext Result.failure(otpRes.exceptionOrNull() ?: IllegalStateException("Gagal mengirim kode OTP ke email"))
                 }
@@ -276,11 +281,11 @@ object SupabaseSync {
         }
     }
 
-    suspend fun sendEmailOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun sendEmailOtp(email: String, useAlias: Boolean = true): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
         try {
             val cleanEmail = email.trim()
-            val authEmail = toEmailAuthAlias(cleanEmail)
+            val authEmail = if (useAlias) toEmailAuthAlias(cleanEmail) else cleanEmail
             val payload = JSONObject().apply {
                 put("email", authEmail)
                 put("create_user", false)
@@ -335,6 +340,144 @@ object SupabaseSync {
             }
             pullFromCloud()
             Result.success(AuthOutcome.Success("Berhasil masuk dengan verifikasi Email OTP."))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun resolveTargetAuthEmailForChange(cleanNewEmail: String, token: String): Result<String> {
+        val (userCode, userBody) = requestJson(
+            method = "GET",
+            url = "$baseUrl/auth/v1/user",
+            bearer = token
+        )
+        if (userCode !in 200..299) {
+            return Result.failure(IllegalStateException(parseErrorMessage(userBody) ?: "Gagal memeriksa akun ($userCode)"))
+        }
+        val userJson = JSONObject(userBody)
+        val currentAuthEmail = userJson.optString("email", "").trim()
+        val provider = userJson.optJSONObject("app_metadata")?.optString("provider", "") ?: ""
+        val usesLiterateAlias = currentAuthEmail.contains("+literate@", ignoreCase = true) ||
+            provider.equals("email", ignoreCase = true)
+        val targetAuthEmail = if (usesLiterateAlias) toEmailAuthAlias(cleanNewEmail) else cleanNewEmail
+        if (targetAuthEmail.equals(currentAuthEmail, ignoreCase = true)) {
+            return Result.failure(IllegalStateException("Email baru harus berbeda dari email saat ini."))
+        }
+        return Result.success(targetAuthEmail)
+    }
+
+    suspend fun requestEmailChange(newEmail: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        if (!hasSession) return@withContext Result.failure(IllegalStateException("Masuk ke akun terlebih dahulu untuk mengganti email."))
+        val cleanNewEmail = newEmail.trim().lowercase()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanNewEmail).matches()) {
+            return@withContext Result.failure(IllegalStateException("Format email tidak valid."))
+        }
+        try {
+            val token = currentAccessToken()
+            val targetAuthEmail = resolveTargetAuthEmailForChange(cleanNewEmail, token).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            val payload = JSONObject().apply {
+                put("email", targetAuthEmail)
+            }
+            val (code, body) = requestJson(
+                method = "PUT",
+                url = "$baseUrl/auth/v1/user",
+                bearer = token,
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(
+                    IllegalStateException(parseErrorMessage(body) ?: "Gagal mengirim verifikasi ke email baru ($code)")
+                )
+            }
+            Result.success("Kode verifikasi 6 digit telah dikirim ke $cleanNewEmail.")
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyEmailChangeOtp(
+        newEmail: String,
+        otpCode: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        if (!hasSession) return@withContext Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
+        val cleanNewEmail = newEmail.trim().lowercase()
+        val cleanOtp = otpCode.trim()
+        if (cleanOtp.length < 6) {
+            return@withContext Result.failure(IllegalStateException("Masukkan 6 digit kode verifikasi."))
+        }
+        try {
+            val token = currentAccessToken()
+            val targetAuthEmail = resolveTargetAuthEmailForChange(cleanNewEmail, token).getOrElse {
+                return@withContext Result.failure(it)
+            }
+            val payload = JSONObject().apply {
+                put("email", targetAuthEmail)
+                put("token", cleanOtp)
+                put("type", "email_change")
+            }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/verify",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(
+                    IllegalStateException(parseErrorMessage(body) ?: "Kode verifikasi salah atau kedaluwarsa")
+                )
+            }
+            val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+            val newAccess = json.optString("access_token", "")
+            val newRefresh = json.optString("refresh_token", "")
+            val newUid = json.optJSONObject("user")?.optString("id", "")?.ifBlank { currentUserId() } ?: currentUserId()
+            if (newAccess.isNotBlank() && newUid.isNotBlank()) {
+                GuestStorage.saveSupabaseSession(newAccess, newRefresh, newUid)
+            }
+
+            val latestToken = currentAccessToken()
+            val latestUid = currentUserId()
+            val (checkCode, checkBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/auth/v1/user",
+                bearer = latestToken
+            )
+            if (checkCode in 200..299) {
+                val checkJson = JSONObject(checkBody)
+                val confirmedEmail = checkJson.optString("email", "").trim()
+                val pendingEmail = checkJson.optString("new_email", "").trim()
+                if (!confirmedEmail.equals(targetAuthEmail, ignoreCase = true) &&
+                    pendingEmail.equals(targetAuthEmail, ignoreCase = true)
+                ) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Email baru terverifikasi, tetapi konfirmasi di email lama masih diperlukan.")
+                    )
+                }
+            }
+
+            val profilePatch = JSONObject().apply {
+                put("email", targetAuthEmail)
+            }
+            val (patchCode, patchBody) = requestJson(
+                method = "PATCH",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$latestUid",
+                bearer = latestToken,
+                prefer = "return=representation",
+                body = profilePatch.toString()
+            )
+            if (patchCode !in 200..299) {
+                return@withContext Result.failure(
+                    IllegalStateException(parseErrorMessage(patchBody) ?: "Gagal memperbarui email di database ($patchCode)")
+                )
+            }
+
+            withContext(Dispatchers.Main) {
+                val p = NovelRepository.userProfile
+                NovelRepository.updateUserProfile(p.name, p.username, cleanNewEmail, p.bio)
+            }
+            Result.success(cleanNewEmail)
         } catch (e: Exception) {
             Result.failure(e)
         }

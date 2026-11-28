@@ -71,6 +71,7 @@ fun EditProfilScreen(
     val bannerImagePath = NovelRepository.bannerImagePath
 
     var editingField by remember { mutableStateOf<EditProfileField?>(null) }
+    var pendingEmailVerification by remember { mutableStateOf<String?>(null) }
     var showPhotoOptionsDialog by remember { mutableStateOf(false) }
     var showBannerOptionsDialog by remember { mutableStateOf(false) }
     var showMusicPicker by remember { mutableStateOf(false) }
@@ -672,6 +673,7 @@ fun EditProfilScreen(
         var value by remember(field) { mutableStateOf(initialValue) }
         var errorMsg by remember(field) { mutableStateOf<String?>(null) }
         var isCheckingUsername by remember(field) { mutableStateOf(false) }
+        var isSubmittingEmail by remember(field) { mutableStateOf(false) }
         var isUsernameAvailable by remember(field) { mutableStateOf<Boolean?>(null) }
         val fieldScope = rememberCoroutineScope()
         val cooldownDays = if (field == EditProfileField.USERNAME) NovelRepository.getRemainingUsernameCooldownDays() else 0
@@ -744,7 +746,7 @@ fun EditProfilScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = !isCheckingUsername,
+                    enabled = !isCheckingUsername && !isSubmittingEmail,
                     onClick = {
                         val trimmed = value.trim()
                         when (field) {
@@ -794,9 +796,32 @@ fun EditProfilScreen(
                                 editingField = null
                             }
                             EditProfileField.EMAIL -> {
-                                NovelRepository.updateUserProfile(profile.name, profile.username, trimmed, profile.bio)
-                                onShowMessage("Email diperbarui!")
-                                editingField = null
+                                val cleanNewEmail = trimmed.lowercase()
+                                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanNewEmail).matches()) {
+                                    errorMsg = "Format email tidak valid."
+                                    return@Button
+                                }
+                                if (cleanNewEmail.equals(profile.email.trim(), ignoreCase = true)) {
+                                    editingField = null
+                                    return@Button
+                                }
+                                if (!SupabaseSync.hasSession) {
+                                    errorMsg = "Masuk ke akun terlebih dahulu untuk mengganti email."
+                                    return@Button
+                                }
+                                isSubmittingEmail = true
+                                errorMsg = null
+                                fieldScope.launch {
+                                    val reqRes = SupabaseSync.requestEmailChange(cleanNewEmail)
+                                    isSubmittingEmail = false
+                                    reqRes.onSuccess { msg ->
+                                        editingField = null
+                                        pendingEmailVerification = cleanNewEmail
+                                        onShowMessage(msg)
+                                    }.onFailure { err ->
+                                        errorMsg = err.message ?: "Gagal mengirim verifikasi ke email baru."
+                                    }
+                                }
                             }
                         }
                     },
@@ -805,11 +830,124 @@ fun EditProfilScreen(
                         contentColor = Color.Black
                     )
                 ) {
-                    Text(if (isCheckingUsername) "Mengecek..." else "Simpan", fontWeight = FontWeight.Bold)
+                    Text(
+                        when {
+                            isCheckingUsername -> "Mengecek..."
+                            isSubmittingEmail -> "Mengirim..."
+                            field == EditProfileField.EMAIL -> "Kirim Verifikasi"
+                            else -> "Simpan"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingField = null }) {
+                TextButton(
+                    enabled = !isSubmittingEmail,
+                    onClick = { editingField = null }
+                ) {
+                    Text("Batal", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    pendingEmailVerification?.let { targetEmail ->
+        var otpCode by remember(targetEmail) { mutableStateOf("") }
+        var otpError by remember(targetEmail) { mutableStateOf<String?>(null) }
+        var isVerifyingOtp by remember(targetEmail) { mutableStateOf(false) }
+        var isResendingOtp by remember(targetEmail) { mutableStateOf(false) }
+        val otpScope = rememberCoroutineScope()
+
+        AlertDialog(
+            onDismissRequest = { if (!isVerifyingOtp) pendingEmailVerification = null },
+            containerColor = CardDark,
+            title = {
+                Text("Verifikasi Email Baru", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Masukkan kode verifikasi 6 digit yang dikirim ke $targetEmail. Email di akun dan login akan diganti setelah verifikasi berhasil.",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = otpCode,
+                        onValueChange = { raw ->
+                            otpCode = raw.filter { it.isDigit() }.take(6)
+                            otpError = null
+                        },
+                        label = { Text("Kode OTP (6 digit)", color = TextSecondary) },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.White,
+                            unfocusedBorderColor = DividerDark,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (otpError != null) {
+                        Text(otpError!!, color = Color(0xFFF87171), fontSize = 12.sp)
+                    }
+                    TextButton(
+                        enabled = !isVerifyingOtp && !isResendingOtp,
+                        onClick = {
+                            isResendingOtp = true
+                            otpError = null
+                            otpScope.launch {
+                                val res = SupabaseSync.requestEmailChange(targetEmail)
+                                isResendingOtp = false
+                                res.onSuccess { msg -> onShowMessage(msg) }
+                                    .onFailure { err -> otpError = err.message ?: "Gagal mengirim ulang kode." }
+                            }
+                        },
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            if (isResendingOtp) "Mengirim ulang..." else "Kirim ulang kode verifikasi",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isVerifyingOtp && otpCode.length == 6,
+                    onClick = {
+                        isVerifyingOtp = true
+                        otpError = null
+                        otpScope.launch {
+                            val res = SupabaseSync.verifyEmailChangeOtp(targetEmail, otpCode)
+                            isVerifyingOtp = false
+                            res.onSuccess { verifiedEmail ->
+                                pendingEmailVerification = null
+                                onShowMessage("Email berhasil diverifikasi dan diubah ke $verifiedEmail!")
+                            }.onFailure { err ->
+                                otpError = err.message ?: "Verifikasi gagal."
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text(if (isVerifyingOtp) "Memverifikasi..." else "Verifikasi", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isVerifyingOtp,
+                    onClick = { pendingEmailVerification = null }
+                ) {
                     Text("Batal", color = TextSecondary)
                 }
             }
