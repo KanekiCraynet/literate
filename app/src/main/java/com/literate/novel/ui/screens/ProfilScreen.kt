@@ -140,7 +140,12 @@ fun ProfilScreen(
         }
     }
 
-    val collectionNovels = remember(NovelRepository.novels.toList(), NovelRepository.remoteNovels.toList()) {
+    val collectionVersion = SupabaseSync.collectionOrderVersion
+    val collectionNovels = remember(
+        NovelRepository.novels.toList(),
+        NovelRepository.remoteNovels.toList(),
+        collectionVersion
+    ) {
         (NovelRepository.novels + NovelRepository.remoteNovels)
             .distinctBy { it.id }
             .filter { it.bookshelf != null }

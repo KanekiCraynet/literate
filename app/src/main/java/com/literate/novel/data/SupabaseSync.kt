@@ -924,7 +924,7 @@ object SupabaseSync {
                 if (hasSession && isForegroundActive && System.currentTimeMillis() >= syncPauseUntilMs) {
                     syncCollectionsFromCloudInternal(currentUserId(), currentAccessToken())
                 }
-                kotlinx.coroutines.delay(2500L)
+                kotlinx.coroutines.delay(1500L)
             }
         }
     }
@@ -1511,11 +1511,14 @@ object SupabaseSync {
     ): Pair<Int, String> {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method
+            useCaches = false
             connectTimeout = 10_000
             readTimeout = 12_000
             setRequestProperty("apikey", anonKey)
             setRequestProperty("Authorization", "Bearer ${bearer ?: anonKey}")
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
+            setRequestProperty("Pragma", "no-cache")
             if (prefer != null) setRequestProperty("Prefer", prefer)
             if (body != null) {
                 doOutput = true
