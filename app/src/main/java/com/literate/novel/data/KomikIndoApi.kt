@@ -256,24 +256,34 @@ object KomikIndoApi {
     private fun extractImages(html: String): List<String> {
         val startIdx = html.indexOf("""id="chimg-auh"""")
         val scoped = if (startIdx >= 0) {
-            val endCandidates = listOf(
+            val closeDiv = html.indexOf("</div>", startIdx)
+            val fallbackEnd = listOf(
                 html.indexOf("""class="nextprev"""", startIdx),
-                html.indexOf("""class="navig"""", startIdx),
-                html.indexOf("</div>", startIdx)
-            ).filter { it > startIdx }
-            val endIdx = endCandidates.maxOrNull()?.coerceAtMost(startIdx + 60000)
-                ?: (startIdx + 50000).coerceAtMost(html.length)
+                html.indexOf("""class="navig"""", startIdx)
+            ).filter { it > startIdx }.minOrNull()
+            val endIdx = when {
+                closeDiv > startIdx -> closeDiv
+                fallbackEnd != null -> fallbackEnd.coerceAtMost(startIdx + 60000)
+                else -> (startIdx + 50000).coerceAtMost(html.length)
+            }
             html.substring(startIdx, endIdx)
         } else {
             html
         }
-        val imgRegex = Regex("""(?:data-src|data-lazy-src|src)="(https?://[^"]+)"""", RegexOption.IGNORE_CASE)
+        val imgRegex = Regex("""<img[^>]+?(?:data-src|data-lazy-src|src)="(https?://[^"]+)"""", RegexOption.IGNORE_CASE)
         return imgRegex.findAll(scoped)
-            .map { it.groupValues[1].trim() }
-            .filter {
-                !it.contains("logo", ignoreCase = true) &&
-                    !it.contains("data:image", ignoreCase = true) &&
-                    !it.endsWith(".svg", ignoreCase = true)
+            .map {
+                it.groupValues[1]
+                    .trim()
+                    .replace("&#038;", "&")
+                    .replace("&amp;", "&")
+            }
+            .filter { url ->
+                !url.contains("logo", ignoreCase = true) &&
+                    !url.contains("data:image", ignoreCase = true) &&
+                    !url.contains("youtube", ignoreCase = true) &&
+                    !url.contains("youtu.be", ignoreCase = true) &&
+                    !url.endsWith(".svg", ignoreCase = true)
             }
             .distinct()
             .toList()

@@ -26,6 +26,17 @@ object SupabaseSync {
         private set
     var isSyncingAuthProfile by mutableStateOf(false)
         private set
+    var collectionOrderVersion by mutableStateOf(0L)
+        private set
+
+    @Volatile
+    private var isForegroundActive: Boolean = true
+    @Volatile
+    private var syncPauseUntilMs: Long = 0L
+    @Volatile
+    private var lastCollectionsSnapshot: String = ""
+    @Volatile
+    private var realtimeSyncJob: kotlinx.coroutines.Job? = null
     private val baseUrl: String = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val anonKey: String = BuildConfig.SUPABASE_ANON_KEY.trim()
 
@@ -897,6 +908,35 @@ object SupabaseSync {
         }
     }
 
+    fun setForegroundActive(active: Boolean) {
+        isForegroundActive = active
+        if (active && hasSession) {
+            startRealtimeCollectionSync()
+            refreshCollectionsNow()
+        }
+    }
+
+    fun startRealtimeCollectionSync() {
+        if (!isConfigured || realtimeSyncJob?.isActive == true) return
+        realtimeSyncJob = scope.launch {
+            while (true) {
+                if (hasSession && isForegroundActive && System.currentTimeMillis() >= syncPauseUntilMs) {
+                    syncCollectionsFromCloudInternal(currentUserId(), currentAccessToken())
+                }
+                kotlinx.coroutines.delay(2500L)
+            }
+        }
+    }
+
+    fun refreshCollectionsNow() {
+        if (!hasSession || !isConfigured) return
+        scope.launch {
+            if (System.currentTimeMillis() >= syncPauseUntilMs) {
+                syncCollectionsFromCloudInternal(currentUserId(), currentAccessToken())
+            }
+        }
+    }
+
     fun pushCollectionItem(
         itemType: String,
         itemId: String,
@@ -906,27 +946,75 @@ object SupabaseSync {
         sortOrder: Int = 0
     ) {
         if (!hasSession) return
+        syncPauseUntilMs = System.currentTimeMillis() + 2000L
         scope.launch {
             try {
+                syncPauseUntilMs = System.currentTimeMillis() + 2000L
                 val uid = currentUserId()
                 val token = currentAccessToken()
-                val payload = JSONObject().apply {
-                    put("user_id", uid)
-                    put("item_type", itemType)
-                    put("item_id", itemId)
-                    put("title", title)
-                    put("cover_url", coverUrl)
-                    if (bookshelf != null) put("bookshelf", bookshelf.name) else put("bookshelf", JSONObject.NULL)
-                    put("sort_order", sortOrder)
+                if (bookshelf == null) {
+                    val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
+                    val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
+                    requestJson(
+                        method = "DELETE",
+                        url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                        bearer = token
+                    )
+                } else {
+                    val payload = JSONObject().apply {
+                        put("user_id", uid)
+                        put("item_type", itemType)
+                        put("item_id", itemId)
+                        put("title", title)
+                        put("cover_url", coverUrl)
+                        put("bookshelf", bookshelf.name)
+                        put("sort_order", sortOrder)
+                    }
+                    requestJson(
+                        method = "POST",
+                        url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
+                        bearer = token,
+                        prefer = "resolution=merge-duplicates",
+                        body = payload.toString()
+                    )
                 }
-                requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
-                    bearer = token,
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
-                )
+                lastCollectionsSnapshot = ""
             } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pushCollectionOrder(orderedKeys: List<String>) {
+        if (!hasSession || !isConfigured) return
+        syncPauseUntilMs = System.currentTimeMillis() + 3000L
+        scope.launch {
+            try {
+                syncPauseUntilMs = System.currentTimeMillis() + 3000L
+                val uid = currentUserId()
+                val token = currentAccessToken()
+                if (uid.isBlank() || token.isBlank()) return@launch
+                orderedKeys.forEachIndexed { idx, key ->
+                    val itemType = when {
+                        key.startsWith("c_") -> "comic"
+                        key.startsWith("n_") -> "novel"
+                        else -> return@forEachIndexed
+                    }
+                    val itemId = key.drop(2)
+                    if (itemId.isBlank()) return@forEachIndexed
+                    val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
+                    val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
+                    val body = JSONObject().apply { put("sort_order", idx) }.toString()
+                    requestJson(
+                        method = "PATCH",
+                        url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                        bearer = token,
+                        body = body
+                    )
+                }
+                lastCollectionsSnapshot = ""
+            } catch (_: Exception) {
+            } finally {
+                syncPauseUntilMs = System.currentTimeMillis() + 800L
             }
         }
     }
@@ -1145,50 +1233,87 @@ object SupabaseSync {
         }
     }
 
-    private suspend fun pullCloudCollectionsAndProgress(uid: String, token: String) {
+    private suspend fun syncCollectionsFromCloudInternal(
+        uid: String,
+        token: String,
+        forceApply: Boolean = false
+    ): List<ComicItem> {
+        val comicItems = mutableListOf<ComicItem>()
         try {
             val (cCode, cBody) = requestJson(
                 method = "GET",
-                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&select=*",
+                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&select=*&order=sort_order.asc,updated_at.desc",
                 bearer = token
             )
+            if (cCode !in 200..299) return comicItems
+
             val novelItems = mutableListOf<Triple<String, String, String>>()
             val novelShelves = mutableMapOf<String, BookshelfType>()
-            val comicItems = mutableListOf<ComicItem>()
             val comicShelves = mutableMapOf<String, BookshelfType>()
+            val orderedKeys = mutableListOf<String>()
+            val snapshotBuilder = StringBuilder()
 
-            if (cCode in 200..299) {
-                val arr = JSONArray(cBody)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val itemType = obj.optString("item_type", "")
-                    val itemId = obj.optString("item_id", "")
-                    val title = obj.optString("title", "")
-                    val coverUrl = obj.optString("cover_url", "")
-                    val shelfStr = obj.optString("bookshelf", "").trim()
-                    val shelf = BookshelfType.entries.find { it.name == shelfStr }
-                    if (itemId.isBlank() || shelf == null) continue
+            val arr = JSONArray(cBody)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val itemType = obj.optString("item_type", "")
+                val itemId = obj.optString("item_id", "")
+                val title = obj.optString("title", "")
+                val coverUrl = obj.optString("cover_url", "")
+                val sortOrder = obj.optInt("sort_order", i)
+                val shelfStr = obj.optString("bookshelf", "").trim()
+                val shelf = BookshelfType.entries.find { it.name == shelfStr }
+                if (itemId.isBlank() || shelf == null) continue
 
-                    if (itemType == "novel") {
-                        novelItems.add(Triple(itemId, title, coverUrl))
-                        novelShelves[itemId] = shelf
-                    } else if (itemType == "comic") {
-                        comicItems.add(
-                            ComicItem(
-                                id = itemId,
-                                title = title.ifBlank { itemId },
-                                type = ComicType.MANGA,
-                                path = "",
-                                coverUrl = coverUrl,
-                                status = "Ongoing",
-                                genres = emptyList(),
-                                estimatedChapters = 0
-                            )
+                snapshotBuilder.append(itemType).append('|')
+                    .append(itemId).append('|')
+                    .append(shelf.name).append('|')
+                    .append(sortOrder).append(';')
+
+                if (itemType == "novel") {
+                    novelItems.add(Triple(itemId, title, coverUrl))
+                    novelShelves[itemId] = shelf
+                    orderedKeys.add("n_$itemId")
+                } else if (itemType == "comic") {
+                    comicItems.add(
+                        ComicItem(
+                            id = itemId,
+                            title = title.ifBlank { itemId },
+                            type = ComicType.MANGA,
+                            path = "",
+                            coverUrl = coverUrl,
+                            status = "Ongoing",
+                            genres = emptyList(),
+                            estimatedChapters = 0
                         )
-                        comicShelves[itemId] = shelf
-                    }
+                    )
+                    comicShelves[itemId] = shelf
+                    orderedKeys.add("c_$itemId")
                 }
             }
+
+            val snapshot = snapshotBuilder.toString()
+            if (!forceApply && snapshot == lastCollectionsSnapshot) {
+                return comicItems
+            }
+            lastCollectionsSnapshot = snapshot
+
+            GuestStorage.saveCollectionOrder(orderedKeys)
+            GuestStorage.saveSavedOrder(orderedKeys)
+
+            withContext(Dispatchers.Main) {
+                NovelRepository.applyCloudCollections(novelItems, novelShelves)
+                ComicRepository.applyCloudCollections(comicItems, comicShelves)
+                collectionOrderVersion++
+            }
+        } catch (_: Exception) {
+        }
+        return comicItems
+    }
+
+    private suspend fun pullCloudCollectionsAndProgress(uid: String, token: String) {
+        try {
+            val comicItems = syncCollectionsFromCloudInternal(uid, token, forceApply = true)
 
             val (rCode, rBody) = requestJson(
                 method = "GET",
@@ -1232,9 +1357,7 @@ object SupabaseSync {
             }
 
             withContext(Dispatchers.Main) {
-                NovelRepository.applyCloudCollections(novelItems, novelShelves)
                 NovelRepository.applyCloudReadingProgress(novelProgress)
-                ComicRepository.applyCloudCollections(comicItems, comicShelves)
                 ComicRepository.applyCloudReadingProgress(comicProgress)
             }
         } catch (_: Exception) {

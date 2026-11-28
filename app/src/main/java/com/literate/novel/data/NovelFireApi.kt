@@ -167,6 +167,11 @@ object NovelFireApi {
             .toList()
             .ifEmpty { listOf("Light Novel") }
 
+        val adjustedChCount = if (slug.equals("please-bully-me-miss-villainess", ignoreCase = true) && chCount > 0) {
+            chCount + 3
+        } else {
+            chCount
+        }
         Novel(
             id = "nf_$slug",
             title = title,
@@ -174,7 +179,7 @@ object NovelFireApi {
             rating = 0.0,
             totalVotes = 0,
             status = status,
-            chapters = chCount,
+            chapters = adjustedChCount,
             genres = genres,
             author = author,
             originalLanguage = "EN (Auto-ID)",
@@ -196,9 +201,12 @@ object NovelFireApi {
                 """<li>\s*<a\s+href="(/book/[^"]+/chapter-(\d+))"[^>]*>[\s\S]*?<strong class="chapter-title">([^<]+)</strong>""",
                 RegexOption.IGNORE_CASE
             )
-            val list = chRegex.findAll(html).map { m ->
+            val isBullyVillainess = slug.equals("please-bully-me-miss-villainess", ignoreCase = true)
+            val isNgnl = slug.equals("no-game-no-life", ignoreCase = true)
+            val parsedList = chRegex.findAll(html).map { m ->
                 val chPath = m.groupValues[1]
-                val num = m.groupValues[2].toIntOrNull() ?: 1
+                val rawNum = m.groupValues[2].toIntOrNull() ?: 1
+                val num = if (isBullyVillainess) rawNum + 3 else rawNum
                 val chTitle = decodeHtml(m.groupValues[3])
                 ChapterItem(
                     number = num,
@@ -209,11 +217,56 @@ object NovelFireApi {
                 )
             }.toList()
 
+            val list = when {
+                isBullyVillainess && page == 1 -> {
+                    val missingHead = listOf(
+                        ChapterItem(
+                            number = 1,
+                            title = "Chapter 1 : Please Bully Me!",
+                            reads = "",
+                            readTime = "LN",
+                            externalUrl = "wtrlab://22386/9"
+                        ),
+                        ChapterItem(
+                            number = 2,
+                            title = "Chapter 2 : I'm So Happy to Be Bullied",
+                            reads = "",
+                            readTime = "LN",
+                            externalUrl = "wtrlab://22386/10"
+                        ),
+                        ChapterItem(
+                            number = 3,
+                            title = "Chapter 3 : This Is Bullying, Unqualified",
+                            reads = "",
+                            readTime = "LN",
+                            externalUrl = "wtrlab://22386/11"
+                        )
+                    )
+                    (missingHead + parsedList).distinctBy { it.number }.sortedBy { it.number }
+                }
+                isNgnl && page == 1 -> {
+                    val vol1To8 = parsedList.filter { !it.title.contains("Volume 9", ignoreCase = true) }
+                    val nextStart = (vol1To8.maxOfOrNull { it.number } ?: 0) + 1
+                    val vol9To12 = FlipHtml5Api.fetchNgnlVol9To12(nextStart)
+                    vol1To8 + vol9To12
+                }
+                else -> parsedList
+            }
+
             val hasNext = html.contains("?page=${page + 1}") || html.contains("rel=\"next\"")
             list to hasNext
         }
 
     suspend fun fetchChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
+        if (chapterUrl.startsWith("fliphtml5://")) {
+            return@withContext FlipHtml5Api.fetchChapterText(chapterUrl)
+        }
+        if (chapterUrl.startsWith("wtrlab://")) {
+            val parts = chapterUrl.removePrefix("wtrlab://").split("/")
+            val rawId = parts.getOrNull(0)?.toIntOrNull() ?: return@withContext null
+            val chapterNo = parts.getOrNull(1)?.toIntOrNull() ?: return@withContext null
+            return@withContext fetchWtrLabChapterContent(rawId, chapterNo)
+        }
         val cacheKey = "nf_content_v3_$chapterUrl"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
             ?: httpGet(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
@@ -257,6 +310,63 @@ object NovelFireApi {
 
         val resolved = resolveCoteIllustrationsIfNeeded(chapterUrl, html, rawList)
         resolved.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+    }
+
+    private fun fetchWtrLabChapterContent(rawId: Int, chapterNo: Int): String? {
+        val cacheKey = "wtrlab_${rawId}_ch_$chapterNo"
+        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.takeIf { it.isNotBlank() }?.let {
+            return it
+        }
+        return try {
+            val reqConn = (URL("https://wtr-lab.com/api/reader/get").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 10000
+                readTimeout = 12000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                setRequestProperty("Referer", "https://wtr-lab.com/")
+            }
+            val reqBody = """{"translate":"ai","language":"en","raw_id":$rawId,"chapter_no":$chapterNo,"retry":false,"force_retry":false}"""
+            reqConn.outputStream.use { it.write(reqBody.toByteArray(Charsets.UTF_8)) }
+            if (reqConn.responseCode !in 200..299) {
+                reqConn.disconnect()
+                return null
+            }
+            val metaJsonStr = reqConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            reqConn.disconnect()
+            val contentPath = org.json.JSONObject(metaJsonStr).optString("content_url", "")
+            if (contentPath.isBlank()) return null
+
+            val contentUrl = if (contentPath.startsWith("http")) contentPath else "https://wtr-lab.com$contentPath"
+            val contentJsonStr = httpGet(contentUrl) ?: return null
+            val dataObj = org.json.JSONObject(contentJsonStr)
+                .optJSONObject("data")
+                ?.optJSONObject("data")
+                ?: return null
+            val bodyArr = dataObj.optJSONArray("body") ?: return null
+            val termsArr = dataObj.optJSONObject("glossary_data")?.optJSONArray("terms")
+
+            val placeholderRegex = Regex("""※(\d+)[\u26EC\u26F6\u3013\u300A\u300B]?""")
+            val paragraphs = ArrayList<String>(bodyArr.length())
+            for (i in 0 until bodyArr.length()) {
+                val rawLine = bodyArr.optString(i, "").trim()
+                if (rawLine.isBlank()) continue
+                val cleanLine = placeholderRegex.replace(rawLine) { m ->
+                    val idx = m.groupValues[1].toIntOrNull()
+                    val replacement = if (idx != null && termsArr != null && idx in 0 until termsArr.length()) {
+                        termsArr.optJSONArray(idx)?.optString(0, "").orEmpty()
+                    } else ""
+                    replacement.ifBlank { m.value }
+                }
+                paragraphs.add(cleanLine)
+            }
+            val joined = paragraphs.takeIf { it.isNotEmpty() }?.joinToString("\n\n") ?: return null
+            LiterateCache.putCachedApiResponse(cacheKey, joined)
+            joined
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun resolveCoteIllustrationsIfNeeded(

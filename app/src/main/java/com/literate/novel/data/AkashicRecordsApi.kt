@@ -53,10 +53,10 @@ object AkashicRecordsApi {
         val cacheKey = "wp_json_ch_v2_$novelId"
         val list = when (novelId) {
             "cm_akashic" -> fetchAkashicAllVolumes()
-            "cm_konosuba" -> fetchCrimsonPagesBySlug(
-                cacheKey,
-                Regex("""^(?:gifting|explosion|consulting)-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
-            )
+            "cm_konosuba",
+            "nf_konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17" -> fetchKonoSubaVol1To17()
+            "nf_overlord-wn" -> fetchOverlordWnAllChapters()
+            "nf_86-eighty-six" -> fetchDarkTranslation86Chapters()
             "cm_higehiro" -> fetchCrimsonPagesBySlug(
                 cacheKey,
                 Regex("""^jk-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
@@ -68,6 +68,187 @@ object AkashicRecordsApi {
             else -> emptyList()
         }
         list
+    }
+
+    private suspend fun fetchKonoSubaVol1To17(): List<ChapterItem> {
+        val cacheKey = "wp_cg_konosuba_dir_v1"
+        val url = "$WP_API/cgtranslations.me/posts/slug:konosuba?fields=ID,title,content"
+        val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: return emptyList()
+
+        val contentHtml = try {
+            JSONObject(raw).optString("content", "")
+        } catch (_: Exception) {
+            ""
+        }
+        if (contentHtml.isBlank()) return emptyList()
+
+        val linkRegex = Regex("""<a[^>]+href="(https?://cgtranslations\.me/[^"]+)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+        val volRegex = Regex("""volume-(\d+)""", RegexOption.IGNORE_CASE)
+        val seenSlugs = HashSet<String>()
+        val out = ArrayList<ChapterItem>()
+        var num = 1
+        for (m in linkRegex.findAll(contentHtml)) {
+            val href = m.groupValues[1].trim()
+            val slug = href.trimEnd('/').substringAfterLast('/').trim()
+            if (slug.isBlank() || !seenSlugs.add(slug.lowercase())) continue
+            val lowerSlug = slug.lowercase()
+            val isMainVolume = lowerSlug.contains("volume-") || lowerSlug.contains("vol-")
+            val isExcluded = lowerSlug.contains("-vn-") ||
+                lowerSlug.contains("drama-cd") ||
+                lowerSlug.contains("-comic") ||
+                lowerSlug.contains("manga") ||
+                lowerSlug.contains("art-fanbook")
+            if (!isMainVolume || isExcluded) continue
+
+            val rawLabel = decodeHtml(m.groupValues[2].replace(Regex("<[^>]+>"), " "))
+                .ifBlank { slug }
+            val volNum = volRegex.find(lowerSlug)?.groupValues?.get(1)
+            val title = if (volNum != null && !rawLabel.contains("Vol", ignoreCase = true)) {
+                "Vol. $volNum · $rawLabel"
+            } else {
+                rawLabel
+            }
+            out.add(
+                ChapterItem(
+                    number = num++,
+                    title = title,
+                    reads = "—",
+                    readTime = "10 min read",
+                    externalUrl = "$WP_API/cgtranslations.me/posts/slug:$slug?fields=ID,title,content"
+                )
+            )
+        }
+        return out
+    }
+
+    private suspend fun fetchOverlordWnAllChapters(): List<ChapterItem> = coroutineScope {
+        val page1Task = async {
+            val url = "$WP_API/frostfire10.wordpress.com/posts/?type=post&number=100&page=1&order=ASC&order_by=date&fields=ID,title,slug"
+            LiterateCache.getCachedApiResponse("wp_ff10_overlord_p1", allowExpired = false)
+                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse("wp_ff10_overlord_p1", it) }
+                ?: LiterateCache.getCachedApiResponse("wp_ff10_overlord_p1", allowExpired = true)
+        }
+        val page2Task = async {
+            val url = "$WP_API/frostfire10.wordpress.com/posts/?type=post&number=100&page=2&order=ASC&order_by=date&fields=ID,title,slug"
+            LiterateCache.getCachedApiResponse("wp_ff10_overlord_p2", allowExpired = false)
+                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse("wp_ff10_overlord_p2", it) }
+                ?: LiterateCache.getCachedApiResponse("wp_ff10_overlord_p2", allowExpired = true)
+        }
+        val slugFilter = Regex("""^overlord-(?:first|second)-half-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
+        val combined = parseWpList(page1Task.await(), "frostfire10.wordpress.com", slugFilter) +
+            parseWpList(page2Task.await(), "frostfire10.wordpress.com", slugFilter)
+        combined.mapIndexed { idx, ch -> ch.copy(number = idx + 1) }
+    }
+
+    private fun fetchDarkTranslation86Chapters(): List<ChapterItem> {
+        val url = "https://darktranslation.com/novel/eighty-six-bahasa-indonesia/"
+        val cacheKey = "dt_86_toc_v1"
+        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: return emptyList()
+
+        val start = html.indexOf("""class="entry-content""")
+        if (start < 0) return emptyList()
+        val endCandidates = listOf(
+            html.indexOf("""<div id="comments"""", start),
+            html.indexOf("<footer", start)
+        ).filter { it > start }
+        val end = endCandidates.minOrNull() ?: html.length
+        val scoped = html.substring(start, end)
+
+        val linkRegex = Regex("""<a[^>]+href="(https://darktranslation\.com/[^"]+)"[^>]*>([\s\S]*?)</a>""", RegexOption.IGNORE_CASE)
+        val volRegex = Regex("""(?:volume|jilid)-(\d+)""", RegexOption.IGNORE_CASE)
+        val seen = HashSet<String>()
+        val out = ArrayList<ChapterItem>()
+        var num = 1
+        for (m in linkRegex.findAll(scoped)) {
+            val href = m.groupValues[1].trim()
+            if (href.contains("/novel/") ||
+                href.contains("/category/") ||
+                href.contains("/tag/") ||
+                href.contains("/author/") ||
+                href.contains("/wp-content/") ||
+                href.contains("/content/uploads/") ||
+                Regex("""\.(?:png|jpg|jpeg|webp|gif)$""", RegexOption.IGNORE_CASE).containsMatchIn(href)
+            ) continue
+            if (!seen.add(href.lowercase())) continue
+
+            val rawTitle = decodeHtml(m.groupValues[2].replace(Regex("<[^>]+>"), " "))
+            if (rawTitle.isBlank()) continue
+            val volNum = volRegex.find(href)?.groupValues?.get(1)
+            val title = when {
+                href.contains("cerita-sampingan", ignoreCase = true) && !rawTitle.contains("Sampingan", ignoreCase = true) ->
+                    "Cerita Sampingan (Jilid ${volNum ?: "1"}) · $rawTitle"
+                volNum != null && !rawTitle.contains("Jilid", ignoreCase = true) && !rawTitle.contains("Vol", ignoreCase = true) ->
+                    "Jilid $volNum · $rawTitle"
+                else -> rawTitle
+            }
+            out.add(
+                ChapterItem(
+                    number = num++,
+                    title = title,
+                    reads = "—",
+                    readTime = "LN",
+                    externalUrl = href
+                )
+            )
+        }
+        return out
+    }
+
+    suspend fun fetchDarkTranslationChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
+        val cacheKey = "dt_body_v1_${chapterUrl.hashCode()}"
+        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: httpGetJson(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: return@withContext null
+
+        val start = html.indexOf("""class="entry-content""")
+        if (start < 0) return@withContext null
+        val contentOpenEnd = html.indexOf(">", start)
+        if (contentOpenEnd < 0) return@withContext null
+        val endCandidates = listOf(
+            html.indexOf("""<div class="post-nav""", contentOpenEnd),
+            html.indexOf("""<div id="comments"""", contentOpenEnd),
+            html.indexOf("</article>", contentOpenEnd)
+        ).filter { it > contentOpenEnd }
+        val end = endCandidates.minOrNull() ?: (contentOpenEnd + 80000).coerceAtMost(html.length)
+
+        val cleaned = AutoTranslator.preserveInlineImages(
+            html.substring(contentOpenEnd + 1, end)
+                .replace(Regex("""<span class="post-share-wrap[\s\S]*?</span>\s*</span>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""<noscript>[\s\S]*?</noscript>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), ""),
+            "https://darktranslation.com"
+        )
+
+        val paragraphs = Regex("""<p[^>]*>([\s\S]*?)</p>|\[\[IMG:[^\]]+\]\]""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned)
+            .flatMap { m ->
+                val raw = m.value
+                if (raw.startsWith("[[IMG:")) sequenceOf(raw)
+                else {
+                    val inner = m.groupValues[1]
+                    if (inner.contains("[[IMG:")) {
+                        inner.split(Regex("""(?=\[\[IMG:)|(?<=\]\])"""))
+                            .asSequence()
+                            .map { part ->
+                                if (part.startsWith("[[IMG:")) part
+                                else decodeHtml(part.replace(Regex("<[^>]+>"), " "))
+                            }
+                    } else {
+                        sequenceOf(decodeHtml(inner.replace(Regex("<[^>]+>"), " ")))
+                    }
+                }
+            }
+            .filter { it.isNotBlank() }
+            .toList()
+
+        paragraphs.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
     }
 
     private suspend fun fetchAkashicAllVolumes(): List<ChapterItem> = coroutineScope {

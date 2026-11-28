@@ -150,8 +150,9 @@ object NovelRepository {
             chapters = 480,
             genres = listOf("Fantasy", "Action", "Adventure", "Drama"),
             author = "TurtleMe",
-            originalLanguage = "EN (Auto-ID)",
+            originalLanguage = "EN (SakuraNovel ID)",
             releaseYear = 2016,
+            sakuraSeriId = 1819,
             synopsis = "Raja Grey memiliki kekuatan, kekayaan, dan prestise tiada tanding di dunia yang diperintah kemampuan bela diri. Namun kesepian selalu membayanginya hingga ia bereinkarnasi sebagai Arthur Leywin di benua Dicathen yang penuh sihir dan ancaman baru.",
             chaptersList = emptyList(),
             reviews = emptyList(),
@@ -167,10 +168,10 @@ object NovelRepository {
             rating = 0.0,
             totalVotes = 0,
             status = "Ongoing",
-            chapters = 100,
+            chapters = 73,
             genres = listOf("Sci-Fi", "Action", "Drama", "Mystery"),
             author = "Asato Asato",
-            originalLanguage = "Japanese (Auto-ID)",
+            originalLanguage = "Japanese (DarkTranslation ID)",
             releaseYear = 2017,
             synopsis = "Republik San Magnolia mengklaim perang melawan Kekaisaran Giad tidak memakan korban jiwa berkat drone tempur tak berawak—padahal kenyataannya, para pejuang dari Distrik 86 yang dipaksa mengendarainya hingga gugur.",
             chaptersList = emptyList(),
@@ -187,7 +188,7 @@ object NovelRepository {
             rating = 0.0,
             totalVotes = 0,
             status = "Ongoing",
-            chapters = 100,
+            chapters = 78,
             genres = listOf("Fantasy", "Comedy", "Psychological", "Adventure"),
             author = "Yuu Kamiya",
             originalLanguage = "Japanese (Auto-ID)",
@@ -347,7 +348,7 @@ object NovelRepository {
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
-            chapters = 120,
+            chapters = 127,
             genres = listOf("Fantasy", "Action", "Dark", "Isekai"),
             author = "Kugane Maruyama",
             originalLanguage = "Japanese (Auto-ID)",
@@ -936,7 +937,11 @@ object NovelRepository {
 
     suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false): Boolean {
         val target = getNovelById(novelId) ?: return false
-        if (novelId.startsWith("cm_") && novelId != "cm_knightsmagic") {
+        if ((novelId.startsWith("cm_") && novelId != "cm_knightsmagic") ||
+            novelId == "nf_konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17" ||
+            novelId == "nf_overlord-wn" ||
+            novelId == "nf_86-eighty-six"
+        ) {
             if (target.chaptersList.isNotEmpty()) return true
             inflightChapterJobs[novelId]?.let { activeJob ->
                 if (activeJob.isActive) return activeJob.await()
@@ -1073,7 +1078,7 @@ object NovelRepository {
             inflightChapterJobs[novelId] = deferred
             return deferred.await()
         }
-        if (novelId.startsWith("nf_") || novelId == "reverend") {
+        if ((novelId.startsWith("nf_") && target.sakuraSeriId == null) || novelId == "reverend") {
             val slug = if (novelId == "reverend") "reverend-insanity" else novelId.removePrefix("nf_")
             inflightChapterJobs[novelId]?.let { activeJob ->
                 if (activeJob.isActive) return activeJob.await()
@@ -1109,19 +1114,25 @@ object NovelRepository {
                                         val seen = n.chaptersList.map { it.number }.toSet()
                                         n.chaptersList + chList.filter { it.number !in seen }
                                     }
-                                    val totalCh = maxOf(detail?.chapters ?: n.chapters, baseMerged.size)
-                                    val fullList = if (nextPage == 1 && totalCh > baseMerged.size) {
+                                    val totalCh = if (hasMore) {
+                                        maxOf(detail?.chapters ?: n.chapters, baseMerged.size)
+                                    } else {
+                                        baseMerged.size
+                                    }
+                                    val isBullyVillainess = slug.equals("please-bully-me-miss-villainess", ignoreCase = true)
+                                    val fullList = if (hasMore && nextPage == 1 && totalCh > baseMerged.size) {
                                         val existingNums = baseMerged.map { it.number }.toHashSet()
                                         val tail = ArrayList<ChapterItem>(totalCh - baseMerged.size)
                                         for (num in 1..totalCh) {
                                             if (num !in existingNums) {
+                                                val nfUrlNum = if (isBullyVillainess) (num - 3).coerceAtLeast(1) else num
                                                 tail.add(
                                                     ChapterItem(
                                                         number = num,
                                                         title = "Chapter $num",
                                                         reads = "",
                                                         readTime = "LN",
-                                                        externalUrl = "https://novelfire.net/book/$slug/chapter-$num"
+                                                        externalUrl = "https://novelfire.net/book/$slug/chapter-$nfUrlNum"
                                                     )
                                                 )
                                             }
@@ -1264,6 +1275,12 @@ object NovelRepository {
         DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)?.let { return it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
         if (!chapter.externalUrl.isNullOrBlank()) {
+            if (chapter.externalUrl.contains("darktranslation.com")) {
+                val idBody = withTimeoutOrNull(18000L) {
+                    AkashicRecordsApi.fetchDarkTranslationChapterContent(chapter.externalUrl)
+                }
+                if (!idBody.isNullOrBlank()) return idBody
+            }
             val rawEn = withTimeoutOrNull(18000L) {
                 when {
                     chapter.externalUrl.contains("lparchive.org") -> UminekoApi.fetchChapterContent(chapter.externalUrl)

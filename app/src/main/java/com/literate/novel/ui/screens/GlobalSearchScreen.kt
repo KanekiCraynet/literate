@@ -167,6 +167,11 @@ fun GlobalSearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
     ) {
         // Search Header
         Row(

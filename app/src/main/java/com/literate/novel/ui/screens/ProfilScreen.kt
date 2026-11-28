@@ -1,5 +1,6 @@
 package com.literate.novel.ui.screens
 
+import com.literate.novel.data.SupabaseSync
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -123,10 +124,19 @@ fun ProfilScreen(
     var isDraggingCollection by remember { mutableStateOf(false) }
 
     LaunchedEffect(isActiveTab) {
-        if (!isActiveTab && isManagingCollection) {
+        if (isActiveTab) {
+            SupabaseSync.refreshCollectionsNow()
+        } else if (isManagingCollection) {
             isManagingCollection = false
             selectedCollectionKeys = emptySet()
             isDraggingCollection = false
+        }
+    }
+
+    LaunchedEffect(SupabaseSync.collectionOrderVersion) {
+        if (!isDraggingCollection) {
+            collectionOrderKeys.clear()
+            collectionOrderKeys.addAll(GuestStorage.loadCollectionOrder())
         }
     }
 
@@ -286,24 +296,30 @@ fun ProfilScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val totalCollectionCount = orderedCollectionKeys.size
+                    val totalReadingCount = collectionNovels.count { it.bookshelf == BookshelfType.CURRENTLY_READING } +
+                        collectionComics.count { ComicRepository.getComicBookshelf(it.id) == BookshelfType.CURRENTLY_READING }
+                    val totalFinishedCount = collectionNovels.count { it.bookshelf == BookshelfType.READ } +
+                        collectionComics.count { ComicRepository.getComicBookshelf(it.id) == BookshelfType.READ }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatColumn(
-                            number = "${NovelRepository.collectionCount}",
+                            number = "$totalCollectionCount",
                             label = "Koleksi",
                             modifier = Modifier.weight(1f)
                         )
                         Box(modifier = Modifier.width(1.dp).height(24.dp).background(DividerDark))
                         StatColumn(
-                            number = "${NovelRepository.readingCount}",
+                            number = "$totalReadingCount",
                             label = "Dibaca",
                             modifier = Modifier.weight(1f)
                         )
                         Box(modifier = Modifier.width(1.dp).height(24.dp).background(DividerDark))
                         StatColumn(
-                            number = "${NovelRepository.finishedCount}",
+                            number = "$totalFinishedCount",
                             label = "Selesai",
                             modifier = Modifier.weight(1f)
                         )
@@ -597,7 +613,9 @@ fun ProfilScreen(
                                 }
                             }
                             collectionOrderKeys.removeAll(selectedCollectionKeys)
-                            GuestStorage.saveCollectionOrder(collectionOrderKeys.toList())
+                            val updatedOrder = collectionOrderKeys.toList()
+                            GuestStorage.saveCollectionOrder(updatedOrder)
+                            SupabaseSync.pushCollectionOrder(updatedOrder)
                             selectedCollectionKeys = emptySet()
                             if (collectionOrderKeys.isEmpty()) isManagingCollection = false
                         }
@@ -639,7 +657,10 @@ fun ProfilScreen(
                             }
                         },
                         onDraggingChange = { isDraggingCollection = it },
-                        onPersistOrder = { GuestStorage.saveCollectionOrder(it) }
+                        onPersistOrder = {
+                            GuestStorage.saveCollectionOrder(it)
+                            SupabaseSync.pushCollectionOrder(it)
+                        }
                     )
                 }
             }

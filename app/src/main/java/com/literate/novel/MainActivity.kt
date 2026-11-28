@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         DownloadManager.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
+        SupabaseSync.startRealtimeCollectionSync()
         handleOAuthIntent(intent)
         setContent {
             LiterateTheme {
@@ -90,6 +91,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        SupabaseSync.setForegroundActive(true)
+    }
+
+    override fun onPause() {
+        SupabaseSync.setForegroundActive(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -685,7 +696,16 @@ fun LiterateApp(
                     when {
                         viewKey.isEmpty() -> Unit
                         viewKey == "global_search" -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(BgDark)
+                                    .clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {}
+                                    )
+                            ) {
                                 GlobalSearchScreen(
                                     query = globalSearchQuery,
                                     onQueryChange = { globalSearchQuery = it },

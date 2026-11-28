@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.SupabaseSync
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.GuestStorage
@@ -67,10 +68,19 @@ fun PerpustakaanScreen(
     var isDraggingSaved by remember { mutableStateOf(false) }
 
     LaunchedEffect(isActiveTab) {
-        if (!isActiveTab && isManagingSaved) {
+        if (isActiveTab) {
+            SupabaseSync.refreshCollectionsNow()
+        } else if (isManagingSaved) {
             isManagingSaved = false
             selectedSavedKeys = emptySet()
             isDraggingSaved = false
+        }
+    }
+
+    LaunchedEffect(SupabaseSync.collectionOrderVersion) {
+        if (!isDraggingSaved) {
+            savedOrderKeys.clear()
+            savedOrderKeys.addAll(GuestStorage.loadSavedOrder())
         }
     }
 
@@ -494,7 +504,9 @@ fun PerpustakaanScreen(
                                 }
                             }
                             savedOrderKeys.removeAll(selectedSavedKeys)
-                            GuestStorage.saveSavedOrder(savedOrderKeys.toList())
+                            val updatedOrder = savedOrderKeys.toList()
+                            GuestStorage.saveSavedOrder(updatedOrder)
+                            SupabaseSync.pushCollectionOrder(updatedOrder)
                             selectedSavedKeys = emptySet()
                             if (savedOrderKeys.isEmpty()) isManagingSaved = false
                         }
@@ -543,7 +555,10 @@ fun PerpustakaanScreen(
                             }
                         },
                         onDraggingChange = { isDraggingSaved = it },
-                        onPersistOrder = { GuestStorage.saveSavedOrder(it) }
+                        onPersistOrder = {
+                            GuestStorage.saveSavedOrder(it)
+                            SupabaseSync.pushCollectionOrder(it)
+                        }
                     )
                 }
             }

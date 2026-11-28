@@ -49,6 +49,35 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      - name: Compute Next Release Version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_TAG=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
+            | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('tag_name', ''))" 2>/dev/null || echo "")
+          CLEAN="${LATEST_TAG#v}"
+          if [[ "$CLEAN" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            MAJ="${BASH_REMATCH[1]}"
+            MIN="${BASH_REMATCH[2]}"
+            PAT="${BASH_REMATCH[3]}"
+            if [ "$MAJ" -lt 1 ] || { [ "$MAJ" -eq 1 ] && [ "$MIN" -lt 1 ]; }; then
+              NEXT_VERSION="1.1.0"
+            else
+              TOTAL=$((MAJ * 100 + MIN * 10 + PAT + 1))
+              NEXT_MAJ=$((TOTAL / 100))
+              NEXT_MIN=$(((TOTAL / 10) % 10))
+              NEXT_PAT=$((TOTAL % 10))
+              NEXT_VERSION="${NEXT_MAJ}.${NEXT_MIN}.${NEXT_PAT}"
+            fi
+          else
+            NEXT_VERSION="1.1.0"
+          fi
+          echo "version=$NEXT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NEXT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $NEXT_VERSION (from latest tag: ${LATEST_TAG:-none})"
+
       - name: Build Optimized Release APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -56,7 +85,7 @@ jobs:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           LITERATE_STORE_PASS: ${{ secrets.LITERATE_STORE_PASS || 'Literate2026!' }}
           LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS || 'Literate2026!' }}
-        run: ./gradlew assembleRelease -PversionName=1.0.${{ github.run_number }} -PversionCode=${{ github.run_number }} --stacktrace
+        run: ./gradlew assembleRelease -PversionName=${{ steps.version.outputs.version }} -PversionCode=${{ github.run_number }} --stacktrace
 
       - name: Prepare APK filename
         run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/LITERATE.apk
@@ -64,8 +93,8 @@ jobs:
       - name: Publish New GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: LITERATE v1.0.${{ github.run_number }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: LITERATE ${{ steps.version.outputs.tag }}
           body: |
             Build **Release (R8 Optimized)** terbaru dari branch `${{ github.ref_name }}` (commit `${{ github.sha }}`).
 
