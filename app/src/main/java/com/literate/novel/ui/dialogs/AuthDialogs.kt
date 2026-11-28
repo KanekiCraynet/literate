@@ -391,7 +391,7 @@ fun AuthDialog(
                             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "Login Google via Browser →",
+                                text = "Login Google via Browser",
                                 color = MintSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
