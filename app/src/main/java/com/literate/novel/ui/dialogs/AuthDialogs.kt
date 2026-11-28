@@ -92,8 +92,27 @@ fun AuthDialog(
             errorMsg = when (e.statusCode) {
                 com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED ->
                     "Login Google dibatalkan."
-                10 ->
-                    "Login Google gagal (Code 10: SHA-1 atau Package Name di Google Cloud Console belum cocok dengan APK ini)."
+                10 -> {
+                    val runtimeSha1 = try {
+                        val pm = context.packageManager
+                        @Suppress("DEPRECATION")
+                        val sig = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                                .signingInfo?.apkContentsSigners?.firstOrNull()
+                        } else {
+                            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+                                .signatures?.firstOrNull()
+                        }
+                        sig?.let {
+                            java.security.MessageDigest.getInstance("SHA-1")
+                                .digest(it.toByteArray())
+                                .joinToString(":") { b -> "%02X".format(b) }
+                        } ?: "unknown"
+                    } catch (_: Exception) {
+                        "unknown"
+                    }
+                    "Login Google gagal (Code 10). Pkg: ${context.packageName} | SHA-1 APK: $runtimeSha1"
+                }
                 12500 ->
                     "Login Google gagal (Code 12500: Periksa OAuth Consent Screen / Support Email di Google Cloud Console)."
                 else ->
