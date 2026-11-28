@@ -1,6 +1,6 @@
 # LITERATE — Novel & Comic Reader App
 
-An Android novel, light novel, manga, manhwa, and webtoon reader built with Kotlin and Jetpack Compose, featuring multi-source catalogs, automatic Indonesian translation, cloud account sync, offline downloads, and signed GitHub Releases auto-updates.
+An Android novel, light novel, manga, manhwa, manhua and webtoon reader built with Kotlin and Jetpack Compose, featuring multi-source catalogs, automatic Indonesian translation, cloud account sync, offline downloads, and signed GitHub Releases auto-updates.
 
 ```
      /\_/\     ♡     read every chapter,
