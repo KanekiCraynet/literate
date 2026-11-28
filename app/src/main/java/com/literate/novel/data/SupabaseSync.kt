@@ -1,0 +1,1209 @@
+package com.literate.novel.data
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.literate.novel.BuildConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+sealed class AuthOutcome {
+    data class Success(val message: String) : AuthOutcome()
+    data class EmailMfaRequired(val email: String) : AuthOutcome()
+}
+
+object SupabaseSync {
+    var isEmailMfaEnabled by mutableStateOf(false)
+        private set
+    var needsUsernameSetup by mutableStateOf(false)
+        private set
+    var isSyncingAuthProfile by mutableStateOf(false)
+        private set
+    private val baseUrl: String = BuildConfig.SUPABASE_URL.trimEnd('/')
+    private val anonKey: String = BuildConfig.SUPABASE_ANON_KEY.trim()
+
+    val isConfigured: Boolean
+        get() = baseUrl.isNotBlank() && anonKey.isNotBlank()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    private fun currentAccessToken(): String = GuestStorage.loadSupabaseAccessToken()
+    private fun currentUserId(): String = GuestStorage.loadSupabaseUserId().trim().takeIf { uuidRegex.matches(it) } ?: ""
+
+    val hasSession: Boolean
+        get() = isConfigured && currentAccessToken().isNotBlank() && currentUserId().isNotBlank()
+
+    suspend fun checkUsernameAvailable(username: String, excludeSelf: Boolean = false): Result<Boolean> = withContext(Dispatchers.IO) {
+        val clean = username.trim().removePrefix("@")
+        if (clean.isBlank()) return@withContext Result.success(false)
+        if (!isConfigured) {
+            return@withContext Result.success(!GuestStorage.isLocalUsernameTaken(clean, NovelRepository.userProfile.username))
+        }
+        try {
+            val uid = currentUserId()
+            val payload = JSONObject().apply {
+                put("p_username", clean)
+                if (excludeSelf && uid.isNotBlank()) put("p_exclude_user_id", uid)
+            }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/rest/v1/rpc/is_username_available",
+                bearer = currentAccessToken().ifBlank { null },
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal cek username ($code)"))
+            }
+            Result.success(body.trim().equals("true", ignoreCase = true))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveEmailByUsername(identifier: String): Result<String> = withContext(Dispatchers.IO) {
+        val clean = identifier.trim().removePrefix("@")
+        if (clean.isBlank()) return@withContext Result.failure(IllegalStateException("Username tidak valid"))
+        if (!isConfigured) {
+            return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        }
+        try {
+            val payload = JSONObject().apply { put("p_identifier", clean) }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/rest/v1/rpc/resolve_email_by_username",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Username tidak ditemukan"))
+            }
+            val resolved = body.trim().trim('"')
+            if (resolved.isBlank() || resolved == "null") {
+                Result.failure(IllegalStateException("Username tidak ditemukan"))
+            } else {
+                Result.success(resolved)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun toEmailAuthAlias(rawEmail: String): String {
+        val trimmed = rawEmail.trim().lowercase()
+        val atIdx = trimmed.indexOf('@')
+        if (atIdx <= 0) return trimmed
+        val local = trimmed.substring(0, atIdx)
+        val domain = trimmed.substring(atIdx + 1)
+        if (local.endsWith("+literate")) return trimmed
+        return "$local+literate@$domain"
+    }
+
+    private fun formatCooldownRemaining(remainingMs: Long): String {
+        val totalSec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return when {
+            mins > 0L && secs > 0L -> "$mins menit $secs detik"
+            mins > 0L -> "$mins menit"
+            else -> "$secs detik"
+        }
+    }
+
+    suspend fun sendPasswordReset(email: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        val cleanEmail = email.trim()
+        val remaining = GuestStorage.getEmailCooldownRemainingMs("reset", cleanEmail)
+        if (remaining > 0L) {
+            return@withContext Result.failure(
+                IllegalStateException("Tunggu ${formatCooldownRemaining(remaining)} sebelum mengirim ulang email reset password.")
+            )
+        }
+        try {
+            val payload = JSONObject().apply { put("email", toEmailAuthAlias(cleanEmail)) }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/recover",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                val err = parseErrorMessage(body) ?: "Gagal mengirim email reset ($code)"
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            GuestStorage.recordEmailSentTimestamp("reset", cleanEmail)
+            Result.success("Link reset password telah dikirim ke $cleanEmail.")
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun signUp(fullName: String, username: String, email: String, password: String): Result<AuthOutcome> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        try {
+            val cleanUser = "@" + username.trim().removePrefix("@").lowercase()
+            val avail = checkUsernameAvailable(cleanUser, excludeSelf = false)
+            if (avail.isSuccess && avail.getOrNull() == false) {
+                return@withContext Result.failure(IllegalStateException("Username sudah dipakai, pilih username lain."))
+            }
+            val cleanEmail = email.trim()
+            val remaining = GuestStorage.getEmailCooldownRemainingMs("signup", cleanEmail)
+            if (remaining > 0L) {
+                return@withContext Result.failure(
+                    IllegalStateException("Tunggu ${formatCooldownRemaining(remaining)} sebelum mengirim ulang email pendaftaran.")
+                )
+            }
+            val authEmail = toEmailAuthAlias(cleanEmail)
+            val payload = JSONObject().apply {
+                put("email", authEmail)
+                put("password", password)
+                put("data", JSONObject().apply {
+                    put("full_name", fullName.trim())
+                    put("username", cleanUser)
+                    put("username_confirmed", true)
+                })
+            }
+            val redirect = java.net.URLEncoder.encode("literate://auth-callback", "UTF-8")
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/signup?redirect_to=$redirect",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                val err = parseErrorMessage(body) ?: "Gagal mendaftar ($code)"
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            val json = JSONObject(body)
+            val userObj = json.optJSONObject("user") ?: json
+            val identities = userObj.optJSONArray("identities")
+            if (identities != null && identities.length() == 0) {
+                return@withContext Result.failure(IllegalStateException("Email ini sudah terdaftar. Silakan langsung Log in."))
+            }
+            val accessToken = json.optString("access_token", "")
+            val refreshToken = json.optString("refresh_token", "")
+            val userId = userObj.optString("id", "")
+            if (accessToken.isNotBlank() && userId.isNotBlank()) {
+                GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+                pushProfileInternal(
+                    NovelRepository.userProfile.copy(
+                        name = fullName.trim(),
+                        username = cleanUser,
+                        email = email.trim(),
+                        usernameUpdatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                pullFromCloud()
+                Result.success(AuthOutcome.Success("Akun Supabase berhasil dibuat."))
+            } else {
+                GuestStorage.recordEmailSentTimestamp("signup", cleanEmail)
+                Result.success(AuthOutcome.Success("Cek email untuk konfirmasi pendaftaran."))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun signIn(identifier: String, password: String): Result<AuthOutcome> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        try {
+            val trimmed = identifier.trim()
+            val resolvedEmail = if (trimmed.contains("@") && !trimmed.startsWith("@")) {
+                trimmed
+            } else {
+                resolveEmailByUsername(trimmed).getOrElse {
+                    return@withContext Result.failure(IllegalStateException("Username tidak ditemukan."))
+                }
+            }
+            val primaryAuthEmail = toEmailAuthAlias(resolvedEmail)
+            var usedAuthEmail = primaryAuthEmail
+            var (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/token?grant_type=password",
+                body = JSONObject().apply {
+                    put("email", primaryAuthEmail)
+                    put("password", password)
+                }.toString()
+            )
+            if (code !in 200..299 && !primaryAuthEmail.equals(resolvedEmail.trim(), ignoreCase = true)) {
+                val (fbCode, fbBody) = requestJson(
+                    method = "POST",
+                    url = "$baseUrl/auth/v1/token?grant_type=password",
+                    body = JSONObject().apply {
+                        put("email", resolvedEmail.trim())
+                        put("password", password)
+                    }.toString()
+                )
+                if (fbCode in 200..299) {
+                    code = fbCode
+                    body = fbBody
+                    usedAuthEmail = resolvedEmail.trim()
+                }
+            }
+            if (code !in 200..299) {
+                val err = parseErrorMessage(body) ?: "Username/email atau password salah ($code)"
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            val json = JSONObject(body)
+            val accessToken = json.optString("access_token", "")
+            val refreshToken = json.optString("refresh_token", "")
+            val userObj = json.optJSONObject("user")
+            val userId = userObj?.optString("id", "") ?: ""
+            if (accessToken.isBlank() || userId.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Sesi login tidak valid"))
+            }
+            val mfaOn = fetchEmailMfaEnabled(userId, accessToken)
+            isEmailMfaEnabled = mfaOn
+            if (mfaOn) {
+                val otpRes = sendEmailOtp(usedAuthEmail)
+                if (otpRes.isFailure) {
+                    return@withContext Result.failure(otpRes.exceptionOrNull() ?: IllegalStateException("Gagal mengirim kode OTP ke email"))
+                }
+                return@withContext Result.success(AuthOutcome.EmailMfaRequired(usedAuthEmail))
+            }
+
+            GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+            pullFromCloud()
+            Result.success(AuthOutcome.Success("Berhasil masuk dengan Supabase."))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendEmailOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        try {
+            val cleanEmail = email.trim()
+            val authEmail = toEmailAuthAlias(cleanEmail)
+            val payload = JSONObject().apply {
+                put("email", authEmail)
+                put("create_user", false)
+            }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/otp",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal mengirim OTP ke email ($code)"))
+            }
+            Result.success("Kode OTP 6 digit telah dikirim ke ${email.trim()}.")
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyEmailOtpAndCompleteLogin(
+        email: String,
+        otpCode: String
+    ): Result<AuthOutcome> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        try {
+            val cleanEmail = email.trim()
+            val remaining = GuestStorage.getEmailCooldownRemainingMs("signup", cleanEmail)
+            if (remaining > 0L) {
+                return@withContext Result.failure(
+                    IllegalStateException("Tunggu ${formatCooldownRemaining(remaining)} sebelum mengirim ulang email pendaftaran.")
+                )
+            }
+            val authEmail = toEmailAuthAlias(cleanEmail)
+            val payload = JSONObject().apply {
+                put("email", authEmail)
+                put("token", otpCode.trim())
+                put("type", "email")
+            }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/verify",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Kode OTP salah atau kedaluwarsa"))
+            }
+            val json = JSONObject(body)
+            val newAccess = json.optString("access_token", "")
+            val newRefresh = json.optString("refresh_token", "")
+            val uid = json.optJSONObject("user")?.optString("id", "") ?: currentUserId()
+            if (newAccess.isNotBlank() && uid.isNotBlank()) {
+                GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)
+            }
+            pullFromCloud()
+            Result.success(AuthOutcome.Success("Berhasil masuk dengan verifikasi Email OTP."))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setEmailMfaEnabled(enabled: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!hasSession) return@withContext Result.failure(IllegalStateException("Masuk dengan akun Supabase terlebih dahulu."))
+        try {
+            val uid = currentUserId()
+            val token = currentAccessToken()
+            val payload = JSONObject().apply {
+                put("mfa_email_enabled", enabled)
+            }
+            val (code, body) = requestJson(
+                method = "PATCH",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
+                bearer = token,
+                prefer = "return=representation",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal memperbarui MFA ($code)"))
+            }
+            withContext(Dispatchers.Main) { isEmailMfaEnabled = enabled }
+            Result.success(enabled)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun fetchEmailMfaEnabled(uid: String, token: String): Boolean {
+        return try {
+            val (code, body) = requestJson(
+                method = "GET",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=mfa_email_enabled",
+                bearer = token
+            )
+            if (code in 200..299) {
+                val arr = JSONArray(body)
+                if (arr.length() > 0) arr.getJSONObject(0).optBoolean("mfa_email_enabled", false) else false
+            } else false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun buildOAuthUrl(provider: String): String {
+        val verifierBytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val verifier = android.util.Base64.encodeToString(
+            verifierBytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+        )
+        GuestStorage.savePendingPkceVerifier(verifier)
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+        val challenge = android.util.Base64.encodeToString(
+            digest,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+        )
+        val redirect = java.net.URLEncoder.encode("literate://auth-callback", "UTF-8")
+        return "$baseUrl/auth/v1/authorize?provider=$provider&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=s256"
+    }
+
+    suspend fun completeOAuthFromUri(uri: android.net.Uri): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        withContext(Dispatchers.Main) { isSyncingAuthProfile = true }
+        try {
+            val fragmentMap = (uri.fragment ?: "").split("&")
+                .mapNotNull { part ->
+                    val idx = part.indexOf('=')
+                    if (idx > 0) part.substring(0, idx) to java.net.URLDecoder.decode(part.substring(idx + 1), "UTF-8") else null
+                }.toMap()
+
+            val verifier = GuestStorage.loadPendingPkceVerifier()
+            GuestStorage.clearPendingPkceVerifier()
+            if (verifier.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Sesi OAuth tidak valid atau sudah kedaluwarsa."))
+            }
+
+            var accessToken = fragmentMap["access_token"] ?: uri.getQueryParameter("access_token") ?: ""
+            var refreshToken = fragmentMap["refresh_token"] ?: uri.getQueryParameter("refresh_token") ?: ""
+
+            if (accessToken.isBlank()) {
+                val authCode = uri.getQueryParameter("code") ?: fragmentMap["code"] ?: ""
+                if (authCode.isNotBlank()) {
+                    val pkcePayload = JSONObject().apply {
+                        put("auth_code", authCode)
+                        put("code_verifier", verifier)
+                    }
+                    val (tCode, tBody) = requestJson(
+                        method = "POST",
+                        url = "$baseUrl/auth/v1/token?grant_type=pkce",
+                        body = pkcePayload.toString()
+                    )
+                    if (tCode in 200..299) {
+                        val tJson = JSONObject(tBody)
+                        accessToken = tJson.optString("access_token", "")
+                        refreshToken = tJson.optString("refresh_token", "")
+                    } else {
+                        val err = parseErrorMessage(tBody) ?: "Gagal menukar kode OAuth ($tCode)"
+                        return@withContext Result.failure(IllegalStateException(err))
+                    }
+                }
+            }
+
+            if (accessToken.isBlank()) {
+                val errDesc = fragmentMap["error_description"] ?: uri.getQueryParameter("error_description")
+                return@withContext Result.failure(IllegalStateException(errDesc ?: "Login OAuth dibatalkan atau token tidak diterima."))
+            }
+
+            val (uCode, uBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/auth/v1/user",
+                bearer = accessToken
+            )
+            if (uCode !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("Gagal mengambil profil OAuth ($uCode)"))
+            }
+            val uJson = JSONObject(uBody)
+            completeAuthenticatedSession(accessToken, refreshToken, uJson)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            withContext(Dispatchers.Main) { isSyncingAuthProfile = false }
+        }
+    }
+
+    suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        withContext(Dispatchers.Main) { isSyncingAuthProfile = true }
+        try {
+            val payload = JSONObject().apply {
+                put("provider", "google")
+                put("id_token", idToken)
+                if (!rawNonce.isNullOrBlank()) put("nonce", rawNonce)
+            }
+            val (code, body) = requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/token?grant_type=id_token",
+                body = payload.toString()
+            )
+            if (code !in 200..299) {
+                val err = parseErrorMessage(body) ?: "Gagal masuk dengan Google ($code)"
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+            val json = JSONObject(body)
+            val accessToken = json.optString("access_token", "")
+            val refreshToken = json.optString("refresh_token", "")
+            val uJson = json.optJSONObject("user")
+                ?: return@withContext Result.failure(IllegalStateException("Data akun Google tidak ditemukan."))
+            if (accessToken.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Token sesi Supabase tidak diterima."))
+            }
+            completeAuthenticatedSession(accessToken, refreshToken, uJson)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            withContext(Dispatchers.Main) { isSyncingAuthProfile = false }
+        }
+    }
+
+    private suspend fun completeAuthenticatedSession(
+        accessToken: String,
+        refreshToken: String,
+        uJson: JSONObject
+    ): Result<Boolean> {
+        val userId = uJson.optString("id", "")
+        val email = uJson.optString("email", "")
+        val meta = uJson.optJSONObject("user_metadata")
+        val fullName = meta?.optString("full_name")?.ifBlank { meta.optString("name") }
+            ?: email.substringBefore("@").ifBlank { "Reader" }
+
+        GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+        val metaUsernameConfirmed = meta?.optBoolean("username_confirmed", false) == true ||
+            !meta?.optString("username", "").isNullOrBlank()
+        val hasCustomUsername = pullFromCloud() || metaUsernameConfirmed
+
+        val currentUsername = NovelRepository.userProfile.username.trim()
+        val shouldAskUsername = !hasCustomUsername && (
+            currentUsername.isBlank() ||
+                currentUsername == "@guest" ||
+                currentUsername.startsWith("@google") ||
+                currentUsername.startsWith("@facebook") ||
+                !hasCustomUsername
+            )
+        android.util.Log.d(
+            "SupabaseSync",
+            "completeAuthenticatedSession uid=$userId metaConfirmed=$metaUsernameConfirmed hasCustom=$hasCustomUsername currentUsername=$currentUsername shouldAsk=$shouldAskUsername"
+        )
+        withContext(Dispatchers.Main) {
+            NovelRepository.signIn(email.ifBlank { fullName })
+            needsUsernameSetup = shouldAskUsername
+        }
+        return Result.success(shouldAskUsername)
+    }
+
+    suspend fun completeUsernameSetup(newUsername: String, displayName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val clean = newUsername.trim().removePrefix("@").lowercase()
+        if (clean.length < 3) return@withContext Result.failure(IllegalStateException("Username minimal 3 karakter."))
+        val avail = checkUsernameAvailable(clean, excludeSelf = true)
+        if (avail.getOrNull() != true) {
+            return@withContext Result.failure(IllegalStateException(avail.exceptionOrNull()?.message ?: "Username sudah dipakai."))
+        }
+        val email = NovelRepository.userProfile.email
+        val finalName = displayName.trim().ifBlank { NovelRepository.userProfile.name }
+        val nowMs = System.currentTimeMillis()
+        val updatedProfile = NovelRepository.userProfile.copy(
+            name = finalName,
+            username = "@$clean",
+            email = email,
+            usernameUpdatedAtMs = nowMs
+        )
+        val pushRes = pushProfileInternal(updatedProfile)
+        if (pushRes.isFailure) {
+            return@withContext Result.failure(
+                pushRes.exceptionOrNull() ?: IllegalStateException("Gagal menyimpan username ke database.")
+            )
+        }
+        try {
+            val token = currentAccessToken()
+            if (token.isNotBlank()) {
+                val metaPayload = JSONObject().apply {
+                    put("data", JSONObject().apply {
+                        put("full_name", finalName)
+                        put("username", "@$clean")
+                        put("username_confirmed", true)
+                    })
+                }
+                requestJson(
+                    method = "PUT",
+                    url = "$baseUrl/auth/v1/user",
+                    bearer = token,
+                    body = metaPayload.toString()
+                )
+            }
+        } catch (_: Exception) {
+        }
+        withContext(Dispatchers.Main) {
+            NovelRepository.updateUserProfile(finalName, "@$clean", email, NovelRepository.userProfile.bio)
+            needsUsernameSetup = false
+        }
+        Result.success(Unit)
+    }
+
+    fun signOut() {
+        val token = currentAccessToken()
+        GuestStorage.clearSupabaseSession()
+        if (!isConfigured || token.isBlank()) return
+        scope.launch {
+            try {
+                requestJson(
+                    method = "POST",
+                    url = "$baseUrl/auth/v1/logout",
+                    bearer = token,
+                    body = "{}"
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pushProfile(profile: UserProfile) {
+        if (!hasSession) return
+        scope.launch { pushProfileInternal(profile) }
+    }
+
+    fun pushProfileMedia(isAvatar: Boolean, localPath: String) {
+        if (!hasSession) return
+        scope.launch {
+            try {
+                val uid = currentUserId()
+                val token = currentAccessToken()
+                if (uid.isBlank() || token.isBlank()) return@launch
+                val column = if (isAvatar) "avatar_url" else "banner_url"
+                var finalUrl = ""
+                if (localPath.isNotBlank()) {
+                    val file = java.io.File(localPath)
+                    if (file.exists()) {
+                        val isPng = localPath.endsWith(".png", ignoreCase = true)
+                        val ext = if (isPng) "png" else "jpg"
+                        val contentType = if (isPng) "image/png" else "image/jpeg"
+                        val objectPath = "$uid/${if (isAvatar) "avatar" else "banner"}.$ext"
+                        val bytes = file.readBytes()
+                        val (uCode, uBody) = uploadBinary(
+                            url = "$baseUrl/storage/v1/object/profile-media/$objectPath",
+                            bearer = token,
+                            contentType = contentType,
+                            bytes = bytes
+                        )
+                        if (uCode in 200..299) {
+                            finalUrl = "$baseUrl/storage/v1/object/public/profile-media/$objectPath?t=${System.currentTimeMillis()}"
+                        } else {
+                            android.util.Log.e("SupabaseSync", "uploadBinary failed ($uCode): $uBody; falling back to inline data URL")
+                            val compressed = compressImageForCloud(file, if (isAvatar) 320 else 720)
+                            if (compressed != null) {
+                                val b64 = android.util.Base64.encodeToString(compressed, android.util.Base64.NO_WRAP)
+                                finalUrl = "data:image/jpeg;base64,$b64"
+                            } else {
+                                return@launch
+                            }
+                        }
+                    }
+                }
+                val patchBody = JSONObject().apply { put(column, finalUrl) }.toString()
+                val (pCode, pBody) = requestJson(
+                    method = "PATCH",
+                    url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
+                    bearer = token,
+                    body = patchBody
+                )
+                if (pCode !in 200..299) {
+                    android.util.Log.e("SupabaseSync", "patch $column failed ($pCode): $pBody")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("SupabaseSync", "pushProfileMedia exception", e)
+            }
+        }
+    }
+
+    private fun uploadBinary(
+        url: String,
+        bearer: String,
+        contentType: String,
+        bytes: ByteArray
+    ): Pair<Int, String> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            setRequestProperty("apikey", anonKey)
+            setRequestProperty("Authorization", "Bearer $bearer")
+            setRequestProperty("Content-Type", contentType)
+            setRequestProperty("x-upsert", "true")
+            doOutput = true
+            outputStream.use { it.write(bytes) }
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        conn.disconnect()
+        return code to resp
+    }
+
+    private fun compressImageForCloud(file: java.io.File, maxDim: Int): ByteArray? {
+        return try {
+            val raw = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            val scale = minOf(1f, maxDim.toFloat() / maxOf(raw.width, raw.height).coerceAtLeast(1))
+            val bmp = if (scale < 1f) {
+                android.graphics.Bitmap.createScaledBitmap(
+                    raw,
+                    (raw.width * scale).toInt().coerceAtLeast(1),
+                    (raw.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else raw
+            val baos = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, baos)
+            if (bmp !== raw) bmp.recycle()
+            raw.recycle()
+            baos.toByteArray()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun downloadMediaToLocal(url: String, filePrefix: String): String {
+        if (url.isBlank()) return ""
+        val dir = GuestStorage.getAppFilesDir() ?: return ""
+        return try {
+            dir.listFiles()?.filter { it.name.startsWith(filePrefix) }?.forEach { it.delete() }
+            val outFile = java.io.File(dir, "${filePrefix}_${System.currentTimeMillis()}.jpg")
+            if (url.startsWith("data:image/")) {
+                val b64 = url.substringAfter("base64,", "")
+                if (b64.isBlank()) return ""
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                outFile.writeBytes(bytes)
+                return outFile.absolutePath
+            }
+            val parsed = URL(url)
+            if (!parsed.protocol.equals("https", ignoreCase = true)) return ""
+            val host = parsed.host?.lowercase() ?: return ""
+            if (host == "localhost" || host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
+                return ""
+            }
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val maxBytes = 10 * 1024 * 1024
+                var total = 0
+                conn.inputStream.use { input ->
+                    outFile.outputStream().use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n == -1) break
+                            total += n
+                            if (total > maxBytes) {
+                                conn.disconnect()
+                                outFile.delete()
+                                return ""
+                            }
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+                conn.disconnect()
+                outFile.absolutePath
+            } else {
+                conn.disconnect()
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun pushCollectionItem(
+        itemType: String,
+        itemId: String,
+        title: String,
+        coverUrl: String,
+        bookshelf: BookshelfType?,
+        sortOrder: Int = 0
+    ) {
+        if (!hasSession) return
+        scope.launch {
+            try {
+                val uid = currentUserId()
+                val token = currentAccessToken()
+                val payload = JSONObject().apply {
+                    put("user_id", uid)
+                    put("item_type", itemType)
+                    put("item_id", itemId)
+                    put("title", title)
+                    put("cover_url", coverUrl)
+                    if (bookshelf != null) put("bookshelf", bookshelf.name) else put("bookshelf", JSONObject.NULL)
+                    put("sort_order", sortOrder)
+                }
+                requestJson(
+                    method = "POST",
+                    url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
+                    bearer = token,
+                    prefer = "resolution=merge-duplicates",
+                    body = payload.toString()
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pushReadingProgress(
+        itemType: String,
+        itemId: String,
+        currentChapter: Int,
+        totalChapters: Int,
+        scrollItemIndex: Int = 0,
+        scrollOffset: Int = 0
+    ) {
+        if (!hasSession) return
+        scope.launch {
+            try {
+                val uid = currentUserId()
+                val token = currentAccessToken()
+                val payload = JSONObject().apply {
+                    put("user_id", uid)
+                    put("item_type", itemType)
+                    put("item_id", itemId)
+                    put("current_chapter", currentChapter)
+                    put("total_chapters", totalChapters)
+                    put("scroll_item_index", scrollItemIndex)
+                    put("scroll_offset", scrollOffset)
+                }
+                requestJson(
+                    method = "POST",
+                    url = "$baseUrl/rest/v1/reading_progress?on_conflict=user_id,item_type,item_id",
+                    bearer = token,
+                    prefer = "resolution=merge-duplicates",
+                    body = payload.toString()
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pushSettings(
+        appSettings: AppSettings,
+        notificationSettings: NotificationSettings,
+        privacySettings: PrivacySettings
+    ) {
+        if (!hasSession) return
+        scope.launch {
+            try {
+                val uid = currentUserId()
+                val token = currentAccessToken()
+                val payload = JSONObject().apply {
+                    put("user_id", uid)
+                    put("app_settings_json", JSONObject().apply {
+                        put("appTheme", appSettings.appTheme)
+                        put("customFontName", appSettings.customFontName)
+                        put("customFontPath", appSettings.customFontPath)
+                        put("readerFontStyle", appSettings.readerFontStyle)
+                        put("fullscreenReader", appSettings.fullscreenReader)
+                        put("keepScreenOn", appSettings.keepScreenOn)
+                        put("autoTranslateId", appSettings.autoTranslateId)
+                        put("autoPreloadNext", appSettings.autoPreloadNext)
+                        put("autoNextChapterScroll", appSettings.autoNextChapterScroll)
+                    })
+                    put("notification_settings_json", JSONObject().apply {
+                        put("appNotification", notificationSettings.appNotification)
+                        put("emailNotification", notificationSettings.emailNotification)
+                        put("newChapter", notificationSettings.newChapter)
+                        put("novelRecommendation", notificationSettings.novelRecommendation)
+                        put("readingReminder", notificationSettings.readingReminder)
+                        put("quietTimeEnabled", notificationSettings.quietTimeEnabled)
+                        put("quietTimeRange", notificationSettings.quietTimeRange)
+                    })
+                    put("privacy_settings_json", JSONObject().apply {
+                        put("profileVisibility", privacySettings.profileVisibility)
+                        put("showLibrary", privacySettings.showLibrary)
+                        put("showReadingProgress", privacySettings.showReadingProgress)
+                    })
+                }
+                requestJson(
+                    method = "POST",
+                    url = "$baseUrl/rest/v1/user_settings?on_conflict=user_id",
+                    bearer = token,
+                    prefer = "resolution=merge-duplicates",
+                    body = payload.toString()
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private suspend fun pullFromCloud(): Boolean {
+        val uid = currentUserId()
+        val token = currentAccessToken()
+        if (uid.isBlank() || token.isBlank()) return false
+        try {
+            val (pCode, pBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*",
+                bearer = token
+            )
+            if (pCode in 200..299) {
+                val arr = JSONArray(pBody)
+                if (arr.length() > 0) {
+                    val obj = arr.getJSONObject(0)
+                    val favArr = obj.optJSONArray("favorite_genres")
+                    val genres = buildList {
+                        if (favArr != null) {
+                            for (i in 0 until favArr.length()) {
+                                val g = favArr.optString(i, "")
+                                if (g.isNotBlank()) add(g)
+                            }
+                        }
+                    }
+                    val cloudUsername = obj.optString("username", "").trim()
+                    val usernameUpdatedAtRaw = obj.optString("username_updated_at", "").trim()
+                    val hasCustomUsername = usernameUpdatedAtRaw.isNotBlank() &&
+                        usernameUpdatedAtRaw != "null" &&
+                        cloudUsername.isNotBlank() &&
+                        cloudUsername != "@guest"
+                    android.util.Log.d(
+                        "SupabaseSync",
+                        "pullFromCloud uid=$uid user=$cloudUsername updatedAt=$usernameUpdatedAtRaw hasCustom=$hasCustomUsername"
+                    )
+                    val avatarUrl = obj.optString("avatar_url", "").trim().let { if (it == "null") "" else it }
+                    val bannerUrl = obj.optString("banner_url", "").trim().let { if (it == "null") "" else it }
+                    val localAvatarPath = downloadMediaToLocal(avatarUrl, "cloud_avatar_${uid}")
+                    val localBannerPath = downloadMediaToLocal(bannerUrl, "cloud_banner_${uid}")
+                    val musicObj = obj.optJSONObject("profile_music_json")
+                    val cloudMusic = musicObj?.let { m ->
+                        val vid = m.optString("videoId", "")
+                        if (vid.isBlank()) null
+                        else ProfileMusicTrack(
+                            videoId = vid,
+                            title = m.optString("title", ""),
+                            artist = m.optString("artist", ""),
+                            thumbnailUrl = m.optString("thumbnailUrl", ""),
+                            durationText = m.optString("durationText", "3:00"),
+                            durationSeconds = m.optInt("durationSeconds", 180),
+                            startSeconds = m.optInt("startSeconds", 0)
+                        )
+                    }
+                    withContext(Dispatchers.Main) {
+                        isEmailMfaEnabled = obj.optBoolean("mfa_email_enabled", false)
+                        NovelRepository.applyCloudProfile(
+                            name = obj.optString("name", ""),
+                            username = cloudUsername,
+                            email = obj.optString("email", ""),
+                            bio = obj.optString("bio", ""),
+                            favoriteGenres = genres,
+                            uid = obj.optLong("uid", 80000001L),
+                            cloudAvatarColor = obj.optLong("avatar_color", 0L),
+                            cloudBannerColor = obj.optLong("banner_color", 0L)
+                        )
+                        NovelRepository.applyCloudProfileMedia(localAvatarPath, localBannerPath)
+                        NovelRepository.applyCloudProfileMusic(cloudMusic)
+                    }
+                    pullCloudSettings(uid, token)
+                    pullCloudCollectionsAndProgress(uid, token)
+                    return hasCustomUsername
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return false
+    }
+
+    private suspend fun pullCloudSettings(uid: String, token: String) {
+        try {
+            val (sCode, sBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/rest/v1/user_settings?user_id=eq.$uid&select=*",
+                bearer = token
+            )
+            if (sCode !in 200..299) return
+            val arr = JSONArray(sBody)
+            if (arr.length() == 0) return
+            val obj = arr.getJSONObject(0)
+            val appObj = obj.optJSONObject("app_settings_json")
+            val notifObj = obj.optJSONObject("notification_settings_json")
+            val privObj = obj.optJSONObject("privacy_settings_json")
+
+            val rawCloudFontPath = appObj?.optString("customFontPath", "") ?: ""
+            val validCloudFontPath = if (rawCloudFontPath.isNotBlank()) {
+                val f = java.io.File(rawCloudFontPath)
+                if (f.exists() && LiterateCache.isSafeLocalMediaFile(f)) rawCloudFontPath else ""
+            } else ""
+            val app = AppSettings(
+                appTheme = appObj?.optString("appTheme", "AMOLED")?.ifBlank { "AMOLED" } ?: "AMOLED",
+                customFontName = if (validCloudFontPath.isNotBlank()) (appObj?.optString("customFontName", "") ?: "") else "",
+                customFontPath = validCloudFontPath,
+                readerFontStyle = (appObj?.optString("readerFontStyle", "SANS")?.ifBlank { "SANS" } ?: "SANS").let {
+                    if (it == "CUSTOM" && validCloudFontPath.isBlank()) "SANS" else it
+                },
+                autoNextChapterScroll = appObj?.optBoolean("autoNextChapterScroll", true) ?: true,
+                fullscreenReader = appObj?.optBoolean("fullscreenReader", true) ?: true,
+                keepScreenOn = appObj?.optBoolean("keepScreenOn", true) ?: true,
+                autoTranslateId = appObj?.optBoolean("autoTranslateId", true) ?: true,
+                autoPreloadNext = appObj?.optBoolean("autoPreloadNext", true) ?: true
+            )
+            val notif = NotificationSettings(
+                appNotification = notifObj?.optBoolean("appNotification", true) ?: true,
+                emailNotification = notifObj?.optBoolean("emailNotification", false) ?: false,
+                newChapter = notifObj?.optBoolean("newChapter", true) ?: true,
+                novelRecommendation = notifObj?.optBoolean("novelRecommendation", true) ?: true,
+                readingReminder = notifObj?.optBoolean("readingReminder", false) ?: false,
+                quietTimeEnabled = notifObj?.optBoolean("quietTimeEnabled", false) ?: false,
+                quietTimeRange = notifObj?.optString("quietTimeRange", "22:00 - 07:00")?.ifBlank { "22:00 - 07:00" } ?: "22:00 - 07:00"
+            )
+            val priv = PrivacySettings(
+                profileVisibility = privObj?.optString("profileVisibility", "Publik")?.ifBlank { "Publik" } ?: "Publik",
+                showLibrary = privObj?.optBoolean("showLibrary", true) ?: true,
+                showReadingProgress = privObj?.optBoolean("showReadingProgress", true) ?: true
+            )
+            withContext(Dispatchers.Main) {
+                NovelRepository.applyCloudSettings(app, notif, priv)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private suspend fun pullCloudCollectionsAndProgress(uid: String, token: String) {
+        try {
+            val (cCode, cBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&select=*",
+                bearer = token
+            )
+            val novelItems = mutableListOf<Triple<String, String, String>>()
+            val novelShelves = mutableMapOf<String, BookshelfType>()
+            val comicItems = mutableListOf<ComicItem>()
+            val comicShelves = mutableMapOf<String, BookshelfType>()
+
+            if (cCode in 200..299) {
+                val arr = JSONArray(cBody)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val itemType = obj.optString("item_type", "")
+                    val itemId = obj.optString("item_id", "")
+                    val title = obj.optString("title", "")
+                    val coverUrl = obj.optString("cover_url", "")
+                    val shelfStr = obj.optString("bookshelf", "").trim()
+                    val shelf = BookshelfType.entries.find { it.name == shelfStr }
+                    if (itemId.isBlank() || shelf == null) continue
+
+                    if (itemType == "novel") {
+                        novelItems.add(Triple(itemId, title, coverUrl))
+                        novelShelves[itemId] = shelf
+                    } else if (itemType == "comic") {
+                        comicItems.add(
+                            ComicItem(
+                                id = itemId,
+                                title = title.ifBlank { itemId },
+                                type = ComicType.MANGA,
+                                path = "",
+                                coverUrl = coverUrl,
+                                status = "Ongoing",
+                                genres = emptyList(),
+                                estimatedChapters = 0
+                            )
+                        )
+                        comicShelves[itemId] = shelf
+                    }
+                }
+            }
+
+            val (rCode, rBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&select=*",
+                bearer = token
+            )
+            val novelProgress = mutableMapOf<String, ReadingProgress>()
+            val comicProgress = mutableListOf<GuestStorage.ComicProgressEntry>()
+
+            if (rCode in 200..299) {
+                val arr = JSONArray(rBody)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val itemType = obj.optString("item_type", "")
+                    val itemId = obj.optString("item_id", "")
+                    val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
+                    val totCh = obj.optInt("total_chapters", 1).coerceAtLeast(curCh)
+                    if (itemId.isBlank()) continue
+
+                    if (itemType == "novel") {
+                        novelProgress[itemId] = ReadingProgress(
+                            currentChapter = curCh,
+                            totalChapters = totCh,
+                            lastReadText = "Chapter $curCh/$totCh"
+                        )
+                    } else if (itemType == "comic") {
+                        val matchedComic = comicItems.find { it.id == itemId }
+                        comicProgress.add(
+                            GuestStorage.ComicProgressEntry(
+                                comicId = itemId,
+                                title = matchedComic?.title ?: itemId,
+                                coverUrl = matchedComic?.coverUrl ?: "",
+                                currentChapter = curCh,
+                                totalChapters = totCh,
+                                path = matchedComic?.path ?: "",
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                NovelRepository.applyCloudCollections(novelItems, novelShelves)
+                NovelRepository.applyCloudReadingProgress(novelProgress)
+                ComicRepository.applyCloudCollections(comicItems, comicShelves)
+                ComicRepository.applyCloudReadingProgress(comicProgress)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun pushProfileInternal(profile: UserProfile): Result<Unit> {
+        return try {
+            val uid = currentUserId()
+            val token = currentAccessToken()
+            if (uid.isBlank() || token.isBlank()) {
+                return Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
+            }
+            val payload = JSONObject().apply {
+                put("user_id", uid)
+                put("name", profile.name)
+                put("username", profile.username)
+                put("email", profile.email)
+                put("bio", profile.bio)
+                put("avatar_color", NovelRepository.avatarColor)
+                put("banner_color", NovelRepository.bannerColor)
+                put("favorite_genres", JSONArray(profile.favoriteGenres))
+                val music = NovelRepository.profileMusic
+                if (music != null) {
+                    put("profile_music_json", JSONObject().apply {
+                        put("videoId", music.videoId)
+                        put("title", music.title)
+                        put("artist", music.artist)
+                        put("thumbnailUrl", music.thumbnailUrl)
+                        put("durationText", music.durationText)
+                        put("durationSeconds", music.durationSeconds)
+                        put("startSeconds", music.startSeconds)
+                    })
+                } else {
+                    put("profile_music_json", JSONObject.NULL)
+                }
+                if (profile.usernameUpdatedAtMs > 0L) {
+                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }
+                    put("username_updated_at", sdf.format(java.util.Date(profile.usernameUpdatedAtMs)))
+                }
+            }
+            val (patchCode, patchBody) = requestJson(
+                method = "PATCH",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
+                bearer = token,
+                prefer = "return=representation",
+                body = payload.toString()
+            )
+            val updatedRows = if (patchCode in 200..299) {
+                try { JSONArray(patchBody).length() } catch (_: Exception) { 0 }
+            } else -1
+
+            val (code, body) = if (patchCode in 200..299 && updatedRows > 0) {
+                patchCode to patchBody
+            } else {
+                requestJson(
+                    method = "POST",
+                    url = "$baseUrl/rest/v1/profiles?on_conflict=user_id",
+                    bearer = token,
+                    prefer = "resolution=merge-duplicates",
+                    body = payload.toString()
+                )
+            }
+            if (code !in 200..299) {
+                android.util.Log.e("SupabaseSync", "pushProfileInternal failed ($code): $body")
+                Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal menyimpan profil ($code)"))
+            } else {
+                android.util.Log.d("SupabaseSync", "pushProfileInternal ok ($code) username=${profile.username}")
+                Result.success(Unit)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("SupabaseSync", "pushProfileInternal exception", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseErrorMessage(body: String): String? {
+        return try {
+            val obj = JSONObject(body)
+            obj.optString("error_description").ifBlank {
+                obj.optString("msg").ifBlank { obj.optString("message") }
+            }.ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun requestJson(
+        method: String,
+        url: String,
+        bearer: String? = null,
+        prefer: String? = null,
+        body: String? = null
+    ): Pair<Int, String> {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 12_000
+            setRequestProperty("apikey", anonKey)
+            setRequestProperty("Authorization", "Bearer ${bearer ?: anonKey}")
+            setRequestProperty("Content-Type", "application/json")
+            if (prefer != null) setRequestProperty("Prefer", prefer)
+            if (body != null) {
+                doOutput = true
+                outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        conn.disconnect()
+        return code to resp
+    }
+}

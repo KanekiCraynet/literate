@@ -38,11 +38,11 @@ fun BantuanScreen(
     val allFaqItems = listOf(
         Pair(
             "Bagaimana cara menyimpan novel ke koleksi pribadi?",
-            "Buka halaman detail novel, lalu tekan tombol Simpan untuk memasukkannya ke dalam rak bacaan Anda (Disimpan, Sedang Dibaca, atau Selesai Dibaca). Seluruh koleksi Anda juga dapat diakses langsung melalui tab Pustaka maupun halaman Profil."
+            "Buka halaman detail novel, lalu tekan tombol Simpan untuk memasukkannya ke dalam rak bacaan Anda. Seluruh koleksi Anda juga dapat diakses langsung melalui tab Pustaka maupun halaman Profil."
         ),
         Pair(
             "Bagaimana sistem terjemahan otomatis bekerja saat membaca?",
-            "Literate menerjemahkan bab novel berbahasa asing (Jepang, Inggris, dan lainnya) ke Bahasa Indonesia secara otomatis dan menyimpannya ke cache lokal perangkat agar pemuatan berikutnya berlangsung instan."
+            "Literate menerjemahkan bab novel berbahasa asing ke Bahasa Indonesia secara otomatis dan menyimpannya ke cache lokal perangkat agar pemuatan berikutnya berlangsung instan."
         ),
         Pair(
             "Apa perbedaan status Tamat dan Ongoing?",

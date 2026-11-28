@@ -45,6 +45,7 @@ import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.components.AppUpdateCard
 import com.literate.novel.ui.components.LiterateBottomBar
 import com.literate.novel.ui.components.LiterateIcons
@@ -52,6 +53,7 @@ import com.literate.novel.ui.components.LiterateTopBar
 import com.literate.novel.ui.components.NavigationTab
 import com.literate.novel.ui.dialogs.AuthDialog
 import com.literate.novel.ui.dialogs.BookmarkDialog
+import com.literate.novel.ui.dialogs.PostLoginUsernameDialog
 import com.literate.novel.ui.dialogs.RatingDialog
 import com.literate.novel.ui.screens.*
 import com.literate.novel.ui.theme.*
@@ -70,6 +72,8 @@ enum class AppSubScreen {
 }
 
 class MainActivity : ComponentActivity() {
+    private var pendingOAuthUri by mutableStateOf<android.net.Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Initialize 2-layer RAM + persistent Disk Cache (up to 150 MB), Downloads & local Guest storage
@@ -77,16 +81,41 @@ class MainActivity : ComponentActivity() {
         DownloadManager.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
+        handleOAuthIntent(intent)
         setContent {
             LiterateTheme {
-                LiterateApp()
+                LiterateApp(
+                    pendingOAuthUri = pendingOAuthUri,
+                    onConsumeOAuthUri = { pendingOAuthUri = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        LiterateCache.trimMemory(level)
+    }
+
+    private fun handleOAuthIntent(intent: android.content.Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "literate" && data.host == "auth-callback") {
+            pendingOAuthUri = data
         }
     }
 }
 
 @Composable
-fun LiterateApp() {
+fun LiterateApp(
+    pendingOAuthUri: android.net.Uri? = null,
+    onConsumeOAuthUri: () -> Unit = {}
+) {
     var currentTab by remember { mutableStateOf(NavigationTab.BERANDA) }
     var currentSubScreen by remember { mutableStateOf(AppSubScreen.NONE) }
     var detailNovelId by remember { mutableStateOf<String?>(null) }
@@ -144,6 +173,19 @@ fun LiterateApp() {
     val showMessage: (String) -> Unit = { msg ->
         coroutineScope.launch {
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(pendingOAuthUri) {
+        val uri = pendingOAuthUri ?: return@LaunchedEffect
+        onConsumeOAuthUri()
+        coroutineScope.launch {
+            val res = SupabaseSync.completeOAuthFromUri(uri)
+            res.onSuccess { needsUser ->
+                if (!needsUser) showMessage("Berhasil masuk dengan Google!")
+            }.onFailure { err ->
+                showMessage(err.message ?: "Gagal masuk dengan Google.")
+            }
         }
     }
 
@@ -219,7 +261,7 @@ fun LiterateApp() {
                             )
                         }
                         Text(
-                            text = "v1.0.2",
+                            text = "v${BuildConfig.VERSION_NAME}",
                             color = TextMuted,
                             fontSize = 11.sp
                         )
@@ -241,11 +283,13 @@ fun LiterateApp() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val sidebarAvatarPath = NovelRepository.avatarImagePath
-                            val sidebarAvatarBitmap = remember(sidebarAvatarPath) {
-                                if (sidebarAvatarPath.isNotBlank() && java.io.File(sidebarAvatarPath).exists()) {
-                                    android.graphics.BitmapFactory.decodeFile(sidebarAvatarPath)?.asImageBitmap()
+                            val sidebarAvatarBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, sidebarAvatarPath) {
+                                value = if (sidebarAvatarPath.isNotBlank()) {
+                                    withContext(Dispatchers.IO) {
+                                        com.literate.novel.ui.components.decodeLocalImageDownsampled(sidebarAvatarPath, 160)
+                                    }
                                 } else null
-                            }
+                            }.value
                             val isGuestMode = !NovelRepository.isLoggedIn
                             Surface(
                                 modifier = Modifier.size(42.dp),
@@ -290,8 +334,8 @@ fun LiterateApp() {
                                 }
                                 if (!isGuestMode) {
                                     Text(
-                                        text = NovelRepository.userProfile.username,
-                                        color = CyanAccent,
+                                        text = "UID: ${NovelRepository.userProfile.uid}",
+                                        color = TextMuted,
                                         fontSize = 12.sp
                                     )
                                 }
@@ -534,9 +578,19 @@ fun LiterateApp() {
                                 },
                                 onReviewClick = { novel -> ratingNovelTarget = novel },
                                 onBookmarkClick = { novel ->
-                                    val nextShelf = if (novel.bookshelf == com.literate.novel.data.BookshelfType.WANT_TO_READ) null else com.literate.novel.data.BookshelfType.WANT_TO_READ
-                                    NovelRepository.updateBookshelf(novel.id, nextShelf)
-                                    showMessage(if (nextShelf != null) "Disimpan ke daftar simpan" else "Dihapus dari daftar simpan")
+                                    when (novel.bookshelf) {
+                                        com.literate.novel.data.BookshelfType.READ -> {
+                                            showMessage("Bacaan tetap ditandai selesai & tersimpan")
+                                        }
+                                        com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
+                                            NovelRepository.updateBookshelf(novel.id, null)
+                                            showMessage("Dihapus dari daftar simpan")
+                                        }
+                                        else -> {
+                                            NovelRepository.updateBookshelf(novel.id, com.literate.novel.data.BookshelfType.WANT_TO_READ)
+                                            showMessage("Disimpan ke daftar simpan")
+                                        }
+                                    }
                                 },
                                 onManageSavedClick = { showMessage("Daftar bacaan tersimpan") },
                                 onComicClick = { cid -> detailComicId = cid },
@@ -703,9 +757,19 @@ fun LiterateApp() {
                                     },
                                     onRateNowClick = { novel -> ratingNovelTarget = novel },
                                     onBookmarkClick = { novel ->
-                                    val nextShelf = if (novel.bookshelf == com.literate.novel.data.BookshelfType.WANT_TO_READ) null else com.literate.novel.data.BookshelfType.WANT_TO_READ
-                                    NovelRepository.updateBookshelf(novel.id, nextShelf)
-                                    showMessage(if (nextShelf != null) "Disimpan ke daftar simpan" else "Dihapus dari daftar simpan")
+                                    when (novel.bookshelf) {
+                                        com.literate.novel.data.BookshelfType.READ -> {
+                                            showMessage("Bacaan tetap ditandai selesai & tersimpan")
+                                        }
+                                        com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
+                                            NovelRepository.updateBookshelf(novel.id, null)
+                                            showMessage("Dihapus dari daftar simpan")
+                                        }
+                                        else -> {
+                                            NovelRepository.updateBookshelf(novel.id, com.literate.novel.data.BookshelfType.WANT_TO_READ)
+                                            showMessage("Disimpan ke daftar simpan")
+                                        }
+                                    }
                                 },
                                     onShowMessage = showMessage
                                 )
@@ -725,10 +789,19 @@ fun LiterateApp() {
                                         comicReadingTarget = cid to chNum
                                     },
                                     onBookmarkClick = { comic ->
-                                        val current = ComicRepository.getComicBookshelf(comic.id)
-                                        val nextShelf = if (current == com.literate.novel.data.BookshelfType.WANT_TO_READ) null else com.literate.novel.data.BookshelfType.WANT_TO_READ
-                                        ComicRepository.updateComicBookshelf(comic, nextShelf)
-                                        showMessage(if (nextShelf != null) "Komik disimpan ke daftar simpan" else "Komik dihapus dari daftar simpan")
+                                        when (ComicRepository.getComicBookshelf(comic.id)) {
+                                            com.literate.novel.data.BookshelfType.READ -> {
+                                                showMessage("Komik tetap ditandai selesai & tersimpan")
+                                            }
+                                            com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
+                                                ComicRepository.updateComicBookshelf(comic, null)
+                                                showMessage("Komik dihapus dari daftar simpan")
+                                            }
+                                            else -> {
+                                                ComicRepository.updateComicBookshelf(comic, com.literate.novel.data.BookshelfType.WANT_TO_READ)
+                                                showMessage("Komik disimpan ke daftar simpan")
+                                            }
+                                        }
                                     },
                                     onShowMessage = showMessage
                                 )
@@ -786,6 +859,10 @@ fun LiterateApp() {
             onDismiss = { showAuthDialog = false },
             onSuccess = showMessage
         )
+    }
+
+    if (SupabaseSync.needsUsernameSetup) {
+        PostLoginUsernameDialog(onSuccess = showMessage)
     }
 }
 

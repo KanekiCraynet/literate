@@ -113,16 +113,15 @@ fun ComicReaderScreen(
                 scrollOffset = listState.firstVisibleItemScrollOffset
             )
         )
-        GuestStorage.saveComicProgressEntry(
-            GuestStorage.ComicProgressEntry(
-                comicId = comicId,
-                title = comic.title,
-                coverUrl = comic.coverUrl,
-                currentChapter = activeChapterNumber,
-                totalChapters = chapters.size.coerceAtLeast(1),
-                path = comic.path,
-                updatedAt = System.currentTimeMillis()
-            )
+        val totalCh = chapters.size.coerceAtLeast(1)
+        val isLastAndFinished = activeChapterNumber >= totalCh &&
+            (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
+            (streamEntries.indexOfLast { it.chapterNumber == activeChapterNumber }.coerceAtLeast(0))
+        ComicRepository.updateComicReadingProgress(
+            comic = comic,
+            currentChapter = activeChapterNumber,
+            totalChapters = totalCh,
+            isChapterFinished = isLastAndFinished
         )
     }
 
@@ -266,6 +265,18 @@ fun ComicReaderScreen(
 
     val hasPrev = activeIndex > 0
     val hasNext = activeIndex < chapters.lastIndex
+
+    LaunchedEffect(comicId, activeChapterNumber, progressPercent, isLoadingPages, hasNext) {
+        val totalCh = chapters.size.coerceAtLeast(1)
+        if (!isLoadingPages && !hasNext && progressPercent >= 100 && activeChapterNumber >= totalCh) {
+            ComicRepository.updateComicReadingProgress(
+                comic = comic,
+                currentChapter = activeChapterNumber,
+                totalChapters = totalCh,
+                isChapterFinished = true
+            )
+        }
+    }
 
     Column(
         modifier = Modifier

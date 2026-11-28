@@ -123,7 +123,7 @@ fun RatingDialog(
                 OutlinedTextField(
                     value = progressTag,
                     onValueChange = { progressTag = it },
-                    placeholder = { Text("Progres baca (opsional, misal: Bab 20)", color = TextMuted, fontSize = 12.sp) },
+                    placeholder = { Text("Progres baca", color = TextMuted, fontSize = 12.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = InputBg,

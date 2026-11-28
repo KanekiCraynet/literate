@@ -177,46 +177,7 @@ fun ProfileMusicPickerSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Segmented Filter Tabs
-            if (searchQuery.isBlank()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = CardDark
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val tabs = listOf("Untuk Anda", "Sedang Tren", "Tersimpan")
-                        tabs.forEachIndexed { idx, label ->
-                            val active = selectedTab == idx
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { selectedTab = idx },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (active) Color.White else Color.Transparent
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (active) Color.Black else TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            val displayList = if (searchQuery.isBlank() && selectedTab == 2) savedTracks else tracks
+            val displayList = tracks
 
             LaunchedEffect(displayList.firstOrNull()?.videoId) {
                 val first = displayList.firstOrNull()
@@ -244,11 +205,7 @@ fun ProfileMusicPickerSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (selectedTab == 2 && searchQuery.isBlank()) {
-                                "Belum ada musik tersimpan."
-                            } else {
-                                "Tidak ada lagu ditemukan."
-                            },
+                            text = "Tidak ada lagu ditemukan.",
                             color = TextSecondary,
                             fontSize = 13.sp
                         )
@@ -350,19 +307,6 @@ fun ProfileMusicPickerSheet(
                                             fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            val nowSaved = NovelRepository.toggleSavedMusicTrack(track)
-                                            onShowMessage(if (nowSaved) "Disimpan ke Tersimpan" else "Dihapus dari Tersimpan")
-                                        }
-                                    ) {
-                                        BookmarkGlyph(
-                                            filled = isSaved,
-                                            color = if (isSaved) Color.White else TextSecondary,
-                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }

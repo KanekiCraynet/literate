@@ -13,12 +13,14 @@ enum class ComicType(val label: String) {
     WEBTOON("Webtoon")
 }
 
+@androidx.compose.runtime.Immutable
 data class ComicChapter(
     val number: Int,
     val title: String,
     val path: String
 )
 
+@androidx.compose.runtime.Immutable
 data class ComicItem(
     val id: String,
     val title: String,

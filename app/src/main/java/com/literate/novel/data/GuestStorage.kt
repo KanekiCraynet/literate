@@ -49,12 +49,18 @@ data class WordReplaceRule(
 object GuestStorage {
     private const val PREFS_NAME = "literate_guest_storage_v1"
     private var prefs: SharedPreferences? = null
+    private var appFilesDir: java.io.File? = null
 
     fun init(context: Context) {
         if (prefs == null) {
             prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         }
+        if (appFilesDir == null) {
+            appFilesDir = context.applicationContext.filesDir
+        }
     }
+
+    fun getAppFilesDir(): java.io.File? = appFilesDir
 
     // --- Profile & Account ---
 
@@ -66,10 +72,12 @@ object GuestStorage {
     ) {
         val p = prefs ?: return
         p.edit()
-            .putString("profile_name", profile.name)
+            .putString("profile_name", CryptoVault.encryptLocal(profile.name))
             .putString("profile_username", profile.username)
-            .putString("profile_email", profile.email)
-            .putString("profile_bio", profile.bio)
+            .putString("profile_email", CryptoVault.encryptLocal(profile.email))
+            .putString("profile_bio", CryptoVault.encryptLocal(profile.bio))
+            .putLong("profile_uid", profile.uid)
+            .putLong("profile_username_updated_at", profile.usernameUpdatedAtMs)
             .putString("profile_genres", JSONArray(profile.favoriteGenres).toString())
             .putBoolean("is_logged_in", isLoggedIn)
             .putString("avatar_text", avatarText)
@@ -83,7 +91,7 @@ object GuestStorage {
             name = "Tamu (Guest)",
             username = "@guest",
             email = "",
-            bio = "Data bacaanmu tersimpan otomatis di perangkat ini.",
+            bio = "No bio yet",
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
@@ -101,15 +109,20 @@ object GuestStorage {
             }
         } catch (_: Exception) {
         }
+        val rawName = p.getString("profile_name", defaultProfile.name) ?: defaultProfile.name
+        val rawEmail = p.getString("profile_email", "") ?: ""
+        val rawBio = p.getString("profile_bio", defaultProfile.bio) ?: defaultProfile.bio
         val profile = UserProfile(
-            name = p.getString("profile_name", defaultProfile.name) ?: defaultProfile.name,
+            name = CryptoVault.decryptLocal(rawName).ifBlank { defaultProfile.name },
             username = p.getString("profile_username", defaultProfile.username) ?: defaultProfile.username,
-            email = p.getString("profile_email", "") ?: "",
-            bio = p.getString("profile_bio", defaultProfile.bio) ?: defaultProfile.bio,
+            email = CryptoVault.decryptLocal(rawEmail),
+            bio = CryptoVault.decryptLocal(rawBio).ifBlank { defaultProfile.bio },
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
-            favoriteGenres = genres
+            favoriteGenres = genres,
+            uid = p.getLong("profile_uid", 80000001L),
+            usernameUpdatedAtMs = p.getLong("profile_username_updated_at", 0L)
         )
         return Quadruple(
             profile,
@@ -764,6 +777,151 @@ object GuestStorage {
         return result
     }
 
+    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String) {
+        val p = prefs ?: return
+        p.edit()
+            .putString("sb_access_token", CryptoVault.encryptLocal(accessToken))
+            .putString("sb_refresh_token", CryptoVault.encryptLocal(refreshToken))
+            .putString("sb_user_id", CryptoVault.encryptLocal(userId))
+            .apply()
+    }
+
+    fun loadSupabaseAccessToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_access_token", "") ?: "")
+    fun loadSupabaseRefreshToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_refresh_token", "") ?: "")
+    fun loadSupabaseUserId(): String = CryptoVault.decryptLocal(prefs?.getString("sb_user_id", "") ?: "")
+
+    fun savePendingPkceVerifier(verifier: String) {
+        prefs?.edit()?.putString("sb_pkce_verifier", CryptoVault.encryptLocal(verifier))?.apply()
+    }
+
+    fun loadPendingPkceVerifier(): String = CryptoVault.decryptLocal(prefs?.getString("sb_pkce_verifier", "") ?: "")
+
+    fun clearPendingPkceVerifier() {
+        prefs?.edit()?.remove("sb_pkce_verifier")?.apply()
+    }
+
+    private const val EMAIL_SEND_COOLDOWN_MS = 3_600_000L
+
+    fun getEmailCooldownRemainingMs(purpose: String, email: String): Long {
+        val p = prefs ?: return 0L
+        val clean = email.trim().lowercase()
+        if (clean.isBlank()) return 0L
+        val lastSent = p.getLong("email_cd_${purpose}_$clean", 0L)
+        if (lastSent <= 0L) return 0L
+        val elapsed = System.currentTimeMillis() - lastSent
+        return (EMAIL_SEND_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+    }
+
+    fun recordEmailSentTimestamp(purpose: String, email: String) {
+        val p = prefs ?: return
+        val clean = email.trim().lowercase()
+        if (clean.isBlank()) return
+        p.edit().putLong("email_cd_${purpose}_$clean", System.currentTimeMillis()).apply()
+    }
+
+    fun saveCloudKey(keyBytes: ByteArray) {
+        val p = prefs ?: return
+        val b64 = android.util.Base64.encodeToString(keyBytes, android.util.Base64.NO_WRAP)
+        p.edit().putString("sb_cloud_key", CryptoVault.encryptLocal(b64)).apply()
+    }
+
+    fun loadCloudKey(): ByteArray? {
+        val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key", "") ?: "")
+        if (raw.isBlank()) return null
+        return try {
+            android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun clearSupabaseSession() {
+        val p = prefs ?: return
+        p.edit()
+            .remove("sb_access_token")
+            .remove("sb_refresh_token")
+            .remove("sb_user_id")
+            .remove("sb_cloud_key")
+            .apply()
+    }
+
+    fun clearAccountLocalData() {
+        val p = prefs ?: return
+        val editor = p.edit()
+            .remove("bookshelves_json")
+            .remove("reading_progress_json")
+            .remove("comic_bookshelves_json")
+            .remove("comic_bookmarked_meta_json")
+            .remove("comic_library_progress_json")
+            .remove("profile_avatar_img")
+            .remove("profile_banner_img")
+            .remove("profile_banner_color")
+            .remove("profile_music_json")
+            .remove("saved_music_tracks_json")
+            .remove("user_reviews_json")
+        for (key in p.all.keys) {
+            if (key.startsWith("reader_scroll_") ||
+                key.startsWith("comic_scroll_") ||
+                key.startsWith("app_") ||
+                key.startsWith("notif_") ||
+                key.startsWith("priv_")
+            ) {
+                editor.remove(key)
+            }
+        }
+        editor.apply()
+    }
+
+    fun allocateNextLocalUid(): Long {
+        val p = prefs ?: return 80000001L
+        val next = p.getLong("local_next_uid", 80000001L)
+        p.edit().putLong("local_next_uid", next + 1L).apply()
+        return next
+    }
+
+    fun registerLocalAccount(username: String, email: String) {
+        val p = prefs ?: return
+        val cleanHandle = "@" + username.trim().removePrefix("@").lowercase()
+        if (cleanHandle.length <= 1) return
+        val mapJson = try {
+            JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        mapJson.put(cleanHandle, email.trim())
+        p.edit().putString("local_username_email_map", mapJson.toString()).apply()
+    }
+
+    fun replaceLocalUsername(oldUsername: String, newUsername: String, email: String) {
+        val p = prefs ?: return
+        val oldHandle = "@" + oldUsername.trim().removePrefix("@").lowercase()
+        val newHandle = "@" + newUsername.trim().removePrefix("@").lowercase()
+        val mapJson = try {
+            JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        if (oldHandle != newHandle && oldHandle.length > 1) {
+            mapJson.remove(oldHandle)
+        }
+        if (newHandle.length > 1) {
+            mapJson.put(newHandle, email.trim())
+        }
+        p.edit().putString("local_username_email_map", mapJson.toString()).apply()
+    }
+
+    fun isLocalUsernameTaken(username: String, currentUsername: String): Boolean {
+        val p = prefs ?: return false
+        val target = "@" + username.trim().removePrefix("@").lowercase()
+        val current = "@" + currentUsername.trim().removePrefix("@").lowercase()
+        if (target == current) return false
+        return try {
+            val mapJson = JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
+            mapJson.has(target)
+        } catch (_: Exception) {
+            false
+        }
+    }
 
 }
 

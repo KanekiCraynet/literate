@@ -72,12 +72,30 @@ fun SystemBarsFullscreenEffect(isFullscreen: Boolean) {
 
 // 2-Layer RAM + Disk Image Cache & Multi-Source Cover Resolver (MangaUpdates + AniList + MangaDex + Google Books)
 object ImageCache {
-    private val resolveSemaphore = Semaphore(8)
-    val imageDownloadSemaphore = Semaphore(6)
+    private val resolveSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 8) }
+    val imageDownloadSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 10) }
+    private val missingCoverKeys = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     fun getRam(key: String): Bitmap? = LiterateCache.getBitmapFromRam(key)
     fun getDisk(key: String): Bitmap? = LiterateCache.getBitmapFromDisk(key)
     fun put(key: String, bitmap: Bitmap) = LiterateCache.putBitmap(key, bitmap)
+    fun putRamOnly(key: String, bitmap: Bitmap) = LiterateCache.putRamOnly(key, bitmap)
+
+    fun isSafeExternalHttpsUrl(rawUrl: String): Boolean {
+        return try {
+            val u = URL(rawUrl)
+            if (!u.protocol.equals("https", ignoreCase = true)) return false
+            val h = u.host?.lowercase() ?: return false
+            h != "localhost" &&
+                !h.startsWith("127.") &&
+                !h.startsWith("10.") &&
+                !h.startsWith("192.168.") &&
+                !h.startsWith("169.254.") &&
+                h != "0.0.0.0"
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     suspend fun resolveCoverUrl(title: String): String {
         val normalized = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
@@ -93,9 +111,11 @@ object ImageCache {
         if (cleanTitle.isBlank()) return ""
 
         LiterateCache.getCachedCoverUrl(cleanKey)?.let { return it }
+        if (missingCoverKeys.contains(cleanKey)) return ""
 
         return resolveSemaphore.withPermit {
             LiterateCache.getCachedCoverUrl(cleanKey)?.let { return@withPermit it }
+            if (missingCoverKeys.contains(cleanKey)) return@withPermit ""
 
             // Multi-source cover resolver: AniList -> NovelFire -> MangaUpdates -> Kitsu -> MangaDex -> Google Books -> EN fallback -> Bing Image
             var found = fetchAniListCover(cleanTitle)
@@ -124,6 +144,9 @@ object ImageCache {
 
             if (found.isNotBlank()) {
                 LiterateCache.putCachedCoverUrl(cleanKey, found)
+            } else {
+                if (missingCoverKeys.size > 1000) missingCoverKeys.clear()
+                missingCoverKeys.add(cleanKey)
             }
             found
         }
@@ -459,7 +482,54 @@ private fun decodeDownsampledBitmap(
         inSampleSize = sampleSize
         inPreferredConfig = Bitmap.Config.RGB_565
     }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    return try {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    } catch (_: OutOfMemoryError) {
+        decodeOpts.inSampleSize = sampleSize * 2
+        try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+}
+
+fun decodeLocalImageDownsampled(filePath: String, maxPx: Int = 256): androidx.compose.ui.graphics.ImageBitmap? {
+    if (filePath.isBlank()) return null
+    return decodeDownsampledFile(filePath, reqMaxPx = maxPx, highRes = false)?.asImageBitmap()
+}
+
+private fun decodeDownsampledFile(
+    filePath: String,
+    reqMaxPx: Int = 800,
+    highRes: Boolean = false
+): Bitmap? {
+    val file = java.io.File(filePath)
+    if (!file.exists()) return null
+    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(filePath, boundsOpts)
+    var sampleSize = 1
+    if (highRes) {
+        while (boundsOpts.outWidth / sampleSize > 1600) sampleSize *= 2
+    } else {
+        val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+        while (maxDim / sampleSize > reqMaxPx) sampleSize *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize
+        inPreferredConfig = if (highRes && boundsOpts.outHeight <= 4000) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+    }
+    return try {
+        BitmapFactory.decodeFile(filePath, decodeOpts)
+    } catch (_: OutOfMemoryError) {
+        decodeOpts.inSampleSize = sampleSize * 2
+        decodeOpts.inPreferredConfig = Bitmap.Config.RGB_565
+        try {
+            BitmapFactory.decodeFile(filePath, decodeOpts)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
 }
 
 private val bookCoverPalettes = listOf(
@@ -500,11 +570,14 @@ fun NetworkImage(
                     }
                     if (url.startsWith("file://")) {
                         val filePath = url.removePrefix("file://")
-                        val opts = BitmapFactory.Options().apply {
-                            inPreferredConfig = if (highRes) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
-                        }
-                        return@withContext BitmapFactory.decodeFile(filePath, opts)?.also {
-                            ImageCache.put(cacheKey, it)
+                        val localFile = java.io.File(filePath)
+                        if (!LiterateCache.isSafeLocalMediaFile(localFile)) return@withContext null
+                        return@withContext decodeDownsampledFile(
+                            filePath,
+                            reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
+                            highRes = highRes
+                        )?.also {
+                            ImageCache.putRamOnly(cacheKey, it)
                         }
                     }
                     ImageCache.getDisk(cacheKey)?.let { return@withContext it }
@@ -515,11 +588,11 @@ fun NetworkImage(
                         ImageCache.resolveCoverUrl(fallbackTitle)
                     } else ""
 
-                    if (targetUrl.isBlank()) return@withContext null
+                    if (targetUrl.isBlank() || !ImageCache.isSafeExternalHttpsUrl(targetUrl)) return@withContext null
 
                     val targetCacheKey = if (highRes) "hd_$targetUrl" else targetUrl
                     ImageCache.getDisk(targetCacheKey)?.let {
-                        ImageCache.put(cacheKey, it)
+                        ImageCache.putRamOnly(cacheKey, it)
                         return@withContext it
                     }
 
@@ -573,9 +646,13 @@ fun NetworkImage(
                         }
                         downloaded
                     } ?: return@withContext null
-                    decodeDownsampledBitmap(bytes, highRes = highRes)?.also {
+                    decodeDownsampledBitmap(
+                        bytes,
+                        reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
+                        highRes = highRes
+                    )?.also {
                         ImageCache.put(cacheKey, it)
-                        if (targetCacheKey != cacheKey) ImageCache.put(targetCacheKey, it)
+                        if (targetCacheKey != cacheKey) ImageCache.putRamOnly(targetCacheKey, it)
                     }
                 } catch (_: Exception) {
                     null
@@ -737,11 +814,11 @@ fun LiterateTopBar(
 
         if (isLoggedIn) {
             Spacer(modifier = Modifier.width(8.dp))
-            val avatarBitmap = remember(userAvatarImagePath) {
-                if (userAvatarImagePath.isNotBlank() && java.io.File(userAvatarImagePath).exists()) {
-                    BitmapFactory.decodeFile(userAvatarImagePath)?.asImageBitmap()
+            val avatarBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, userAvatarImagePath) {
+                value = if (userAvatarImagePath.isNotBlank()) {
+                    withContext(Dispatchers.IO) { decodeLocalImageDownsampled(userAvatarImagePath, 128) }
                 } else null
-            }
+            }.value
             Surface(
                 modifier = Modifier
                     .size(34.dp)

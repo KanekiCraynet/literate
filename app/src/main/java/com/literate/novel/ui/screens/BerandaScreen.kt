@@ -42,7 +42,7 @@ fun BerandaScreen(
         allNovels.filter { it.bookshelf == BookshelfType.CURRENTLY_READING }
     }
     val spotlightNovel = remember(allNovels) {
-        allNovels.firstOrNull { it.id == "lotm" } ?: allNovels.first()
+        allNovels.firstOrNull { it.id == "lotm" } ?: allNovels.firstOrNull()
     }
     val remoteNovels = NovelRepository.remoteNovels
     val catalogNovels = remember(allNovels, remoteNovels) {
@@ -65,7 +65,8 @@ fun BerandaScreen(
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
         // 1. Full-Bleed Editorial Hero Showcase (Borderless, Cinema Scrim)
-        item {
+        if (spotlightNovel != null) {
+        item(key = "hero_${spotlightNovel.id}") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -183,6 +184,7 @@ fun BerandaScreen(
                     }
                 }
             }
+        }
         }
 
         // 2. Genre Pills (Borderless Tonal Capsules)

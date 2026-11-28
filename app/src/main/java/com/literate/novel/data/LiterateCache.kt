@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -17,9 +18,20 @@ import java.util.concurrent.ConcurrentHashMap
  * - Cover URL map (SakuraNovel title -> HD cover URL): Persisted JSON map on disk
  */
 object LiterateCache {
-    private const val MAX_RAM_BYTES = 24 * 1024 * 1024          // 24 MB RAM (smooth & lightweight)
+    private val INITIAL_RAM_BYTES: Int = (Runtime.getRuntime().maxMemory() / 8L)
+        .toInt()
+        .coerceIn(10 * 1024 * 1024, 64 * 1024 * 1024)
     private const val MAX_DISK_IMAGE_BYTES = 150L * 1024 * 1024 // 150 MB Disk image cache
     private const val API_TTL_MS = 24L * 60 * 60 * 1000         // 24 hours
+
+    @Volatile
+    var isLowRamDeviceTier: Boolean = false
+        private set
+
+    private val cacheScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    private val diskWriteCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
     private var appContext: Context? = null
     private var rootDir: File? = null
@@ -27,37 +39,75 @@ object LiterateCache {
     private var apiDir: File? = null
     private var coverMapFile: File? = null
 
-    private val ramImages = object : LruCache<String, Bitmap>(MAX_RAM_BYTES) {
+    private val ramImages = object : LruCache<String, Bitmap>(INITIAL_RAM_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
     private val coverUrlMap = ConcurrentHashMap<String, String>()
-    private val bundledCoverNames = HashSet<String>()
+    private val bundledCoverNames = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    @Volatile
+    private var assetsScanned = false
 
     fun init(context: Context) {
         if (rootDir != null) return
         val appCtx = context.applicationContext
         appContext = appCtx
+
+        // Hardware-adaptive RAM cache sizing: ultra-light on 2GB RAM, ultra-spacious on 4GB-16GB+ RAM
+        try {
+            val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            val totalRam = memInfo.totalMem
+            val lowRam = (am?.isLowRamDevice == true) || (totalRam in 1L..2_700_000_000L)
+            isLowRamDeviceTier = lowRam
+            val maxHeap = Runtime.getRuntime().maxMemory()
+            val targetRamBytes = if (lowRam) {
+                (maxHeap / 10L).toInt().coerceIn(10 * 1024 * 1024, 20 * 1024 * 1024)
+            } else {
+                (maxHeap / 5L).toInt().coerceIn(32 * 1024 * 1024, 96 * 1024 * 1024)
+            }
+            ramImages.resize(targetRamBytes)
+        } catch (_: Exception) {
+        }
+
         val base = File(appCtx.cacheDir, "literate_cache")
         val img = File(base, "images")
         val api = File(base, "api")
-        img.mkdirs()
-        api.mkdirs()
         rootDir = base
         imagesDir = img
         apiDir = api
         coverMapFile = File(base, "cover_urls.json")
-        try {
-            appCtx.assets.list("covers")?.forEach { name ->
-                bundledCoverNames.add(name)
+
+        cacheScope.launch {
+            img.mkdirs()
+            api.mkdirs()
+            try {
+                appCtx.assets.list("covers")?.forEach { name ->
+                    bundledCoverNames.add(name)
+                }
+            } catch (_: Exception) {
+            } finally {
+                assetsScanned = true
             }
-        } catch (_: Exception) {
+            loadCoverUrlMapFromDisk()
         }
-        loadCoverUrlMapFromDisk()
+    }
+
+    fun isSafeLocalMediaFile(file: File): Boolean {
+        val ctx = appContext ?: return false
+        return try {
+            val canon = file.canonicalPath
+            val safeFiles = ctx.filesDir.canonicalPath + File.separator
+            val safeCache = ctx.cacheDir.canonicalPath + File.separator
+            canon.startsWith(safeFiles) || canon.startsWith(safeCache)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun hasAsset(assetPath: String): Boolean {
-        if (assetPath.startsWith("covers/")) {
+        if (assetPath.startsWith("covers/") && assetsScanned) {
             return bundledCoverNames.contains(assetPath.removePrefix("covers/"))
         }
         val ctx = appContext ?: return false
@@ -105,6 +155,20 @@ object LiterateCache {
 
     fun getBitmapFromRam(key: String): Bitmap? = ramImages.get(key)
 
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        when {
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
+                ramImages.evictAll()
+            }
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
+                ramImages.trimToSize(ramImages.maxSize() / 2)
+            }
+        }
+    }
+
     fun getBitmapFromDisk(key: String): Bitmap? {
         ramImages.get(key)?.let { return it }
         val dir = imagesDir ?: return null
@@ -123,17 +187,27 @@ object LiterateCache {
         }
     }
 
+    fun putRamOnly(key: String, bitmap: Bitmap) {
+        ramImages.put(key, bitmap)
+    }
+
     fun putBitmap(key: String, bitmap: Bitmap) {
         ramImages.put(key, bitmap)
         val dir = imagesDir ?: return
-        try {
-            val file = File(dir, "${md5(key)}.jpg")
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        cacheScope.launch {
+            try {
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, "${md5(key)}.jpg")
+                if (!file.exists() || file.length() == 0L) {
+                    FileOutputStream(file).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    }
+                    if (diskWriteCounter.incrementAndGet() % 40 == 0) {
+                        trimImageDiskCacheIfNeeded(dir)
+                    }
+                }
+            } catch (_: Exception) {
             }
-            trimImageDiskCacheIfNeeded(dir)
-        } catch (_: Exception) {
-            // Ignore disk write errors
         }
     }
 

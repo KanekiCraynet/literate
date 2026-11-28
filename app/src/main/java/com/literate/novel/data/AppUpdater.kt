@@ -92,7 +92,11 @@ object AppUpdater {
                 val tagName = json.optString("tag_name", "").trim()
                 val cleanRemoteVersion = cleanVersion(tagName)
                 if (cleanRemoteVersion.isBlank() || !isNewerVersion(cleanRemoteVersion, currentVersion)) {
-                    withContext(Dispatchers.Main) { availableUpdate = null }
+                    File(appContext.cacheDir, "updates").listFiles()?.forEach { it.delete() }
+                    withContext(Dispatchers.Main) {
+                        availableUpdate = null
+                        downloadedApkFile = null
+                    }
                     lastCheckMs = System.currentTimeMillis()
                     return@launch
                 }
@@ -192,6 +196,9 @@ object AppUpdater {
                             if (read == -1) break
                             output.write(buffer, 0, read)
                             totalRead += read
+                            if (totalRead > 150L * 1024 * 1024) {
+                                throw SecurityException("Ukuran file update melebihi batas aman (150 MB).")
+                            }
                             windowBytes += read
 
                             val now = System.currentTimeMillis()
@@ -260,6 +267,12 @@ object AppUpdater {
 
     fun installApk(context: Context, file: File) {
         if (!file.exists()) return
+        if (!verifyApkSignature(context, file)) {
+            errorMessage = "Verifikasi tanda tangan APK gagal. Update dibatalkan demi keamanan."
+            file.delete()
+            downloadedApkFile = null
+            return
+        }
         try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -272,10 +285,47 @@ object AppUpdater {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun verifyApkSignature(context: Context, apkFile: File): Boolean {
+        return try {
+            val pm = context.packageManager
+            val installedSigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet() ?: emptySet()
+            } else {
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
+                    .signatures?.map { it.toCharsString() }?.toSet() ?: emptySet()
+            }
+            val archiveInfo = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+            } ?: return false
+            if (archiveInfo.packageName != context.packageName) return false
+            val archiveSigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                archiveInfo.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet() ?: emptySet()
+            } else {
+                archiveInfo.signatures?.map { it.toCharsString() }?.toSet() ?: emptySet()
+            }
+            installedSigs.isNotEmpty() && installedSigs == archiveSigs
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isTrustedGithubHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "github.com" || h.endsWith(".github.com") || h.endsWith(".githubusercontent.com")
+    }
+
     private fun openFollowingRedirects(startUrl: String): HttpURLConnection {
         var currentUrl = startUrl
         repeat(6) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            val parsed = URL(currentUrl)
+            if (!parsed.protocol.equals("https", ignoreCase = true) || !isTrustedGithubHost(parsed.host)) {
+                throw SecurityException("Host download tidak tepercaya: ${parsed.host}")
+            }
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 20_000
@@ -286,7 +336,7 @@ object AppUpdater {
                 val loc = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (loc.isNullOrBlank()) throw IllegalStateException("Redirect kosong")
-                currentUrl = URL(URL(currentUrl), loc).toString()
+                currentUrl = URL(parsed, loc).toString()
             } else {
                 return conn
             }

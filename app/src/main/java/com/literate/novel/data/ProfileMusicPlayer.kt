@@ -62,8 +62,19 @@ object ProfileMusicPlayer {
         webView = wv
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
+        wv.settings.allowFileAccess = false
+        wv.settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        wv.settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        wv.settings.allowUniversalAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        wv.settings.setGeolocationEnabled(false)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            wv.settings.safeBrowsingEnabled = true
+        }
         wv.settings.mediaPlaybackRequiresUserGesture = false
-        wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         wv.settings.userAgentString =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         wv.webChromeClient = WebChromeClient()
@@ -94,6 +105,16 @@ object ProfileMusicPlayer {
             "AndroidBridge"
         )
         wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return true
+                val host = uri.host?.lowercase() ?: return true
+                val allowed = uri.scheme == "https" && (
+                    host == "youtube.com" || host.endsWith(".youtube.com") ||
+                        host == "youtu.be" || host.endsWith(".googlevideo.com") || host.endsWith(".ytimg.com")
+                    )
+                return !allowed
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (url == null || url == "about:blank") return

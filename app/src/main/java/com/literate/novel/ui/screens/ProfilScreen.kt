@@ -85,16 +85,20 @@ fun ProfilScreen(
     val profile = NovelRepository.userProfile
     val avatarImagePath = NovelRepository.avatarImagePath
     val bannerImagePath = NovelRepository.bannerImagePath
-    val avatarBitmap = remember(avatarImagePath) {
-        if (avatarImagePath.isNotBlank() && File(avatarImagePath).exists()) {
-            BitmapFactory.decodeFile(avatarImagePath)?.asImageBitmap()
+    val avatarBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, avatarImagePath) {
+        value = if (avatarImagePath.isNotBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.literate.novel.ui.components.decodeLocalImageDownsampled(avatarImagePath, 256)
+            }
         } else null
-    }
-    val bannerBitmap = remember(bannerImagePath) {
-        if (bannerImagePath.isNotBlank() && File(bannerImagePath).exists()) {
-            BitmapFactory.decodeFile(bannerImagePath)?.asImageBitmap()
+    }.value
+    val bannerBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, bannerImagePath) {
+        value = if (bannerImagePath.isNotBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.literate.novel.ui.components.decodeLocalImageDownsampled(bannerImagePath, 720)
+            }
         } else null
-    }
+    }.value
     val profileMusic = NovelRepository.profileMusic
     var showMusicPicker by remember { mutableStateOf(false) }
     var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
@@ -680,51 +684,70 @@ private fun GuestProfilePrompt(
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier.widthIn(max = 280.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "Masuk ke Akun Literate",
-                color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Masuk atau daftar untuk melihat dan mengatur profilmu.",
-                color = TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Button(
-                onClick = onSignInClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color.Black
-                )
+        if (com.literate.novel.data.SupabaseSync.isSyncingAuthProfile) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Sign In", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                CircularProgressIndicator(
+                    color = MintPrimary,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(36.dp)
+                )
+                Text(
+                    text = "Memuat profil...",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
-            OutlinedButton(
-                onClick = onSignUpClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = TextPrimary
-                )
+        } else {
+            Column(
+                modifier = Modifier.widthIn(max = 280.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Sign Up", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Masuk ke Akun Literate",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Masuk atau daftar untuk melihat dan mengatur profilmu.",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Button(
+                    onClick = onSignInClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text("Sign In", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onSignUpClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = TextPrimary
+                    )
+                ) {
+                    Text("Sign Up", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

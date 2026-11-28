@@ -265,7 +265,7 @@ fun GlobalSearchScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Ketik judul novel, manga, manhwa, atau webtoon.\nMendukung singkatan & judul alternatif (mis. LOTM, ORV, TBATE).",
+                        text = "Ketik judul novel, manga, manhwa, atau webtoon.\nMendukung singkatan & judul alternatif.",
                         color = TextMuted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp

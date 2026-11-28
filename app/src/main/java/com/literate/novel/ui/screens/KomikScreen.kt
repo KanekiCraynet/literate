@@ -560,7 +560,7 @@ fun ComicDetailScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = comic.genres.joinToString(" · "),
+                            text = comic.genres.map { com.literate.novel.data.NovelRepository.normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct().joinToString(" · "),
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -632,7 +632,7 @@ fun ComicDetailScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = currentShelf?.label ?: "Simpan",
+                        text = if (currentShelf != null) "Disimpan" else "Simpan",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -677,7 +677,7 @@ fun ComicDetailScreen(
                         onValueChange = { chapterQuery = it },
                         placeholder = {
                             Text(
-                                text = "Cari nomor chapter (mis. 1500)...",
+                                text = "Cari nomor chapter...",
                                 color = TextMuted,
                                 fontSize = 12.sp
                             )

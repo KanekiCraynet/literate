@@ -399,12 +399,19 @@ fun ReaderScreen(
 
     LaunchedEffect(novelId, visibleChapterNumber) {
         if (visibleChapterNumber != currentChapterNumber) {
-            NovelRepository.updateReadingProgress(novelId, visibleChapterNumber)
+            NovelRepository.updateReadingProgress(novelId, visibleChapterNumber, isChapterFinished = false)
         }
     }
 
     val hasPrev = currentIndex > 0
     val hasNext = currentIndex < chapters.lastIndex || NovelRepository.hasMoreChapters(novelId)
+
+    LaunchedEffect(novelId, visibleChapterNumber, chapterProgressPercent, isLoadingContent, hasNext) {
+        val totalCh = (novel?.chapters ?: chapters.size).coerceAtLeast(1)
+        if (!isLoadingContent && !hasNext && chapterProgressPercent >= 100 && visibleChapterNumber >= totalCh) {
+            NovelRepository.updateReadingProgress(novelId, visibleChapterNumber, isChapterFinished = true)
+        }
+    }
 
     val goToNextChapter: () -> Unit = {
         scope.launch {
@@ -1167,7 +1174,7 @@ fun ReaderScreen(
             title = {
                 Column {
                     Text(
-                        text = "Ganti Kata (Khusus Novel Ini)",
+                        text = "Ganti Kata",
                         color = TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -1185,7 +1192,7 @@ fun ReaderScreen(
                     OutlinedTextField(
                         value = fromWord,
                         onValueChange = { fromWord = it },
-                        placeholder = { Text("Kata asli (misal: aku)", color = TextMuted, fontSize = 12.sp) },
+                        placeholder = { Text("Kata asli", color = TextMuted, fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = InputBg,
@@ -1202,7 +1209,7 @@ fun ReaderScreen(
                     OutlinedTextField(
                         value = toWord,
                         onValueChange = { toWord = it },
-                        placeholder = { Text("Ganti menjadi (misal: lu)", color = TextMuted, fontSize = 12.sp) },
+                        placeholder = { Text("Ganti menjadi", color = TextMuted, fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = InputBg,

@@ -1,5 +1,8 @@
 package com.literate.novel.data
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class ChapterItem(
     val number: Int,
     val title: String,
@@ -10,6 +13,7 @@ data class ChapterItem(
     val externalUrl: String? = null
 )
 
+@Immutable
 data class CommentItem(
     val id: String,
     val userName: String,
@@ -18,6 +22,7 @@ data class CommentItem(
     val timestampText: String = "Baru saja"
 )
 
+@Immutable
 data class ReviewItem(
     val id: String,
     val userName: String,
@@ -29,6 +34,7 @@ data class ReviewItem(
     val helpfulCount: Int = 0
 )
 
+@Immutable
 data class ReadingProgress(
     val currentChapter: Int,
     val totalChapters: Int,
@@ -42,9 +48,10 @@ enum class BookshelfType(val label: String) {
     WANT_TO_READ("Disimpan"),
     CURRENTLY_READING("Sedang Dibaca"),
     READ("Selesai Dibaca"),
-    DNF("Did Not Finish (DNF)")
+    DNF("Did Not Finish")
 }
 
+@Immutable
 data class Novel(
     val id: String,
     val title: String,
@@ -68,6 +75,7 @@ data class Novel(
     val originalTitle: String = ""
 )
 
+@Immutable
 data class UserProfile(
     val name: String,
     val username: String,
@@ -76,9 +84,12 @@ data class UserProfile(
     val totalCollections: Int,
     val totalReading: Int,
     val totalFinished: Int,
-    val favoriteGenres: List<String>
+    val favoriteGenres: List<String>,
+    val uid: Long = 80000001L,
+    val usernameUpdatedAtMs: Long = 0L
 )
 
+@Immutable
 data class NotificationSettings(
     val appNotification: Boolean = true,
     val emailNotification: Boolean = false,
@@ -90,6 +101,7 @@ data class NotificationSettings(
     val quietTimeRange: String = "22.00 – 07.00"
 )
 
+@Immutable
 data class PrivacySettings(
     val profileVisibility: String = "Publik", // "Publik" or "Privat"
     val showLibrary: Boolean = false,
@@ -97,12 +109,14 @@ data class PrivacySettings(
     val showRatingAndReview: Boolean = true
 )
 
+@Immutable
 data class FaqItem(
     val question: String,
     val answer: String,
     val isExpanded: Boolean = false
 )
 
+@Immutable
 data class ProfileMusicTrack(
     val videoId: String,
     val title: String,

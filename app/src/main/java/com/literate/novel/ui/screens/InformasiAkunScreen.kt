@@ -303,7 +303,7 @@ fun InformasiAkunScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = ButtonDarkBg, contentColor = MintSecondary),
                         shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Upload Font (.ttf / .otf)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Upload Font", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             },

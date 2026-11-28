@@ -139,7 +139,7 @@ object KomikIndoApi {
             val resolvedGenres = if (genreHint != "Semua" && genreHint.isNotBlank()) {
                 listOf(genreHint)
             } else {
-                listOf("Bahasa Indonesia")
+                emptyList()
             }
 
             result.add(

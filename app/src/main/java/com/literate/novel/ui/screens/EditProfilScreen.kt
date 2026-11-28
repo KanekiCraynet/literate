@@ -41,7 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ProfileMusicTrack
+import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.components.ImageCropDialog
+import com.literate.novel.ui.dialogs.UsernameCheckTrailingIcon
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.ProfileMusicPickerSheet
 import com.literate.novel.ui.components.ProfileMusicTrimmerSheet
@@ -90,16 +94,20 @@ fun EditProfilScreen(
         }
     }
 
-    val avatarBitmap = remember(avatarImagePath) {
-        if (avatarImagePath.isNotBlank() && File(avatarImagePath).exists()) {
-            BitmapFactory.decodeFile(avatarImagePath)?.asImageBitmap()
+    val avatarBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, avatarImagePath) {
+        value = if (avatarImagePath.isNotBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.literate.novel.ui.components.decodeLocalImageDownsampled(avatarImagePath, 256)
+            }
         } else null
-    }
-    val bannerBitmap = remember(bannerImagePath) {
-        if (bannerImagePath.isNotBlank() && File(bannerImagePath).exists()) {
-            BitmapFactory.decodeFile(bannerImagePath)?.asImageBitmap()
+    }.value
+    val bannerBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, bannerImagePath) {
+        value = if (bannerImagePath.isNotBlank()) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.literate.novel.ui.components.decodeLocalImageDownsampled(bannerImagePath, 720)
+            }
         } else null
-    }
+    }.value
 
     val cleanUsername = profile.username.removePrefix("@")
 
@@ -424,7 +432,7 @@ fun EditProfilScreen(
                 } else {
                     EditProfileRow(
                         label = "Musik",
-                        value = "Tambahkan lagu (30 detik)",
+                        value = "Tambahkan lagu",
                         isPlaceholder = true,
                         onClick = { showMusicPicker = true }
                     )
@@ -663,6 +671,26 @@ fun EditProfilScreen(
         }
         var value by remember(field) { mutableStateOf(initialValue) }
         var errorMsg by remember(field) { mutableStateOf<String?>(null) }
+        var isCheckingUsername by remember(field) { mutableStateOf(false) }
+        var isUsernameAvailable by remember(field) { mutableStateOf<Boolean?>(null) }
+        val fieldScope = rememberCoroutineScope()
+        val cooldownDays = if (field == EditProfileField.USERNAME) NovelRepository.getRemainingUsernameCooldownDays() else 0
+
+        LaunchedEffect(value, field) {
+            if (field != EditProfileField.USERNAME) return@LaunchedEffect
+            val clean = value.trim().removePrefix("@").lowercase()
+            if (clean.length < 3 || clean.equals(cleanUsername, ignoreCase = true) || cooldownDays > 0) {
+                isCheckingUsername = false
+                isUsernameAvailable = null
+                return@LaunchedEffect
+            }
+            isCheckingUsername = true
+            isUsernameAvailable = null
+            delay(350)
+            val res = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = true)
+            isCheckingUsername = false
+            isUsernameAvailable = res.getOrNull()
+        }
 
         AlertDialog(
             onDismissRequest = { editingField = null },
@@ -675,11 +703,19 @@ fun EditProfilScreen(
                     OutlinedTextField(
                         value = value,
                         onValueChange = {
-                            value = if (field == EditProfileField.USERNAME) it.replace(" ", "") else it
+                            value = if (field == EditProfileField.USERNAME) it.replace(" ", "").lowercase() else it
                             errorMsg = null
                         },
                         prefix = if (field == EditProfileField.USERNAME) {
                             { Text("@", color = TextSecondary) }
+                        } else null,
+                        trailingIcon = if (field == EditProfileField.USERNAME) {
+                            {
+                                UsernameCheckTrailingIcon(
+                                    isChecking = isCheckingUsername,
+                                    isAvailable = isUsernameAvailable
+                                )
+                            }
                         } else null,
                         singleLine = field != EditProfileField.BIO,
                         minLines = if (field == EditProfileField.BIO) 3 else 1,
@@ -693,6 +729,14 @@ fun EditProfilScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (field == EditProfileField.USERNAME) {
+                        val hintText = if (cooldownDays > 0) {
+                            "Cooldown aktif: username baru bisa diganti lagi dalam $cooldownDays hari."
+                        } else {
+                            "Username hanya dapat diganti setiap 7 hari sekali."
+                        }
+                        Text(hintText, color = TextMuted, fontSize = 11.sp)
+                    }
                     if (errorMsg != null) {
                         Text(errorMsg!!, color = Color(0xFFF87171), fontSize = 12.sp)
                     }
@@ -700,6 +744,7 @@ fun EditProfilScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = !isCheckingUsername,
                     onClick = {
                         val trimmed = value.trim()
                         when (field) {
@@ -712,33 +757,55 @@ fun EditProfilScreen(
                                 val initialChar = trimmed.take(1).uppercase().ifBlank { "G" }
                                 NovelRepository.updateAvatar(initialChar, NovelRepository.avatarColor)
                                 onShowMessage("Nama diperbarui!")
+                                editingField = null
                             }
                             EditProfileField.USERNAME -> {
-                                val clean = trimmed.removePrefix("@")
-                                if (clean.isBlank()) {
-                                    errorMsg = "Nama pengguna tidak boleh kosong."
+                                val clean = trimmed.removePrefix("@").lowercase()
+                                if (clean.length < 3) {
+                                    errorMsg = "Username minimal 3 karakter."
                                     return@Button
                                 }
-                                NovelRepository.updateUserProfile(profile.name, "@$clean", profile.email, profile.bio)
-                                onShowMessage("Nama pengguna diperbarui!")
+                                if (clean.equals(cleanUsername, ignoreCase = true)) {
+                                    editingField = null
+                                    return@Button
+                                }
+                                if (cooldownDays > 0) {
+                                    errorMsg = "Username baru bisa diganti lagi dalam $cooldownDays hari."
+                                    return@Button
+                                }
+                                isCheckingUsername = true
+                                fieldScope.launch {
+                                    val availableResult = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = true)
+                                    isCheckingUsername = false
+                                    val isAvailable = availableResult.getOrNull() == true
+                                    if (!isAvailable) {
+                                        errorMsg = availableResult.exceptionOrNull()?.message
+                                            ?: "Username sudah dipakai, pilih username lain."
+                                    } else {
+                                        NovelRepository.updateUserProfile(profile.name, "@$clean", profile.email, profile.bio)
+                                        onShowMessage("Nama pengguna diperbarui!")
+                                        editingField = null
+                                    }
+                                }
                             }
                             EditProfileField.BIO -> {
                                 NovelRepository.updateUserProfile(profile.name, profile.username, profile.email, trimmed)
                                 onShowMessage("Bio diperbarui!")
+                                editingField = null
                             }
                             EditProfileField.EMAIL -> {
                                 NovelRepository.updateUserProfile(profile.name, profile.username, trimmed, profile.bio)
                                 onShowMessage("Email diperbarui!")
+                                editingField = null
                             }
                         }
-                        editingField = null
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color.Black
                     )
                 ) {
-                    Text("Simpan", fontWeight = FontWeight.Bold)
+                    Text(if (isCheckingUsername) "Mengecek..." else "Simpan", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

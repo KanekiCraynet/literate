@@ -34,8 +34,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.literate.novel.data.AuthOutcome
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun AuthDialog(
@@ -44,13 +48,39 @@ fun AuthDialog(
     onSuccess: (message: String) -> Unit = {}
 ) {
     var signUpMode by remember(isSignUp) { mutableStateOf(isSignUp) }
+    var forgotPasswordMode by remember { mutableStateOf(false) }
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var agreedTerms by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var infoMsg by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var mfaChallenge by remember { mutableStateOf<AuthOutcome.EmailMfaRequired?>(null) }
+    var securityCodeInput by remember { mutableStateOf("") }
+    var isCheckingUsername by remember { mutableStateOf(false) }
+    var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(username, signUpMode) {
+        if (!signUpMode) return@LaunchedEffect
+        val clean = username.trim().removePrefix("@").lowercase()
+        if (clean.length < 3) {
+            isCheckingUsername = false
+            isUsernameAvailable = null
+            return@LaunchedEffect
+        }
+        isCheckingUsername = true
+        isUsernameAvailable = null
+        delay(350)
+        val res = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = false)
+        isCheckingUsername = false
+        isUsernameAvailable = res.getOrNull()
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -76,7 +106,11 @@ fun AuthDialog(
                     verticalAlignment = Alignment.Top
                 ) {
                     Text(
-                        text = if (signUpMode) "Create an account" else "Welcome back",
+                        text = when {
+                            forgotPasswordMode -> "Reset password"
+                            signUpMode -> "Create an account"
+                            else -> "Welcome back"
+                        },
                         color = TextPrimary,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -96,26 +130,39 @@ fun AuthDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (signUpMode) "Already have an account? " else "Don't have an account? ",
+                        text = when {
+                            forgotPasswordMode -> "Remember your password? "
+                            signUpMode -> "Already have an account? "
+                            else -> "Don't have an account? "
+                        },
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
                     Text(
-                        text = if (signUpMode) "Log in" else "Sign up",
+                        text = when {
+                            forgotPasswordMode -> "Back to log in"
+                            signUpMode -> "Log in"
+                            else -> "Sign up"
+                        },
                         color = MintSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         textDecoration = TextDecoration.Underline,
                         modifier = Modifier.clickable {
-                            signUpMode = !signUpMode
+                            if (forgotPasswordMode) {
+                                forgotPasswordMode = false
+                            } else {
+                                signUpMode = !signUpMode
+                            }
                             errorMsg = null
+                            infoMsg = null
                         }
                     )
                 }
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                if (signUpMode) {
+                if (signUpMode && !forgotPasswordMode) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -134,37 +181,76 @@ fun AuthDialog(
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
+                    AuthInputField(
+                        value = username,
+                        onValueChange = { username = it.replace(" ", "").removePrefix("@").lowercase(); errorMsg = null },
+                        placeholder = "Username",
+                        trailingIcon = {
+                            UsernameCheckTrailingIcon(
+                                isChecking = isCheckingUsername,
+                                isAvailable = isUsernameAvailable
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
                 AuthInputField(
                     value = email,
-                    onValueChange = { email = it; errorMsg = null },
-                    placeholder = "Email",
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                AuthInputField(
-                    value = password,
-                    onValueChange = { password = it; errorMsg = null },
-                    placeholder = "Enter your password",
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(24.dp)
-                                .clickable { showPassword = !showPassword },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            EyeIcon(visible = showPassword, tint = TextMuted)
-                        }
+                    onValueChange = { email = it; errorMsg = null; infoMsg = null },
+                    placeholder = when {
+                        forgotPasswordMode -> "Enter your registered email"
+                        signUpMode -> "Email"
+                        else -> "Email atau Username"
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (signUpMode) {
+                if (!forgotPasswordMode) {
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    AuthInputField(
+                        value = password,
+                        onValueChange = { password = it; errorMsg = null },
+                        placeholder = "Enter your password",
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .size(24.dp)
+                                    .clickable { showPassword = !showPassword },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EyeIcon(visible = showPassword, tint = TextMuted)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (!signUpMode) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(
+                                text = "Lupa kata sandi?",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                textDecoration = TextDecoration.Underline,
+                                modifier = Modifier.clickable {
+                                    forgotPasswordMode = true
+                                    errorMsg = null
+                                    infoMsg = null
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (signUpMode && !forgotPasswordMode) {
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -214,6 +300,15 @@ fun AuthDialog(
                     }
                 }
 
+                if (infoMsg != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = infoMsg!!,
+                        color = MintPrimary,
+                        fontSize = 12.sp
+                    )
+                }
+
                 if (errorMsg != null) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
@@ -225,15 +320,45 @@ fun AuthDialog(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                val canSubmit = !signUpMode || agreedTerms
+                val canSubmit = (!signUpMode || forgotPasswordMode || agreedTerms) && !isSubmitting
                 Button(
                     onClick = {
+                        if (forgotPasswordMode) {
+                            if (email.isBlank() || !email.contains("@")) {
+                                errorMsg = "Masukkan alamat email yang valid."
+                                return@Button
+                            }
+                            if (SupabaseSync.isConfigured) {
+                                isSubmitting = true
+                                scope.launch {
+                                    val res = SupabaseSync.sendPasswordReset(email)
+                                    isSubmitting = false
+                                    res.onSuccess { msg ->
+                                        infoMsg = msg
+                                        errorMsg = null
+                                    }.onFailure { err ->
+                                        errorMsg = err.message ?: "Gagal mengirim link reset."
+                                    }
+                                }
+                            } else {
+                                infoMsg = "Link reset password siap dikirim ke ${email.trim()} setelah Supabase dihubungkan."
+                            }
+                            return@Button
+                        }
                         if (signUpMode && firstName.isBlank()) {
                             errorMsg = "First name is required."
                             return@Button
                         }
-                        if (email.isBlank() || !email.contains("@")) {
+                        if (signUpMode && username.trim().removePrefix("@").length < 3) {
+                            errorMsg = "Username minimal 3 karakter."
+                            return@Button
+                        }
+                        if (signUpMode && (email.isBlank() || !email.contains("@"))) {
                             errorMsg = "Please enter a valid email address."
+                            return@Button
+                        }
+                        if (!signUpMode && email.isBlank()) {
+                            errorMsg = "Masukkan email atau username."
                             return@Button
                         }
                         if (password.length < 6) {
@@ -244,17 +369,66 @@ fun AuthDialog(
                             errorMsg = "Please agree to the Terms & Conditions."
                             return@Button
                         }
-                        if (signUpMode) {
-                            val fullName = listOf(firstName.trim(), lastName.trim())
-                                .filter { it.isNotBlank() }
-                                .joinToString(" ")
-                            NovelRepository.signUp(fullName, email)
-                            onSuccess("Akun berhasil dibuat.")
+                        val cleanUser = username.trim().removePrefix("@").lowercase()
+                        if (SupabaseSync.isConfigured) {
+                            isSubmitting = true
+                            scope.launch {
+                                val res = if (signUpMode) {
+                                    val fullName = listOf(firstName.trim(), lastName.trim())
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" ")
+                                    SupabaseSync.signUp(fullName, cleanUser, email, password)
+                                } else {
+                                    SupabaseSync.signIn(email, password)
+                                }
+                                isSubmitting = false
+                                res.onSuccess { outcome ->
+                                    when (outcome) {
+                                        is AuthOutcome.Success -> {
+                                            if (signUpMode) {
+                                                if (SupabaseSync.hasSession) {
+                                                    NovelRepository.signUp(cleanUser, email, listOf(firstName.trim(), lastName.trim()).filter { it.isNotBlank() }.joinToString(" "))
+                                                    onSuccess(outcome.message)
+                                                    onDismiss()
+                                                } else {
+                                                    infoMsg = outcome.message
+                                                    errorMsg = null
+                                                    signUpMode = false
+                                                }
+                                            } else {
+                                                NovelRepository.signIn(email)
+                                                onSuccess(outcome.message)
+                                                onDismiss()
+                                            }
+                                        }
+                                        is AuthOutcome.EmailMfaRequired -> {
+                                            mfaChallenge = outcome
+                                            securityCodeInput = ""
+                                            errorMsg = null
+                                            infoMsg = "Kode OTP 6 digit telah dikirim ke ${outcome.email}"
+                                        }
+                                    }
+                                }.onFailure { err ->
+                                    errorMsg = err.message ?: "Autentikasi gagal."
+                                }
+                            }
                         } else {
-                            NovelRepository.signIn(email)
-                            onSuccess("Berhasil masuk.")
+                            if (signUpMode) {
+                                if (com.literate.novel.data.GuestStorage.isLocalUsernameTaken(cleanUser, "")) {
+                                    errorMsg = "Username sudah dipakai, pilih username lain."
+                                    return@Button
+                                }
+                                val fullName = listOf(firstName.trim(), lastName.trim())
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ")
+                                NovelRepository.signUp(cleanUser, email, fullName)
+                                onSuccess("Akun berhasil dibuat.")
+                            } else {
+                                NovelRepository.signIn(email)
+                                onSuccess("Berhasil masuk.")
+                            }
+                            onDismiss()
                         }
-                        onDismiss()
                     },
                     enabled = canSubmit,
                     modifier = Modifier
@@ -269,7 +443,12 @@ fun AuthDialog(
                     )
                 ) {
                     Text(
-                        text = if (signUpMode) "Create account" else "Log in",
+                        text = when {
+                            isSubmitting -> "Memproses..."
+                            forgotPasswordMode -> "Kirim Link Reset"
+                            signUpMode -> "Create account"
+                            else -> "Log in"
+                        },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -301,57 +480,333 @@ fun AuthDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                OutlinedButton(
+                    onClick = {
+                        if (!SupabaseSync.isConfigured) {
+                            errorMsg = "Hubungkan SUPABASE_URL & aktifkan Google OAuth di Supabase untuk login Google."
+                        } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
+                            isSubmitting = true
+                            errorMsg = null
+                            scope.launch {
+                                try {
+                                    val rawNonce = java.util.UUID.randomUUID().toString()
+                                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                                        .digest(rawNonce.toByteArray(Charsets.UTF_8))
+                                    val hashedNonce = digest.joinToString("") { "%02x".format(it) }
+                                    val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
+                                        .setFilterByAuthorizedAccounts(false)
+                                        .setServerClientId(com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                                        .setAutoSelectEnabled(false)
+                                        .setNonce(hashedNonce)
+                                        .build()
+                                    val credRequest = androidx.credentials.GetCredentialRequest.Builder()
+                                        .addCredentialOption(googleIdOption)
+                                        .build()
+                                    val credentialManager = androidx.credentials.CredentialManager.create(context)
+                                    val result = credentialManager.getCredential(
+                                        request = credRequest,
+                                        context = context
+                                    )
+                                    val googleCred = com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.createFrom(
+                                        result.credential.data
+                                    )
+                                    val authRes = SupabaseSync.signInWithGoogleIdToken(googleCred.idToken, rawNonce)
+                                    isSubmitting = false
+                                    authRes.onSuccess { needsUser ->
+                                        onDismiss()
+                                        if (!needsUser) onSuccess("Berhasil masuk dengan Google!")
+                                    }.onFailure { err ->
+                                        errorMsg = err.message ?: "Gagal masuk dengan Google."
+                                    }
+                                } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
+                                    isSubmitting = false
+                                    errorMsg = "Login Google dibatalkan."
+                                } catch (e: androidx.credentials.exceptions.GetCredentialProviderConfigurationException) {
+                                    isSubmitting = false
+                                    val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                                    try {
+                                        val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                                            .setShowTitle(true)
+                                            .build()
+                                        customTabs.launchUrl(context, oauthUri)
+                                    } catch (_: Exception) {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
+                                    }
+                                    onDismiss()
+                                } catch (e: androidx.credentials.exceptions.NoCredentialException) {
+                                    isSubmitting = false
+                                    val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                                    try {
+                                        val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                                            .setShowTitle(true)
+                                            .build()
+                                        customTabs.launchUrl(context, oauthUri)
+                                    } catch (_: Exception) {
+                                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
+                                    }
+                                    onDismiss()
+                                } catch (e: Exception) {
+                                    isSubmitting = false
+                                    errorMsg = e.message ?: "Gagal memuat akun Google."
+                                }
+                            }
+                        } else {
+                            val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                            try {
+                                val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                                    .setShowTitle(true)
+                                    .build()
+                                customTabs.launchUrl(context, oauthUri)
+                            } catch (_: Exception) {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, oauthUri))
+                            }
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, ButtonDarkBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = TextPrimary
+                    )
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            val targetEmail = if (email.contains("@")) email.trim() else "google.user@literate.app"
-                            NovelRepository.signIn(targetEmail)
-                            onSuccess("Berhasil masuk dengan Google.")
-                            onDismiss()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, ButtonDarkBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = TextPrimary
-                        )
-                    ) {
-                        GoogleLogo()
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Google", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val targetEmail = if (email.contains("@")) email.trim() else "facebook.user@literate.app"
-                            NovelRepository.signIn(targetEmail)
-                            onSuccess("Berhasil masuk dengan Facebook.")
-                            onDismiss()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, ButtonDarkBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = TextPrimary
-                        )
-                    ) {
-                        FacebookLogo()
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Facebook", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
+                    GoogleLogo()
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Continue with Google",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
     }
+
+    if (mfaChallenge != null) {
+        val challenge = mfaChallenge!!
+        AlertDialog(
+            onDismissRequest = { if (!isSubmitting) mfaChallenge = null },
+            containerColor = CardDark,
+            title = { Text("Verifikasi OTP Email", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Masukkan 6 digit kode OTP yang dikirim ke ${challenge.email}.",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    AuthInputField(
+                        value = securityCodeInput,
+                        onValueChange = { securityCodeInput = it.filter { ch -> ch.isDigit() }.take(6); errorMsg = null },
+                        placeholder = "000000",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        enabled = !isSubmitting,
+                        onClick = {
+                            isSubmitting = true
+                            scope.launch {
+                                val res = SupabaseSync.sendEmailOtp(challenge.email)
+                                isSubmitting = false
+                                res.onSuccess { msg -> infoMsg = msg; errorMsg = null }
+                                    .onFailure { err -> errorMsg = err.message }
+                            }
+                        }
+                    ) {
+                        Text("Kirim Ulang Kode OTP", color = MintSecondary, fontSize = 12.sp)
+                    }
+                    if (infoMsg != null) {
+                        Text(infoMsg!!, color = MintPrimary, fontSize = 12.sp)
+                    }
+                    if (errorMsg != null) {
+                        Text(errorMsg!!, color = Color(0xFFF87171), fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting && securityCodeInput.length == 6,
+                    onClick = {
+                        isSubmitting = true
+                        scope.launch {
+                            val res = SupabaseSync.verifyEmailOtpAndCompleteLogin(
+                                email = challenge.email,
+                                otpCode = securityCodeInput
+                            )
+                            isSubmitting = false
+                            res.onSuccess { outcome ->
+                                mfaChallenge = null
+                                if (outcome is AuthOutcome.Success) {
+                                    NovelRepository.signIn(challenge.email)
+                                    onSuccess(outcome.message)
+                                    onDismiss()
+                                }
+                            }.onFailure { err ->
+                                errorMsg = err.message ?: "Kode OTP salah."
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
+                    Text(if (isSubmitting) "Memeriksa..." else "Verifikasi", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mfaChallenge = null }) { Text("Batal", color = TextSecondary) }
+            }
+        )
+    }
+}
+
+@Composable
+fun UsernameCheckTrailingIcon(
+    isChecking: Boolean,
+    isAvailable: Boolean?
+) {
+    when {
+        isChecking -> {
+            Box(
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .size(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            }
+        }
+        isAvailable == true -> {
+            Box(
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .size(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "Username tersedia",
+                    tint = MintPrimary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+        isAvailable == false -> {
+            Box(
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .size(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Username sudah dipakai",
+                    tint = Color(0xFFF87171),
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PostLoginUsernameDialog(
+    onSuccess: (String) -> Unit
+) {
+    var displayName by remember { mutableStateOf(NovelRepository.userProfile.name) }
+    var usernameInput by remember { mutableStateOf("") }
+    var isChecking by remember { mutableStateOf(false) }
+    var isAvailable by remember { mutableStateOf<Boolean?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(usernameInput) {
+        val clean = usernameInput.trim().removePrefix("@").lowercase()
+        if (clean.length < 3) {
+            isChecking = false
+            isAvailable = null
+            return@LaunchedEffect
+        }
+        isChecking = true
+        isAvailable = null
+        delay(350)
+        val res = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = true)
+        isChecking = false
+        isAvailable = res.getOrNull()
+        if (isAvailable == false) {
+            errorMsg = "Username sudah dipakai, pilih username lain."
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = {},
+        containerColor = CardDark,
+        title = {
+            Text("Buat Username", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Login berhasil! Silakan tentukan username unik kamu sebelum melanjutkan.",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+                AuthInputField(
+                    value = displayName,
+                    onValueChange = { displayName = it; errorMsg = null },
+                    placeholder = "Nama tampilan",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                AuthInputField(
+                    value = usernameInput,
+                    onValueChange = {
+                        usernameInput = it.replace(" ", "").removePrefix("@").lowercase()
+                        errorMsg = null
+                    },
+                    placeholder = "Username",
+                    trailingIcon = {
+                        UsernameCheckTrailingIcon(
+                            isChecking = isChecking,
+                            isAvailable = isAvailable
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMsg != null) {
+                    Text(errorMsg!!, color = Color(0xFFF87171), fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSubmitting && !isChecking && isAvailable == true,
+                onClick = {
+                    isSubmitting = true
+                    scope.launch {
+                        val res = SupabaseSync.completeUsernameSetup(usernameInput, displayName)
+                        isSubmitting = false
+                        res.onSuccess {
+                            onSuccess("Username berhasil dibuat!")
+                        }.onFailure { err ->
+                            errorMsg = err.message ?: "Gagal menyimpan username."
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+            ) {
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan Username", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -421,6 +876,7 @@ private fun EyeIcon(visible: Boolean, tint: Color) {
             )
         }
     }
+
 }
 
 @Composable

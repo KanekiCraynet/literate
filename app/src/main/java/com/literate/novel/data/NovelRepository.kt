@@ -906,8 +906,9 @@ object NovelRepository {
                 remoteNovels = baseRemote + deduped
                 currentRemotePage = nextPage
                 hasMoreRemote = !isSearch && (result?.hasNextPage == true || nfResults.isNotEmpty() || syoResults.isNotEmpty())
-                if ((result?.totalCount ?: 0) > 0) {
-                    remoteTotalCount = result!!.totalCount
+                val totalCnt = result?.totalCount ?: 0
+                if (totalCnt > 0) {
+                    remoteTotalCount = totalCnt
                 }
             } else {
                 hasMoreRemote = false
@@ -954,6 +955,7 @@ object NovelRepository {
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
+                            reconcileOngoingShelfOnChapterUpdate(novelId, chList.size)
                             true
                         } else false
                     }
@@ -1057,6 +1059,7 @@ object NovelRepository {
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
+                            reconcileOngoingShelfOnChapterUpdate(novelId, chList.size)
                             true
                         } else false
                     }
@@ -1140,6 +1143,7 @@ object NovelRepository {
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
                             hasMoreChaptersMap[novelId] = false
+                            reconcileOngoingShelfOnChapterUpdate(novelId, getNovelById(novelId)?.chapters ?: 0)
                             true
                         } else {
                             if (loadNextPage) hasMoreChaptersMap[novelId] = false
@@ -1204,6 +1208,7 @@ object NovelRepository {
                         }
                         novels = novels.map(updater)
                         remoteNovels = remoteNovels.map(updater)
+                        reconcileOngoingShelfOnChapterUpdate(novelId, totalCh)
 
                         // Fetch remaining pages in background so all real chapter titles & postIds are populated
                         if (nextPage == 1 && result.hasNextPage && totalCh > perPage) {
@@ -1318,7 +1323,7 @@ object NovelRepository {
             name = "Tamu (Guest)",
             username = "@guest",
             email = "",
-            bio = "Data bacaanmu tersimpan otomatis di perangkat ini.",
+            bio = "No bio yet",
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
@@ -1334,14 +1339,31 @@ object NovelRepository {
         appSettings = newSettings
         GuestStorage.saveAppSettings(newSettings)
         com.literate.novel.ui.theme.applyAppTheme(newSettings.appTheme)
+        SupabaseSync.pushSettings(appSettings, notificationSettings, privacySettings)
+    }
+
+    fun applyCloudSettings(
+        app: AppSettings,
+        notif: NotificationSettings,
+        priv: PrivacySettings
+    ) {
+        appSettings = app
+        notificationSettings = notif
+        privacySettings = priv
+        GuestStorage.saveAppSettings(app)
+        GuestStorage.saveNotificationSettings(notif)
+        GuestStorage.savePrivacySettings(priv)
+        com.literate.novel.ui.theme.applyAppTheme(app.appTheme)
     }
 
     fun loadCustomFontFamily(): androidx.compose.ui.text.font.FontFamily? {
         val path = appSettings.customFontPath
         if (path.isBlank()) return null
+        val lower = path.lowercase()
+        if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) return null
         return try {
             val file = java.io.File(path)
-            if (file.exists()) {
+            if (file.exists() && LiterateCache.isSafeLocalMediaFile(file)) {
                 androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.createFromFile(file))
             } else null
         } catch (_: Exception) {
@@ -1365,16 +1387,105 @@ object NovelRepository {
 
     private fun persistProfile() {
         GuestStorage.saveProfile(userProfile, isLoggedIn, avatarText, avatarColor)
+        SupabaseSync.pushProfile(userProfile)
     }
 
-    fun signIn(email: String) {
+    fun applyCloudProfile(
+        name: String,
+        username: String,
+        email: String,
+        bio: String,
+        favoriteGenres: List<String>,
+        uid: Long = userProfile.uid,
+        cloudAvatarColor: Long = 0L,
+        cloudBannerColor: Long = 0L
+    ) {
+        userProfile = userProfile.copy(
+            name = name.ifBlank { userProfile.name },
+            username = username.ifBlank { userProfile.username },
+            email = email.ifBlank { userProfile.email },
+            bio = bio.ifBlank { userProfile.bio },
+            favoriteGenres = if (favoriteGenres.isNotEmpty()) {
+                favoriteGenres.map { normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct()
+            } else userProfile.favoriteGenres,
+            uid = if (uid >= 80000001L) uid else userProfile.uid
+        )
+        if (cloudAvatarColor > 0L) avatarColor = cloudAvatarColor
+        if (cloudBannerColor > 0L) {
+            bannerColor = cloudBannerColor
+            GuestStorage.saveProfileBannerColor(cloudBannerColor)
+        }
+        if (userProfile.name.isNotBlank() && userProfile.name != "Tamu (Guest)") {
+            avatarText = userProfile.name.take(1).uppercase()
+        }
+        GuestStorage.saveProfile(userProfile, isLoggedIn, avatarText, avatarColor)
+    }
+
+    fun applyCloudCollections(
+        items: List<Triple<String, String, String>>,
+        shelves: Map<String, BookshelfType>
+    ) {
+        savedBookshelves.clear()
+        savedBookshelves.putAll(shelves)
+        GuestStorage.saveBookshelves(savedBookshelves)
+
+        val existingIds = novels.map { it.id }.toSet()
+        val extraNovels = items.mapNotNull { (id, title, coverUrl) ->
+            val shelf = shelves[id]
+            if (id in existingIds || shelf == null) null
+            else Novel(
+                id = id,
+                title = title.ifBlank { id },
+                coverUrl = coverUrl,
+                rating = 0.0,
+                totalVotes = 0,
+                status = "Ongoing",
+                chapters = 1,
+                genres = emptyList(),
+                author = "",
+                originalLanguage = "",
+                releaseYear = 0,
+                synopsis = "",
+                bookshelf = shelf
+            )
+        }
+        novels = (novels + extraNovels).map { n ->
+            n.copy(bookshelf = shelves[n.id])
+        }
+        remoteNovels = remoteNovels.map { n ->
+            n.copy(bookshelf = shelves[n.id])
+        }
+        refreshFavoriteGenres()
+    }
+
+    fun applyCloudReadingProgress(progressMap: Map<String, ReadingProgress>) {
+        savedProgress.clear()
+        savedProgress.putAll(progressMap)
+        GuestStorage.saveReadingProgress(savedProgress)
+
+        novels = novels.map { n ->
+            val prog = progressMap[n.id]
+            if (prog != null) n.copy(readingProgress = prog) else n
+        }
+        remoteNovels = remoteNovels.map { n ->
+            val prog = progressMap[n.id]
+            if (prog != null) n.copy(readingProgress = prog) else n
+        }
+        refreshFavoriteGenres()
+    }
+
+    fun signIn(identifier: String) {
         isLoggedIn = true
-        if (email.isNotBlank()) {
-            val derivedName = email.trim().substringBefore("@").ifBlank { userProfile.name }
+        val trimmed = identifier.trim()
+        if (trimmed.isNotBlank()) {
+            val isEmail = trimmed.contains("@") && !trimmed.startsWith("@")
+            val derivedName = (if (isEmail) trimmed.substringBefore("@") else trimmed.removePrefix("@"))
+                .ifBlank { userProfile.name }
             userProfile = userProfile.copy(
                 name = if (userProfile.name == "Tamu (Guest)") derivedName else userProfile.name,
                 username = if (userProfile.username == "@guest") "@$derivedName" else userProfile.username,
-                email = email.trim()
+                email = if (isEmail) trimmed else userProfile.email,
+                uid = if (userProfile.uid < 80000001L) GuestStorage.allocateNextLocalUid() else userProfile.uid
             )
             if (avatarText == "G") {
                 avatarText = userProfile.name.take(1).uppercase()
@@ -1383,40 +1494,88 @@ object NovelRepository {
         persistProfile()
     }
 
-    fun signUp(username: String, email: String) {
+    fun signUp(username: String, email: String, fullName: String = username) {
         isLoggedIn = true
-        val cleanName = username.trim().removePrefix("@").ifBlank { userProfile.name }
-        val cleanUser = username.trim().let { if (it.startsWith("@")) it else "@$it" }
+        val cleanName = fullName.trim().removePrefix("@").ifBlank { userProfile.name }
+        val cleanUser = username.trim().let { if (it.startsWith("@")) it else "@$it" }.lowercase()
+        val allocatedUid = GuestStorage.allocateNextLocalUid()
         userProfile = userProfile.copy(
             name = cleanName,
             username = if (cleanUser.length > 1) cleanUser else userProfile.username,
-            email = email.trim().ifBlank { userProfile.email }
+            email = email.trim().ifBlank { userProfile.email },
+            uid = allocatedUid
         )
         avatarText = cleanName.take(1).uppercase().ifBlank { "G" }
+        GuestStorage.registerLocalAccount(userProfile.username, userProfile.email)
         persistProfile()
     }
 
     fun signOut() {
+        SupabaseSync.signOut()
         isLoggedIn = false
-        userProfile = userProfile.copy(
+        GuestStorage.clearAccountLocalData()
+        ComicRepository.clearLocalCollections()
+        savedBookshelves.clear()
+        savedProgress.clear()
+        novels = novels.map { it.copy(bookshelf = null, readingProgress = null) }
+        remoteNovels = remoteNovels.map { it.copy(bookshelf = null, readingProgress = null) }
+        userProfile = UserProfile(
             name = "Tamu (Guest)",
             username = "@guest",
-            email = ""
+            email = "",
+            bio = "No bio yet",
+            totalCollections = 0,
+            totalReading = 0,
+            totalFinished = 0,
+            favoriteGenres = emptyList(),
+            uid = 80000001L,
+            usernameUpdatedAtMs = 0L
         )
         avatarText = "G"
-        persistProfile()
+        avatarColor = 0xFF1F1E2E
+        bannerColor = 0xFF111827
+        avatarImagePath = ""
+        bannerImagePath = ""
+        profileMusic = null
+        savedMusicTracks = emptyList()
+        appSettings = AppSettings()
+        notificationSettings = NotificationSettings()
+        privacySettings = PrivacySettings()
+        com.literate.novel.ui.theme.applyAppTheme(appSettings.appTheme)
+        GuestStorage.saveProfile(userProfile, false, avatarText, avatarColor)
     }
 
     fun updateAvatar(label: String, colorHex: Long) {
         avatarText = label
         avatarColor = colorHex
         persistProfile()
+        SupabaseSync.pushProfile(userProfile)
     }
 
-    private fun normalizeGenreLabel(raw: String): String {
+    fun normalizeGenreLabel(raw: String): String {
         val trimmed = raw.trim()
-        return when {
-            trimmed.equals("Supranatural", ignoreCase = true) -> "Supernatural"
+        return when (trimmed.lowercase()) {
+            "bahasa indonesia", "indonesia", "english", "japanese", "korean", "chinese", "all", "semua" -> ""
+            "aksi" -> "Action"
+            "petualangan" -> "Adventure"
+            "komedi" -> "Comedy"
+            "fantasi" -> "Fantasy"
+            "romantis", "romansa" -> "Romance"
+            "supranatural" -> "Supernatural"
+            "horor" -> "Horror"
+            "misteri" -> "Mystery"
+            "sejarah" -> "Historical"
+            "olahraga" -> "Sports"
+            "psikologis" -> "Psychological"
+            "tragedi" -> "Tragedy"
+            "kehidupan sekolah", "sekolah" -> "School Life"
+            "seni bela diri", "bela diri" -> "Martial Arts"
+            "fiksi ilmiah" -> "Sci-Fi"
+            "penggalan kehidupan" -> "Slice of Life"
+            "reinkarnasi" -> "Reincarnation"
+            "sistem" -> "System"
+            "dewasa" -> "Mature"
+            "gelap" -> "Dark"
             else -> trimmed
         }
     }
@@ -1460,14 +1619,18 @@ object NovelRepository {
     }
 
     private fun refreshFavoriteGenres() {
-        val computed = computeAccurateFavoriteGenres()
-        if (computed != userProfile.favoriteGenres) {
-            userProfile = userProfile.copy(favoriteGenres = computed)
-            persistProfile()
+        repoScope.launch(Dispatchers.Default) {
+            val computed = computeAccurateFavoriteGenres()
+            withContext(Dispatchers.Main) {
+                if (computed != userProfile.favoriteGenres) {
+                    userProfile = userProfile.copy(favoriteGenres = computed)
+                    persistProfile()
+                }
+            }
         }
     }
 
-    fun updateReadingProgress(novelId: String, chapterNumber: Int) {
+    fun updateReadingProgress(novelId: String, chapterNumber: Int, isChapterFinished: Boolean = false) {
         val target = getNovelById(novelId) ?: return
         val clamped = chapterNumber.coerceIn(1, target.chapters.coerceAtLeast(1))
         val newProgress = ReadingProgress(
@@ -1475,7 +1638,12 @@ object NovelRepository {
             totalChapters = target.chapters,
             lastReadText = "Terakhir dibaca baru saja"
         )
-        val newShelf = if (clamped >= target.chapters) BookshelfType.READ else BookshelfType.CURRENTLY_READING
+        val isLastChapter = clamped >= target.chapters && !hasMoreChapters(novelId)
+        val newShelf = when {
+            isLastChapter && isChapterFinished -> BookshelfType.READ
+            target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
+            else -> BookshelfType.CURRENTLY_READING
+        }
 
         savedProgress[novelId] = newProgress
         savedBookshelves[novelId] = newShelf
@@ -1492,7 +1660,41 @@ object NovelRepository {
             novels = novels + updated
             remoteNovels = remoteNovels.map(updater)
         }
+        SupabaseSync.pushReadingProgress("novel", novelId, clamped, target.chapters)
+        if (target.bookshelf != newShelf) {
+            SupabaseSync.pushCollectionItem("novel", novelId, target.title, target.coverUrl, newShelf)
+        }
         refreshFavoriteGenres()
+    }
+
+    fun reconcileOngoingShelfOnChapterUpdate(novelId: String, newTotalChapters: Int) {
+        if (newTotalChapters <= 0) return
+        val target = getNovelById(novelId) ?: return
+        val isOngoing = !target.status.equals("Tamat", ignoreCase = true) &&
+            !target.status.equals("Completed", ignoreCase = true) &&
+            !target.status.equals("Finished", ignoreCase = true)
+        if (!isOngoing || target.bookshelf != BookshelfType.READ) return
+
+        val prevProg = savedProgress[novelId]
+        val prevTotal = prevProg?.totalChapters ?: target.chapters
+        val curCh = prevProg?.currentChapter ?: 0
+        if (newTotalChapters > prevTotal || curCh < newTotalChapters) {
+            val updatedProg = (prevProg ?: ReadingProgress(curCh.coerceAtLeast(1), newTotalChapters, "Chapter baru tersedia"))
+                .copy(totalChapters = newTotalChapters)
+            savedProgress[novelId] = updatedProg
+            savedBookshelves[novelId] = BookshelfType.CURRENTLY_READING
+            GuestStorage.saveReadingProgress(savedProgress)
+            GuestStorage.saveBookshelves(savedBookshelves)
+
+            val updater: (Novel) -> Novel = { n ->
+                if (n.id == novelId) n.copy(bookshelf = BookshelfType.CURRENTLY_READING, readingProgress = updatedProg) else n
+            }
+            novels = novels.map(updater)
+            remoteNovels = remoteNovels.map(updater)
+            SupabaseSync.pushCollectionItem("novel", novelId, target.title, target.coverUrl, BookshelfType.CURRENTLY_READING)
+            SupabaseSync.pushReadingProgress("novel", novelId, updatedProg.currentChapter, newTotalChapters)
+            refreshFavoriteGenres()
+        }
     }
 
     fun toggleReviewHelpful(novelId: String, reviewId: String) {
@@ -1532,6 +1734,9 @@ object NovelRepository {
                 novels = novels + updated
                 remoteNovels = remoteNovels.map { if (it.id == novelId) updated else it }
             }
+        }
+        getNovelById(novelId)?.let { n ->
+            SupabaseSync.pushCollectionItem("novel", novelId, n.title, n.coverUrl, shelf)
         }
         refreshFavoriteGenres()
     }
@@ -1593,12 +1798,29 @@ object NovelRepository {
         GuestStorage.saveComments(commentsByNovel.toMap())
     }
 
+    private const val USERNAME_COOLDOWN_MS = 7L * 24L * 60L * 60L * 1000L
+
+    fun getRemainingUsernameCooldownDays(): Int {
+        val last = userProfile.usernameUpdatedAtMs
+        if (last <= 0L) return 0
+        val elapsed = System.currentTimeMillis() - last
+        if (elapsed >= USERNAME_COOLDOWN_MS) return 0
+        val remainingMs = USERNAME_COOLDOWN_MS - elapsed
+        return ((remainingMs + 86_399_999L) / 86_400_000L).toInt().coerceIn(1, 7)
+    }
+
     fun updateUserProfile(name: String, username: String, email: String, bio: String) {
+        val oldUsername = userProfile.username
+        val usernameChanged = !oldUsername.equals(username, ignoreCase = true)
+        if (usernameChanged) {
+            GuestStorage.replaceLocalUsername(oldUsername, username, email)
+        }
         userProfile = userProfile.copy(
             name = name,
             username = username,
             email = email,
-            bio = bio
+            bio = bio,
+            usernameUpdatedAtMs = if (usernameChanged) System.currentTimeMillis() else userProfile.usernameUpdatedAtMs
         )
         persistProfile()
     }
@@ -1606,11 +1828,13 @@ object NovelRepository {
     fun updateProfileAvatarImage(path: String) {
         avatarImagePath = path
         GuestStorage.saveProfileMedia(avatarImagePath, bannerImagePath)
+        SupabaseSync.pushProfileMedia(isAvatar = true, localPath = path)
     }
 
     fun updateProfileBannerImage(path: String) {
         bannerImagePath = path
         GuestStorage.saveProfileMedia(avatarImagePath, bannerImagePath)
+        SupabaseSync.pushProfileMedia(isAvatar = false, localPath = path)
     }
 
     fun updateProfileBannerColor(colorHex: Long) {
@@ -1618,9 +1842,23 @@ object NovelRepository {
         bannerImagePath = ""
         GuestStorage.saveProfileBannerColor(colorHex)
         GuestStorage.saveProfileMedia(avatarImagePath, "")
+        SupabaseSync.pushProfileMedia(isAvatar = false, localPath = "")
+        SupabaseSync.pushProfile(userProfile)
     }
 
     fun setProfileMusicTrack(track: ProfileMusicTrack?) {
+        profileMusic = track
+        GuestStorage.saveProfileMusic(track)
+        SupabaseSync.pushProfile(userProfile)
+    }
+
+    fun applyCloudProfileMedia(avatarPath: String, bannerPath: String) {
+        avatarImagePath = avatarPath
+        bannerImagePath = bannerPath
+        GuestStorage.saveProfileMedia(avatarPath, bannerPath)
+    }
+
+    fun applyCloudProfileMusic(track: ProfileMusicTrack?) {
         profileMusic = track
         GuestStorage.saveProfileMusic(track)
     }
@@ -1640,10 +1878,12 @@ object NovelRepository {
     fun updateNotificationSettings(settings: NotificationSettings) {
         notificationSettings = settings
         GuestStorage.saveNotificationSettings(settings)
+        SupabaseSync.pushSettings(appSettings, notificationSettings, privacySettings)
     }
 
     fun updatePrivacySettings(settings: PrivacySettings) {
         privacySettings = settings
         GuestStorage.savePrivacySettings(settings)
+        SupabaseSync.pushSettings(appSettings, notificationSettings, privacySettings)
     }
 }

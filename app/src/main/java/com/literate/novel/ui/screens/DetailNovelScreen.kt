@@ -181,7 +181,7 @@ fun DetailNovelScreen(
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
-                            text = novel.genres.take(4).joinToString(" · "),
+                            text = novel.genres.map { NovelRepository.normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct().take(4).joinToString(" · "),
                             color = TextSecondary,
                             fontSize = 11.sp,
                             lineHeight = 15.sp
@@ -273,7 +273,7 @@ fun DetailNovelScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = novel.bookshelf?.label ?: "Simpan",
+                        text = if (novel.bookshelf != null) "Disimpan" else "Simpan",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -408,7 +408,7 @@ fun DetailNovelScreen(
                         onValueChange = { inlineChapterQuery = it },
                         placeholder = {
                             Text(
-                                text = "Cari nomor chapter (mis. 150)...",
+                                text = "Cari nomor chapter...",
                                 color = TextMuted,
                                 fontSize = 12.sp
                             )

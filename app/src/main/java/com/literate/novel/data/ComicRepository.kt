@@ -53,11 +53,69 @@ object ComicRepository {
         }
         comicBookshelves = next
         GuestStorage.saveComicBookshelves(next)
+        SupabaseSync.pushCollectionItem("comic", comic.id, comic.title, comic.coverUrl, shelf)
+    }
+
+    fun updateComicReadingProgress(
+        comic: ComicItem,
+        currentChapter: Int,
+        totalChapters: Int,
+        isChapterFinished: Boolean
+    ) {
+        val safeTotal = totalChapters.coerceAtLeast(1)
+        val safeCur = currentChapter.coerceIn(1, safeTotal)
+        GuestStorage.saveComicProgressEntry(
+            GuestStorage.ComicProgressEntry(
+                comicId = comic.id,
+                title = comic.title,
+                coverUrl = comic.coverUrl,
+                currentChapter = safeCur,
+                totalChapters = safeTotal,
+                path = comic.path,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        SupabaseSync.pushReadingProgress("comic", comic.id, safeCur, safeTotal)
+
+        val currentShelf = getComicBookshelf(comic.id)
+        val isLastChapter = safeCur >= safeTotal
+        val newShelf = when {
+            isLastChapter && isChapterFinished -> BookshelfType.READ
+            currentShelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
+            else -> BookshelfType.CURRENTLY_READING
+        }
+        if (currentShelf != newShelf) {
+            updateComicBookshelf(comic, newShelf)
+        }
     }
 
     fun getBookmarkedComics(shelf: BookshelfType): List<ComicItem> {
         val ids = comicBookshelves.filterValues { it == shelf }.keys
         return ids.mapNotNull { getComicById(it) }
+    }
+
+    fun clearLocalCollections() {
+        comicBookshelves = emptyMap()
+        comicLookup.clear()
+        GuestStorage.saveComicBookshelves(emptyMap())
+    }
+
+    fun applyCloudCollections(items: List<ComicItem>, shelves: Map<String, BookshelfType>) {
+        for (c in items) {
+            comicLookup.putIfAbsent(c.id, c)
+            if (shelves.containsKey(c.id)) {
+                GuestStorage.saveBookmarkedComicMeta(c)
+            }
+        }
+        comicBookshelves = shelves
+        GuestStorage.saveComicBookshelves(shelves)
+    }
+
+    fun applyCloudReadingProgress(entries: List<GuestStorage.ComicProgressEntry>) {
+        for (entry in entries) {
+            ensureComicRegistered(entry)
+            GuestStorage.saveComicProgressEntry(entry)
+        }
     }
 
     fun isLoadingDetail(comicId: String): Boolean = loadingDetails[comicId] == true
@@ -392,6 +450,22 @@ object ComicRepository {
 
             comicLookup[comicId] = loaded
             comics = comics.map { if (it.id == comicId) loaded else it }
+            if (loaded.chapters.isNotEmpty() && comicBookshelves[comicId] == BookshelfType.READ) {
+                val isOngoing = !loaded.status.equals("Tamat", ignoreCase = true) &&
+                    !loaded.status.equals("Completed", ignoreCase = true) &&
+                    !loaded.status.equals("Finished", ignoreCase = true)
+                if (isOngoing) {
+                    val prevProg = GuestStorage.loadAllComicProgress().find { it.comicId == comicId }
+                    val newTotal = loaded.chapters.size
+                    if (prevProg != null && (newTotal > prevProg.totalChapters || prevProg.currentChapter < newTotal)) {
+                        updateComicBookshelf(loaded, BookshelfType.CURRENTLY_READING)
+                        GuestStorage.saveComicProgressEntry(
+                            prevProg.copy(totalChapters = newTotal, updatedAt = System.currentTimeMillis())
+                        )
+                        SupabaseSync.pushReadingProgress("comic", comicId, prevProg.currentChapter, newTotal)
+                    }
+                }
+            }
             loaded
         } finally {
             loadingDetails[comicId] = false

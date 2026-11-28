@@ -2,7 +2,10 @@ package com.literate.novel.data
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
@@ -20,16 +23,22 @@ object DownloadManager {
     val downloadedComicChapters = mutableStateMapOf<String, Set<String>>()
     val activeDownloads = mutableStateMapOf<String, Boolean>()
 
+    private val dmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun init(context: Context) {
         if (downloadsRoot != null) return
         val root = File(context.applicationContext.filesDir, "literate_downloads")
-        root.mkdirs()
         downloadsRoot = root
-        scanExistingDownloads()
+        dmScope.launch {
+            root.mkdirs()
+            scanExistingDownloads()
+        }
     }
 
-    private fun scanExistingDownloads() {
+    private suspend fun scanExistingDownloads() {
         val root = downloadsRoot ?: return
+        val foundNovels = mutableMapOf<String, Set<Int>>()
+        val foundComics = mutableMapOf<String, Set<String>>()
         val novelsDir = File(root, "novels")
         if (novelsDir.exists()) {
             novelsDir.listFiles()?.filter { it.isDirectory }?.forEach { nd ->
@@ -39,7 +48,7 @@ object DownloadManager {
                     }
                     ?.toSet()
                     .orEmpty()
-                if (nums.isNotEmpty()) downloadedNovelChapters[nd.name] = nums
+                if (nums.isNotEmpty()) foundNovels[nd.name] = nums
             }
         }
         val comicsDir = File(root, "comics")
@@ -50,22 +59,26 @@ object DownloadManager {
                     ?.map { it.name }
                     ?.toSet()
                     .orEmpty()
-                if (chIds.isNotEmpty()) downloadedComicChapters[cd.name] = chIds
+                if (chIds.isNotEmpty()) foundComics[cd.name] = chIds
             }
+        }
+        withContext(Dispatchers.Main) {
+            downloadedNovelChapters.putAll(foundNovels)
+            downloadedComicChapters.putAll(foundComics)
         }
     }
 
     // --- Novel Chapter Downloads ---
 
     fun isNovelChapterDownloaded(novelId: String, chapterNumber: Int): Boolean =
-        downloadedNovelChapters[novelId]?.contains(chapterNumber) == true
+        downloadedNovelChapters[safeKey(novelId)]?.contains(chapterNumber) == true
 
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
-        activeDownloads["novel_${novelId}_$chapterNumber"] == true
+        activeDownloads["novel_${safeKey(novelId)}_$chapterNumber"] == true
 
     fun getDownloadedNovelChapterText(novelId: String, chapterNumber: Int): String? {
         val root = downloadsRoot ?: return null
-        val file = File(root, "novels/$novelId/ch_$chapterNumber.txt")
+        val file = File(root, "novels/${safeKey(novelId)}/ch_$chapterNumber.txt")
         if (!file.exists()) return null
         return try {
             file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
@@ -75,33 +88,44 @@ object DownloadManager {
     }
 
     suspend fun downloadNovelChapter(novelId: String, chapter: ChapterItem): Boolean {
-        val key = "novel_${novelId}_${chapter.number}"
-        if (activeDownloads[key] == true) return false
-        activeDownloads[key] = true
+        val sId = safeKey(novelId)
+        val key = "novel_${sId}_${chapter.number}"
+        val alreadyActive = withContext(Dispatchers.Main) {
+            if (activeDownloads[key] == true) true else {
+                activeDownloads[key] = true
+                false
+            }
+        }
+        if (alreadyActive) return false
         return try {
             val content = NovelRepository.loadChapterContent(novelId, chapter)
             if (content.isNullOrBlank()) return false
-            withContext(Dispatchers.IO) {
+            val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
-                val dir = File(root, "novels/$novelId").apply { mkdirs() }
+                val dir = File(root, "novels/$sId").apply { mkdirs() }
                 File(dir, "ch_${chapter.number}.txt").writeText(content, Charsets.UTF_8)
                 true
-            }.also { ok ->
-                if (ok) {
-                    val cur = downloadedNovelChapters[novelId].orEmpty()
-                    downloadedNovelChapters[novelId] = cur + chapter.number
+            }
+            if (savedOk) {
+                withContext(Dispatchers.Main) {
+                    val cur = downloadedNovelChapters[sId].orEmpty()
+                    downloadedNovelChapters[sId] = cur + chapter.number
                 }
             }
+            savedOk
         } finally {
-            activeDownloads.remove(key)
+            withContext(Dispatchers.Main) {
+                activeDownloads.remove(key)
+            }
         }
     }
 
     fun deleteNovelChapterDownload(novelId: String, chapterNumber: Int) {
         val root = downloadsRoot ?: return
-        File(root, "novels/$novelId/ch_$chapterNumber.txt").delete()
-        val cur = downloadedNovelChapters[novelId].orEmpty() - chapterNumber
-        downloadedNovelChapters[novelId] = cur
+        val sId = safeKey(novelId)
+        File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
+        val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
+        downloadedNovelChapters[sId] = cur
     }
 
     // --- Comic (Manga / Manhwa / Webtoon) Chapter Downloads ---
@@ -138,16 +162,22 @@ object DownloadManager {
         val cId = safeKey(comicId)
         val chId = safeKey(chapter.path)
         val dlKey = "comic_${cId}_$chId"
-        if (activeDownloads[dlKey] == true) return false
-        activeDownloads[dlKey] = true
+        val alreadyActive = withContext(Dispatchers.Main) {
+            if (activeDownloads[dlKey] == true) true else {
+                activeDownloads[dlKey] = true
+                false
+            }
+        }
+        if (alreadyActive) return false
         return try {
             val pageUrls = KeiyoushiComicApi.fetchChapterPages(chapter.path)
             if (pageUrls.isEmpty()) return false
-            withContext(Dispatchers.IO) {
+            val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "comics/$cId/$chId").apply { mkdirs() }
                 val fileNames = JSONArray()
                 pageUrls.forEachIndexed { idx, imgUrl ->
+                    if (!com.literate.novel.ui.components.ImageCache.isSafeExternalHttpsUrl(imgUrl)) return@forEachIndexed
                     val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
                     val outFile = File(dir, fname)
                     if (!outFile.exists() || outFile.length() == 0L) {
@@ -186,14 +216,18 @@ object DownloadManager {
                 if (fileNames.length() == 0) return@withContext false
                 File(dir, "manifest.json").writeText(fileNames.toString(), Charsets.UTF_8)
                 true
-            }.also { ok ->
-                if (ok) {
+            }
+            if (savedOk) {
+                withContext(Dispatchers.Main) {
                     val cur = downloadedComicChapters[cId].orEmpty()
                     downloadedComicChapters[cId] = cur + chId
                 }
             }
+            savedOk
         } finally {
-            activeDownloads.remove(dlKey)
+            withContext(Dispatchers.Main) {
+                activeDownloads.remove(dlKey)
+            }
         }
     }
 }

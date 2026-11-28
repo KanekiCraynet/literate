@@ -34,15 +34,21 @@ jobs:
           path: app/literate-release.jks
           key: literate-signing-keystore-v1
 
-      - name: Generate Release Keystore (for R8 Optimized Release APK)
+      - name: Restore or Generate Release Keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.LITERATE_STORE_PASS || 'Literate2026!' }}
+          KEY_PASS: ${{ secrets.LITERATE_KEY_PASS || 'Literate2026!' }}
         run: |
-          if [ ! -f app/literate-release.jks ]; then
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/literate-release.jks
+          elif [ ! -f app/literate-release.jks ]; then
             keytool -genkeypair -v \
               -keystore app/literate-release.jks \
               -alias literate_release \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "Literate2026!" \
-              -keypass "Literate2026!" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
               -dname "CN=LITERATE, OU=App, O=LITERATE, L=Jakarta, S=DKI, C=ID"
           fi
 
@@ -50,7 +56,13 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build Optimized Release APK
-        run: ./gradlew assembleRelease --stacktrace
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          LITERATE_STORE_PASS: ${{ secrets.LITERATE_STORE_PASS || 'Literate2026!' }}
+          LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS || 'Literate2026!' }}
+        run: ./gradlew assembleRelease -PversionName=1.0.${{ github.run_number }} -PversionCode=${{ github.run_number }} --stacktrace
 
       - name: Prepare APK filename
         run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/LITERATE.apk

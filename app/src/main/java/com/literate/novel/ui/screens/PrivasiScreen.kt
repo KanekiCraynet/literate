@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.data.SupabaseSync
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -38,6 +40,8 @@ fun PrivasiScreen(
     var showRating by remember { mutableStateOf(initial.showRatingAndReview) }
     var isSaved by remember { mutableStateOf(false) }
     var activeInfoDialog by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    var emailMfaEnabled by remember { mutableStateOf(SupabaseSync.isEmailMfaEnabled) }
 
     val savePrivacyNow: () -> Unit = {
         NovelRepository.updatePrivacySettings(
@@ -188,6 +192,29 @@ fun PrivasiScreen(
             SectionHeader(title = "Data & Keamanan")
             Spacer(modifier = Modifier.height(10.dp))
 
+            PrivacyToggleCard(
+                title = "Verifikasi 2 Langkah",
+                subtitle = "Kirim kode OTP 6 digit ke email setiap kali login.",
+                checked = emailMfaEnabled,
+                onCheckedChange = { enabled ->
+                    if (!SupabaseSync.hasSession) {
+                        onShowMessage("Masuk dengan akun Supabase terlebih dahulu.")
+                    } else {
+                        emailMfaEnabled = enabled
+                        scope.launch {
+                            SupabaseSync.setEmailMfaEnabled(enabled)
+                                .onSuccess {
+                                    onShowMessage(if (enabled) "MFA Email diaktifkan!" else "MFA Email dinonaktifkan.")
+                                }
+                                .onFailure { err ->
+                                    emailMfaEnabled = !enabled
+                                    onShowMessage(err.message ?: "Gagal mengubah pengaturan MFA.")
+                                }
+                        }
+                    }
+                }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             PrivacyLinkItem(
                 title = "Unduh Data Saya",
                 subtitle = "Dapatkan salinan profil dan koleksi.",
