@@ -13,5 +13,6 @@
 *.keystore
 *.apk
 .env
+.tools/
 README.md
 prd_aplikasi_rating_komunitas_novel.md

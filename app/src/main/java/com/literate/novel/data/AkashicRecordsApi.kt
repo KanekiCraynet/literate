@@ -1,0 +1,266 @@
+package com.literate.novel.data
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * WordPress.com Public REST JSON API provider (public-api.wordpress.com)
+ * Works reliably on Android 7+ without origin HTTP/1.1 stream drops.
+ * Hosts:
+ * - crimsonmagic.me (Akashic Records Vol 1-4, KonoSuba + Spin-offs, Higehiro Vol 1-2)
+ * - notrans.wordpress.com (Akashic Records Vol 6-7 + Memory Records, Knight's & Magic)
+ */
+object AkashicRecordsApi {
+    private const val WP_API = "https://public-api.wordpress.com/rest/v1.1/sites"
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+    private fun httpGetJson(url: String): String? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 10000
+            readTimeout = 15000
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Connection", "close")
+        }
+        return try {
+            val code = conn.responseCode
+            if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                android.util.Log.e("LITERATE_NET", "WP API HTTP $code for $url")
+                null
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            android.util.Log.e("LITERATE_NET", "WP API ERR for $url: ${e.javaClass.simpleName}: ${e.message}")
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun fetchChaptersForNovel(novelId: String): List<ChapterItem> = withContext(Dispatchers.IO) {
+        val cacheKey = "wp_json_ch_v2_$novelId"
+        val list = when (novelId) {
+            "cm_akashic" -> fetchAkashicAllVolumes()
+            "cm_konosuba" -> fetchCrimsonPagesBySlug(
+                cacheKey,
+                Regex("""^(?:gifting|explosion|consulting)-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
+            )
+            "cm_higehiro" -> fetchCrimsonPagesBySlug(
+                cacheKey,
+                Regex("""^jk-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
+            )
+            "cm_knightsmagic" -> fetchWpCategoryPosts(
+                site = "notrans.wordpress.com",
+                category = "knights-magic-ln"
+            )
+            else -> emptyList()
+        }
+        list
+    }
+
+    private suspend fun fetchAkashicAllVolumes(): List<ChapterItem> = coroutineScope {
+        val cmPostsTask = async {
+            val url = "$WP_API/crimsonmagic.me/posts/?type=post&search=akashic&number=100&order=ASC&order_by=date&fields=ID,title,slug"
+            val raw = LiterateCache.getCachedApiResponse("wp_cm_akashic_posts", allowExpired = false)
+                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse("wp_cm_akashic_posts", it) }
+                ?: LiterateCache.getCachedApiResponse("wp_cm_akashic_posts", allowExpired = true)
+            parseWpList(
+                raw = raw,
+                site = "crimsonmagic.me",
+                slugFilter = Regex("""^akashic-[1234]-[a-z0-9-]+$|^akashic-records-of-the-bastard-magic.*-chapter-\d+$""", RegexOption.IGNORE_CASE)
+            )
+        }
+        val noPostsTask = async {
+            fetchWpCategoryPosts(
+                site = "notrans.wordpress.com",
+                category = "roku-de-nashi-majutsu-koushi-to-kinki-kyouten-ln",
+                excludeSlug = Regex("""^v\d+c$""", RegexOption.IGNORE_CASE)
+            )
+        }
+
+        val vol1to3 = cmPostsTask.await()
+        val vol4 = listOf(
+            "4736" to "Akashic Records Vol. 4 · Interlude II",
+            "4845" to "Akashic Records Vol. 4 · Chapter 6"
+        ).map { (id, t) ->
+            t to "$WP_API/crimsonmagic.me/posts/$id?fields=ID,title,content"
+        }
+        val vol6to7 = noPostsTask.await().map { it.title to (it.externalUrl ?: "") }
+
+        val combined = buildList {
+            vol1to3.forEach { add(it.title to (it.externalUrl ?: "")) }
+            addAll(vol4)
+            addAll(vol6to7)
+        }.filter { it.second.isNotBlank() }
+
+        combined.mapIndexed { index, (title, apiUrl) ->
+            ChapterItem(
+                index + 1,
+                cleanAkashicTitle(title),
+                "—",
+                "12 min read",
+                externalUrl = apiUrl
+            )
+        }
+    }
+
+    private fun cleanAkashicTitle(raw: String): String {
+        return raw
+            .replace(Regex("""^Akashic Records of the Bastard Magic(?:al)? Instructor\s*[:,\-–]?\s*""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { raw }
+    }
+
+    private fun fetchCrimsonPagesBySlug(cacheKey: String, slugRegex: Regex): List<ChapterItem> {
+        val allPairs = ArrayList<Pair<String, String>>()
+        for (page in 1..2) {
+            val url = "$WP_API/crimsonmagic.me/posts/?type=page&number=100&page=$page&order=ASC&order_by=date&fields=ID,title,slug"
+            val pKey = "${cacheKey}_p$page"
+            val raw = LiterateCache.getCachedApiResponse(pKey, allowExpired = false)
+                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(pKey, it) }
+                ?: LiterateCache.getCachedApiResponse(pKey, allowExpired = true)
+                ?: break
+            val parsed = parseWpList(raw, "crimsonmagic.me", slugRegex)
+            parsed.forEach { ch ->
+                if (!ch.externalUrl.isNullOrBlank()) allPairs.add(ch.title to ch.externalUrl)
+            }
+        }
+        return allPairs.mapIndexed { idx, (title, apiUrl) ->
+            ChapterItem(idx + 1, title, "—", "10 min read", externalUrl = apiUrl)
+        }
+    }
+
+    private fun fetchWpCategoryPosts(
+        site: String,
+        category: String,
+        excludeSlug: Regex? = null
+    ): List<ChapterItem> {
+        val url = "$WP_API/$site/posts/?category=$category&number=100&order=ASC&order_by=date&fields=ID,title,slug"
+        val key = "wp_${site}_$category"
+        val raw = LiterateCache.getCachedApiResponse(key, allowExpired = false)
+            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(key, it) }
+            ?: LiterateCache.getCachedApiResponse(key, allowExpired = true)
+            ?: return emptyList()
+        return parseWpList(raw, site, slugFilter = null, excludeSlug = excludeSlug)
+    }
+
+    private fun parseWpList(
+        raw: String?,
+        site: String,
+        slugFilter: Regex?,
+        excludeSlug: Regex? = null
+    ): List<ChapterItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<ChapterItem>()
+        try {
+            val posts = JSONObject(raw).optJSONArray("posts") ?: return emptyList()
+            var num = 1
+            for (i in 0 until posts.length()) {
+                val obj = posts.optJSONObject(i) ?: continue
+                val id = obj.optInt("ID", 0)
+                val slug = obj.optString("slug", "").trim()
+                if (id <= 0 || slug.isBlank()) continue
+                if (slugFilter != null && !slugFilter.matches(slug)) continue
+                if (excludeSlug != null && excludeSlug.matches(slug)) continue
+                val title = decodeHtml(obj.optString("title", "").trim())
+                if (title.isBlank()) continue
+                out.add(
+                    ChapterItem(
+                        num++,
+                        title,
+                        "—",
+                        "10 min read",
+                        externalUrl = "$WP_API/$site/posts/$id?fields=ID,title,content"
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    suspend fun fetchChapterContent(apiUrl: String): String? = withContext(Dispatchers.IO) {
+        val cacheKey = "wp_post_body_v2_${apiUrl.hashCode()}"
+        val rawJson = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: httpGetJson(apiUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: return@withContext null
+
+        val contentHtml = try {
+            JSONObject(rawJson).optString("content", "")
+        } catch (_: Exception) {
+            ""
+        }
+        if (contentHtml.isBlank()) return@withContext null
+
+        val cleaned = AutoTranslator.preserveInlineImages(
+            contentHtml
+                .replace(Regex("""<noscript>[\s\S]*?</noscript>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), "")
+        )
+
+        val pMatches = Regex("""<p[^>]*>([\s\S]*?)</p>|\[\[IMG:[^\]]+\]\]""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned)
+            .flatMap { m ->
+                val raw = m.value
+                if (raw.startsWith("[[IMG:")) sequenceOf(raw)
+                else m.groupValues[1]
+                    .split(Regex("""(?=\[\[IMG:)|(?<=\]\])"""))
+                    .asSequence()
+                    .map { part ->
+                        if (part.startsWith("[[IMG:")) part
+                        else decodeHtml(
+                            part.replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                                .replace(Regex("<[^>]+>"), " ")
+                        )
+                    }
+            }
+            .filter {
+                it.length >= 2 &&
+                    !it.startsWith("Advertisements", ignoreCase = true) &&
+                    !it.startsWith("Share this:", ignoreCase = true)
+            }
+            .toList()
+
+        if (pMatches.isNotEmpty()) return@withContext pMatches.joinToString("\n\n")
+
+        decodeHtml(
+            cleaned
+                .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("<[^>]+>"), " ")
+        ).takeIf { it.length >= 10 }
+    }
+
+    private fun decodeHtml(input: String): String {
+        return input
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&#039;", "'")
+            .replace("&#038;", "&")
+            .replace("&#8217;", "’")
+            .replace("&#8216;", "‘")
+            .replace("&#8220;", "“")
+            .replace("&#8221;", "”")
+            .replace("&#8211;", "–")
+            .replace("&#8212;", "—")
+            .replace("&#8230;", "...")
+            .replace("&nbsp;", " ")
+            .replace(Regex("[ \\t]+"), " ")
+            .trim()
+    }
+}

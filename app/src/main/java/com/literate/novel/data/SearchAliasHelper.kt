@@ -1,0 +1,205 @@
+package com.literate.novel.data
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+object SearchAliasHelper {
+    private val curatedAliasGroups: List<List<String>> = listOf(
+        listOf("kaoru hana wa rin to saku", "the fragrant flower blooms with dignity", "fragrant flower"),
+        listOf("detective conan", "meitantei conan", "detektif conan", "case closed"),
+        listOf("kimetsu no yaiba", "demon slayer", "kny"),
+        listOf("shingeki no kyojin", "attack on titan", "aot", "snk"),
+        listOf("boku no hero academia", "my hero academia", "mha", "bnha"),
+        listOf("ore dake level up na ken", "solo leveling", "na honjaman level up", "sl"),
+        listOf("omniscient reader's viewpoint", "omniscient reader", "orv", "pembaca mahatahu"),
+        listOf("sousou no frieren", "frieren beyond journey's end", "frieren"),
+        listOf("kusuriya no hitorigoto", "the apothecary diaries", "apothecary diaries"),
+        listOf("tensei shitara slime datta ken", "that time i got reincarnated as a slime", "tensura"),
+        listOf("mushoku tensei", "jobless reincarnation", "mokuen"),
+        listOf("the beginning after the end", "tbate"),
+        listOf("lord of the mysteries", "lord of mysteries", "lotm"),
+        listOf("trash of the count's family", "lout of count's family", "tcf"),
+        listOf("kaiju no 8", "8kaijuu", "kaijuu 8-gou"),
+        listOf("jujutsu kaisen", "sorcery fight", "jjk"),
+        listOf("one punch man", "wanpanman", "opm"),
+        listOf("wee!!!", "wee"),
+        listOf("my resentful husband lost his memories", "my husband who hates me has lost his memories", "suamiku yang membenciku kehilangan ingatannya"),
+        listOf("into the light", "into the light once again"),
+        listOf("classroom of the elite", "cote", "youkoso jitsuryoku", "youjitsu"),
+        listOf("re:zero", "re zero", "rezero", "re zero kara hajimeru isekai seikatsu", "rz"),
+        listOf("umineko no naku koro ni", "umineko when they cry", "umineko"),
+        listOf("reverend insanity", "reversed insanity", "gu zhen ren", "ri"),
+        listOf("86 eighty six", "86", "eighty six"),
+        listOf("no game no life", "ngnl"),
+        listOf("shadow slave", "sunny", "ss"),
+        listOf("akashic records of bastard magic instructor", "akashic records", "rokudenashi", "rokudenashi majutsu koushi"),
+        listOf("higehiro", "i shaved then i brought a high school girl home"),
+        listOf("konosuba", "god's blessing on this wonderful world"),
+        listOf("knight's & magic", "knights and magic")
+    )
+
+    fun normalize(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    fun canonicalKey(title: String): String {
+        val norm = normalize(title)
+        if (norm.isBlank()) return ""
+        for (group in curatedAliasGroups) {
+            if (group.any { normalize(it) == norm }) {
+                return normalize(group.first())
+            }
+        }
+        return norm
+    }
+
+    fun getCuratedAliases(query: String): List<String> {
+        val norm = normalize(query)
+        if (norm.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (group in curatedAliasGroups) {
+            if (group.any { alias ->
+                    val a = normalize(alias)
+                    a == norm ||
+                        (a.length >= 5 && norm.length >= 4 && a.contains(norm)) ||
+                        (a.length >= 6 && Regex("""\b${Regex.escape(a)}\b""").containsMatchIn(norm))
+                }
+            ) {
+                // Put canonical full title first so remote APIs search by full title (e.g. lotm -> lord of the mysteries)
+                group.forEach { out.add(it) }
+            }
+        }
+        out.add(query.trim())
+        return out.toList()
+    }
+
+    fun matchesAcronym(title: String, query: String): Boolean {
+        val normQ = normalize(query).replace(" ", "")
+        if (normQ.length < 2 || normQ.length > 10) return false
+        val words = normalize(title).split(" ").filter { it.isNotBlank() }
+        if (words.size < 2) return false
+        val fullInitials = words.joinToString("") { it.take(1) }
+        if (fullInitials == normQ || fullInitials.startsWith(normQ)) return true
+        val stopWords = setOf("of", "the", "and", "in", "to", "a", "an", "on", "no", "wa", "ni", "kara")
+        val sigInitials = words.filterNot { it in stopWords }.joinToString("") { it.take(1) }
+        return sigInitials.length >= 2 && (sigInitials == normQ || sigInitials.startsWith(normQ))
+    }
+
+    suspend fun resolveComicAliases(query: String): List<String> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+        val variants = LinkedHashSet<String>()
+        variants.addAll(getCuratedAliases(trimmed))
+
+        if (trimmed.length >= 3) {
+            val cacheKey = "anilist_manga_alias_${normalize(trimmed)}"
+            val cached = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+            val jsonRaw = cached ?: fetchAniListMangaTitles(trimmed)?.also {
+                LiterateCache.putCachedApiResponse(cacheKey, it)
+            }
+            if (!jsonRaw.isNullOrBlank()) {
+                parseAniListTitles(jsonRaw).forEach { variants.add(it) }
+            }
+        }
+        variants.take(4)
+    }
+
+    private fun fetchAniListMangaTitles(query: String): String? {
+        val gql = """
+            query (${"$"}search: String) {
+              Page(page: 1, perPage: 3) {
+                media(search: ${"$"}search, type: MANGA) {
+                  title { romaji english }
+                  synonyms
+                }
+              }
+            }
+        """.trimIndent()
+        val body = JSONObject().apply {
+            put("query", gql)
+            put("variables", JSONObject().put("search", query))
+        }.toString()
+
+        val conn = (URL("https://graphql.anilist.co").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 1500
+            readTimeout = 1500
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parseAniListTitles(jsonRaw: String): List<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            val mediaArr = JSONObject(jsonRaw)
+                .optJSONObject("data")
+                ?.optJSONObject("Page")
+                ?.optJSONArray("media") ?: return emptyList()
+            for (i in 0 until mediaArr.length()) {
+                val m = mediaArr.optJSONObject(i) ?: continue
+                val t = m.optJSONObject("title")
+                val romaji = t?.optString("romaji").orEmpty().trim()
+                val english = t?.optString("english").orEmpty().trim()
+                if (romaji.isNotBlank() && romaji != "null") out.add(romaji)
+                if (english.isNotBlank() && english != "null") out.add(english)
+            }
+        } catch (_: Exception) {
+        }
+        return out.toList()
+    }
+
+    fun scoreTitleMatch(title: String, variants: List<String>): Int {
+        val normTitle = normalize(title)
+        if (normTitle.isBlank()) return 0
+        val titleWords = normTitle.split(" ").filter { it.isNotBlank() }.toSet()
+
+        var best = 0
+        variants.forEachIndexed { idx, variant ->
+            val normVar = normalize(variant)
+            if (normVar.isBlank()) return@forEachIndexed
+            val varWords = normVar.split(" ").filter { it.length >= 2 }
+            val primaryBonus = if (idx == 0) 40 else 0
+
+            val score = when {
+                normTitle == normVar -> 1000 + primaryBonus
+                normTitle.startsWith(normVar) -> 820 + primaryBonus
+                matchesAcronym(title, variant) -> 720 + primaryBonus
+                normTitle.contains(normVar) -> 660 + primaryBonus
+                varWords.isNotEmpty() && varWords.all { w ->
+                    titleWords.any { tw -> tw == w || tw.startsWith(w) }
+                } -> 480 + varWords.size * 25 + primaryBonus
+                else -> {
+                    val matched = varWords.count { w ->
+                        titleWords.any { tw -> tw == w || (w.length >= 3 && tw.contains(w)) }
+                    }
+                    if (matched == 0) 0
+                    else (matched * 120) / varWords.size.coerceAtLeast(1)
+                }
+            }
+            if (score > best) best = score
+        }
+        return best
+    }
+}

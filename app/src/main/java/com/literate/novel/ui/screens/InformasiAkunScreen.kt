@@ -1,39 +1,106 @@
 package com.literate.novel.ui.screens
 
+import android.graphics.Typeface
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.AppUpdater
+import com.literate.novel.data.GuestStorage
+import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.ui.components.AppUpdateCard
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun InformasiAkunScreen(
     onBackClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
-    val initialProfile = NovelRepository.userProfile
-    var name by remember { mutableStateOf(initialProfile.name) }
-    var username by remember { mutableStateOf(initialProfile.username) }
-    var email by remember { mutableStateOf(initialProfile.email) }
-    var bio by remember { mutableStateOf(initialProfile.bio) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val appSettings = NovelRepository.appSettings
+    var readerPrefs by remember { mutableStateOf(GuestStorage.loadReaderPrefs()) }
+
     var isSaved by remember { mutableStateOf(false) }
 
-    var showAvatarDialog by remember { mutableStateOf(false) }
-    var showPasswordDialog by remember { mutableStateOf(false) }
-    var showDevicesDialog by remember { mutableStateOf(false) }
+    var showFontDialog by remember { mutableStateOf(false) }
+    var showTextSizeDialog by remember { mutableStateOf(false) }
+    var cacheSizeText by remember { mutableStateOf("Menghitung...") }
+
+    LaunchedEffect(Unit) {
+        AppUpdater.checkForUpdate(context)
+        cacheSizeText = withContext(Dispatchers.IO) {
+            LiterateCache.getFormattedCacheSize()
+        }
+    }
+
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            var fileName = "custom_font.ttf"
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (cursor.moveToFirst() && nameIdx >= 0) {
+                    fileName = cursor.getString(nameIdx) ?: fileName
+                }
+            }
+            val lower = fileName.lowercase()
+            if (!lower.endsWith(".ttf") && !lower.endsWith(".otf")) {
+                onShowMessage("Pilih file font berformat .ttf atau .otf")
+                return@rememberLauncherForActivityResult
+            }
+            val fontsDir = File(context.filesDir, "custom_fonts").apply { mkdirs() }
+            val destFile = File(fontsDir, fileName)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            Typeface.createFromFile(destFile)
+            NovelRepository.updateAppSettings(
+                appSettings.copy(
+                    customFontName = fileName,
+                    customFontPath = destFile.absolutePath,
+                    readerFontStyle = "CUSTOM"
+                )
+            )
+            onShowMessage("Font \"$fileName\" berhasil dipasang!")
+        } catch (_: Exception) {
+            onShowMessage("Gagal memuat file font. Pastikan file .ttf/.otf valid.")
+        }
+    }
+
+    val fontLabel = when (appSettings.readerFontStyle) {
+        "CUSTOM" -> appSettings.customFontName.ifBlank { "Kustom" }
+        "SERIF" -> "Serif"
+        "MONO" -> "Monospace"
+        else -> "Sans-Serif"
+    }
+    val spacingLabel = when (readerPrefs.lineHeightMultiplier) {
+        1.4f -> "Rapat"
+        2.0f -> "Lega"
+        else -> "Normal"
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -45,7 +112,7 @@ fun InformasiAkunScreen(
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "‹ Profil / Pengaturan",
+                text = "‹ Kembali",
                 color = MintSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -59,257 +126,117 @@ fun InformasiAkunScreen(
         // 2. Title & Subtitle
         item {
             Text(
-                text = "Informasi Akun",
+                text = "Pengaturan",
                 color = TextPrimary,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Kelola identitas dan keamanan akunmu.",
+                text = "Atur preferensi aplikasi dan pengalaman membaca.",
                 color = TextSecondary,
                 fontSize = 13.sp
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 3. Avatar Card
+        // 3. Section: Tampilan & Pembaca
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CardDark,
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clickable { showAvatarDialog = true },
-                        shape = CircleShape,
-                        color = Color(NovelRepository.avatarColor),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = NovelRepository.avatarText,
-                                color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
-                                fontSize = if (NovelRepository.avatarText == "[ Foto ]") 11.sp else 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+            SectionHeader(title = "Tampilan & Pembaca")
+            Spacer(modifier = Modifier.height(10.dp))
 
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column {
-                        Text(
-                            text = name,
-                            color = TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Ganti foto profil",
-                            color = MintSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.clickable { showAvatarDialog = true }
-                        )
-                    }
+            SettingActionCard(
+                title = "Font Pembaca",
+                subtitle = fontLabel,
+                onClick = { showFontDialog = true }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingActionCard(
+                title = "Ukuran & Spasi Teks",
+                subtitle = "${readerPrefs.fontSizeSp}sp · $spacingLabel",
+                onClick = { showTextSizeDialog = true }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingToggleCard(
+                title = "Mode Layar Penuh",
+                subtitle = "Sembunyikan bilah sistem secara otomatis saat membaca.",
+                checked = appSettings.fullscreenReader,
+                onCheckedChange = { enabled ->
+                    NovelRepository.updateAppSettings(appSettings.copy(fullscreenReader = enabled))
+                    isSaved = false
                 }
-            }
-            Spacer(modifier = Modifier.height(20.dp))
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingToggleCard(
+                title = "Tetap Nyalakan Layar",
+                subtitle = "Cegah layar mati otomatis ketika sedang membaca novel.",
+                checked = appSettings.keepScreenOn,
+                onCheckedChange = { enabled ->
+                    NovelRepository.updateAppSettings(appSettings.copy(keepScreenOn = enabled))
+                    isSaved = false
+                }
+            )
+            Spacer(modifier = Modifier.height(18.dp))
         }
 
-        // 4. Section: Data Pribadi
+        // 5. Section: Terjemahan & Penyimpanan
         item {
-            SectionHeader(title = "Data Pribadi")
-            Spacer(modifier = Modifier.height(12.dp))
+            SectionHeader(title = "Terjemahan & Penyimpanan")
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Nama Lengkap
-            Text(text = "Nama lengkap", color = TextSecondary, fontSize = 12.sp)
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = InputBg,
-                    unfocusedContainerColor = InputBg,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = MintSecondary,
-                    unfocusedBorderColor = CardBorder
-                ),
-                shape = RoundedCornerShape(10.dp),
-                singleLine = true
+            SettingToggleCard(
+                title = "Terjemahan Otomatis",
+                subtitle = "Terjemahkan bab berbahasa asing ke Bahasa Indonesia secara otomatis.",
+                checked = appSettings.autoTranslateId,
+                onCheckedChange = { enabled ->
+                    NovelRepository.updateAppSettings(appSettings.copy(autoTranslateId = enabled))
+                    isSaved = false
+                }
             )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Nama Pengguna
-            Text(text = "Nama pengguna", color = TextSecondary, fontSize = 12.sp)
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = InputBg,
-                    unfocusedContainerColor = InputBg,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = MintSecondary,
-                    unfocusedBorderColor = CardBorder
-                ),
-                shape = RoundedCornerShape(10.dp),
-                singleLine = true
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingToggleCard(
+                title = "Pra-muat Bab Berikutnya",
+                subtitle = "Siapkan bab selanjutnya di latar belakang agar bebas jeda.",
+                checked = appSettings.autoPreloadNext,
+                onCheckedChange = { enabled ->
+                    NovelRepository.updateAppSettings(appSettings.copy(autoPreloadNext = enabled))
+                    isSaved = false
+                }
             )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Alamat Email
-            Text(text = "Alamat email", color = TextSecondary, fontSize = 12.sp)
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = InputBg,
-                    unfocusedContainerColor = InputBg,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = MintSecondary,
-                    unfocusedBorderColor = CardBorder
-                ),
-                shape = RoundedCornerShape(10.dp),
-                singleLine = true
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingToggleCard(
+                title = "Scroll Otomatis ke Bab Berikutnya",
+                subtitle = "Lanjutkan membaca bab selanjutnya secara mulus saat menggulir ke bawah.",
+                checked = appSettings.autoNextChapterScroll,
+                onCheckedChange = { enabled ->
+                    NovelRepository.updateAppSettings(appSettings.copy(autoNextChapterScroll = enabled))
+                    isSaved = false
+                }
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Email hanya terlihat olehmu.",
-                color = TextMuted,
-                fontSize = 11.sp
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Bio
-            Text(text = "Bio", color = TextSecondary, fontSize = 12.sp)
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = bio,
-                onValueChange = { bio = it },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = InputBg,
-                    unfocusedContainerColor = InputBg,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = MintSecondary,
-                    unfocusedBorderColor = CardBorder
-                ),
-                shape = RoundedCornerShape(10.dp)
+            Spacer(modifier = Modifier.height(6.dp))
+            if (AppUpdater.availableUpdate != null) {
+                AppUpdateCard()
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+            SettingActionCard(
+                title = "Bersihkan Cache Offline",
+                subtitle = "Ukuran saat ini: $cacheSizeText",
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { LiterateCache.clearAll() }
+                        cacheSizeText = "0 B"
+                        onShowMessage("Cache berhasil dibersihkan!")
+                    }
+                }
             )
             Spacer(modifier = Modifier.height(20.dp))
-        }
 
-        // 5. Section: Keamanan
-        item {
-            SectionHeader(title = "Keamanan")
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Ubah Kata Sandi
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showPasswordDialog = true },
-                color = CardDark,
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Ubah Kata Sandi",
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Perbarui kata sandi untuk melindungi akun.",
-                            color = TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = LiterateIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Perangkat Terhubung
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showDevicesDialog = true },
-                color = CardDark,
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Perangkat Terhubung",
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "1 perangkat aktif · perangkat ini",
-                            color = TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = LiterateIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Simpan Perubahan Button
             Button(
                 onClick = {
-                    NovelRepository.updateUserProfile(name, username, email, bio)
+                    NovelRepository.updateAppSettings(appSettings)
+                    GuestStorage.saveReaderPrefs(readerPrefs)
                     isSaved = true
-                    onShowMessage("Perubahan informasi akun tersimpan!")
+                    onShowMessage("Pengaturan berhasil disimpan!")
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -321,143 +248,222 @@ fun InformasiAkunScreen(
                 shape = RoundedCornerShape(23.dp)
             ) {
                 Text(
-                    text = if (isSaved) "Tersimpan!" else "Simpan Perubahan",
+                    text = if (isSaved) "Tersimpan ✓" else "Simpan Pengaturan",
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = "Perubahan berlaku untuk profil LITERATE kamu.",
-                color = TextMuted,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 24.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
+            Spacer(modifier = Modifier.height(30.dp))
         }
     }
 
-    if (showAvatarDialog) {
-        val initials = name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }.ifBlank { "PN" }
-        val options = listOf(
-            Triple(initials, 0xFF0EA5E9L, "Biru Muda"),
-            Triple(initials, 0xFF8B5CF6L, "Ungu"),
-            Triple(initials, 0xFF10B981L, "Emerald"),
-            Triple(initials, 0xFFD97706L, "Emas"),
-            Triple("[ Foto ]", 0xFF1F1E2EL, "Default")
-        )
+    if (showFontDialog) {
+        val fonts = buildList {
+            add("SANS" to "Sans-Serif")
+            add("SERIF" to "Serif")
+            add("MONO" to "Monospace")
+            if (appSettings.customFontName.isNotBlank()) {
+                add("CUSTOM" to "Kustom (${appSettings.customFontName})")
+            }
+        }
         AlertDialog(
-            onDismissRequest = { showAvatarDialog = false },
+            onDismissRequest = { showFontDialog = false },
             containerColor = CardDark,
-            title = { Text("Pilih Foto Profil", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Pilih Font Pembaca", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    options.forEach { (label, colorHex, title) ->
+                    fonts.forEach { (key, label) ->
+                        val selected = appSettings.readerFontStyle == key
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    NovelRepository.updateAvatar(label, colorHex)
-                                    showAvatarDialog = false
-                                    onShowMessage("Foto profil diperbarui ($title)")
+                                    NovelRepository.updateAppSettings(appSettings.copy(readerFontStyle = key))
+                                    val updated = readerPrefs.copy(useSerifFont = key == "SERIF")
+                                    readerPrefs = updated
+                                    GuestStorage.saveReaderPrefs(updated)
+                                    showFontDialog = false
                                 },
+                            color = if (selected) MintPrimary else InputBg,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) Color.Black else TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = { fontPickerLauncher.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = ButtonDarkBg, contentColor = MintSecondary),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Upload Font (.ttf / .otf)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFontDialog = false }) { Text("Tutup", color = CyanAccent) }
+            }
+        )
+    }
+
+    if (showTextSizeDialog) {
+        AlertDialog(
+            onDismissRequest = { showTextSizeDialog = false },
+            containerColor = CardDark,
+            title = { Text("Ukuran & Spasi Teks", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Ukuran Huruf", color = TextSecondary, fontSize = 12.sp)
+                        Text("${readerPrefs.fontSizeSp}sp", color = CyanAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            modifier = Modifier.weight(1f).clickable {
+                                if (readerPrefs.fontSizeSp > 13) {
+                                    val updated = readerPrefs.copy(fontSizeSp = readerPrefs.fontSizeSp - 1)
+                                    readerPrefs = updated
+                                    GuestStorage.saveReaderPrefs(updated)
+                                }
+                            },
                             color = InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(34.dp),
-                                    shape = CircleShape,
-                                    color = Color(colorHex)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(label, color = Color.White, fontSize = if (label == "[ Foto ]") 8.sp else 12.sp, fontWeight = FontWeight.Bold)
-                                    }
+                            Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                Text("A -", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.weight(1f).clickable {
+                                if (readerPrefs.fontSizeSp < 24) {
+                                    val updated = readerPrefs.copy(fontSizeSp = readerPrefs.fontSizeSp + 1)
+                                    readerPrefs = updated
+                                    GuestStorage.saveReaderPrefs(updated)
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(title, color = TextPrimary, fontSize = 13.sp)
+                            },
+                            color = InputBg,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                Text("A +", color = TextPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text("Spasi Baris", color = TextSecondary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(1.4f to "Rapat", 1.7f to "Normal", 2.0f to "Lega").forEach { (mult, label) ->
+                            val selected = readerPrefs.lineHeightMultiplier == mult
+                            Surface(
+                                modifier = Modifier.weight(1f).clickable {
+                                    val updated = readerPrefs.copy(lineHeightMultiplier = mult)
+                                    readerPrefs = updated
+                                    GuestStorage.saveReaderPrefs(updated)
+                                },
+                                color = if (selected) MintPrimary else InputBg,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Color.Black else TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAvatarDialog = false }) { Text("Tutup", color = CyanAccent) }
-            }
-        )
-    }
-
-    if (showPasswordDialog) {
-        var oldPass by remember { mutableStateOf("") }
-        var newPass by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showPasswordDialog = false },
-            containerColor = CardDark,
-            title = { Text("Ubah Kata Sandi", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = oldPass,
-                        onValueChange = { oldPass = it },
-                        placeholder = { Text("Kata sandi saat ini", color = TextMuted, fontSize = 12.sp) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = InputBg, unfocusedContainerColor = InputBg,
-                            focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-                            focusedBorderColor = CyanAccent, unfocusedBorderColor = CardBorder
-                        )
-                    )
-                    OutlinedTextField(
-                        value = newPass,
-                        onValueChange = { newPass = it },
-                        placeholder = { Text("Kata sandi baru (min. 6 karakter)", color = TextMuted, fontSize = 12.sp) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = InputBg, unfocusedContainerColor = InputBg,
-                            focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-                            focusedBorderColor = CyanAccent, unfocusedBorderColor = CardBorder
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newPass.length >= 6) {
-                        showPasswordDialog = false
-                        onShowMessage("Kata sandi berhasil diperbarui!")
-                    } else {
-                        onShowMessage("Kata sandi baru minimal 6 karakter.")
-                    }
-                }) { Text("Simpan", color = MintPrimary, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPasswordDialog = false }) { Text("Batal", color = TextSecondary) }
-            }
-        )
-    }
-
-    if (showDevicesDialog) {
-        AlertDialog(
-            onDismissRequest = { showDevicesDialog = false },
-            containerColor = CardDark,
-            title = { Text("Perangkat Terhubung", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("• Perangkat Android ini (Aktif sekarang)", color = TextPrimary, fontSize = 13.sp)
-                    Text("Akun kamu aman dan hanya masuk di 1 perangkat.", color = TextSecondary, fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDevicesDialog = false }) { Text("Tutup", color = CyanAccent) }
+                TextButton(onClick = { showTextSizeDialog = false }) { Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold) }
             }
         )
     }
 }
 
+@Composable
+private fun SettingToggleCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = CardDark,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(text = title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(text = subtitle, color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.Black,
+                    checkedTrackColor = MintPrimary,
+                    uncheckedThumbColor = TextMuted,
+                    uncheckedTrackColor = InputBg
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingActionCard(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        color = CardDark,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(text = subtitle, color = MintSecondary, fontSize = 11.sp)
+            }
+            Icon(
+                imageVector = LiterateIcons.ChevronRight,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}

@@ -18,6 +18,30 @@ data class ReaderPrefs(
     val useSerifFont: Boolean = false
 )
 
+data class AppSettings(
+    val appTheme: String = "AMOLED",
+    val customFontName: String = "",
+    val customFontPath: String = "",
+    val readerFontStyle: String = "SANS", // SANS, SERIF, MONO, CUSTOM
+    val autoNextChapterScroll: Boolean = true,
+    val fullscreenReader: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val autoTranslateId: Boolean = true,
+    val autoPreloadNext: Boolean = true
+)
+
+data class ReaderScrollPosition(
+    val chapterNumber: Int,
+    val itemIndex: Int,
+    val scrollOffset: Int
+)
+
+data class WordReplaceRule(
+    val from: String,
+    val to: String,
+    val wholeWord: Boolean = true
+)
+
 /**
  * Local on-device persistence for Guest & User data using Android SharedPreferences.
  * Stores profile, bookshelves, reading progress, user reviews, settings, and reader preferences.
@@ -95,6 +119,137 @@ object GuestStorage {
         )
     }
 
+    fun saveProfileMedia(avatarImagePath: String, bannerImagePath: String) {
+        val p = prefs ?: return
+        p.edit()
+            .putString("profile_avatar_image_path", avatarImagePath)
+            .putString("profile_banner_image_path", bannerImagePath)
+            .apply()
+    }
+
+    fun loadProfileMedia(): Pair<String, String> {
+        val p = prefs ?: return "" to ""
+        val avatar = p.getString("profile_avatar_image_path", "") ?: ""
+        val banner = p.getString("profile_banner_image_path", "") ?: ""
+        return avatar to banner
+    }
+
+    fun saveProfileBannerColor(bannerColor: Long) {
+        val p = prefs ?: return
+        p.edit().putLong("profile_banner_color", bannerColor).apply()
+    }
+
+    fun loadProfileBannerColor(): Long {
+        val p = prefs ?: return 0xFF2B2D31L
+        return p.getLong("profile_banner_color", 0xFF2B2D31L)
+    }
+
+    fun saveSavedOrder(keys: List<String>) {
+        val p = prefs ?: return
+        p.edit().putString("saved_collection_order", keys.joinToString("|")).apply()
+    }
+
+    fun loadSavedOrder(): List<String> {
+        val p = prefs ?: return emptyList()
+        val raw = p.getString("saved_collection_order", "") ?: ""
+        return if (raw.isBlank()) emptyList() else raw.split("|").filter { it.isNotBlank() }
+    }
+
+    fun saveCollectionOrder(keys: List<String>) {
+        val p = prefs ?: return
+        p.edit().putString("profile_collection_order", keys.joinToString("|")).apply()
+    }
+
+    fun loadCollectionOrder(): List<String> {
+        val p = prefs ?: return emptyList()
+        val raw = p.getString("profile_collection_order", "") ?: ""
+        return if (raw.isBlank()) emptyList() else raw.split("|").filter { it.isNotBlank() }
+    }
+
+    fun saveProfileMusic(track: ProfileMusicTrack?) {
+        val p = prefs ?: return
+        if (track == null) {
+            p.edit().remove("profile_music_json").apply()
+            return
+        }
+        val obj = JSONObject().apply {
+            put("videoId", track.videoId)
+            put("title", track.title)
+            put("artist", track.artist)
+            put("thumbnailUrl", track.thumbnailUrl)
+            put("durationText", track.durationText)
+            put("durationSeconds", track.durationSeconds)
+            put("startSeconds", track.startSeconds)
+        }
+        p.edit().putString("profile_music_json", obj.toString()).apply()
+    }
+
+    fun loadProfileMusic(): ProfileMusicTrack? {
+        val p = prefs ?: return null
+        val raw = p.getString("profile_music_json", null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            val vid = obj.optString("videoId")
+            if (vid.isBlank()) return null
+            ProfileMusicTrack(
+                videoId = vid,
+                title = obj.optString("title"),
+                artist = obj.optString("artist"),
+                thumbnailUrl = obj.optString("thumbnailUrl"),
+                durationText = obj.optString("durationText", "3:00"),
+                durationSeconds = obj.optInt("durationSeconds", 180),
+                startSeconds = obj.optInt("startSeconds", 0)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveSavedMusicTracks(tracks: List<ProfileMusicTrack>) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        for (t in tracks) {
+            arr.put(JSONObject().apply {
+                put("videoId", t.videoId)
+                put("title", t.title)
+                put("artist", t.artist)
+                put("thumbnailUrl", t.thumbnailUrl)
+                put("durationText", t.durationText)
+                put("durationSeconds", t.durationSeconds)
+                put("startSeconds", t.startSeconds)
+            })
+        }
+        p.edit().putString("saved_music_tracks_json", arr.toString()).apply()
+    }
+
+    fun loadSavedMusicTracks(): List<ProfileMusicTrack> {
+        val p = prefs ?: return emptyList()
+        val raw = p.getString("saved_music_tracks_json", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<ProfileMusicTrack>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val vid = obj.optString("videoId")
+                if (vid.isBlank()) continue
+                list.add(
+                    ProfileMusicTrack(
+                        videoId = vid,
+                        title = obj.optString("title"),
+                        artist = obj.optString("artist"),
+                        thumbnailUrl = obj.optString("thumbnailUrl"),
+                        durationText = obj.optString("durationText", "3:00"),
+                        durationSeconds = obj.optInt("durationSeconds", 180),
+                        startSeconds = obj.optInt("startSeconds", 0)
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     // --- Bookshelves (novelId -> BookshelfType.name) ---
 
     fun saveBookshelves(map: Map<String, BookshelfType>) {
@@ -121,6 +276,84 @@ object GuestStorage {
         } catch (_: Exception) {
         }
         return result
+    }
+
+    // --- Comic Bookshelves (comicId -> BookshelfType.name) ---
+
+    fun saveComicBookshelves(map: Map<String, BookshelfType>) {
+        val p = prefs ?: return
+        val obj = JSONObject()
+        for ((id, shelf) in map) {
+            obj.put(id, shelf.name)
+        }
+        p.edit().putString("comic_bookshelves_json", obj.toString()).apply()
+    }
+
+    fun loadComicBookshelves(): Map<String, BookshelfType> {
+        val raw = prefs?.getString("comic_bookshelves_json", null) ?: return emptyMap()
+        val result = mutableMapOf<String, BookshelfType>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val shelfName = obj.optString(id, "")
+                val shelf = BookshelfType.entries.find { it.name == shelfName }
+                if (shelf != null) result[id] = shelf
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    fun saveBookmarkedComicMeta(comic: ComicItem) {
+        val p = prefs ?: return
+        val existing = loadBookmarkedComicMetas().filter { it.id != comic.id }
+        val updated = (listOf(comic) + existing).take(100)
+        val arr = JSONArray()
+        for (c in updated) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("title", c.title)
+                    put("type", c.type.name)
+                    put("path", c.path)
+                    put("coverUrl", c.coverUrl)
+                    put("status", c.status)
+                    put("estimatedChapters", c.chapters.size.coerceAtLeast(c.estimatedChapters))
+                }
+            )
+        }
+        p.edit().putString("comic_bookmarked_meta_json", arr.toString()).apply()
+    }
+
+    fun loadBookmarkedComicMetas(): List<ComicItem> {
+        val raw = prefs?.getString("comic_bookmarked_meta_json", null) ?: return emptyList()
+        val list = ArrayList<ComicItem>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                val title = obj.optString("title", "")
+                if (id.isBlank() || title.isBlank()) continue
+                val type = ComicType.entries.find { it.name == obj.optString("type", "") } ?: ComicType.MANGA
+                list.add(
+                    ComicItem(
+                        id = id,
+                        title = title,
+                        type = type,
+                        path = obj.optString("path", ""),
+                        coverUrl = obj.optString("coverUrl", ""),
+                        status = obj.optString("status", "Ongoing"),
+                        genres = listOf(type.label),
+                        estimatedChapters = obj.optInt("estimatedChapters", 0)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return list
     }
 
     // --- Reading Progress (novelId -> ReadingProgress) ---
@@ -160,6 +393,8 @@ object GuestStorage {
         }
         return result
     }
+
+
 
     // --- User Reviews ---
 
@@ -218,6 +453,8 @@ object GuestStorage {
         return result
     }
 
+
+
     // --- Notification & Privacy Settings ---
 
     fun saveNotificationSettings(s: NotificationSettings) {
@@ -270,6 +507,60 @@ object GuestStorage {
         )
     }
 
+    // --- Novel Comments (novelId -> List<CommentItem>) ---
+
+    fun saveComments(map: Map<String, List<CommentItem>>) {
+        val p = prefs ?: return
+        val root = JSONObject()
+        for ((novelId, list) in map) {
+            val arr = JSONArray()
+            for (c in list) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", c.id)
+                        put("userName", c.userName)
+                        put("avatarColor", c.avatarColor)
+                        put("content", c.content)
+                        put("timestampText", c.timestampText)
+                    }
+                )
+            }
+            root.put(novelId, arr)
+        }
+        p.edit().putString("novel_comments_json", root.toString()).apply()
+    }
+
+    fun loadComments(): Map<String, MutableList<CommentItem>> {
+        val raw = prefs?.getString("novel_comments_json", null) ?: return emptyMap()
+        val result = mutableMapOf<String, MutableList<CommentItem>>()
+        try {
+            val root = JSONObject(raw)
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val novelId = keys.next()
+                val arr = root.optJSONArray(novelId) ?: continue
+                val list = mutableListOf<CommentItem>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    list.add(
+                        CommentItem(
+                            id = obj.optString("id", "c_$i"),
+                            userName = obj.optString("userName", "Tamu (Guest)"),
+                            avatarColor = obj.optLong("avatarColor", 0xFF1F1E2E),
+                            content = obj.optString("content", ""),
+                            timestampText = obj.optString("timestampText", "Baru saja")
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) result[novelId] = list
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+
+
     // --- Reader Preferences ---
 
     fun saveReaderPrefs(r: ReaderPrefs) {
@@ -291,6 +582,189 @@ object GuestStorage {
             useSerifFont = p.getBoolean("reader_serif", false)
         )
     }
+
+    fun saveAppSettings(s: AppSettings) {
+        val p = prefs ?: return
+        p.edit()
+            .putString("app_theme", s.appTheme)
+            .putString("app_custom_font_name", s.customFontName)
+            .putString("app_custom_font_path", s.customFontPath)
+            .putString("app_reader_font_style", s.readerFontStyle)
+            .putBoolean("app_auto_next_ch", s.autoNextChapterScroll)
+            .putBoolean("app_fullscreen_reader", s.fullscreenReader)
+            .putBoolean("app_keep_screen_on", s.keepScreenOn)
+            .putBoolean("app_auto_translate_id", s.autoTranslateId)
+            .putBoolean("app_auto_preload_next", s.autoPreloadNext)
+            .apply()
+    }
+
+    fun loadAppSettings(): AppSettings {
+        val p = prefs ?: return AppSettings()
+        return AppSettings(
+            appTheme = p.getString("app_theme", "AMOLED") ?: "AMOLED",
+            customFontName = p.getString("app_custom_font_name", "") ?: "",
+            customFontPath = p.getString("app_custom_font_path", "") ?: "",
+            readerFontStyle = p.getString("app_reader_font_style", "SANS") ?: "SANS",
+            autoNextChapterScroll = p.getBoolean("app_auto_next_ch", true),
+            fullscreenReader = p.getBoolean("app_fullscreen_reader", true),
+            keepScreenOn = p.getBoolean("app_keep_screen_on", true),
+            autoTranslateId = p.getBoolean("app_auto_translate_id", true),
+            autoPreloadNext = p.getBoolean("app_auto_preload_next", true)
+        )
+    }
+
+    // --- Exact Per-Novel Reading Scroll Position ---
+
+    fun saveReaderScrollPosition(novelId: String, pos: ReaderScrollPosition) {
+        val p = prefs ?: return
+        val obj = JSONObject().apply {
+            put("chapterNumber", pos.chapterNumber)
+            put("itemIndex", pos.itemIndex)
+            put("scrollOffset", pos.scrollOffset)
+        }
+        p.edit().putString("reader_scroll_$novelId", obj.toString()).apply()
+    }
+
+    fun loadReaderScrollPosition(novelId: String): ReaderScrollPosition? {
+        val raw = prefs?.getString("reader_scroll_$novelId", null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            ReaderScrollPosition(
+                chapterNumber = obj.optInt("chapterNumber", 1),
+                itemIndex = obj.optInt("itemIndex", 0),
+                scrollOffset = obj.optInt("scrollOffset", 0)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // --- Exact Per-Comic Reading Progress & Scroll Position ---
+
+    fun saveComicScrollPosition(comicId: String, pos: ReaderScrollPosition) {
+        val p = prefs ?: return
+        val obj = JSONObject().apply {
+            put("chapterNumber", pos.chapterNumber)
+            put("itemIndex", pos.itemIndex)
+            put("scrollOffset", pos.scrollOffset)
+        }
+        p.edit().putString("comic_scroll_$comicId", obj.toString()).apply()
+    }
+
+    fun loadComicScrollPosition(comicId: String): ReaderScrollPosition? {
+        val raw = prefs?.getString("comic_scroll_$comicId", null) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            ReaderScrollPosition(
+                chapterNumber = obj.optInt("chapterNumber", 1),
+                itemIndex = obj.optInt("itemIndex", 0),
+                scrollOffset = obj.optInt("scrollOffset", 0)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    data class ComicProgressEntry(
+        val comicId: String,
+        val title: String,
+        val coverUrl: String,
+        val currentChapter: Int,
+        val totalChapters: Int,
+        val path: String,
+        val updatedAt: Long
+    )
+
+    fun saveComicProgressEntry(entry: ComicProgressEntry) {
+        val p = prefs ?: return
+        val existing = loadAllComicProgress().filter { it.comicId != entry.comicId }
+        val updated = (listOf(entry) + existing).take(50)
+        val arr = JSONArray()
+        for (e in updated) {
+            arr.put(
+                JSONObject().apply {
+                    put("comicId", e.comicId)
+                    put("title", e.title)
+                    put("coverUrl", e.coverUrl)
+                    put("currentChapter", e.currentChapter)
+                    put("totalChapters", e.totalChapters)
+                    put("path", e.path)
+                    put("updatedAt", e.updatedAt)
+                }
+            )
+        }
+        p.edit().putString("comic_library_progress_json", arr.toString()).apply()
+    }
+
+    fun loadAllComicProgress(): List<ComicProgressEntry> {
+        val raw = prefs?.getString("comic_library_progress_json", null) ?: return emptyList()
+        val list = ArrayList<ComicProgressEntry>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("comicId", "")
+                val title = obj.optString("title", "")
+                if (id.isBlank() || title.isBlank()) continue
+                list.add(
+                    ComicProgressEntry(
+                        comicId = id,
+                        title = title,
+                        coverUrl = obj.optString("coverUrl", ""),
+                        currentChapter = obj.optInt("currentChapter", 1),
+                        totalChapters = obj.optInt("totalChapters", 1).coerceAtLeast(1),
+                        path = obj.optString("path", ""),
+                        updatedAt = obj.optLong("updatedAt", 0L)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return list.sortedByDescending { it.updatedAt }
+    }
+
+    // --- Per-Novel Custom Word Replacements (Isolated per novelId) ---
+
+    fun saveWordReplacements(novelId: String, rules: List<WordReplaceRule>) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        for (rule in rules) {
+            arr.put(
+                JSONObject().apply {
+                    put("from", rule.from)
+                    put("to", rule.to)
+                    put("wholeWord", rule.wholeWord)
+                }
+            )
+        }
+        p.edit().putString("word_replace_$novelId", arr.toString()).apply()
+    }
+
+    fun loadWordReplacements(novelId: String): List<WordReplaceRule> {
+        val raw = prefs?.getString("word_replace_$novelId", null) ?: return emptyList()
+        val result = mutableListOf<WordReplaceRule>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val from = obj.optString("from", "")
+                val to = obj.optString("to", "")
+                if (from.isNotEmpty()) {
+                    result.add(
+                        WordReplaceRule(
+                            from = from,
+                            to = to,
+                            wholeWord = obj.optBoolean("wholeWord", true)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+
 }
 
 data class Quadruple<A, B, C, D>(

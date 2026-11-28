@@ -1,8 +1,8 @@
 package com.literate.novel.ui.dialogs
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -29,91 +29,100 @@ fun BookmarkDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = CardDark,
-            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            color = CardDark
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp)
-            ) {
+            Column(modifier = Modifier.padding(22.dp)) {
                 Text(
-                    text = "Atur Rak Buku (PRD 4.3)",
+                    text = "Simpan ke Rak Buku",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = novelTitle,
-                    color = MintSecondary,
-                    fontSize = 13.sp
+                    color = TextSecondary,
+                    fontSize = 12.sp
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
                 val shelves = listOf(
-                    BookshelfType.CURRENTLY_READING to "Sedang Dibaca (Currently Reading)",
-                    BookshelfType.WANT_TO_READ to "Ingin Dibaca (Want to Read)",
-                    BookshelfType.READ to "Selesai Dibaca (Read)",
-                    BookshelfType.DNF to "Did Not Finish (DNF)"
+                    BookshelfType.WANT_TO_READ to "Disimpan",
+                    BookshelfType.READ to "Selesai Dibaca",
+                    BookshelfType.DNF to "Berhenti Membaca"
                 )
 
-                shelves.forEach { (shelf, label) ->
-                    val isSelected = selectedShelf == shelf
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedShelf = if (isSelected) null else shelf }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (isSelected) MintSecondary else TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = MintSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shelves.forEach { (shelf, label) ->
+                        val isSelected = selectedShelf == shelf
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedShelf = if (isSelected) null else shelf },
+                            color = if (isSelected) MintPrimary.copy(alpha = 0.14f) else InputBg,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSelected) MintPrimary else TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MintPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
-                    HorizontalDivider(color = DividerDark, thickness = 0.5.dp)
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(text = "Batal", color = TextSecondary)
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                    ) {
+                        Text(text = "Batal", color = TextSecondary, fontSize = 13.sp)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
                             onSelectShelf(selectedShelf)
                             onDismiss()
                         },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
                             contentColor = Color.Black
                         ),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text(text = "Simpan", fontWeight = FontWeight.Bold)
+                        Text(text = "Simpan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
         }
     }
 }
-

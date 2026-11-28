@@ -1,7 +1,6 @@
 package com.literate.novel.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,12 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
-import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -34,489 +34,428 @@ fun JelajahScreen(
     onNovelClick: (String) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
     var selectedGenre by remember(initialGenre) { mutableStateOf(initialGenre) }
     var selectedStatus by remember { mutableStateOf("Semua") }
-    var selectedSort by remember { mutableStateOf("Paling Populer") }
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(initialGenre != "Semua") }
+    var isActionLoading by remember { mutableStateOf(false) }
+    val listState = remember { androidx.compose.foundation.lazy.LazyListState() }
     val scope = rememberCoroutineScope()
 
-    val genresList = listOf("Semua", "Fantasy", "Mystery", "Xianxia", "Sci-Fi", "Action", "Dark", "Comedy")
-    val statusList = listOf("Semua", "Tamat", "Ongoing")
-    val sortOptions = listOf("Paling Populer", "Rating Tertinggi", "Chapter Terbanyak", "Judul A - Z")
+    val statusOptions = listOf("Semua", "Ongoing", "Tamat")
+    val genreOptions = listOf(
+        "Semua",
+        "Action", "Adventure", "Comedy", "Dark", "Drama",
+        "Ecchi", "Fantasy", "Harem", "Historical", "Horror",
+        "Isekai", "Josei", "Martial Arts", "Mature", "Mecha",
+        "Mystery", "Psychological", "Reincarnation", "Romance",
+        "School Life", "Sci-Fi", "Seinen", "Shoujo", "Shounen",
+        "Slice of Life", "Sports", "Supernatural", "System",
+        "Thriller", "Tragedy", "Wuxia", "Xianxia", "Xuanhuan"
+    )
 
-    // Live fetch from 5,000+ AniList catalog whenever search/genre/status changes
+    // Live fetch from catalog whenever search/genre/status changes (debounced so typing never lags)
     LaunchedEffect(searchQuery, selectedGenre, selectedStatus) {
-        if (searchQuery.isNotBlank()) delay(350)
-        NovelRepository.loadRemoteNovels(
-            search = searchQuery,
-            genre = selectedGenre,
-            status = selectedStatus,
-            reset = true
-        )
+        val q = searchQuery.trim()
+        if (q.length == 1) return@LaunchedEffect
+        if (q.isNotBlank()) delay(180) else delay(100)
+        debouncedQuery = q
+        isActionLoading = true
+        try {
+            NovelRepository.loadRemoteNovels(
+                search = q,
+                genre = selectedGenre,
+                status = selectedStatus,
+                reset = true
+            )
+        } finally {
+            isActionLoading = false
+        }
     }
 
-    val filteredLocal = NovelRepository.novels.filter { novel ->
-        val matchesQuery = searchQuery.isBlank() ||
-                novel.title.contains(searchQuery, ignoreCase = true) ||
-                novel.author.contains(searchQuery, ignoreCase = true)
-        val matchesGenre = selectedGenre == "Semua" || novel.genres.any { it.equals(selectedGenre, ignoreCase = true) }
-        val matchesStatus = selectedStatus == "Semua" || novel.status.equals(selectedStatus, ignoreCase = true)
-        matchesQuery && matchesGenre && matchesStatus
+    val aliases = remember(debouncedQuery) {
+        com.literate.novel.data.SearchAliasHelper.getCuratedAliases(debouncedQuery)
+    }
+    val filteredLocal = remember(debouncedQuery, selectedGenre, selectedStatus, NovelRepository.novels.size) {
+        NovelRepository.novels.filter { novel ->
+            val matchesQuery = debouncedQuery.isBlank() ||
+                aliases.any { q ->
+                    novel.title.contains(q, ignoreCase = true) ||
+                        novel.author.contains(q, ignoreCase = true)
+                }
+            val matchesGenre = selectedGenre == "Semua" || novel.genres.any { it.equals(selectedGenre, ignoreCase = true) }
+            val matchesStatus = selectedStatus == "Semua" || novel.status.equals(selectedStatus, ignoreCase = true)
+            matchesQuery && matchesGenre && matchesStatus
+        }
     }
 
-    val combinedNovels = remember(filteredLocal, NovelRepository.remoteNovels, selectedSort) {
+    val combinedNovels = remember(filteredLocal, NovelRepository.remoteNovels, debouncedQuery) {
         val seen = HashSet<String>()
         val merged = buildList {
             for (n in filteredLocal) {
-                if (seen.add(n.title.lowercase())) add(n)
+                val key = com.literate.novel.data.SearchAliasHelper.normalize(n.title)
+                if (key.isNotBlank() && seen.add(key)) add(n)
             }
             for (n in NovelRepository.remoteNovels) {
-                if (seen.add(n.title.lowercase())) add(n)
+                val key = com.literate.novel.data.SearchAliasHelper.normalize(n.title)
+                if (key.isNotBlank() && seen.add(key)) add(n)
             }
         }
-        when (selectedSort) {
-            "Rating Tertinggi" -> merged.sortedByDescending { it.rating }
-            "Chapter Terbanyak" -> merged.sortedByDescending { it.chapters }
-            "Judul A - Z" -> merged.sortedBy { it.title.lowercase() }
-            else -> merged
-        }
-    }
-
-    val displayCountText = remember(combinedNovels.size, NovelRepository.remoteTotalCount, searchQuery, selectedGenre, selectedStatus) {
-        if (searchQuery.isBlank() && selectedGenre == "Semua" && selectedStatus == "Semua") {
-            val total = maxOf(combinedNovels.size, NovelRepository.remoteTotalCount + NovelRepository.novels.size)
-            "$total novel ditemukan"
+        if (debouncedQuery.isNotBlank()) {
+            merged
+                .map { n -> n to com.literate.novel.data.SearchAliasHelper.scoreTitleMatch(n.title, aliases) }
+                .filter { it.second >= 60 }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .take(12)
         } else {
-            "${combinedNovels.size} novel ditemukan"
+            merged
         }
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
             .padding(horizontal = 16.dp)
     ) {
-        // 1. Header Title & Subtitle
-        item {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Jelajah Novel",
-                color = TextPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Cari cerita yang cocok dengan duniamu.",
-                color = TextSecondary,
-                fontSize = 13.sp
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Novel",
+            color = TextPrimary,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // 2. Search Box
-        item {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        text = "Cari judul novel atau penulis...",
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = CardDark,
-                    unfocusedContainerColor = CardDark,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedBorderColor = CardBorder,
-                    unfocusedBorderColor = CardBorder
-                ),
-                shape = RoundedCornerShape(12.dp),
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        // 3. Trending Row
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // Fixed Search Box (outside LazyColumn so IME typing never stutters)
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = {
                 Text(
-                    text = "Trending:  ",
+                    text = "Cari judul novel atau penulis...",
                     color = TextMuted,
-                    fontSize = 12.sp
+                    fontSize = 13.sp
                 )
-                Text(
-                    text = "Lord of The Mysteries",
-                    color = MintSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable { searchQuery = "Lord of The Mysteries" }
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Cari Novel",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp)
                 )
-                Text(
-                    text = "  ·  ",
-                    color = TextMuted,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = "Xianxia",
-                    color = MintSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable { selectedGenre = "Xianxia" }
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = CardDark,
+                unfocusedContainerColor = CardDark,
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent
+            ),
+            shape = RoundedCornerShape(8.dp),
+            singleLine = true
+        )
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // 4. Filter Novel Card
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CardDark,
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    // Filter Novel Header + Reset
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = LiterateIcons.Tune,
-                                contentDescription = null,
-                                tint = TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Filter Novel",
-                                color = TextPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Text(
-                            text = "Reset",
-                            color = MintSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                searchQuery = ""
-                                selectedGenre = "Semua"
-                                selectedStatus = "Semua"
-                            }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Genre Label & Chips
-                    Text(text = "Genre", color = TextSecondary, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        genresList.forEach { genre ->
-                            val isSelected = selectedGenre == genre
-                            Surface(
-                                modifier = Modifier.clickable { selectedGenre = genre },
-                                color = if (isSelected) MintPrimary else ButtonDarkBg,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = genre,
-                                    color = if (isSelected) Color.Black else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = DividerDark, thickness = 0.5.dp)
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Status Label & Chips
-                    Text(text = "Status", color = TextSecondary, fontSize = 11.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        statusList.forEach { status ->
-                            val isSelected = selectedStatus == status
-                            Surface(
-                                modifier = Modifier.clickable { selectedStatus = status },
-                                color = if (isSelected) MintPrimary else ButtonDarkBg,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = status,
-                                    color = if (isSelected) Color.Black else Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-
-        // 5. Semua Novel Section Title & Found Count
-        item {
-            SectionHeader(title = "Semua Novel")
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = displayCountText,
-                    color = TextSecondary,
-                    fontSize = 12.sp
-                )
-                Box {
-                    Text(
-                        text = "$selectedSort ▾",
-                        color = MintSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { showSortMenu = true }
-                    )
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false },
-                        containerColor = CardDark
-                    ) {
-                        sortOptions.forEach { option ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = option,
-                                        color = if (option == selectedSort) MintPrimary else TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (option == selectedSort) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    selectedSort = option
-                                    showSortMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        // 6. Novel List Items (Local NovelUpdates + Live 5,000+ AniList Catalog)
-        items(combinedNovels, key = { it.id }) { novel ->
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp)
-                    .clickable { onNovelClick(novel.id) },
-                color = CardDark,
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            // Filter Row: Status Pills + Compact Filter Toggle (Status & Genre)
+            item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Novel Cover Thumbnail
-                    Surface(
-                        modifier = Modifier
-                            .size(width = 54.dp, height = 74.dp),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        NetworkImage(
-                            url = novel.coverUrl,
-                            contentDescription = novel.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = novel.title,
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "★", color = GoldStar, fontSize = 12.sp)
-                            Spacer(modifier = Modifier.width(3.dp))
+                    statusOptions.forEach { st ->
+                        val selected = selectedStatus == st
+                        Surface(
+                            modifier = Modifier.clickable { selectedStatus = st },
+                            color = if (selected) MintPrimary else CardDark,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
                             Text(
-                                text = "${novel.rating}",
-                                color = GoldStar,
+                                text = st,
+                                color = if (selected) Color.Black else TextSecondary,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = novel.status,
-                                color = CyanAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "· ${novel.chapters} ch",
-                                color = TextMuted,
-                                fontSize = 12.sp
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = novel.genres.take(3).joinToString(" · "),
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
                     }
 
-                    Icon(
-                        imageVector = LiterateIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
+                    Surface(
+                        modifier = Modifier.clickable { showFilters = !showFilters },
+                        color = if (hasActiveFilter || showFilters) MintSecondary.copy(alpha = 0.2f) else CardDark,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = LiterateIcons.Tune,
+                                contentDescription = "Filter",
+                                tint = if (hasActiveFilter || showFilters) MintPrimary else TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Filter")
+                                    if (hasActiveFilter) {
+                                        val parts = listOfNotNull(
+                                            selectedStatus.takeIf { it != "Semua" },
+                                            selectedGenre.takeIf { it != "Semua" }
+                                        )
+                                        append(" (${parts.joinToString(" · ")})")
+                                    }
+                                },
+                                color = if (hasActiveFilter || showFilters) MintPrimary else TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
+
+                if (showFilters) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = CardDark,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Status",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (selectedStatus != "Semua" || selectedGenre != "Semua") {
+                                    Text(
+                                        text = "Reset",
+                                        color = MintSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            selectedStatus = "Semua"
+                                            selectedGenre = "Semua"
+                                        }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                statusOptions.forEach { st ->
+                                    val selected = selectedStatus == st
+                                    Surface(
+                                        modifier = Modifier.clickable { selectedStatus = st },
+                                        color = if (selected) MintPrimary else ButtonDarkBg,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = st,
+                                            color = if (selected) Color.Black else TextPrimary,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Genre",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                genreOptions.forEach { g ->
+                                    val selected = selectedGenre == g
+                                    Surface(
+                                        modifier = Modifier.clickable { selectedGenre = g },
+                                        color = if (selected) MintPrimary else ButtonDarkBg,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = g,
+                                            color = if (selected) Color.Black else TextPrimary,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
             }
-        }
 
-        // 7. Pagination / Footer
-        item {
-            Spacer(modifier = Modifier.height(14.dp))
-            if (NovelRepository.isLoadingRemote) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = MintPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(24.dp)
+            if ((isActionLoading || NovelRepository.isLoadingRemote) && combinedNovels.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = MintPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+            } else if (combinedNovels.isEmpty()) {
+                item {
+                    Text(
+                        text = "Novel tidak ditemukan.",
+                        color = TextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 20.dp)
                     )
-                }
-            } else if (NovelRepository.hasMoreRemote) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .clickable {
-                            scope.launch {
-                                NovelRepository.loadRemoteNovels(
-                                    search = searchQuery,
-                                    genre = selectedGenre,
-                                    status = selectedStatus,
-                                    reset = false
-                                )
-                            }
-                        },
-                    color = CardDark,
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Muat Lebih Banyak Novel",
-                            color = CyanAccent,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            } else if (NovelRepository.remoteError) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .clickable {
-                            scope.launch {
-                                NovelRepository.loadRemoteNovels(
-                                    search = searchQuery,
-                                    genre = selectedGenre,
-                                    status = selectedStatus,
-                                    reset = true,
-                                    forceReload = true
-                                )
-                            }
-                        },
-                    color = CardDark,
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Gagal memuat katalog online · Coba Lagi",
-                            color = CyanAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
                 }
             } else {
-                Text(
-                    text = "Semua novel sudah ditampilkan.",
-                    color = TextMuted,
-                    fontSize = 12.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
+                val rows = combinedNovels.chunked(3)
+                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { novel ->
+                            NovelGridCard(
+                                novel = novel,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onNovelClick(novel.id) }
+                            )
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(30.dp))
+
+            // Pagination / Footer
+            item {
+                Spacer(modifier = Modifier.height(8.dp))
+                if (NovelRepository.isLoadingRemote && combinedNovels.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = MintPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                } else if (NovelRepository.hasMoreRemote) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                            .clickable {
+                                scope.launch {
+                                    NovelRepository.loadRemoteNovels(
+                                        search = searchQuery,
+                                        genre = selectedGenre,
+                                        status = selectedStatus,
+                                        reset = false
+                                    )
+                                }
+                            },
+                        color = CardDark,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Muat Lebih Banyak Novel",
+                                color = MintSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+@Composable
+private fun NovelGridCard(
+    novel: Novel,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier.clickable(onClick = onClick)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(152.dp),
+            shape = RoundedCornerShape(6.dp),
+            color = CardDark
+        ) {
+            NetworkImage(
+                url = novel.coverUrl,
+                contentDescription = novel.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                fallbackTitle = novel.originalTitle.ifBlank { novel.title }
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = novel.title,
+            color = TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 15.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

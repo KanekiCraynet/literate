@@ -1,11 +1,14 @@
 package com.literate.novel.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
@@ -14,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,27 +30,27 @@ fun BantuanScreen(
     onBackClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
-    var expandedIndex by remember { mutableStateOf<Int?>(0) } // Default first item is expanded as in mockup!
-    var showSupportDialog by remember { mutableStateOf(false) }
+    var expandedIndex by remember { mutableStateOf<Int?>(0) }
     var legalDialogType by remember { mutableStateOf<String?>(null) }
 
     val allFaqItems = listOf(
         Pair(
-            "Bagaimana cara memberi rating?",
-            "Buka detail novel, lalu pilih Beri Rating. Tentukan nilai dan tulis ulasan untuk membagikan pengalaman membaca kamu."
+            "Bagaimana cara menyimpan novel ke koleksi pribadi?",
+            "Buka halaman detail novel, lalu tekan tombol Simpan untuk memasukkannya ke dalam rak bacaan Anda (Disimpan, Sedang Dibaca, atau Selesai Dibaca). Seluruh koleksi Anda juga dapat diakses langsung melalui tab Pustaka maupun halaman Profil."
         ),
         Pair(
-            "Bagaimana menyimpan novel?",
-            "Pilih tombol Bookmark pada halaman detail novel untuk menyimpannya ke dalam rak buku digitalmu (Ingin Dibaca, Sedang Dibaca, dsb)."
+            "Bagaimana sistem terjemahan otomatis bekerja saat membaca?",
+            "Literate menerjemahkan bab novel berbahasa asing (Jepang, Inggris, dan lainnya) ke Bahasa Indonesia secara otomatis dan menyimpannya ke cache lokal perangkat agar pemuatan berikutnya berlangsung instan."
         ),
         Pair(
-            "Apa arti status Tamat dan Ongoing?",
-            "Status Tamat menandakan novel sudah tamat secara resmi di sumber aslinya. Sedangkan Ongoing menandakan bahwa novel masih terus berlanjut dan merilis bab-bab baru."
+            "Apa perbedaan status Tamat dan Ongoing?",
+            "Status Tamat menunjukkan bahwa seri novel atau komik telah selesai dirilis secara resmi oleh sumber aslinya. Status Ongoing menandakan seri masih berlanjut dan bab baru akan ditambahkan secara berkala."
         ),
         Pair(
-            "Bagaimana mengubah informasi akun?",
-            "Masuk ke tab Profil, pilih Informasi Akun di bawah Pengaturan Akun. Kamu dapat mengubah nama lengkap, nama pengguna, email, dan bio kamu."
+            "Di mana saya dapat mengelola akun, privasi, dan cache aplikasi?",
+            "Ketuk ikon menu di pojok kiri atas untuk membuka Sidebar Pengaturan Akun. Anda dapat memperbarui Informasi Akun, preferensi Notifikasi, Privasi, serta membersihkan Cache Offline kapan saja."
         )
     )
 
@@ -68,7 +72,7 @@ fun BantuanScreen(
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "‹ Profil / Pengaturan",
+                text = "‹ Kembali",
                 color = MintSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -89,9 +93,10 @@ fun BantuanScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Temukan jawaban dan kenali LITERATE.",
+                text = "Pusat informasi, panduan penggunaan, serta dokumentasi resmi Literate.",
                 color = TextSecondary,
-                fontSize = 13.sp
+                fontSize = 13.sp,
+                lineHeight = 18.sp
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -103,7 +108,7 @@ fun BantuanScreen(
                 onValueChange = { searchQuery = it },
                 placeholder = {
                     Text(
-                        text = "Cari topik bantuan...",
+                        text = "Cari topik bantuan atau pertanyaan...",
                         color = TextMuted,
                         fontSize = 13.sp
                     )
@@ -111,7 +116,7 @@ fun BantuanScreen(
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
+                        contentDescription = "Cari Bantuan",
                         tint = TextSecondary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -131,9 +136,9 @@ fun BantuanScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
 
-        // 4. Section: Pertanyaan Umum
+        // 4. Section: Pertanyaan yang Sering Diajukan (FAQ)
         item {
-            SectionHeader(title = "Pertanyaan Umum")
+            SectionHeader(title = "Pertanyaan yang Sering Diajukan")
             Spacer(modifier = Modifier.height(10.dp))
         }
 
@@ -184,10 +189,10 @@ fun BantuanScreen(
             }
         }
 
-        // 5. Section: Butuh Bantuan Lain?
+        // 5. Section: Layanan Dukungan Pengguna
         item {
             Spacer(modifier = Modifier.height(20.dp))
-            SectionHeader(title = "Butuh Bantuan Lain?")
+            SectionHeader(title = "Layanan Dukungan Pengguna")
             Spacer(modifier = Modifier.height(10.dp))
 
             Surface(
@@ -198,20 +203,31 @@ fun BantuanScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Ceritakan kendalamu",
+                        text = "Sampaikan Kendala atau Masukan Teknis",
                         color = TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Sertakan penjelasan agar tim kami bisa membantu.",
+                        text = "Apabila Anda menemukan gangguan pemuatan bab, kesalahan terjemahan, atau kendala akun, silakan kirimkan laporan melalui formulir dukungan resmi kami.",
                         color = TextSecondary,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = { showSupportDialog = true },
+                        onClick = {
+                            val subject = Uri.encode("[Literate Support] Laporan Pengguna")
+                            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                                data = Uri.parse("mailto:ysin25167@gmail.com?subject=$subject")
+                            }
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                onShowMessage("Tidak ada aplikasi email terpasang. Hubungi: ysin25167@gmail.com")
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(42.dp),
@@ -219,10 +235,10 @@ fun BantuanScreen(
                             containerColor = MintPrimary,
                             contentColor = Color.Black
                         ),
-                        shape = RoundedCornerShape(21.dp)
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
-                            text = "Hubungi Dukungan",
+                            text = "Hubungi Tim Dukungan",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
@@ -232,12 +248,11 @@ fun BantuanScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
 
-        // 6. Section: Tentang LITERATE
+        // 6. Section: Tentang Literate
         item {
-            SectionHeader(title = "Tentang LITERATE")
+            SectionHeader(title = "Tentang Literate")
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Main Info Card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = CardDark,
@@ -245,15 +260,27 @@ fun BantuanScreen(
                 border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Literate",
+                            color = TextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Versi 1.0.2",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "LITERATE",
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Temukan novel, bagikan rating, dan simpan cerita favorit dalam satu tempat.",
+                        text = "Literate adalah platform pembacaan Light Novel, Web Novel, dan Komik digital terpadu dengan fitur terjemahan Bahasa Indonesia otomatis, manajemen pustaka pribadi, serta dukungan pembacaan offline.",
                         color = TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 18.sp
@@ -261,139 +288,161 @@ fun BantuanScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LegalMenuRow(
+                title = "Syarat & Ketentuan Layanan",
+                onClick = { legalDialogType = "terms" }
+            )
             Spacer(modifier = Modifier.height(8.dp))
-
-            // Syarat & Ketentuan
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { legalDialogType = "terms" },
-                color = CardDark,
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Syarat & Ketentuan",
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Icon(
-                        imageVector = LiterateIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Kebijakan Privasi
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { legalDialogType = "privacy" },
-                color = CardDark,
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Kebijakan Privasi",
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Icon(
-                        imageVector = LiterateIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+            LegalMenuRow(
+                title = "Kebijakan Privasi",
+                onClick = { legalDialogType = "privacy" }
+            )
 
             Spacer(modifier = Modifier.height(30.dp))
         }
     }
 
-    if (showSupportDialog) {
-        var issueText by remember { mutableStateOf("") }
+    if (legalDialogType != null) {
+        val isTerms = legalDialogType == "terms"
+        val title = if (isTerms) "Terms & Conditions" else "Privacy Policy"
+        val body = if (isTerms) {
+            """
+            Last Updated: November 2026
+
+            Welcome to Literate ("Application", "Service", "we", "us", or "our"). By downloading, accessing, or using this Application, you acknowledge that you have read, understood, and agree to be bound by these Terms & Conditions.
+
+            1. Scope of Service
+            Literate is a digital reading platform for Android that provides catalog browsing, personal library management, reading progress tracking, profile customization, and automated translation tools for Light Novels, Web Novels, and Digital Comics.
+
+            2. Eligibility & User Accounts
+            a. You may use the Application in Guest mode or register a personal account through the available Sign In / Sign Up options.
+            b. You are solely responsible for maintaining the confidentiality of your account information and all activities conducted under your profile.
+            c. Profile details—including display name, username, avatar, banner, bio, and profile music—must remain respectful and must not impersonate any third party or violate applicable laws.
+
+            3. Acceptable Use & Restrictions
+            You agree to use Literate strictly for personal, non-commercial reading purposes. You must not:
+            a. Perform automated scraping, mass harvesting, or place an unreasonable load on our network or third-party infrastructure.
+            b. Reverse engineer, decompile, modify, or redistribute the Application outside official channels without prior written authorization.
+            c. Submit unlawful, abusive, infringing, or harmful content through support forms or interactive features.
+
+            4. Third-Party Content & Automated Translations
+            a. Certain catalog metadata, cover artwork, illustrations, chapters, lyrics, and audio previews are fetched dynamically from public third-party sources over the internet.
+            b. Automated translation features are provided on an "as-is" basis for reading convenience. We do not warrant 100% linguistic accuracy or uninterrupted availability of external sources.
+            c. All copyrights, trademarks, and intellectual property rights in literary works, illustrations, and audio remain the property of their respective authors, artists, publishers, and rights holders.
+
+            5. Local Storage & Offline Cache
+            The Application stores your reading history, bookshelves, downloaded chapters, and image/translation caches locally on your device. Clearing application cache or uninstalling the Application may permanently remove unbacked local data.
+
+            6. Disclaimer of Warranties & Limitation of Liability
+            The Service is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, either express or implied. To the fullest extent permitted by applicable law, Literate shall not be liable for any direct, indirect, incidental, or consequential damages resulting from network interruptions, third-party service outages, or local data loss.
+
+            7. Modifications to Service & Terms
+            We reserve the right to update features, perform technical maintenance, or revise these Terms & Conditions at any time. Continued use of the Application following any revision constitutes your acceptance of the updated terms.
+
+            8. Contact Information
+            If you have any questions, feedback, or concerns regarding these Terms & Conditions, please reach out through the Help & Support section inside the Application.
+            """.trimIndent()
+        } else {
+            """
+            Last Updated: November 2026
+
+            This Privacy Policy explains how Literate ("we", "us", or "our") collects, uses, stores, and protects your information when you use our Application. We are committed to safeguarding your privacy and maintaining transparency regarding your data.
+
+            1. Information We Collect
+            a. Local Profile Information: Display name, username, email address (if provided), bio, profile media (avatar/banner), and preferred genres configured in your Account & Profile settings.
+            b. Library & Reading Activity: Titles saved to your bookshelves (Want to Read, Currently Reading, Finished), last-read chapter/page progress, and chapters downloaded for offline reading.
+            c. Technical & Cache Data: Cover artwork, illustrations, catalog API responses, lyrics/tempo metadata, and translation caches stored temporarily to improve performance and reduce mobile data usage.
+
+            2. How We Use Information
+            Your information is used strictly to:
+            a. Deliver a personalized reading experience across Home, Library, and Profile screens, including Continue Reading and Collections.
+            b. Automatically save and restore your reading progress across chapters.
+            c. Maintain application performance through offline cache management and apply your notification and privacy preferences.
+
+            3. Data Storage & Security
+            a. Profile details, bookshelves, and reading history are stored locally on your device's internal storage (Guest / Local Storage).
+            b. We apply reasonable technical measures to protect stored data from unauthorized access, alteration, or loss within the Application environment.
+            c. Literate does NOT sell, rent, or trade your personal data to third parties or advertisers.
+
+            4. Third-Party Connections
+            To retrieve novel and comic metadata, artwork, translations, and profile music/lyrics data, the Application communicates with external public APIs over encrypted HTTPS connections. These requests transmit only the search queries or text required to fulfill the feature, without attaching your personal identity.
+
+            5. Your Privacy Controls & Rights
+            You retain full control over your data in Literate:
+            a. Edit or update your profile details at any time via Edit Profile or Account Settings.
+            b. Manage profile visibility and privacy preferences under Sidebar -> Privacy.
+            c. Clear cached images and catalog data anytime using the Clear Cache option in the Sidebar.
+            d. Sign out or reset your active session anytime via Sign Out in the Sidebar.
+
+            6. Children's Privacy
+            Literate is not intended to knowingly collect personal information from children under the age of 13. Certain catalog entries may carry age-appropriate genre tags or content advisories.
+
+            7. Changes to This Privacy Policy
+            We may update this Privacy Policy periodically to reflect new features or regulatory requirements. Any revisions will be reflected on this page along with the updated effective date.
+
+            8. Privacy Inquiries
+            If you have questions or requests regarding your privacy or data handling in Literate, please contact us through the User Support form on the Help & About page.
+            """.trimIndent()
+        }
         AlertDialog(
-            onDismissRequest = { showSupportDialog = false },
+            onDismissRequest = { legalDialogType = null },
             containerColor = CardDark,
-            title = { Text("Hubungi Dukungan LITERATE", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            title = { Text(title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Jelaskan kendala atau saran kamu:", color = TextSecondary, fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = issueText,
-                        onValueChange = { issueText = it },
-                        placeholder = { Text("Tulis pesan kendalamu di sini...", color = TextMuted, fontSize = 12.sp) },
-                        modifier = Modifier.fillMaxWidth().height(100.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = InputBg, unfocusedContainerColor = InputBg,
-                            focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary,
-                            focusedBorderColor = CyanAccent, unfocusedBorderColor = CardBorder
-                        )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = body,
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 19.sp
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (issueText.isNotBlank()) {
-                        showSupportDialog = false
-                        onShowMessage("Laporan kendala terkirim ke tim LITERATE!")
-                    } else {
-                        onShowMessage("Mohon isi pesan kendala terlebih dahulu.")
-                    }
-                }) { Text("Kirim", color = MintPrimary, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSupportDialog = false }) { Text("Batal", color = TextSecondary) }
-            }
-        )
-    }
-
-    if (legalDialogType != null) {
-        val isTerms = legalDialogType == "terms"
-        AlertDialog(
-            onDismissRequest = { legalDialogType = null },
-            containerColor = CardDark,
-            title = {
-                Text(
-                    if (isTerms) "Syarat & Ketentuan" else "Kebijakan Privasi",
-                    color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    if (isTerms) {
-                        "LITERATE adalah platform katalog, pelacakan bacaan, rating, dan komunitas ulasan novel. Pengguna wajib menggunakan fitur Spoiler Tag saat membahas alur penting dan dilarang melakukan spam ulasan."
-                    } else {
-                        "Data profil, koleksi rak buku digital, dan ulasan kamu disimpan untuk pengalaman komunitas LITERATE. Kamu dapat mengatur visibilitas profil kapan saja melalui menu Privasi."
-                    },
-                    color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { legalDialogType = null }) { Text("Mengerti", color = MintPrimary, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { legalDialogType = null }) {
+                    Text("Tutup", color = MintPrimary, fontWeight = FontWeight.Bold)
+                }
             }
         )
     }
 }
 
+@Composable
+private fun LegalMenuRow(title: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        color = CardDark,
+        shape = RoundedCornerShape(10.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Icon(
+                imageVector = LiterateIcons.ChevronRight,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}

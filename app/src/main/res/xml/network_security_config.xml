@@ -3,7 +3,11 @@
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+            <certificates src="@raw/isrg_root_x2" />
+            <certificates src="@raw/isrg_root_yr" />
+            <certificates src="@raw/isrg_root_ye" />
+            <certificates src="@raw/gts_root_r4" />
         </trust-anchors>
     </base-config>
 </network-security-config>
-

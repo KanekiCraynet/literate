@@ -55,11 +55,11 @@ jobs:
       - name: Prepare APK filename
         run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/LITERATE.apk
 
-      - name: Publish APK to GitHub Release
+      - name: Publish New GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: LITERATE Latest APK (Build #${{ github.run_number }})
+          tag_name: v1.0.${{ github.run_number }}
+          name: LITERATE v1.0.${{ github.run_number }}
           body: |
             Build **Release (R8 Optimized)** terbaru dari branch `${{ github.ref_name }}` (commit `${{ github.sha }}`).
 

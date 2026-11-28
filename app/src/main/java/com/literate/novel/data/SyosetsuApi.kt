@@ -1,0 +1,231 @@
+package com.literate.novel.data
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Official Syosetsu (Narou) JSON API + HTML chapter reader (1.2M+ Japanese Web/Light Novels),
+ * auto-translated to Indonesian by AutoTranslator (sl=auto).
+ */
+object SyosetsuApi {
+    private const val API_BASE = "https://api.syosetu.com/novelapi/api/"
+    private const val WEB_BASE = "https://ncode.syosetu.com"
+    private const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    private fun httpGet(url: String): String? {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 7000
+            readTimeout = 10000
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json,text/html")
+        }
+        return try {
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    suspend fun fetchPopularNovels(page: Int = 1, perPage: Int = 10): List<Novel> =
+        withContext(Dispatchers.IO) {
+            val st = ((page - 1) * perPage) + 1
+            val url = "$API_BASE?out=json&lim=$perPage&st=$st&order=hyoka"
+            val cacheKey = "syo_pop_${page}_$perPage"
+            val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+                ?: return@withContext emptyList()
+            translateNovelTitles(parseNovelList(raw), cacheKey)
+        }
+
+    suspend fun searchNovels(query: String, limit: Int = 8): List<Novel> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@withContext emptyList()
+            val enc = URLEncoder.encode(trimmed, "UTF-8")
+            val url = "$API_BASE?out=json&lim=$limit&order=hyoka&word=$enc"
+            val cacheKey = "syo_search_$enc"
+            val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+                ?: return@withContext emptyList()
+            translateNovelTitles(parseNovelList(raw), cacheKey)
+        }
+
+    private suspend fun translateNovelTitles(novels: List<Novel>, cachePrefix: String): List<Novel> {
+        if (novels.isEmpty()) return novels
+        val joined = novels.joinToString("\n\n") { it.title }
+        val tr = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+            AutoTranslator.translateEnToId(joined, cacheKey = "nt_$cachePrefix")
+        } ?: return novels
+        val lines = tr.split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotBlank() }
+        if (lines.size != novels.size) return novels
+        return novels.mapIndexed { idx, n -> n.copy(title = lines[idx], originalTitle = n.title) }
+    }
+
+    private fun parseNovelList(jsonRaw: String): List<Novel> {
+        val list = ArrayList<Novel>()
+        try {
+            val arr = JSONArray(jsonRaw)
+            // index 0 is metadata {"allcount": ...}
+            for (i in 1 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val ncode = obj.optString("ncode", "").trim().lowercase()
+                val title = obj.optString("title", "").trim()
+                if (ncode.isBlank() || title.isBlank()) continue
+                val writer = obj.optString("writer", "Unknown").trim().ifBlank { "Unknown" }
+                val story = obj.optString("story", "").trim()
+                val totalCh = obj.optInt("general_all_no", 1).coerceAtLeast(1)
+                val endFlag = obj.optInt("end", 1) // 0 = completed, 1 = ongoing
+                val novelType = obj.optInt("noveltype", 1) // 2 = short story (always completed)
+                val status = if (novelType == 2 || endFlag == 0) "Tamat" else "Ongoing"
+                val keyword = obj.optString("keyword", "")
+                val genres = keyword.split(Regex("""[\s　]+"""))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .take(4)
+                    .ifEmpty { listOf("Light Novel", "Fantasy") }
+
+                list.add(
+                    Novel(
+                        id = "syo_$ncode",
+                        title = title,
+                        coverUrl = "",
+                        rating = 0.0,
+                        totalVotes = 0,
+                        status = status,
+                        chapters = totalCh,
+                        genres = genres,
+                        author = writer,
+                        originalLanguage = "Japanese (Auto-ID)",
+                        releaseYear = 2024,
+                        synopsis = story.ifBlank {
+                            "Web/Light Novel Jepang dari Syosetsu ($totalCh chapter, otomatis diterjemahkan ke Bahasa Indonesia saat dibaca)."
+                        }
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return list
+    }
+
+    suspend fun fetchChapters(ncode: String, page: Int = 1): Pair<List<ChapterItem>, Boolean> =
+        withContext(Dispatchers.IO) {
+            val cleanCode = ncode.trim().lowercase()
+            val url = if (page <= 1) "$WEB_BASE/$cleanCode/" else "$WEB_BASE/$cleanCode/?p=$page"
+            val cacheKey = "syo_ch_${cleanCode}_p$page"
+            val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+                ?: return@withContext emptyList<ChapterItem>() to false
+
+            val regex = Regex("""href="/$cleanCode/(\d+)/"[^>]*>([^<]+)<""", RegexOption.IGNORE_CASE)
+            val seen = HashSet<Int>()
+            val out = ArrayList<ChapterItem>()
+            for (m in regex.findAll(html)) {
+                val num = m.groupValues[1].toIntOrNull() ?: continue
+                if (!seen.add(num)) continue
+                val title = decodeHtml(m.groupValues[2].trim())
+                if (title.isBlank()) continue
+                out.add(
+                    ChapterItem(
+                        num,
+                        title,
+                        "—",
+                        "8 min read",
+                        externalUrl = "$WEB_BASE/$cleanCode/$num/"
+                    )
+                )
+            }
+            val hasMore = html.contains("?p=${page + 1}")
+            val cachedTitles = LiterateCache.getCachedApiResponse("syo_cht_v3_${cleanCode}_p$page", allowExpired = true)
+            val finalOut = if (!cachedTitles.isNullOrBlank()) {
+                val lines = cachedTitles.split("\n").map { it.trim() }
+                if (lines.size == out.size) {
+                    out.mapIndexed { idx, ch -> ch.copy(title = lines[idx].ifBlank { ch.title }) }
+                } else out
+            } else out
+            finalOut to hasMore
+        }
+
+    suspend fun translateChapterTitlesInBackground(
+        ncode: String,
+        page: Int,
+        chapters: List<ChapterItem>
+    ): List<ChapterItem>? = withContext(Dispatchers.IO) {
+        if (chapters.isEmpty()) return@withContext null
+        val cleanCode = ncode.trim().lowercase()
+        val cacheKey = "syo_cht_v3_${cleanCode}_p$page"
+        if (!LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true).isNullOrBlank()) {
+            return@withContext null
+        }
+        val chunks = chapters.chunked(25)
+        val translatedTitles = ArrayList<String>(chapters.size)
+        for ((cIdx, chunk) in chunks.withIndex()) {
+            val joined = chunk.joinToString("\n\n") { it.title }
+            val tr = kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                AutoTranslator.translateEnToId(joined, cacheKey = "syo_cht_v3_${cleanCode}_p${page}_$cIdx")
+            }
+            val lines = tr?.split(Regex("""\n+"""))?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+            for (i in chunk.indices) {
+                translatedTitles.add(lines.getOrNull(i) ?: chunk[i].title)
+            }
+        }
+        if (translatedTitles.size == chapters.size) {
+            LiterateCache.putCachedApiResponse(cacheKey, translatedTitles.joinToString("\n"))
+            chapters.mapIndexed { idx, ch -> ch.copy(title = translatedTitles[idx]) }
+        } else null
+    }
+
+    suspend fun fetchChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
+        val cacheKey = "syo_content_${chapterUrl.hashCode()}"
+        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: httpGet(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: return@withContext null
+
+        val marker = """class="js-novel-text p-novel__text""""
+        val idx = html.indexOf(marker).let { if (it >= 0) it else html.indexOf("""id="novel_honbun"""") }
+        if (idx < 0) return@withContext null
+        val openEnd = html.indexOf('>', idx)
+        if (openEnd < 0) return@withContext null
+        val endIdx = html.indexOf("</div>", openEnd).let { if (it > openEnd) it else (openEnd + 80000).coerceAtMost(html.length) }
+
+        var scoped = html.substring(openEnd + 1, endIdx)
+        scoped = scoped.replace(Regex("""<r[pt]>[\s\S]*?</r[pt]>""", RegexOption.IGNORE_CASE), "")
+        val paragraphs = Regex("""<p[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+            .findAll(scoped)
+            .map { decodeHtml(it.groupValues[1].replace(Regex("<[^>]+>"), "")) }
+            .filter { it.isNotBlank() }
+            .toList()
+
+        if (paragraphs.isNotEmpty()) paragraphs.joinToString("\n\n")
+        else decodeHtml(scoped.replace(Regex("<[^>]+>"), " ")).takeIf { it.isNotBlank() }
+    }
+
+    private fun decodeHtml(raw: String): String {
+        return raw
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+}

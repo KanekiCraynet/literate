@@ -1,48 +1,86 @@
 package com.literate.novel.ui.screens
 
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicItem
+import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.ui.components.CollectionGridItem
 import com.literate.novel.ui.components.LiterateIcons
+import com.literate.novel.ui.components.ManageCollectionToolbar
+import com.literate.novel.ui.components.ManageableCollectionGrid
 import com.literate.novel.ui.components.NetworkImage
+import com.literate.novel.ui.components.RatingPill
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 
 @Composable
 fun PerpustakaanScreen(
+    isActiveTab: Boolean = true,
     onNovelClick: (String) -> Unit = {},
     onReadChapter: (String, Int) -> Unit = { _, _ -> },
     onReviewClick: (Novel) -> Unit = {},
     onBookmarkClick: (Novel) -> Unit = {},
-    onManageSavedClick: () -> Unit = {}
+    onManageSavedClick: () -> Unit = {},
+    onComicClick: (String) -> Unit = {},
+    onReadComicChapter: (String, Int) -> Unit = { _, _ -> }
 ) {
     var selectedFilterIndex by remember { mutableStateOf(0) }
-    var showManageSavedDialog by remember { mutableStateOf(false) }
+    var isManagingSaved by remember { mutableStateOf(false) }
+    var selectedSavedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val savedOrderKeys = remember {
+        mutableStateListOf<String>().apply { addAll(GuestStorage.loadSavedOrder()) }
+    }
+    var isDraggingSaved by remember { mutableStateOf(false) }
 
-    val collectionCount = NovelRepository.collectionCount
-    val savedCount = NovelRepository.savedCount
-    val ratedCount = NovelRepository.ratedCount
-    val filters = listOf("Semua ($collectionCount)", "Disimpan ($savedCount)", "Dirating")
+    LaunchedEffect(isActiveTab) {
+        if (!isActiveTab && isManagingSaved) {
+            isManagingSaved = false
+            selectedSavedKeys = emptySet()
+            isDraggingSaved = false
+        }
+    }
+
+    val comicProgressList = remember { GuestStorage.loadAllComicProgress() }
+    val collectionCount = NovelRepository.collectionCount + comicProgressList.size
+    val savedCount = NovelRepository.savedCount + comicProgressList.size
+    val filters = listOf("Semua ($collectionCount)", "Disimpan ($savedCount)")
 
     LazyColumn(
+        userScrollEnabled = !isDraggingSaved,
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
@@ -72,7 +110,7 @@ fun PerpustakaanScreen(
                 modifier = Modifier.fillMaxWidth(),
                 color = CardDark,
                 shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
             ) {
                 Row(
                     modifier = Modifier
@@ -108,20 +146,20 @@ fun PerpustakaanScreen(
                             .background(DividerDark)
                     )
 
-                    // Right: Dirating
+                    // Right: Disimpan
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = "$ratedCount",
+                            text = "$savedCount",
                             color = TextPrimary,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Dirating",
+                            text = "Disimpan",
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
@@ -158,27 +196,112 @@ fun PerpustakaanScreen(
         }
 
         // 4. Section: Lanjutkan Membaca
-        if (selectedFilterIndex != 1) {
+        if (selectedFilterIndex == 0) {
             item {
                 SectionHeader(title = "Lanjutkan Membaca")
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
             val readingNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.CURRENTLY_READING }
-            if (readingNovels.isEmpty()) {
+            if (readingNovels.isEmpty() && comicProgressList.isEmpty()) {
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = CardDark,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                     ) {
                         Text(
-                            text = "Belum ada novel yang sedang dibaca. Buka novel apa saja lalu ketuk Mulai Baca!",
+                            text = "Belum ada novel atau komik yang sedang dibaca. Buka cerita apa saja lalu ketuk Mulai Baca!",
                             color = TextMuted,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(14.dp)
                         )
+                    }
+                }
+            }
+            items(comicProgressList.size, key = { "cp_${comicProgressList[it].comicId}" }) { idx ->
+                val entry = comicProgressList[idx]
+                val pct = ((entry.currentChapter.toFloat() / entry.totalChapters.coerceAtLeast(1)) * 100).toInt().coerceIn(0, 100)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp)
+                        .clickable {
+                            ComicRepository.ensureComicRegistered(entry)
+                            onComicClick(entry.comicId)
+                        },
+                    color = CardDark,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "KOMIK · SEDANG DIBACA",
+                                color = CyanAccent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                            Text(
+                                text = "Lanjut Baca ›",
+                                color = MintPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    ComicRepository.ensureComicRegistered(entry)
+                                    onReadComicChapter(entry.comicId, entry.currentChapter)
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(64.dp),
+                                shape = RoundedCornerShape(6.dp),
+                                color = CardDarkSecondary
+                            ) {
+                                NetworkImage(
+                                    url = entry.coverUrl,
+                                    contentDescription = entry.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                    fallbackTitle = entry.title
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.title,
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Ch. ${entry.currentChapter} / ${entry.totalChapters} · $pct%",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { (entry.currentChapter.toFloat() / entry.totalChapters.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp)),
+                                    color = MintPrimary,
+                                    trackColor = DividerDark
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -192,7 +315,7 @@ fun PerpustakaanScreen(
                         .clickable { onNovelClick(novel.id) },
                     color = CardDark,
                     shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         // Top row: SEDANG DIBACA + menu
@@ -213,7 +336,7 @@ fun PerpustakaanScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = "Baca ›",
+                                    text = "Lanjut Baca ›",
                                     color = MintPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -223,14 +346,6 @@ fun PerpustakaanScreen(
                                         } ?: 1
                                         onReadChapter(novel.id, ch)
                                     }
-                                )
-                                Icon(
-                                    imageVector = LiterateIcons.MoreHoriz,
-                                    contentDescription = "Atur rak buku",
-                                    tint = TextMuted,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clickable { onBookmarkClick(novel) }
                                 )
                             }
                         }
@@ -260,10 +375,6 @@ fun PerpustakaanScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(text = "★", color = GoldStar, fontSize = 11.sp)
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(text = "${novel.rating}", color = GoldStar, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(text = novel.status, color = CyanAccent, fontSize = 11.sp)
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
@@ -315,26 +426,93 @@ fun PerpustakaanScreen(
 
         // 5. Section: Disimpan untuk Nanti
         if (selectedFilterIndex != 2) {
+            val savedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
+            val savedComics = ComicRepository.getBookmarkedComics(BookshelfType.WANT_TO_READ) +
+                ComicRepository.getBookmarkedComics(BookshelfType.CURRENTLY_READING)
+            val rawMap = LinkedHashMap<String, Any>().apply {
+                savedComics.forEach { put("c_${it.id}", it) }
+                savedNovels.forEach { put("n_${it.id}", it) }
+            }
+            val itemMap = LinkedHashMap<String, CollectionGridItem>().apply {
+                savedComics.forEach { comic ->
+                    put(
+                        "c_${comic.id}",
+                        CollectionGridItem(
+                            key = "c_${comic.id}",
+                            title = comic.title,
+                            coverUrl = comic.coverUrl,
+                            fallbackTitle = comic.title,
+                            badgeText = ComicRepository.getComicBookshelf(comic.id)?.label ?: "Disimpan",
+                            payload = comic
+                        )
+                    )
+                }
+                savedNovels.forEach { novel ->
+                    put(
+                        "n_${novel.id}",
+                        CollectionGridItem(
+                            key = "n_${novel.id}",
+                            title = novel.title,
+                            coverUrl = novel.coverUrl,
+                            fallbackTitle = novel.originalTitle.ifBlank { novel.title },
+                            badgeText = novel.readingProgress?.let { "Ch. ${it.currentChapter}" } ?: "Ch. 1",
+                            payload = novel
+                        )
+                    )
+                }
+            }
+            val validOrder = savedOrderKeys.filter { it in itemMap }
+            val remainingOrder = itemMap.keys.filter { it !in validOrder }
+            val orderedKeys = validOrder + remainingOrder
+            val allSelected = orderedKeys.isNotEmpty() && orderedKeys.all { it in selectedSavedKeys }
+
             item {
                 SectionHeader(
                     title = "Disimpan untuk Nanti",
-                    trailingText = "Kelola ›",
-                    onTrailingClick = { showManageSavedDialog = true }
+                    trailingText = if (orderedKeys.isEmpty()) null else if (isManagingSaved) "Selesai" else "Kelola ›",
+                    onTrailingClick = {
+                        isManagingSaved = !isManagingSaved
+                        if (!isManagingSaved) {
+                            selectedSavedKeys = emptySet()
+                            isDraggingSaved = false
+                        }
+                    }
                 )
+                if (isManagingSaved && orderedKeys.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ManageCollectionToolbar(
+                        allSelected = allSelected,
+                        selectedCount = selectedSavedKeys.size,
+                        onToggleSelectAll = {
+                            selectedSavedKeys = if (allSelected) emptySet() else orderedKeys.toSet()
+                        },
+                        onDeleteSelected = {
+                            selectedSavedKeys.forEach { key ->
+                                when (val item = rawMap[key]) {
+                                    is ComicItem -> ComicRepository.updateComicBookshelf(item, null)
+                                    is Novel -> NovelRepository.updateBookshelf(item.id, null)
+                                }
+                            }
+                            savedOrderKeys.removeAll(selectedSavedKeys)
+                            GuestStorage.saveSavedOrder(savedOrderKeys.toList())
+                            selectedSavedKeys = emptySet()
+                            if (savedOrderKeys.isEmpty()) isManagingSaved = false
+                        }
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            val savedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
-            if (savedNovels.isEmpty()) {
+            if (orderedKeys.isEmpty()) {
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = CardDark,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                     ) {
                         Text(
-                            text = "Belum ada novel disimpan. Ketuk Bookmark di halaman detail novel untuk menyimpan.",
+                            text = "Belum ada novel atau komik disimpan. Ketuk Simpan di halaman detail untuk menyimpan.",
                             color = TextMuted,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(14.dp)
@@ -342,73 +520,38 @@ fun PerpustakaanScreen(
                     }
                 }
             }
-            items(savedNovels.size) { index ->
-                val novel = savedNovels[index]
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clickable { onNovelClick(novel.id) },
-                    color = CardDark,
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(width = 48.dp, height = 66.dp),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            NetworkImage(
-                                url = novel.coverUrl,
-                                contentDescription = novel.title,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = novel.title,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = "★", color = GoldStar, fontSize = 11.sp)
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(text = "${novel.rating}", color = GoldStar, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = novel.status, color = CyanAccent, fontSize = 11.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(text = "· ${novel.chapters} ch", color = TextMuted, fontSize = 11.sp)
+
+            if (orderedKeys.isNotEmpty()) {
+                item(key = "saved_grid_container") {
+                    ManageableCollectionGrid(
+                        itemMap = itemMap,
+                        orderKeys = savedOrderKeys,
+                        orderedKeys = orderedKeys,
+                        isManaging = isManagingSaved,
+                        selectedKeys = selectedSavedKeys,
+                        onToggleSelect = { itemKey ->
+                            selectedSavedKeys = if (itemKey in selectedSavedKeys) {
+                                selectedSavedKeys - itemKey
+                            } else {
+                                selectedSavedKeys + itemKey
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Belum dibaca · Ada di daftar bacaanmu",
-                                color = TextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                        Icon(
-                            imageVector = LiterateIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = TextMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                        },
+                        onItemClick = { itemObj ->
+                            when (val payload = itemObj.payload) {
+                                is ComicItem -> onComicClick(payload.id)
+                                is Novel -> onNovelClick(payload.id)
+                            }
+                        },
+                        onDraggingChange = { isDraggingSaved = it },
+                        onPersistOrder = { GuestStorage.saveSavedOrder(it) }
+                    )
                 }
             }
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
 
         // 6. Section: Selesai Dibaca
-        if (selectedFilterIndex != 1) {
+        if (selectedFilterIndex == 0) {
             item {
                 SectionHeader(title = "Selesai Dibaca")
                 Spacer(modifier = Modifier.height(10.dp))
@@ -419,7 +562,7 @@ fun PerpustakaanScreen(
                         modifier = Modifier.fillMaxWidth(),
                         color = CardDark,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                     ) {
                         Text(
                             text = "Belum ada novel yang selesai dibaca.",
@@ -438,7 +581,7 @@ fun PerpustakaanScreen(
                         .padding(vertical = 4.dp),
                     color = CardDark,
                     shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -468,10 +611,6 @@ fun PerpustakaanScreen(
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(text = "★", color = GoldStar, fontSize = 11.sp)
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(text = "${finishedNovel.rating}", color = GoldStar, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(text = finishedNovel.status, color = CyanAccent, fontSize = 11.sp)
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(text = "· ${finishedNovel.chapters} ch", color = TextMuted, fontSize = 11.sp)
@@ -495,32 +634,22 @@ fun PerpustakaanScreen(
                         HorizontalDivider(color = DividerDark, thickness = 0.5.dp)
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Bottom action: Bacaan dituntaskan + Beri Ulasan ›
+                        // Bottom action: Bacaan dituntaskan
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = TextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Bacaan dituntaskan",
-                                    color = TextMuted,
-                                    fontSize = 12.sp
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Beri Ulasan ›",
-                                color = MintSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { onReviewClick(finishedNovel) }
+                                text = "Bacaan dituntaskan",
+                                color = TextMuted,
+                                fontSize = 12.sp
                             )
                         }
                     }
@@ -529,51 +658,6 @@ fun PerpustakaanScreen(
                 }
             }
         }
-    }
-
-    if (showManageSavedDialog) {
-        val savedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
-        AlertDialog(
-            onDismissRequest = { showManageSavedDialog = false },
-            containerColor = CardDark,
-            title = {
-                Text("Kelola Disimpan untuk Nanti", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (savedNovels.isEmpty()) {
-                        Text("Belum ada novel di daftar simpan.", color = TextSecondary, fontSize = 13.sp)
-                    } else {
-                        savedNovels.forEach { n ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        showManageSavedDialog = false
-                                        onBookmarkClick(n)
-                                    },
-                                color = InputBg,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(n.title, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                    Text("Ubah ›", color = CyanAccent, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showManageSavedDialog = false }) {
-                    Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold)
-                }
-            }
-        )
     }
 }
 

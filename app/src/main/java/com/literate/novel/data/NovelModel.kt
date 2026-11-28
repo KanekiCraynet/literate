@@ -3,10 +3,19 @@ package com.literate.novel.data
 data class ChapterItem(
     val number: Int,
     val title: String,
-    val reads: String,
-    val readTime: String,
+    val reads: String = "",
+    val readTime: String = "",
     val postId: Int? = null,
-    val content: String? = null
+    val content: String? = null,
+    val externalUrl: String? = null
+)
+
+data class CommentItem(
+    val id: String,
+    val userName: String,
+    val avatarColor: Long = 0xFF1F1E2E,
+    val content: String,
+    val timestampText: String = "Baru saja"
 )
 
 data class ReviewItem(
@@ -30,7 +39,7 @@ data class ReadingProgress(
 }
 
 enum class BookshelfType(val label: String) {
-    WANT_TO_READ("Ingin Dibaca"),
+    WANT_TO_READ("Disimpan"),
     CURRENTLY_READING("Sedang Dibaca"),
     READ("Selesai Dibaca"),
     DNF("Did Not Finish (DNF)")
@@ -55,7 +64,8 @@ data class Novel(
     val bookshelf: BookshelfType? = null,
     val isWeeklyPopular: Boolean = false,
     val weeklyRank: Int? = null,
-    val sakuraSeriId: Int? = null
+    val sakuraSeriId: Int? = null,
+    val originalTitle: String = ""
 )
 
 data class UserProfile(
@@ -91,5 +101,15 @@ data class FaqItem(
     val question: String,
     val answer: String,
     val isExpanded: Boolean = false
+)
+
+data class ProfileMusicTrack(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val thumbnailUrl: String,
+    val durationText: String,
+    val durationSeconds: Int,
+    val startSeconds: Int = 0
 )
 

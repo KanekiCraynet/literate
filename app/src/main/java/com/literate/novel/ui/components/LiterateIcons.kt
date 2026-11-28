@@ -8,6 +8,37 @@ import androidx.compose.ui.unit.dp
 
 object LiterateIcons {
 
+    val ComicPanels: ImageVector by lazy {
+        ImageVector.Builder("ComicPanels", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // Top-left panel
+                moveTo(3f, 3f)
+                horizontalLineTo(11f)
+                verticalLineTo(13f)
+                horizontalLineTo(3f)
+                close()
+                // Bottom-left panel
+                moveTo(3f, 15f)
+                horizontalLineTo(11f)
+                verticalLineTo(21f)
+                horizontalLineTo(3f)
+                close()
+                // Top-right panel
+                moveTo(13f, 3f)
+                horizontalLineTo(21f)
+                verticalLineTo(9f)
+                horizontalLineTo(13f)
+                close()
+                // Bottom-right panel
+                moveTo(13f, 11f)
+                horizontalLineTo(21f)
+                verticalLineTo(21f)
+                horizontalLineTo(13f)
+                close()
+            }
+        }.build()
+    }
+
     val Bookmark: ImageVector by lazy {
         ImageVector.Builder("Bookmark", 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black)) {
@@ -202,32 +233,141 @@ object LiterateIcons {
         }.build()
     }
 
+    val Download: ImageVector by lazy {
+        ImageVector.Builder("Download", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(5f, 20f)
+                horizontalLineTo(19f)
+                verticalLineTo(18f)
+                horizontalLineTo(5f)
+                verticalLineTo(20f)
+                close()
+                moveTo(19f, 9f)
+                horizontalLineTo(15f)
+                verticalLineTo(3f)
+                horizontalLineTo(9f)
+                verticalLineTo(9f)
+                horizontalLineTo(5f)
+                lineTo(12f, 16f)
+                lineTo(19f, 9f)
+                close()
+            }
+        }.build()
+    }
+
+    /**
+     * Smooth, geometric rounded-tip 5-point star (filled) — modern editorial look, zero jagged corners.
+     */
+    val StarRounded: ImageVector by lazy {
+        ImageVector.Builder("StarRounded", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 2.5f)
+                curveTo(12.55f, 2.5f, 13.04f, 2.84f, 13.28f, 3.35f)
+                lineTo(15.52f, 8.12f)
+                lineTo(20.75f, 8.76f)
+                curveTo(21.88f, 8.9f, 22.34f, 10.29f, 21.5f, 11.07f)
+                lineTo(17.64f, 14.66f)
+                lineTo(18.66f, 19.83f)
+                curveTo(18.88f, 20.95f, 17.69f, 21.81f, 16.7f, 21.25f)
+                lineTo(12f, 18.67f)
+                lineTo(7.3f, 21.25f)
+                curveTo(6.31f, 21.81f, 5.12f, 20.95f, 5.34f, 19.83f)
+                lineTo(6.36f, 14.66f)
+                lineTo(2.5f, 11.07f)
+                curveTo(1.66f, 10.29f, 2.12f, 8.9f, 3.25f, 8.76f)
+                lineTo(8.48f, 8.12f)
+                lineTo(10.72f, 3.35f)
+                curveTo(10.96f, 2.84f, 11.45f, 2.5f, 12f, 2.5f)
+                close()
+            }
+        }.build()
+    }
+
+    /**
+     * Matching smooth rounded-tip 5-point star (outline) with clean stroke width.
+     */
     val StarBorder: ImageVector by lazy {
         ImageVector.Builder("StarBorder", 24.dp, 24.dp, 24f, 24f).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(22f, 9.24f)
-                lineTo(14.81f, 8.62f)
-                lineTo(12f, 2f)
-                lineTo(9.19f, 8.63f)
-                lineTo(2f, 9.24f)
-                lineTo(7.46f, 13.97f)
-                lineTo(5.82f, 21f)
-                lineTo(12f, 17.27f)
-                lineTo(18.18f, 21f)
-                lineTo(16.55f, 13.97f)
-                lineTo(22f, 9.24f)
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+                strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round
+            ) {
+                moveTo(12f, 3.2f)
+                lineTo(14.9f, 9.15f)
+                lineTo(21.4f, 10.0f)
+                lineTo(16.65f, 14.5f)
+                lineTo(17.85f, 20.95f)
+                lineTo(12f, 17.8f)
+                lineTo(6.15f, 20.95f)
+                lineTo(7.35f, 14.5f)
+                lineTo(2.6f, 10.0f)
+                lineTo(9.1f, 9.15f)
                 close()
-                moveTo(12f, 15.4f)
-                lineTo(8.24f, 17.67f)
-                lineTo(9.24f, 13.39f)
-                lineTo(5.92f, 10.51f)
-                lineTo(10.3f, 10.13f)
-                lineTo(12f, 6.1f)
-                lineTo(13.71f, 10.14f)
-                lineTo(18.09f, 10.52f)
-                lineTo(14.77f, 13.4f)
-                lineTo(15.77f, 17.68f)
-                lineTo(12f, 15.4f)
+            }
+        }.build()
+    }
+
+    val SwapHoriz: ImageVector by lazy {
+        ImageVector.Builder("SwapHoriz", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(6.99f, 11f)
+                lineTo(3f, 15f)
+                lineTo(6.99f, 19f)
+                verticalLineTo(16f)
+                horizontalLineTo(14f)
+                verticalLineTo(14f)
+                horizontalLineTo(6.99f)
+                verticalLineTo(11f)
+                close()
+                moveTo(21f, 9f)
+                lineTo(17.01f, 5f)
+                verticalLineTo(8f)
+                horizontalLineTo(10f)
+                verticalLineTo(10f)
+                horizontalLineTo(17.01f)
+                verticalLineTo(13f)
+                lineTo(21f, 9f)
+                close()
+            }
+        }.build()
+    }
+
+    val Fullscreen: ImageVector by lazy {
+        ImageVector.Builder("Fullscreen", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(7f, 14f)
+                horizontalLineTo(5f)
+                verticalLineTo(19f)
+                horizontalLineTo(10f)
+                verticalLineTo(17f)
+                horizontalLineTo(7f)
+                verticalLineTo(14f)
+                close()
+                moveTo(5f, 10f)
+                horizontalLineTo(7f)
+                verticalLineTo(7f)
+                horizontalLineTo(10f)
+                verticalLineTo(5f)
+                horizontalLineTo(5f)
+                verticalLineTo(10f)
+                close()
+                moveTo(17f, 17f)
+                horizontalLineTo(14f)
+                verticalLineTo(19f)
+                horizontalLineTo(19f)
+                verticalLineTo(14f)
+                horizontalLineTo(17f)
+                verticalLineTo(17f)
+                close()
+                moveTo(14f, 5f)
+                verticalLineTo(7f)
+                horizontalLineTo(17f)
+                verticalLineTo(10f)
+                horizontalLineTo(19f)
+                verticalLineTo(5f)
+                horizontalLineTo(14f)
                 close()
             }
         }.build()

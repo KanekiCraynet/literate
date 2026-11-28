@@ -1,19 +1,15 @@
 package com.literate.novel.ui.dialogs
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,136 +29,136 @@ fun RatingDialog(
     var isSpoiler by remember { mutableStateOf(false) }
     var progressTag by remember { mutableStateOf("") }
 
-    // Optional aspect ratings according to PRD 4.2
-    var pacingRating by remember { mutableStateOf(4.5f) }
+    var pacingRating by remember { mutableStateOf(5.0f) }
     var characterRating by remember { mutableStateOf(5.0f) }
     var worldBuildingRating by remember { mutableStateOf(5.0f) }
-    var plotTwistRating by remember { mutableStateOf(4.5f) }
+    var plotTwistRating by remember { mutableStateOf(5.0f) }
+
+    val ratingLabel = when (selectedRating.toInt()) {
+        5 -> "Mahakarya"
+        4 -> "Sangat Bagus"
+        3 -> "Menarik"
+        2 -> "Kurang"
+        else -> "Buruk"
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 16.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = CardDark,
-            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+            shape = RoundedCornerShape(10.dp),
+            color = CardDark
         ) {
             Column(
                 modifier = Modifier
-                    .padding(20.dp)
+                    .padding(22.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "Beri Rating & Ulasan",
+                    text = "Tulis Ulasan",
                     color = TextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = novelTitle,
-                    color = MintSecondary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Star Rating Picker (0.5 - 5.0) as per PRD 4.2
-                Text(
-                    text = "Skor Rating: ${String.format("%.1f", selectedRating)} / 5.0",
                     color = TextSecondary,
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Borderless Clean Star Selector
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    for (i in 1..5) {
-                        IconButton(onClick = { selectedRating = i.toFloat() }) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (i in 1..5) {
+                            val filled = selectedRating >= i
                             Icon(
-                                imageVector = if (selectedRating >= i) Icons.Default.Star else LiterateIcons.StarBorder,
+                                imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
                                 contentDescription = "$i Bintang",
-                                tint = if (selectedRating >= i) GoldStar else TextMuted,
-                                modifier = Modifier.size(32.dp)
+                                tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clickable { selectedRating = i.toFloat() }
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "${String.format("%.1f", selectedRating)} · $ratingLabel",
+                        color = GoldStar,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                // Aspect ratings from PRD 4.2
-                Text(
-                    text = "Aspek Penilaian (PRD 4.2)",
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                AspectRatingRow(label = "Pacing", rating = pacingRating, onRatingChange = { pacingRating = it })
-                AspectRatingRow(label = "Character Dev", rating = characterRating, onRatingChange = { characterRating = it })
-                AspectRatingRow(label = "World Building", rating = worldBuildingRating, onRatingChange = { worldBuildingRating = it })
-                AspectRatingRow(label = "Plot Twist", rating = plotTwistRating, onRatingChange = { plotTwistRating = it })
+                Surface(
+                    color = InputBg,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AspectRatingRow(label = "Alur Cerita", rating = pacingRating, onRatingChange = { pacingRating = it })
+                        AspectRatingRow(label = "Karakter", rating = characterRating, onRatingChange = { characterRating = it })
+                        AspectRatingRow(label = "Dunia & Lore", rating = worldBuildingRating, onRatingChange = { worldBuildingRating = it })
+                        AspectRatingRow(label = "Plot Twist", rating = plotTwistRating, onRatingChange = { plotTwistRating = it })
+                    }
+                }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Progress Tagging as per PRD 4.2
-                Text(
-                    text = "Progres Bacaan Saat Mengulas",
-                    color = TextSecondary,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = progressTag,
                     onValueChange = { progressTag = it },
-                    placeholder = { Text("Contoh: Bab 15 atau Halaman 120", color = TextMuted, fontSize = 12.sp) },
+                    placeholder = { Text("Progres baca (opsional, misal: Bab 20)", color = TextMuted, fontSize = 12.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = InputBg,
                         unfocusedContainerColor = InputBg,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary,
-                        focusedBorderColor = MintSecondary,
-                        unfocusedBorderColor = CardBorder
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     singleLine = true
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Written review text editor
-                Text(
-                    text = "Tulis Ulasan",
-                    color = TextSecondary,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = reviewText,
                     onValueChange = { reviewText = it },
-                    placeholder = { Text("Bagikan pengalaman membaca novel ini...", color = TextMuted, fontSize = 13.sp) },
+                    placeholder = { Text("Ceritakan kesanmu membaca novel ini...", color = TextMuted, fontSize = 13.sp) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(110.dp),
+                        .height(105.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = InputBg,
                         unfocusedContainerColor = InputBg,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary,
-                        focusedBorderColor = MintSecondary,
-                        unfocusedBorderColor = CardBorder
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
                     ),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Spoiler Protection Tag checkbox as per PRD 4.2
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -173,30 +169,32 @@ fun RatingDialog(
                         checked = isSpoiler,
                         onCheckedChange = { isSpoiler = it },
                         colors = CheckboxDefaults.colors(
-                            checkedColor = MintSecondary,
+                            checkedColor = MintPrimary,
                             checkmarkColor = BgDark,
                             uncheckedColor = TextMuted
                         )
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Tandai ulasan ini mengandung spoiler",
-                        color = TextPrimary,
+                        text = "Tandai mengandung spoiler",
+                        color = TextSecondary,
                         fontSize = 12.sp
                     )
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Action buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(text = "Batal", color = TextSecondary)
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                    ) {
+                        Text(text = "Batal", color = TextSecondary, fontSize = 13.sp)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
                             if (reviewText.isNotBlank()) {
@@ -209,13 +207,19 @@ fun RatingDialog(
                                 onDismiss()
                             }
                         },
+                        enabled = reviewText.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
-                            contentColor = Color.Black
+                            contentColor = Color.Black,
+                            disabledContainerColor = ButtonDarkBg,
+                            disabledContentColor = TextMuted
                         ),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text(text = "Kirim Ulasan", fontWeight = FontWeight.Bold)
+                        Text(text = "Kirim", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -232,23 +236,23 @@ private fun AspectRatingRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = label, color = TextSecondary, fontSize = 12.sp)
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (step in 1..5) {
-                Text(
-                    text = "★",
-                    color = if (rating >= step) GoldStar else Color(0xFF374151),
-                    fontSize = 16.sp,
+                val filled = rating >= step
+                Icon(
+                    imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
+                    contentDescription = null,
+                    tint = if (filled) GoldStar else Color(0xFF3F3F4E),
                     modifier = Modifier
-                        .padding(horizontal = 2.dp)
+                        .size(16.dp)
                         .clickable { onRatingChange(step.toFloat()) }
                 )
             }
         }
     }
 }
-

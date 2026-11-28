@@ -1,0 +1,405 @@
+package com.literate.novel.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.Novel
+import com.literate.novel.data.NovelRepository
+import com.literate.novel.ui.components.NetworkImage
+import com.literate.novel.ui.components.SectionHeader
+import com.literate.novel.ui.theme.*
+
+@Composable
+fun BerandaScreen(
+    onNovelClick: (String) -> Unit = {},
+    onReadChapter: (String, Int) -> Unit = { _, _ -> },
+    onGenreClick: (String) -> Unit = {},
+    onExploreAllClick: () -> Unit = {}
+) {
+    val allNovels = NovelRepository.novels
+    val featuredNovels = remember(allNovels) { allNovels.take(12) }
+    val readingNovels = remember(allNovels) {
+        allNovels.filter { it.bookshelf == BookshelfType.CURRENTLY_READING }
+    }
+    val spotlightNovel = remember(allNovels) {
+        allNovels.firstOrNull { it.id == "lotm" } ?: allNovels.first()
+    }
+    val remoteNovels = NovelRepository.remoteNovels
+    val catalogNovels = remember(allNovels, remoteNovels) {
+        (allNovels + remoteNovels)
+            .distinctBy { it.id }
+            .filter { it.readingProgress != null || it.bookshelf != null }
+            .take(12)
+    }
+
+    val quickGenres = listOf(
+        "Fantasy", "Action", "Isekai", "Romance", "Mystery",
+        "Xianxia", "Martial Arts", "Sci-Fi", "Dark", "Comedy",
+        "Drama", "Psychological", "School Life", "Supernatural"
+    )
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark),
+        contentPadding = PaddingValues(bottom = 32.dp)
+    ) {
+        // 1. Full-Bleed Editorial Hero Showcase (Borderless, Cinema Scrim)
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(275.dp)
+                    .clickable { onNovelClick(spotlightNovel.id) }
+            ) {
+                NetworkImage(
+                    url = spotlightNovel.coverUrl,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    showPlaceholderText = false,
+                    fallbackTitle = spotlightNovel.title,
+                    highRes = true
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0x66000000),
+                                    Color(0xD9000000),
+                                    BgDark
+                                )
+                            )
+                        )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .width(106.dp)
+                            .height(154.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        shadowElevation = 10.dp
+                    ) {
+                        NetworkImage(
+                            url = spotlightNovel.coverUrl,
+                            contentDescription = spotlightNovel.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                            fallbackTitle = spotlightNovel.title
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = spotlightNovel.genres.take(3).joinToString(" · "),
+                            color = MintSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = spotlightNovel.title,
+                            color = TextPrimary,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 23.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = spotlightNovel.synopsis,
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                modifier = Modifier.clickable {
+                                    val ch = spotlightNovel.readingProgress?.currentChapter ?: 1
+                                    onReadChapter(spotlightNovel.id, ch)
+                                },
+                                color = MintPrimary,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Mulai Baca",
+                                    color = Color.Black,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier.clickable { onNovelClick(spotlightNovel.id) },
+                                color = ButtonDarkBg,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Detail",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Genre Pills (Borderless Tonal Capsules)
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                quickGenres.forEach { genre ->
+                    Surface(
+                        modifier = Modifier.clickable { onGenreClick(genre) },
+                        color = CardDark,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = genre,
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Lanjutkan Membaca (Only shown if user has active reading progress)
+        if (readingNovels.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(22.dp))
+                SectionHeader(
+                    title = "Lanjutkan Membaca",
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(readingNovels, key = { it.id }) { novel ->
+                        val prog = novel.readingProgress
+                        Surface(
+                            modifier = Modifier
+                                .width(255.dp)
+                                .clickable {
+                                    onReadChapter(novel.id, prog?.currentChapter ?: 1)
+                                },
+                            color = CardDark,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(width = 46.dp, height = 66.dp),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    NetworkImage(
+                                        url = novel.coverUrl,
+                                        contentDescription = novel.title,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                        fallbackTitle = novel.title
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = novel.title,
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = "Bab ${prog?.currentChapter ?: 1} dari ${novel.chapters}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(7.dp))
+                                    if (prog != null) {
+                                        LinearProgressIndicator(
+                                            progress = { (prog.percentage / 100f).coerceIn(0.03f, 1f) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp)),
+                                            color = MintPrimary,
+                                            trackColor = ButtonDarkBg
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Novel Pilihan (Borderless Editorial Book Shelf)
+        item {
+            Spacer(modifier = Modifier.height(24.dp))
+            SectionHeader(
+                title = "Novel Pilihan",
+                trailingText = "Lihat semua",
+                onTrailingClick = onExploreAllClick,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(featuredNovels, key = { it.id }) { novel ->
+                    CleanBookPosterItem(
+                        novel = novel,
+                        modifier = Modifier.width(114.dp),
+                        coverHeight = 162.dp,
+                        onClick = { onNovelClick(novel.id) }
+                    )
+                }
+            }
+        }
+
+        // 5. Katalog Terjemahan (Clean 3-Column Bookstore Shelf — Zero Card Borders)
+        if (catalogNovels.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(26.dp))
+                SectionHeader(
+                    title = "Koleksi Novel",
+                    trailingText = "Lihat semua",
+                    onTrailingClick = onExploreAllClick,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    catalogNovels.chunked(3).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { itemNovel ->
+                                CleanBookPosterItem(
+                                    novel = itemNovel,
+                                    modifier = Modifier.weight(1f),
+                                    coverHeight = 148.dp,
+                                    onClick = { onNovelClick(itemNovel.id) }
+                                )
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CleanBookPosterItem(
+    novel: Novel,
+    modifier: Modifier = Modifier,
+    coverHeight: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier.clickable(onClick = onClick)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(coverHeight),
+            shape = RoundedCornerShape(6.dp),
+            color = CardDark
+        ) {
+            NetworkImage(
+                url = novel.coverUrl,
+                contentDescription = novel.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                fallbackTitle = novel.originalTitle.ifBlank { novel.title }
+            )
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = novel.title,
+            color = TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 15.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "${novel.chapters} ch · ${novel.status}",
+            color = TextMuted,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

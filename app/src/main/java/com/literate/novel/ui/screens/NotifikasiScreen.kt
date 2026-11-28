@@ -33,6 +33,21 @@ fun NotifikasiScreen(
     var quietTimeRange by remember { mutableStateOf(initial.quietTimeRange) }
     var showQuietTimeDialog by remember { mutableStateOf(false) }
     var isSaved by remember { mutableStateOf(false) }
+    val savePrefsNow: () -> Unit = {
+        NovelRepository.updateNotificationSettings(
+            initial.copy(
+                appNotification = appNotification,
+                emailNotification = emailNotification,
+                newChapter = newChapter,
+                reviewReply = reviewReply,
+                novelRecommendation = novelRecommendation,
+                readingReminder = readingReminder,
+                quietTimeEnabled = quietTimeEnabled,
+                quietTimeRange = quietTimeRange
+            )
+        )
+        isSaved = false
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -44,7 +59,7 @@ fun NotifikasiScreen(
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "‹ Profil / Pengaturan",
+                text = "‹ Kembali",
                 color = MintSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -81,14 +96,14 @@ fun NotifikasiScreen(
                 title = "Notifikasi Aplikasi",
                 subtitle = "Terima pemberitahuan langsung di perangkat.",
                 checked = appNotification,
-                onCheckedChange = { appNotification = it }
+                onCheckedChange = { appNotification = it; savePrefsNow() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             NotificationToggleCard(
                 title = "Notifikasi Email",
                 subtitle = "Kirim ringkasan aktivitas ke alamat emailmu.",
                 checked = emailNotification,
-                onCheckedChange = { emailNotification = it }
+                onCheckedChange = { emailNotification = it; savePrefsNow() }
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -102,28 +117,21 @@ fun NotifikasiScreen(
                 title = "Chapter Baru",
                 subtitle = "Pembaruan novel yang ada di perpustakaanmu.",
                 checked = newChapter,
-                onCheckedChange = { newChapter = it }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            NotificationToggleCard(
-                title = "Balasan Ulasan",
-                subtitle = "Saat pembaca lain membalas ulasanmu.",
-                checked = reviewReply,
-                onCheckedChange = { reviewReply = it }
+                onCheckedChange = { newChapter = it; savePrefsNow() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             NotificationToggleCard(
                 title = "Rekomendasi Novel",
                 subtitle = "Cerita pilihan sesuai genre favoritmu.",
                 checked = novelRecommendation,
-                onCheckedChange = { novelRecommendation = it }
+                onCheckedChange = { novelRecommendation = it; savePrefsNow() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             NotificationToggleCard(
                 title = "Pengingat Membaca",
                 subtitle = "Luangkan waktu untuk melanjutkan cerita.",
                 checked = readingReminder,
-                onCheckedChange = { readingReminder = it }
+                onCheckedChange = { readingReminder = it; savePrefsNow() }
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -137,7 +145,7 @@ fun NotifikasiScreen(
                 title = "Jeda Notifikasi",
                 subtitle = "Nonaktifkan suara dan notifikasi sementara.",
                 checked = quietTimeEnabled,
-                onCheckedChange = { quietTimeEnabled = it }
+                onCheckedChange = { quietTimeEnabled = it; savePrefsNow() }
             )
             Spacer(modifier = Modifier.height(6.dp))
 
@@ -227,6 +235,7 @@ fun NotifikasiScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     quietTimeRange = range
+                                    savePrefsNow()
                                     showQuietTimeDialog = false
                                     onShowMessage("Waktu tenang diatur ke $range")
                                 },

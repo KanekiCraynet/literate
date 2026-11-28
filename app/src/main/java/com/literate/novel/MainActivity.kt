@@ -3,34 +3,49 @@ package com.literate.novel
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.AppUpdater
+import com.literate.novel.data.ComicItem
+import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.DownloadManager
 import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.ui.components.AppUpdateCard
 import com.literate.novel.ui.components.LiterateBottomBar
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.LiterateTopBar
@@ -46,7 +61,9 @@ import kotlinx.coroutines.withContext
 
 enum class AppSubScreen {
     NONE,
+    GLOBAL_SEARCH,
     INFORMASI_AKUN,
+    EDIT_PROFIL,
     NOTIFIKASI,
     PRIVASI,
     BANTUAN
@@ -55,8 +72,9 @@ enum class AppSubScreen {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Initialize 2-layer RAM + persistent Disk Cache (up to 150 MB) & local Guest storage
+        // Initialize 2-layer RAM + persistent Disk Cache (up to 150 MB), Downloads & local Guest storage
         LiterateCache.init(applicationContext)
+        DownloadManager.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
         setContent {
@@ -71,13 +89,21 @@ class MainActivity : ComponentActivity() {
 fun LiterateApp() {
     var currentTab by remember { mutableStateOf(NavigationTab.BERANDA) }
     var currentSubScreen by remember { mutableStateOf(AppSubScreen.NONE) }
-    var selectedNovelId by remember { mutableStateOf("lotm") }
+    var detailNovelId by remember { mutableStateOf<String?>(null) }
+    var detailComicId by remember { mutableStateOf<String?>(null) }
     var selectedJelajahGenre by remember { mutableStateOf("Semua") }
     var readingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var comicReadingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    val tabs = remember { NavigationTab.entries }
+    val pagerState = rememberPagerState(initialPage = tabs.indexOf(currentTab).coerceAtLeast(0)) { tabs.size }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     // Load bundled SakuraNovel catalog off the main UI thread for smooth startup
     LaunchedEffect(Unit) {
         NovelRepository.loadBundledSakuraCatalogAsync()
+        AppUpdater.checkForUpdate(context)
     }
 
     // Full-screen Novel Reader Mode
@@ -91,14 +117,25 @@ fun LiterateApp() {
         return
     }
 
+    // Full-screen Comic (Manga / Manhwa / Webtoon) Reader Mode
+    val activeComicReading = comicReadingTarget
+    if (activeComicReading != null) {
+        ComicReaderScreen(
+            comicId = activeComicReading.first,
+            initialChapterNumber = activeComicReading.second,
+            onBackClick = { comicReadingTarget = null }
+        )
+        return
+    }
+
     // Dialog states
     var ratingNovelTarget by remember { mutableStateOf<Novel?>(null) }
-    var bookmarkNovelTarget by remember { mutableStateOf<Novel?>(null) }
     var showAuthDialog by remember { mutableStateOf(false) }
     var isSignUpDialog by remember { mutableStateOf(false) }
 
     // Sidebar Drawer State
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var showSidebarLogoutDialog by remember { mutableStateOf(false) }
     var cacheSizeLabel by remember { mutableStateOf("0 B") }
 
     val coroutineScope = rememberCoroutineScope()
@@ -110,20 +147,39 @@ fun LiterateApp() {
         }
     }
 
-    // Refresh cache size whenever sidebar opens
+    // Refresh cache size & check for updates whenever sidebar opens
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
+            AppUpdater.checkForUpdate(context)
             cacheSizeLabel = withContext(Dispatchers.IO) {
                 LiterateCache.getFormattedCacheSize()
             }
         }
     }
 
+    LaunchedEffect(pagerState.currentPage) {
+        currentTab = tabs[pagerState.currentPage]
+    }
+    val selectTabSmooth: (NavigationTab) -> Unit = { tab ->
+        detailNovelId = null
+        detailComicId = null
+        currentTab = tab
+        currentSubScreen = AppSubScreen.NONE
+        coroutineScope.launch {
+            pagerState.scrollToPage(tab.ordinal)
+        }
+    }
+
     val navigateFromSidebar: (NavigationTab, AppSubScreen) -> Unit = { tab, sub ->
         if (tab == NavigationTab.CARI) selectedJelajahGenre = "Semua"
+        detailNovelId = null
+        detailComicId = null
         currentTab = tab
         currentSubScreen = sub
-        coroutineScope.launch { drawerState.close() }
+        coroutineScope.launch {
+            drawerState.close()
+            pagerState.scrollToPage(tab.ordinal)
+        }
     }
 
     ModalNavigationDrawer(
@@ -175,7 +231,7 @@ fun LiterateApp() {
                     Surface(
                         color = InputBg,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.NONE) }
@@ -184,34 +240,61 @@ fun LiterateApp() {
                             modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val sidebarAvatarPath = NovelRepository.avatarImagePath
+                            val sidebarAvatarBitmap = remember(sidebarAvatarPath) {
+                                if (sidebarAvatarPath.isNotBlank() && java.io.File(sidebarAvatarPath).exists()) {
+                                    android.graphics.BitmapFactory.decodeFile(sidebarAvatarPath)?.asImageBitmap()
+                                } else null
+                            }
+                            val isGuestMode = !NovelRepository.isLoggedIn
                             Surface(
                                 modifier = Modifier.size(42.dp),
                                 shape = CircleShape,
-                                color = Color(NovelRepository.avatarColor),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                                color = if (isGuestMode) Color(0xFF2B2D31) else Color(NovelRepository.avatarColor),
+                                border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = NovelRepository.avatarText,
-                                        color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
-                                        fontSize = if (NovelRepository.avatarText == "[ Foto ]") 9.sp else 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    if (isGuestMode) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = "Guest",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    } else if (sidebarAvatarBitmap != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = sidebarAvatarBitmap,
+                                            contentDescription = "Foto Profil",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                    } else {
+                                        Text(
+                                            text = NovelRepository.avatarText,
+                                            color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
+                                            fontSize = if (NovelRepository.avatarText == "[ Foto ]") 9.sp else 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
-                                Text(
-                                    text = NovelRepository.userProfile.name,
-                                    color = TextPrimary,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = NovelRepository.userProfile.username,
-                                    color = CyanAccent,
-                                    fontSize = 12.sp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = if (isGuestMode) "Guest" else NovelRepository.userProfile.name,
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (!isGuestMode) {
+                                    Text(
+                                        text = NovelRepository.userProfile.username,
+                                        color = CyanAccent,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -219,7 +302,7 @@ fun LiterateApp() {
                     Spacer(modifier = Modifier.height(18.dp))
 
                     Text(
-                        text = "MENU UTAMA",
+                        text = "PENGATURAN AKUN",
                         color = TextMuted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -228,77 +311,52 @@ fun LiterateApp() {
                     )
 
                     SidebarNavItem(
-                        label = "Beranda",
-                        icon = Icons.Default.Home,
-                        isSelected = currentTab == NavigationTab.BERANDA && currentSubScreen == AppSubScreen.NONE,
-                        onClick = { navigateFromSidebar(NavigationTab.BERANDA, AppSubScreen.NONE) }
-                    )
-                    SidebarNavItem(
-                        label = "Jelajah Novel",
-                        icon = Icons.Default.Search,
-                        isSelected = currentTab == NavigationTab.CARI && currentSubScreen == AppSubScreen.NONE,
-                        onClick = { navigateFromSidebar(NavigationTab.CARI, AppSubScreen.NONE) }
-                    )
-                    SidebarNavItem(
-                        label = "Perpustakaan (${NovelRepository.collectionCount})",
-                        icon = LiterateIcons.Bookmark,
-                        isSelected = currentTab == NavigationTab.PERPUSTAKAAN && currentSubScreen == AppSubScreen.NONE,
-                        onClick = { navigateFromSidebar(NavigationTab.PERPUSTAKAAN, AppSubScreen.NONE) }
-                    )
-                    SidebarNavItem(
-                        label = "Profil",
-                        icon = Icons.Default.Person,
-                        isSelected = currentTab == NavigationTab.PROFIL && currentSubScreen == AppSubScreen.NONE,
-                        onClick = { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.NONE) }
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = DividerDark, thickness = 1.dp)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = "PENGATURAN",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-
-                    SidebarNavItem(
-                        label = "Informasi Akun",
+                        label = "Pengaturan",
                         icon = Icons.Default.Settings,
                         isSelected = currentSubScreen == AppSubScreen.INFORMASI_AKUN,
-                        onClick = { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.INFORMASI_AKUN) }
+                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.INFORMASI_AKUN) }
                     )
                     SidebarNavItem(
                         label = "Notifikasi",
                         icon = Icons.Default.Notifications,
                         isSelected = currentSubScreen == AppSubScreen.NOTIFIKASI,
-                        onClick = { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.NOTIFIKASI) }
+                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.NOTIFIKASI) }
                     )
                     SidebarNavItem(
                         label = "Privasi",
                         icon = Icons.Default.Lock,
                         isSelected = currentSubScreen == AppSubScreen.PRIVASI,
-                        onClick = { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.PRIVASI) }
+                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.PRIVASI) }
                     )
                     SidebarNavItem(
                         label = "Bantuan & Tentang",
                         icon = Icons.Default.Info,
                         isSelected = currentSubScreen == AppSubScreen.BANTUAN,
-                        onClick = { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.BANTUAN) }
+                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.BANTUAN) }
                     )
+                    if (NovelRepository.isLoggedIn) {
+                        SidebarNavItem(
+                            label = "Keluar Akun",
+                            icon = Icons.AutoMirrored.Filled.ExitToApp,
+                            isSelected = false,
+                            onClick = { showSidebarLogoutDialog = true }
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(18.dp))
                     HorizontalDivider(color = DividerDark, thickness = 1.dp)
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    if (AppUpdater.availableUpdate != null) {
+                        AppUpdateCard()
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
                     // Persistent Cache Status & Clear Button
                     Surface(
                         color = InputBg,
                         shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
@@ -366,33 +424,52 @@ fun LiterateApp() {
     ) {
         Scaffold(
             topBar = {
-                LiterateTopBar(
-                    onMenuClick = {
-                        coroutineScope.launch { drawerState.open() }
-                    },
-                    onSearchClick = {
-                        selectedJelajahGenre = "Semua"
-                        currentTab = NavigationTab.CARI
-                        currentSubScreen = AppSubScreen.NONE
-                    },
-                    onSignInClick = {
-                        isSignUpDialog = false
-                        showAuthDialog = true
-                    },
-                    onSignUpClick = {
-                        isSignUpDialog = true
-                        showAuthDialog = true
-                    }
-                )
+                if (currentSubScreen != AppSubScreen.EDIT_PROFIL) {
+                    LiterateTopBar(
+                        isLoggedIn = NovelRepository.isLoggedIn,
+                        userAvatarText = NovelRepository.avatarText,
+                        userName = NovelRepository.userProfile.name,
+                        userAvatarImagePath = NovelRepository.avatarImagePath,
+                        userAvatarColor = NovelRepository.avatarColor,
+                        onMenuClick = {
+                            coroutineScope.launch { drawerState.open() }
+                        },
+                        onSearchClick = {
+                            detailNovelId = null
+                            detailComicId = null
+                            currentSubScreen = AppSubScreen.GLOBAL_SEARCH
+                        },
+                        onProfileClick = {
+                            detailNovelId = null
+                            detailComicId = null
+                            currentSubScreen = AppSubScreen.EDIT_PROFIL
+                        },
+                        onSignInClick = {
+                            isSignUpDialog = false
+                            showAuthDialog = true
+                        },
+                        onSignUpClick = {
+                            isSignUpDialog = true
+                            showAuthDialog = true
+                        }
+                    )
+                }
             },
             bottomBar = {
-                LiterateBottomBar(
-                    currentTab = currentTab,
-                    onTabSelected = { tab ->
-                        currentTab = tab
-                        currentSubScreen = AppSubScreen.NONE
-                    }
-                )
+                val showBottomBar = currentSubScreen != AppSubScreen.INFORMASI_AKUN &&
+                    currentSubScreen != AppSubScreen.EDIT_PROFIL &&
+                    currentSubScreen != AppSubScreen.NOTIFIKASI &&
+                    currentSubScreen != AppSubScreen.PRIVASI &&
+                    currentSubScreen != AppSubScreen.BANTUAN &&
+                    currentSubScreen != AppSubScreen.GLOBAL_SEARCH
+                if (showBottomBar) {
+                    LiterateBottomBar(
+                        currentTab = currentTab,
+                        pagerPosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                        isSwiping = pagerState.isScrollInProgress,
+                        onTabSelected = selectTabSmooth
+                    )
+                }
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },
             containerColor = BgDark
@@ -403,126 +480,301 @@ fun LiterateApp() {
                     .padding(innerPadding)
                     .background(BgDark)
             ) {
-                when {
-                    // Profile Sub-Screens
-                    currentSubScreen == AppSubScreen.INFORMASI_AKUN -> {
-                        InformasiAkunScreen(
-                            onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                            onShowMessage = showMessage
-                        )
+                com.literate.novel.data.ProfileMusicPlayerHost()
+                val currentProfileMusic = NovelRepository.profileMusic
+                LaunchedEffect(NovelRepository.isLoggedIn, currentProfileMusic?.videoId, currentProfileMusic?.startSeconds) {
+                    if (NovelRepository.isLoggedIn && currentProfileMusic != null) {
+                        kotlinx.coroutines.delay(900)
+                        com.literate.novel.data.ProfileMusicPlayer.preload(currentProfileMusic)
+                    } else if (!NovelRepository.isLoggedIn) {
+                        com.literate.novel.data.ProfileMusicPlayer.stop()
                     }
-                    currentSubScreen == AppSubScreen.NOTIFIKASI -> {
-                        NotifikasiScreen(
-                            onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                            onShowMessage = showMessage
-                        )
+                }
+                // Keep HorizontalPager persistently mounted so Back navigation never recreates tabs or glitches
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 1,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    when (tabs[page]) {
+                        NavigationTab.BERANDA -> {
+                            BerandaScreen(
+                                onNovelClick = { id -> detailNovelId = id },
+                                onReadChapter = { id, chapterNum ->
+                                    detailNovelId = id
+                                    readingTarget = id to chapterNum
+                                },
+                                onGenreClick = { genre ->
+                                    selectedJelajahGenre = genre
+                                    selectTabSmooth(NavigationTab.CARI)
+                                },
+                                onExploreAllClick = {
+                                    selectedJelajahGenre = "Semua"
+                                    selectTabSmooth(NavigationTab.CARI)
+                                }
+                            )
+                        }
+                        NavigationTab.CARI -> {
+                            JelajahScreen(
+                                initialGenre = selectedJelajahGenre,
+                                onNovelClick = { id -> detailNovelId = id }
+                            )
+                        }
+                        NavigationTab.KOMIK -> {
+                            KomikScreen(
+                                onComicClick = { cid -> detailComicId = cid }
+                            )
+                        }
+                        NavigationTab.PERPUSTAKAAN -> {
+                            PerpustakaanScreen(
+                                isActiveTab = tabs[pagerState.currentPage] == NavigationTab.PERPUSTAKAAN,
+                                onNovelClick = { id -> detailNovelId = id },
+                                onReadChapter = { id, chapterNum ->
+                                    readingTarget = id to chapterNum
+                                },
+                                onReviewClick = { novel -> ratingNovelTarget = novel },
+                                onBookmarkClick = { novel ->
+                                    val nextShelf = if (novel.bookshelf == com.literate.novel.data.BookshelfType.WANT_TO_READ) null else com.literate.novel.data.BookshelfType.WANT_TO_READ
+                                    NovelRepository.updateBookshelf(novel.id, nextShelf)
+                                    showMessage(if (nextShelf != null) "Disimpan ke daftar simpan" else "Dihapus dari daftar simpan")
+                                },
+                                onManageSavedClick = { showMessage("Daftar bacaan tersimpan") },
+                                onComicClick = { cid -> detailComicId = cid },
+                                onReadComicChapter = { cid, chNum ->
+                                    comicReadingTarget = cid to chNum
+                                }
+                            )
+                        }
+                        NavigationTab.PROFIL -> {
+                            ProfilScreen(
+                                isActiveTab = tabs[pagerState.currentPage] == NavigationTab.PROFIL,
+                                onNavigateToAccountInfo = { currentSubScreen = AppSubScreen.EDIT_PROFIL },
+                                onNavigateToNotification = { currentSubScreen = AppSubScreen.NOTIFIKASI },
+                                onNavigateToPrivacy = { currentSubScreen = AppSubScreen.PRIVASI },
+                                onNavigateToHelp = { currentSubScreen = AppSubScreen.BANTUAN },
+                                onNovelClick = { id -> detailNovelId = id },
+                                onComicClick = { cid -> detailComicId = cid },
+                                onGenreClick = { genre ->
+                                    selectedJelajahGenre = genre
+                                    selectTabSmooth(NavigationTab.CARI)
+                                },
+                                onEditReviewClick = {
+                                    val targetId = detailNovelId ?: "lotm"
+                                    ratingNovelTarget = NovelRepository.getNovelById(targetId)
+                                },
+                                onSignInClick = {
+                                    isSignUpDialog = false
+                                    showAuthDialog = true
+                                },
+                                onSignUpClick = {
+                                    isSignUpDialog = true
+                                    showAuthDialog = true
+                                },
+                                onShowMessage = showMessage
+                            )
+                        }
                     }
-                    currentSubScreen == AppSubScreen.PRIVASI -> {
-                        PrivasiScreen(
-                            onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                            onShowMessage = showMessage
-                        )
+                }
+
+                val activeOverlayKey = when {
+                    detailNovelId != null -> "novel_${detailNovelId}"
+                    detailComicId != null -> "comic_${detailComicId}"
+                    currentSubScreen == AppSubScreen.GLOBAL_SEARCH -> "global_search"
+                    currentSubScreen != AppSubScreen.NONE -> "sub_${currentSubScreen.name}"
+                    else -> ""
+                }
+
+                var globalSearchQuery by remember { mutableStateOf("") }
+                var globalSearchScope by remember { mutableStateOf("Semua") }
+
+                val isViewingProfil = tabs[pagerState.currentPage] == NavigationTab.PROFIL && activeOverlayKey.isEmpty()
+                LaunchedEffect(isViewingProfil) {
+                    if (!isViewingProfil) {
+                        com.literate.novel.data.ProfileMusicPlayer.stop()
                     }
-                    currentSubScreen == AppSubScreen.BANTUAN -> {
-                        BantuanScreen(
-                            onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                            onShowMessage = showMessage
-                        )
+                }
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                            event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+                        ) {
+                            com.literate.novel.data.ProfileMusicPlayer.stop()
+                        }
                     }
-                    // Main Navigation Tabs
-                    currentTab == NavigationTab.BERANDA -> {
-                        DetailNovelScreen(
-                            novelId = selectedNovelId,
-                            onNovelClick = { id -> selectedNovelId = id },
-                            onReadChapter = { id, chapterNum ->
-                                readingTarget = id to chapterNum
-                            },
-                            onRateNowClick = { novel -> ratingNovelTarget = novel },
-                            onBookmarkClick = { novel -> bookmarkNovelTarget = novel },
-                            onShowMessage = showMessage
-                        )
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
                     }
-                    currentTab == NavigationTab.CARI -> {
-                        JelajahScreen(
-                            initialGenre = selectedJelajahGenre,
-                            onNovelClick = { id ->
-                                selectedNovelId = id
-                                currentTab = NavigationTab.BERANDA
+                }
+
+                AnimatedContent(
+                    targetState = activeOverlayKey,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        val pushEasing = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
+                        val fadeSpec = tween<Float>(200, easing = FastOutSlowInEasing)
+                        val transform = if (targetState.isNotEmpty() && initialState.isEmpty()) {
+                            (slideInHorizontally(pushEasing) { it } + fadeIn(fadeSpec))
+                                .togetherWith(fadeOut(tween(180)))
+                        } else if (targetState.isEmpty() && initialState.isNotEmpty()) {
+                            fadeIn(tween(180))
+                                .togetherWith(slideOutHorizontally(pushEasing) { it } + fadeOut(fadeSpec))
+                        } else {
+                            (slideInHorizontally(pushEasing) { it / 2 } + fadeIn(fadeSpec))
+                                .togetherWith(slideOutHorizontally(pushEasing) { -it / 3 } + fadeOut(tween(160)))
+                        }
+                        transform.using(null)
+                    },
+                    label = "OverlayScreenTransition"
+                ) { viewKey ->
+                    when {
+                        viewKey.isEmpty() -> Unit
+                        viewKey == "global_search" -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                GlobalSearchScreen(
+                                    query = globalSearchQuery,
+                                    onQueryChange = { globalSearchQuery = it },
+                                    scopeFilter = globalSearchScope,
+                                    onScopeFilterChange = { globalSearchScope = it },
+                                    onBackClick = {
+                                        globalSearchQuery = ""
+                                        globalSearchScope = "Semua"
+                                        currentSubScreen = AppSubScreen.NONE
+                                    },
+                                    onNovelClick = { id -> detailNovelId = id },
+                                    onComicClick = { cid -> detailComicId = cid }
+                                )
                             }
-                        )
-                    }
-                    currentTab == NavigationTab.PERPUSTAKAAN -> {
-                        PerpustakaanScreen(
-                            onNovelClick = { id ->
-                                selectedNovelId = id
-                                currentTab = NavigationTab.BERANDA
-                            },
-                            onReadChapter = { id, chapterNum ->
-                                selectedNovelId = id
-                                readingTarget = id to chapterNum
-                            },
-                            onReviewClick = { novel -> ratingNovelTarget = novel },
-                            onBookmarkClick = { novel -> bookmarkNovelTarget = novel },
-                            onManageSavedClick = { showMessage("Daftar bacaan tersimpan") }
-                        )
-                    }
-                    currentTab == NavigationTab.PROFIL -> {
-                        ProfilScreen(
-                            onNavigateToAccountInfo = { currentSubScreen = AppSubScreen.INFORMASI_AKUN },
-                            onNavigateToNotification = { currentSubScreen = AppSubScreen.NOTIFIKASI },
-                            onNavigateToPrivacy = { currentSubScreen = AppSubScreen.PRIVASI },
-                            onNavigateToHelp = { currentSubScreen = AppSubScreen.BANTUAN },
-                            onNovelClick = { id ->
-                                selectedNovelId = id
-                                currentTab = NavigationTab.BERANDA
-                            },
-                            onGenreClick = { genre ->
-                                selectedJelajahGenre = genre
-                                currentTab = NavigationTab.CARI
-                                currentSubScreen = AppSubScreen.NONE
-                            },
-                            onEditReviewClick = {
-                                ratingNovelTarget = NovelRepository.getNovelById("lotm")
-                            },
-                            onShowMessage = showMessage
-                        )
+                        }
+                        viewKey == "sub_${AppSubScreen.INFORMASI_AKUN.name}" -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                InformasiAkunScreen(
+                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
+                        viewKey == "sub_${AppSubScreen.EDIT_PROFIL.name}" -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                EditProfilScreen(
+                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
+                        viewKey == "sub_${AppSubScreen.NOTIFIKASI.name}" -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                NotifikasiScreen(
+                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
+                        viewKey == "sub_${AppSubScreen.PRIVASI.name}" -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                PrivasiScreen(
+                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
+                        viewKey == "sub_${AppSubScreen.BANTUAN.name}" -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                BantuanScreen(
+                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
+                        viewKey.startsWith("novel_") && detailNovelId != null -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                DetailNovelScreen(
+                                    novelId = detailNovelId!!,
+                                    onBackClick = { detailNovelId = null },
+                                    onNovelClick = { id -> detailNovelId = id },
+                                    onReadChapter = { id, chapterNum ->
+                                        if (currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
+                                            currentSubScreen = AppSubScreen.NONE
+                                            globalSearchQuery = ""
+                                            globalSearchScope = "Semua"
+                                        }
+                                        readingTarget = id to chapterNum
+                                    },
+                                    onRateNowClick = { novel -> ratingNovelTarget = novel },
+                                    onBookmarkClick = { novel ->
+                                    val nextShelf = if (novel.bookshelf == com.literate.novel.data.BookshelfType.WANT_TO_READ) null else com.literate.novel.data.BookshelfType.WANT_TO_READ
+                                    NovelRepository.updateBookshelf(novel.id, nextShelf)
+                                    showMessage(if (nextShelf != null) "Disimpan ke daftar simpan" else "Dihapus dari daftar simpan")
+                                },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
+                        viewKey.startsWith("comic_") && detailComicId != null -> {
+                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+                                ComicDetailScreen(
+                                    comicId = detailComicId!!,
+                                    onBackClick = { detailComicId = null },
+                                    onReadChapter = { cid, chNum ->
+                                        if (currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
+                                            currentSubScreen = AppSubScreen.NONE
+                                            globalSearchQuery = ""
+                                            globalSearchScope = "Semua"
+                                        }
+                                        comicReadingTarget = cid to chNum
+                                    },
+                                    onBookmarkClick = { comic ->
+                                        val current = ComicRepository.getComicBookshelf(comic.id)
+                                        val nextShelf = if (current == com.literate.novel.data.BookshelfType.WANT_TO_READ) null else com.literate.novel.data.BookshelfType.WANT_TO_READ
+                                        ComicRepository.updateComicBookshelf(comic, nextShelf)
+                                        showMessage(if (nextShelf != null) "Komik disimpan ke daftar simpan" else "Komik dihapus dari daftar simpan")
+                                    },
+                                    onShowMessage = showMessage
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // Rating Dialog (PRD 4.2)
-    val targetNovelForRating = ratingNovelTarget
-    if (targetNovelForRating != null) {
-        RatingDialog(
-            novelTitle = targetNovelForRating.title,
-            onDismiss = { ratingNovelTarget = null },
-            onSubmit = { stars, content, isSpoiler, progressTag ->
-                NovelRepository.addReview(
-                    novelId = targetNovelForRating.id,
-                    stars = stars,
-                    content = content,
-                    isSpoiler = isSpoiler,
-                    progressTag = progressTag
-                )
-                showMessage("Ulasan berhasil dikirim!")
-            }
-        )
+    // System Back: close sub-screens cleanly and close open sidebar drawer without exiting APK
+    androidx.activity.compose.BackHandler(
+        enabled = currentSubScreen != AppSubScreen.NONE && detailNovelId == null && detailComicId == null
+    ) {
+        currentSubScreen = AppSubScreen.NONE
+    }
+    androidx.activity.compose.BackHandler(enabled = drawerState.isOpen || drawerState.isAnimationRunning) {
+        coroutineScope.launch { drawerState.close() }
     }
 
-    // Bookmark Dialog (PRD 4.3)
-    val targetNovelForBookmark = bookmarkNovelTarget
-    if (targetNovelForBookmark != null) {
-        BookmarkDialog(
-            novelTitle = targetNovelForBookmark.title,
-            currentShelf = targetNovelForBookmark.bookshelf,
-            onDismiss = { bookmarkNovelTarget = null },
-            onSelectShelf = { shelf ->
-                NovelRepository.updateBookshelf(targetNovelForBookmark.id, shelf)
-                showMessage(
-                    if (shelf != null) "Disimpan ke rak: ${shelf.label}" else "Dihapus dari rak buku"
-                )
+    // Sidebar Logout Dialog
+    if (showSidebarLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSidebarLogoutDialog = false },
+            containerColor = CardDark,
+            title = {
+                Text("Keluar Akun?", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text("Kamu bisa masuk kembali kapan saja menggunakan tombol Sign in di atas.", color = TextSecondary, fontSize = 13.sp)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    NovelRepository.signOut()
+                    showSidebarLogoutDialog = false
+                    coroutineScope.launch { drawerState.close() }
+                    showMessage("Berhasil keluar dari akun.")
+                }) {
+                    Text("Keluar", color = MintPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSidebarLogoutDialog = false }) {
+                    Text("Batal", color = TextSecondary)
+                }
             }
         )
     }

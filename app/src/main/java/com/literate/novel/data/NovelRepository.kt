@@ -9,6 +9,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -18,6 +20,346 @@ object NovelRepository {
 
     // Catalog of 12 featured novels — ZERO dummy ratings, reviews, bookshelves, or reading progress.
     private val initialNovels = listOf(
+        Novel(
+            id = "cm_higehiro",
+            title = "Higehiro: I Shaved. Then I Brought a High School Girl Home.",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/nx104505-R5GadGxArOAe.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 24,
+            genres = listOf("Drama", "Romance", "Slice of Life"),
+            author = "Shimesaba",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2018,
+            synopsis = "Yoshida, seorang pekerja kantoran berusia 26 tahun yang baru ditolak cintanya, bertemu Sayu Ogiwara—gadis SMA pelarian yang duduk di bawah lampu jalan—dan mengizinkannya tinggal sambil membantunya menemukan kembali harga dirinya.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "cm_knightsmagic",
+            title = "Knight's & Magic",
+            coverUrl = "",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 224,
+            genres = listOf("Fantasy", "Action", "Sci-Fi", "Adventure"),
+            author = "Hisago Amazake-no",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2013,
+            synopsis = "Seorang programmer jenius penggemar mecha bereinkarnasi sebagai Ernesti Echevalier di dunia fantasi tempat para ksatria bertempur mengendarai robot sihir raksasa bernama Silhouette Knight.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "cm_konosuba",
+            title = "KonoSuba: God's Blessing on This Wonderful World! (WN)",
+            coverUrl = "",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 55,
+            genres = listOf("Fantasy", "Comedy", "Adventure", "Isekai"),
+            author = "Natsume Akatsuki",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2013,
+            synopsis = "Kazuma Satou bereinkarnasi ke dunia fantasi bersama dewi Aqua yang merepotkan, penyihir ledakan Megumin, dan ksatria Darkness untuk mengalahkan Raja Iblis.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17",
+            title = "KonoSuba: God's Blessing on This Wonderful World! (LN)",
+            coverUrl = "https://novelfire.net/server-1/konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 200,
+            genres = listOf("Fantasy", "Comedy", "Adventure", "Isekai"),
+            author = "Natsume Akatsuki",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2013,
+            synopsis = "Versi Light Novel resmi KonoSuba (Vol. 1–17 Tamat) dengan alur cerita lengkap petualangan Kazuma, Aqua, Megumin, dan Darkness.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "cm_akashic",
+            title = "Akashic Records of Bastard Magic Instructor",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx86646-sbVRzOZ2OJ32.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 42,
+            genres = listOf("Fantasy", "Action", "Comedy", "School Life"),
+            author = "Tarou Hitsuji",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2014,
+            synopsis = "Glenn Radars adalah guru pengganti pemalas di Akademi Sihir Kerajaan Alzano. Meski awalnya tampak tidak kompeten, ia menyimpan masa lalu kelam dan kemampuan sihir unik 'The Fool's World' yang mampu meniadakan semua sihir di sekitarnya.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_shadow-slave",
+            title = "Shadow Slave",
+            coverUrl = "https://novelfire.net/server-1/shadow-slave.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 2000,
+            genres = listOf("Dark", "Action", "Fantasy", "Adventure", "Mystery"),
+            author = "Guiltythree",
+            originalLanguage = "EN (Auto-ID)",
+            releaseYear = 2022,
+            synopsis = "Tumbuh besar dalam kemiskinan di pinggiran kota, Sunny tidak pernah menyangka dirinya akan terpilih oleh Nightmare Spell. Setelah selamat dari ujian pertamanya, ia memperoleh Flaw dan Aspect misterius yang mengikatnya pada bayangan dan membawanya ke Dream Realm yang penuh monster.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_the-beginning-after-the-end",
+            title = "The Beginning After The End",
+            coverUrl = "https://novelfire.net/server-1/the-beginning-after-the-end.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 480,
+            genres = listOf("Fantasy", "Action", "Adventure", "Drama"),
+            author = "TurtleMe",
+            originalLanguage = "EN (Auto-ID)",
+            releaseYear = 2016,
+            synopsis = "Raja Grey memiliki kekuatan, kekayaan, dan prestise tiada tanding di dunia yang diperintah kemampuan bela diri. Namun kesepian selalu membayanginya hingga ia bereinkarnasi sebagai Arthur Leywin di benua Dicathen yang penuh sihir dan ancaman baru.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_86-eighty-six",
+            title = "86 - Eighty Six",
+            coverUrl = "https://novelfire.net/server-1/86-eighty-six.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 100,
+            genres = listOf("Sci-Fi", "Action", "Drama", "Mystery"),
+            author = "Asato Asato",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2017,
+            synopsis = "Republik San Magnolia mengklaim perang melawan Kekaisaran Giad tidak memakan korban jiwa berkat drone tempur tak berawak—padahal kenyataannya, para pejuang dari Distrik 86 yang dipaksa mengendarainya hingga gugur.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_no-game-no-life",
+            title = "No Game No Life",
+            coverUrl = "https://novelfire.net/server-1/no-game-no-life.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 100,
+            genres = listOf("Fantasy", "Comedy", "Psychological", "Adventure"),
+            author = "Yuu Kamiya",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2012,
+            synopsis = "Sora dan Shiro, kakak beradik jenius gamer yang dikenal sebagai 'Blank', dipanggil oleh dewa Tet ke Disboard—dunia di mana segala konflik dan perang hanya boleh diselesaikan melalui permainan.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_mushoku-tensei",
+            title = "Mushoku Tensei (LN)",
+            coverUrl = "https://novelfire.net/server-1/mushoku-tensei.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 285,
+            genres = listOf("Fantasy", "Action", "Drama", "Adventure", "Isekai"),
+            author = "Rifujin na Magonote",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2014,
+            synopsis = "Versi Light Novel Mushoku Tensei: Seorang pengangguran berusia 34 tahun bereinkarnasi ke dunia pedang dan sihir sebagai Rudeus Greyrat dengan seluruh ingatan masa lalunya tetap utuh.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "syo_n9669bk",
+            title = "Mushoku Tensei (WN)",
+            coverUrl = "https://novelfire.net/server-1/mushoku-tensei.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 286,
+            genres = listOf("Fantasy", "Action", "Drama", "Adventure", "Isekai"),
+            author = "Rifujin na Magonote",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2012,
+            synopsis = "Versi Web Novel asli Mushoku Tensei dari Syosetsu (286 chapter tamat, otomatis diterjemahkan ke Bahasa Indonesia saat dibaca).",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_classroom-of-the-elite-year-1",
+            title = "Classroom Of The Elite Year 1",
+            coverUrl = "https://novelfire.net/server-1/classroom-of-the-elite-year-1.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 502,
+            genres = listOf("Psychological", "Drama", "School Life"),
+            author = "Shougo Kinugasa",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2015,
+            synopsis = "Kiyotaka Ayanokouji masuk ke SMA Koudo Ikusei yang penuh persaingan rahasia antar kelas demi meraih peringkat teratas, sambil menyembunyikan kemampuan aslinya di kelas D.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "syo_n2267be",
+            title = "Re:Zero Kara Hajimeru Isekai Seikatsu (WN)",
+            coverUrl = "https://novelfire.net/server-1/rezero-kara-hajimeru-isekai-seikatsu.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 808,
+            genres = listOf("Fantasy", "Dark", "Mystery", "Drama", "Isekai"),
+            author = "Tappei Nagatsuki",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2012,
+            synopsis = "Versi Web Novel asli Re:Zero dari Syosetsu (808 chapter): Natsuki Subaru tiba-tiba terlempar ke dunia fantasi dan memperoleh kemampuan Return by Death.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_rezero-kara-hajimeru-isekai-seikatsu",
+            title = "Re:Zero Kara Hajimeru Isekai Seikatsu (LN)",
+            coverUrl = "https://novelfire.net/server-1/rezero-kara-hajimeru-isekai-seikatsu.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 679,
+            genres = listOf("Fantasy", "Dark", "Mystery", "Drama", "Isekai"),
+            author = "Tappei Nagatsuki",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2014,
+            synopsis = "Versi Light Novel Re:Zero: Natsuki Subaru tiba-tiba terlempar ke dunia fantasi dan memperoleh kemampuan Return by Death—mengulang waktu setiap kali ia tewas.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_tensei-shitara-slime-datta-ken-ln",
+            title = "Tensei Shitara Slime Datta Ken (LN)",
+            coverUrl = "https://novelfire.net/server-1/tensei-shitara-slime-datta-ken-ln.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Ongoing",
+            chapters = 155,
+            genres = listOf("Fantasy", "Action", "Adventure", "Comedy", "Isekai"),
+            author = "Fuse",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2014,
+            synopsis = "Versi Light Novel Tensei Shitara Slime Datta Ken: Satoru Mikami bereinkarnasi sebagai slime bernama Rimuru Tempest dan membangun negara monster Tempest.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_tensei-shitara-slime-datta-ken",
+            title = "Tensei Shitara Slime Datta Ken (WN)",
+            coverUrl = "https://novelfire.net/server-1/tensei-shitara-slime-datta-ken.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 417,
+            genres = listOf("Fantasy", "Action", "Adventure", "Comedy", "Isekai"),
+            author = "Fuse",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2013,
+            synopsis = "Versi Web Novel lengkap Tensei Shitara Slime Datta Ken (417 chapter tamat): Kisah Rimuru Tempest dari awal hingga akhir.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "nf_overlord-wn",
+            title = "Overlord (WN)",
+            coverUrl = "https://novelfire.net/server-1/overlord-wn.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 120,
+            genres = listOf("Fantasy", "Action", "Dark", "Isekai"),
+            author = "Kugane Maruyama",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2010,
+            synopsis = "Versi Web Novel Overlord: Momonga terjebak di dalam game YGGDRASIL sebagai penguasa Great Tomb of Nazarick.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
         Novel(
             id = "lotm",
             title = "Lord of The Mysteries",
@@ -44,23 +386,39 @@ object NovelRepository {
             sakuraSeriId = 1843
         ),
         Novel(
-            id = "reverend",
-            title = "Reverend Insanity",
-            coverUrl = "asset://covers/reverend.jpg",
+            id = "lp_umineko",
+            title = "Umineko no Naku Koro ni",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b159123-156N3R8TARgK.jpg",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
-            chapters = 1621,
+            chapters = 376,
+            genres = listOf("Mystery", "Psychological", "Supernatural", "Drama", "Horror"),
+            author = "Ryukishi07",
+            originalLanguage = "Japanese (Auto-ID)",
+            releaseYear = 2007,
+            synopsis = "Keluarga kaya Ushiromiya berkumpul di Pulau Rokkenjima yang terpencil untuk membahas warisan kepala keluarga, Ushiromiya Kinzo. Badai topan memutus pulau dari dunia luar, dan serangkaian pembunuhan misterius mulai terjadi sesuai epitaf Penyihir Emas Beatrice. Battler Ushiromiya menantang Beatrice dalam duel logika untuk membuktikan semua pembunuhan dilakukan manusia, bukan sihir.",
+            chaptersList = emptyList(),
+            reviews = emptyList(),
+            readingProgress = null,
+            bookshelf = null,
+            isWeeklyPopular = false,
+            weeklyRank = null
+        ),
+        Novel(
+            id = "reverend",
+            title = "Reverend Insanity",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b108050-ZGWnOokjiHG7.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Tamat",
+            chapters = 2334,
             genres = listOf("Xianxia", "Dark", "Mystery", "Action", "Fantasy"),
             author = "Gu Zhen Ren",
-            originalLanguage = "Chinese (Mandarin)",
+            originalLanguage = "Chinese (Auto-ID)",
             releaseYear = 2012,
             synopsis = "Manusia memiliki ribuan cara untuk menjadi cerdik, sedangkan Gu adalah inti sejati dari Langit dan Bumi. Fang Yuan, seorang kultivator berusia 500 tahun, menggunakan Spring Autumn Cicada untuk kembali ke masa mudanya dan mengejar keabadian tanpa terikat moralitas konvensional.",
-            chaptersList = listOf(
-                ChapterItem(1, "Chapter 1: The Heart of a Demon Never Has Regret", "—", "7 min read"),
-                ChapterItem(2, "Chapter 2: Spring Autumn Cicada", "—", "8 min read"),
-                ChapterItem(3, "Chapter 3: Playing with a Youth", "—", "9 min read")
-            ),
+            chaptersList = emptyList(),
             reviews = emptyList(),
             readingProgress = null,
             bookshelf = null,
@@ -70,7 +428,7 @@ object NovelRepository {
         Novel(
             id = "mechanic",
             title = "The Legendary Mechanic",
-            coverUrl = "asset://covers/mechanic.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx130613-J0EcUYmtPH85.png",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
@@ -114,10 +472,10 @@ object NovelRepository {
         Novel(
             id = "eternal",
             title = "A Will Eternal",
-            coverUrl = "asset://covers/eternal.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx153936-msfOD3UBIDiB.png",
             rating = 0.0,
             totalVotes = 0,
-            status = "Ongoing",
+            status = "Tamat",
             chapters = 1314,
             genres = listOf("Xianxia", "Comedy", "Action", "Fantasy"),
             author = "Er Gen",
@@ -136,7 +494,7 @@ object NovelRepository {
         Novel(
             id = "orv",
             title = "Omniscient Reader's Viewpoint",
-            coverUrl = "asset://covers/orv.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx119257-Pi21aq3ey9GG.jpg",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
@@ -179,7 +537,7 @@ object NovelRepository {
         Novel(
             id = "tcf",
             title = "Trash of the Count's Family",
-            coverUrl = "asset://covers/tcf.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx123573-LKoCKwRouEMW.png",
             rating = 0.0,
             totalVotes = 0,
             status = "Ongoing",
@@ -199,7 +557,7 @@ object NovelRepository {
         Novel(
             id = "rtw",
             title = "Release That Witch",
-            coverUrl = "asset://covers/rtw.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b108152-QG8LtVNX5ox2.png",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
@@ -220,7 +578,7 @@ object NovelRepository {
         Novel(
             id = "tne",
             title = "The Novel's Extra",
-            coverUrl = "asset://covers/tne.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx152128-hk1Dq8zlEPVn.png",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
@@ -240,7 +598,7 @@ object NovelRepository {
         Novel(
             id = "scog",
             title = "The Second Coming of Gluttony",
-            coverUrl = "asset://covers/scog.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx114198-0qSpHmfzpv5K.jpg",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
@@ -261,7 +619,7 @@ object NovelRepository {
         Novel(
             id = "ri_xianni",
             title = "Renegade Immortal",
-            coverUrl = "asset://covers/ri_xianni.jpg",
+            coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/55986-vkY74zhp8SQ2.jpg",
             rating = 0.0,
             totalVotes = 0,
             status = "Tamat",
@@ -287,6 +645,7 @@ object NovelRepository {
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
     private val savedProgress = mutableMapOf<String, ReadingProgress>()
     private val savedReviewsByNovel = mutableMapOf<String, MutableList<ReviewItem>>()
+    val commentsByNovel = mutableStateMapOf<String, List<CommentItem>>()
 
     private var guestInitialized = false
     private var bundledLoaded = false
@@ -300,8 +659,16 @@ object NovelRepository {
         isLoggedIn = loggedIn
         avatarText = avText
         avatarColor = avColor
+        val (avImg, bnImg) = GuestStorage.loadProfileMedia()
+        avatarImagePath = avImg
+        bannerImagePath = bnImg
+        bannerColor = GuestStorage.loadProfileBannerColor()
+        profileMusic = GuestStorage.loadProfileMusic()
+        savedMusicTracks = GuestStorage.loadSavedMusicTracks()
         notificationSettings = GuestStorage.loadNotificationSettings()
         privacySettings = GuestStorage.loadPrivacySettings()
+        appSettings = GuestStorage.loadAppSettings()
+        com.literate.novel.ui.theme.applyAppTheme(appSettings.appTheme)
 
         savedBookshelves.clear()
         savedBookshelves.putAll(GuestStorage.loadBookshelves())
@@ -316,6 +683,12 @@ object NovelRepository {
         }
         myReviewsList = loadedReviews.map { it.novelTitle to it.review }
         myReview = loadedReviews.firstOrNull()?.review
+
+        commentsByNovel.clear()
+        val loadedComments = GuestStorage.loadComments()
+        for ((nid, list) in loadedComments) {
+            commentsByNovel[nid] = list
+        }
 
         novels = novels.map { applySavedState(it) }
     }
@@ -373,7 +746,7 @@ object NovelRepository {
                 val chapterCount = obj.optInt("count", 1).coerceAtLeast(1)
                 val rawDesc = obj.optString("description", "").replace(Regex("<[^>]*>"), "").trim()
                 val synopsis = rawDesc.ifBlank {
-                    "Novel terjemahan Bahasa Indonesia dari katalog SakuraNovel dengan total $chapterCount chapter."
+                    "Novel terjemahan Bahasa Indonesia dengan total $chapterCount chapter."
                 }
                 val lower = title.lowercase()
                 val genres = mutableListOf<String>()
@@ -385,7 +758,12 @@ object NovelRepository {
                 if (lower.contains("flirt") || lower.contains("love") || lower.contains("heroine") || lower.contains("senior") || lower.contains("comedy")) genres.add("Comedy")
                 if (genres.isEmpty() || !genres.contains("Fantasy")) genres.add(0, "Fantasy")
 
-                val status = if (chapterCount >= 400) "Tamat" else "Ongoing"
+                val status = if (
+                    rawDesc.contains("Tamat", ignoreCase = true) ||
+                    rawDesc.contains("Completed", ignoreCase = true) ||
+                    title.contains("[Tamat]", ignoreCase = true) ||
+                    title.contains("[End]", ignoreCase = true)
+                ) "Tamat" else "Ongoing"
 
                 added.add(
                     Novel(
@@ -397,7 +775,7 @@ object NovelRepository {
                         status = status,
                         chapters = chapterCount,
                         genres = genres.take(3),
-                        author = "SakuraNovel",
+                        author = "Unknown",
                         originalLanguage = "Bahasa Indonesia (TL)",
                         releaseYear = 2024,
                         synopsis = synopsis,
@@ -455,36 +833,81 @@ object NovelRepository {
         remoteError = false
         try {
             val nextPage = currentRemotePage + 1
-            val result = withTimeoutOrNull(10000L) {
-                SakuraNovelApi.fetchNovels(
-                    page = nextPage,
-                    perPage = 20,
-                    search = search.ifBlank { null }
-                )
+            val searchTrimmed = search.trim()
+            val nfQuery = if (searchTrimmed.isNotBlank()) {
+                val aliases = SearchAliasHelper.getCuratedAliases(searchTrimmed)
+                aliases.firstOrNull { !it.equals(searchTrimmed, ignoreCase = true) && it.length > 3 } ?: searchTrimmed
+            } else ""
+
+            val isSearch = searchTrimmed.isNotBlank()
+            val reqTimeout = if (isSearch) 2800L else 10000L
+            val (result, nfResults, syoResults) = coroutineScope {
+                val snTask = async {
+                    withTimeoutOrNull(reqTimeout) {
+                        SakuraNovelApi.fetchNovels(
+                            page = nextPage,
+                            perPage = if (isSearch) 8 else 20,
+                            search = search.ifBlank { null }
+                        )
+                    }
+                }
+                val nfTask = async {
+                    withTimeoutOrNull(reqTimeout) {
+                        if (isSearch && nextPage == 1) {
+                            NovelFireApi.searchNovels(nfQuery)
+                                .distinctBy { it.id }
+                                .take(10)
+                        } else if (!isSearch) {
+                            NovelFireApi.fetchPopularNovels(nextPage)
+                        } else emptyList()
+                    }.orEmpty()
+                }
+                val syoTask = async {
+                    withTimeoutOrNull(reqTimeout) {
+                        if (isSearch && nextPage == 1) {
+                            SyosetsuApi.searchNovels(nfQuery, limit = 8)
+                        } else if (!isSearch) {
+                            SyosetsuApi.fetchPopularNovels(page = nextPage, perPage = 20)
+                        } else emptyList()
+                    }.orEmpty()
+                }
+                Triple(snTask.await(), nfTask.await(), syoTask.await())
             }
             if (myRequestId != activeRequestId) return
 
-            if (result == null) {
+            val mergedRemote = (syoResults + result?.novels.orEmpty() + nfResults)
+            if (result == null && nfResults.isEmpty() && syoResults.isEmpty()) {
                 hasMoreRemote = false
                 remoteError = true
                 return
             }
 
-            if (result.novels.isNotEmpty()) {
-                val existingTitles = (novels + remoteNovels).map { it.title.lowercase() }.toSet()
-                val deduped = result.novels
-                    .filter { n ->
-                        val notDup = n.title.lowercase() !in existingTitles
-                        val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
-                        val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
-                        notDup && matchGenre && matchStatus
-                    }
-                    .map { applySavedState(it) }
-                remoteNovels = remoteNovels + deduped
+            if (mergedRemote.isNotEmpty()) {
+                val syoTitleKeys = syoResults.map { SearchAliasHelper.normalize(it.title) }.toSet()
+                val existingLocalTitles = novels.map { SearchAliasHelper.normalize(it.title) }.toSet()
+                val existingRemoteNonSyo = remoteNovels
+                    .filter { !it.id.startsWith("syo_") && SearchAliasHelper.normalize(it.title) in syoTitleKeys }
+                    .map { it.id }
+                    .toSet()
+                val baseRemote = if (existingRemoteNonSyo.isEmpty()) remoteNovels
+                else remoteNovels.filterNot { it.id in existingRemoteNonSyo }
+
+                val deduped = withContext(Dispatchers.Default) {
+                    val seen = (existingLocalTitles + baseRemote.map { SearchAliasHelper.normalize(it.title) }).toMutableSet()
+                    mergedRemote
+                        .filter { n ->
+                            val key = SearchAliasHelper.normalize(n.title)
+                            val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
+                            val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
+                            matchGenre && matchStatus && seen.add(key)
+                        }
+                        .map { applySavedState(it) }
+                }
+                remoteNovels = baseRemote + deduped
                 currentRemotePage = nextPage
-                hasMoreRemote = result.hasNextPage
-                if (result.totalCount > 0) {
-                    remoteTotalCount = result.totalCount
+                hasMoreRemote = !isSearch && (result?.hasNextPage == true || nfResults.isNotEmpty() || syoResults.isNotEmpty())
+                if ((result?.totalCount ?: 0) > 0) {
+                    remoteTotalCount = result!!.totalCount
                 }
             } else {
                 hasMoreRemote = false
@@ -512,6 +935,225 @@ object NovelRepository {
 
     suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false): Boolean {
         val target = getNovelById(novelId) ?: return false
+        if (novelId.startsWith("cm_") && novelId != "cm_knightsmagic") {
+            if (target.chaptersList.isNotEmpty()) return true
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val chList = withTimeoutOrNull(15000L) {
+                        AkashicRecordsApi.fetchChaptersForNovel(novelId)
+                    }.orEmpty()
+                    withContext(Dispatchers.Main) {
+                        if (chList.isNotEmpty()) {
+                            hasMoreChaptersMap[novelId] = false
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) n.copy(chapters = chList.size, chaptersList = chList) else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            true
+                        } else false
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        loadingChapterNovels[novelId] = false
+                        inflightChapterJobs.remove(novelId)
+                    }
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
+        if (novelId.startsWith("syo_") || novelId == "cm_knightsmagic") {
+            val ncode = if (novelId == "cm_knightsmagic") "n3556o" else novelId.removePrefix("syo_")
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            val currentPage = loadedChapterPages[novelId] ?: 0
+            if (!loadNextPage && currentPage > 0) return true
+            if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
+
+            val nextPage = currentPage + 1
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val (chList, hasMore) = withTimeoutOrNull(12000L) {
+                        SyosetsuApi.fetchChapters(ncode, page = nextPage)
+                    } ?: (emptyList<ChapterItem>() to false)
+                    withContext(Dispatchers.Main) {
+                        if (chList.isNotEmpty()) {
+                            loadedChapterPages[novelId] = nextPage
+                            hasMoreChaptersMap[novelId] = hasMore
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) {
+                                    val byNum = LinkedHashMap<Int, ChapterItem>()
+                                    for (c in n.chaptersList) byNum[c.number] = c
+                                    for (c in chList) byNum[c.number] = c
+                                    for (num in 1..n.chapters) {
+                                        if (!byNum.containsKey(num)) {
+                                            byNum[num] = ChapterItem(
+                                                num,
+                                                "Chapter $num",
+                                                "—",
+                                                "8 min read",
+                                                externalUrl = "https://ncode.syosetu.com/$ncode/$num/"
+                                            )
+                                        }
+                                    }
+                                    val merged = byNum.values.sortedBy { it.number }
+                                    n.copy(chaptersList = merged)
+                                } else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            // Translate Japanese chapter titles in background without blocking reader
+                            repoScope.launch {
+                                val translated = SyosetsuApi.translateChapterTitlesInBackground(ncode, nextPage, chList)
+                                if (!translated.isNullOrEmpty()) {
+                                    withContext(Dispatchers.Main) {
+                                        val titleUpdater: (Novel) -> Novel = { n ->
+                                            if (n.id == novelId) {
+                                                val byNum = LinkedHashMap<Int, ChapterItem>()
+                                                for (c in n.chaptersList) byNum[c.number] = c
+                                                for (c in translated) byNum[c.number] = c
+                                                n.copy(chaptersList = byNum.values.sortedBy { it.number })
+                                            } else n
+                                        }
+                                        novels = novels.map(titleUpdater)
+                                        remoteNovels = remoteNovels.map(titleUpdater)
+                                    }
+                                }
+                            }
+                            true
+                        } else false
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        loadingChapterNovels[novelId] = false
+                        inflightChapterJobs.remove(novelId)
+                    }
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
+        if (novelId == "lp_umineko") {
+            if (target.chaptersList.isNotEmpty()) return true
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val chList = withTimeoutOrNull(15000L) { UminekoApi.fetchChapters() }.orEmpty()
+                    withContext(Dispatchers.Main) {
+                        if (chList.isNotEmpty()) {
+                            hasMoreChaptersMap[novelId] = false
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) n.copy(chapters = chList.size, chaptersList = chList) else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            true
+                        } else false
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        loadingChapterNovels[novelId] = false
+                        inflightChapterJobs.remove(novelId)
+                    }
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
+        if (novelId.startsWith("nf_") || novelId == "reverend") {
+            val slug = if (novelId == "reverend") "reverend-insanity" else novelId.removePrefix("nf_")
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            val currentPage = loadedChapterPages[novelId] ?: 0
+            if (!loadNextPage && currentPage > 0) return true
+            if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
+
+            val nextPage = currentPage + 1
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val needDetail = nextPage == 1 &&
+                        (target.author == "Unknown" || target.synopsis.isBlank() || target.synopsis.startsWith("Light Novel lengkap") || target.chapters <= 100)
+                    val (detail, chPair) = coroutineScope {
+                        val dTask = async {
+                            if (needDetail) withTimeoutOrNull(10000L) { NovelFireApi.fetchDetail(slug) } else null
+                        }
+                        val cTask = async {
+                            withTimeoutOrNull(9000L) {
+                                NovelFireApi.fetchChapters(slug, page = nextPage)
+                            } ?: (emptyList<ChapterItem>() to false)
+                        }
+                        dTask.await() to cTask.await()
+                    }
+                    val (chList, hasMore) = chPair
+                    withContext(Dispatchers.Main) {
+                        if (chList.isNotEmpty()) {
+                            loadedChapterPages[novelId] = nextPage
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) {
+                                    val baseMerged = if (nextPage == 1) chList else {
+                                        val seen = n.chaptersList.map { it.number }.toSet()
+                                        n.chaptersList + chList.filter { it.number !in seen }
+                                    }
+                                    val totalCh = maxOf(detail?.chapters ?: n.chapters, baseMerged.size)
+                                    val fullList = if (nextPage == 1 && totalCh > baseMerged.size) {
+                                        val existingNums = baseMerged.map { it.number }.toHashSet()
+                                        val tail = ArrayList<ChapterItem>(totalCh - baseMerged.size)
+                                        for (num in 1..totalCh) {
+                                            if (num !in existingNums) {
+                                                tail.add(
+                                                    ChapterItem(
+                                                        number = num,
+                                                        title = "Chapter $num",
+                                                        reads = "",
+                                                        readTime = "LN",
+                                                        externalUrl = "https://novelfire.net/book/$slug/chapter-$num"
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        (baseMerged + tail).sortedBy { it.number }
+                                    } else {
+                                        baseMerged
+                                    }
+                                    n.copy(
+                                        author = detail?.author ?: n.author,
+                                        synopsis = detail?.synopsis ?: n.synopsis,
+                                        genres = detail?.genres ?: n.genres,
+                                        status = detail?.status ?: n.status,
+                                        chapters = totalCh,
+                                        chaptersList = fullList
+                                    )
+                                } else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            hasMoreChaptersMap[novelId] = false
+                            true
+                        } else {
+                            if (loadNextPage) hasMoreChaptersMap[novelId] = false
+                            false
+                        }
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) { loadingChapterNovels[novelId] = false }
+                    inflightChapterJobs.remove(novelId)
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
         val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return true
 
         // If a fetch for this novel is already in progress, await it instead of returning false!
@@ -530,29 +1172,68 @@ object NovelRepository {
 
         val deferred = repoScope.async {
             try {
+                val perPage = 100
                 val result = withTimeoutOrNull(15000L) {
-                    SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = 25)
+                    SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = perPage)
                 }
                 withContext(Dispatchers.Main) {
                     if (result != null && result.chapters.isNotEmpty()) {
                         loadedChapterPages[novelId] = nextPage
-                        hasMoreChaptersMap[novelId] = result.hasNextPage
+                        hasMoreChaptersMap[novelId] = false
+                        val totalCh = maxOf(result.totalCount, target.chapters, result.chapters.size)
                         val updater: (Novel) -> Novel = { n ->
                             if (n.id == novelId) {
-                                val merged = if (nextPage == 1) {
-                                    result.chapters
-                                } else {
-                                    val existingPostIds = n.chaptersList.mapNotNull { it.postId }.toSet()
-                                    n.chaptersList + result.chapters.filter { it.postId == null || it.postId !in existingPostIds }
+                                val byNum = LinkedHashMap<Int, ChapterItem>()
+                                for (c in n.chaptersList) byNum[c.number] = c
+                                for (c in result.chapters) byNum[c.number] = c
+                                for (num in 1..totalCh) {
+                                    if (!byNum.containsKey(num)) {
+                                        byNum[num] = ChapterItem(
+                                            number = num,
+                                            title = "Chapter $num",
+                                            reads = "",
+                                            readTime = "8 min read"
+                                        )
+                                    }
                                 }
                                 n.copy(
-                                    chaptersList = merged,
-                                    chapters = if (result.totalCount > 0) result.totalCount else n.chapters
+                                    chaptersList = byNum.values.sortedBy { it.number },
+                                    chapters = totalCh
                                 )
                             } else n
                         }
                         novels = novels.map(updater)
                         remoteNovels = remoteNovels.map(updater)
+
+                        // Fetch remaining pages in background so all real chapter titles & postIds are populated
+                        if (nextPage == 1 && result.hasNextPage && totalCh > perPage) {
+                            val totalPages = ((totalCh + perPage - 1) / perPage).coerceAtMost(20)
+                            repoScope.launch {
+                                val extraChapters: List<ChapterItem> = coroutineScope {
+                                    (2..totalPages).map { p ->
+                                        async {
+                                            withTimeoutOrNull(15000L) {
+                                                SakuraNovelApi.fetchChaptersForSeri(wpId, page = p, perPage = perPage).chapters
+                                            }.orEmpty()
+                                        }
+                                    }.map { it.await() }.flatten()
+                                }
+                                if (extraChapters.isNotEmpty()) {
+                                    withContext(Dispatchers.Main) {
+                                        val bgUpdater: (Novel) -> Novel = { n ->
+                                            if (n.id == novelId) {
+                                                val byNum = LinkedHashMap<Int, ChapterItem>()
+                                                for (c in n.chaptersList) byNum[c.number] = c
+                                                for (c in extraChapters) byNum[c.number] = c
+                                                n.copy(chaptersList = byNum.values.sortedBy { it.number })
+                                            } else n
+                                        }
+                                        novels = novels.map(bgUpdater)
+                                        remoteNovels = remoteNovels.map(bgUpdater)
+                                    }
+                                }
+                            }
+                        }
                         true
                     } else {
                         if (loadNextPage) hasMoreChaptersMap[novelId] = false
@@ -570,13 +1251,53 @@ object NovelRepository {
         return deferred.await()
     }
 
-    suspend fun loadChapterContent(novelId: String, chapter: ChapterItem): String? {
+    suspend fun loadChapterContent(
+        novelId: String,
+        chapter: ChapterItem,
+        onPartial: ((String) -> Unit)? = null
+    ): String? {
+        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)?.let { return it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
+        if (!chapter.externalUrl.isNullOrBlank()) {
+            val rawEn = withTimeoutOrNull(18000L) {
+                when {
+                    chapter.externalUrl.contains("lparchive.org") -> UminekoApi.fetchChapterContent(chapter.externalUrl)
+                    chapter.externalUrl.contains("wordpress.com") || chapter.externalUrl.contains("crimsonmagic.me") ->
+                        AkashicRecordsApi.fetchChapterContent(chapter.externalUrl)
+                    chapter.externalUrl.contains("syosetu.com") -> SyosetsuApi.fetchChapterContent(chapter.externalUrl)
+                    else -> NovelFireApi.fetchChapterContent(chapter.externalUrl)
+                }
+            }
+            if (!rawEn.isNullOrBlank()) {
+                if (!appSettings.autoTranslateId) return rawEn
+                return AutoTranslator.translateEnToId(
+                    rawEn,
+                    cacheKey = "${novelId}_ch${chapter.number}",
+                    onPartial = onPartial
+                )
+            }
+        }
         if (chapter.postId != null) {
             val fetched = withTimeoutOrNull(15000L) {
                 SakuraNovelApi.fetchChapterContent(chapter.postId)
             }
             if (!fetched.isNullOrBlank()) return fetched
+        }
+        val wpIdFallback = getNovelById(novelId)?.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull()
+        if (wpIdFallback != null && chapter.postId == null) {
+            val page = ((chapter.number - 1).coerceAtLeast(0) / 100) + 1
+            val pageRes = withTimeoutOrNull(12000L) {
+                SakuraNovelApi.fetchChaptersForSeri(wpIdFallback, page = page, perPage = 100)
+            }
+            val matchedPostId = pageRes?.chapters
+                ?.firstOrNull { it.number == chapter.number }?.postId
+                ?: pageRes?.chapters?.getOrNull((chapter.number - 1).coerceAtLeast(0) % 100)?.postId
+            if (matchedPostId != null) {
+                val fetched = withTimeoutOrNull(15000L) {
+                    SakuraNovelApi.fetchChapterContent(matchedPostId)
+                }
+                if (!fetched.isNullOrBlank()) return fetched
+            }
         }
         return LocalNovelChapters.getChapterContent(novelId, chapter.number)
     }
@@ -586,6 +1307,11 @@ object NovelRepository {
     var isLoggedIn by mutableStateOf(false)
     var avatarColor by mutableStateOf(0xFF1F1E2E)
     var avatarText by mutableStateOf("G")
+    var avatarImagePath by mutableStateOf("")
+    var bannerImagePath by mutableStateOf("")
+    var bannerColor by mutableStateOf(0xFF2B2D31L)
+    var profileMusic by mutableStateOf<ProfileMusicTrack?>(null)
+    var savedMusicTracks by mutableStateOf<List<ProfileMusicTrack>>(emptyList())
 
     var userProfile by mutableStateOf(
         UserProfile(
@@ -602,6 +1328,26 @@ object NovelRepository {
 
     var notificationSettings by mutableStateOf(NotificationSettings())
     var privacySettings by mutableStateOf(PrivacySettings())
+    var appSettings by mutableStateOf(AppSettings())
+
+    fun updateAppSettings(newSettings: AppSettings) {
+        appSettings = newSettings
+        GuestStorage.saveAppSettings(newSettings)
+        com.literate.novel.ui.theme.applyAppTheme(newSettings.appTheme)
+    }
+
+    fun loadCustomFontFamily(): androidx.compose.ui.text.font.FontFamily? {
+        val path = appSettings.customFontPath
+        if (path.isBlank()) return null
+        return try {
+            val file = java.io.File(path)
+            if (file.exists()) {
+                androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.createFromFile(file))
+            } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     var myReview by mutableStateOf<ReviewItem?>(null)
     var myReviewsList by mutableStateOf<List<Pair<String, ReviewItem>>>(emptyList())
@@ -667,6 +1413,60 @@ object NovelRepository {
         persistProfile()
     }
 
+    private fun normalizeGenreLabel(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.equals("Supranatural", ignoreCase = true) -> "Supernatural"
+            else -> trimmed
+        }
+    }
+
+    fun computeAccurateFavoriteGenres(): List<String> {
+        val scores = mutableMapOf<String, Int>()
+        fun addGenre(rawGenre: String, weight: Int) {
+            val g = normalizeGenreLabel(rawGenre)
+            if (g.isNotBlank()) {
+                scores[g] = (scores[g] ?: 0) + weight
+            }
+        }
+
+        (novels + remoteNovels)
+            .distinctBy { it.id }
+            .filter { it.bookshelf != null || it.readingProgress != null }
+            .forEach { n ->
+                val shelfWeight = if (n.bookshelf != null) 2 else 0
+                val progressWeight = n.readingProgress?.let { 2 + (it.currentChapter / 5).coerceAtMost(6) } ?: 0
+                val totalWeight = (shelfWeight + progressWeight).coerceAtLeast(1)
+                n.genres.forEach { addGenre(it, totalWeight) }
+            }
+
+        val comicProgressById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
+        val bookmarkedComics = BookshelfType.entries
+            .flatMap { ComicRepository.getBookmarkedComics(it) }
+            .distinctBy { it.id }
+        val comicIds = (bookmarkedComics.map { it.id } + comicProgressById.keys).distinct()
+        comicIds.forEach { cid ->
+            val comic = ComicRepository.getComicById(cid) ?: return@forEach
+            val shelfWeight = if (ComicRepository.getComicBookshelf(cid) != null) 2 else 0
+            val progressWeight = comicProgressById[cid]?.let { 2 + (it.currentChapter / 5).coerceAtMost(6) } ?: 0
+            val totalWeight = (shelfWeight + progressWeight).coerceAtLeast(1)
+            comic.genres.forEach { addGenre(it, totalWeight) }
+        }
+
+        return scores.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(5)
+            .map { it.key }
+    }
+
+    private fun refreshFavoriteGenres() {
+        val computed = computeAccurateFavoriteGenres()
+        if (computed != userProfile.favoriteGenres) {
+            userProfile = userProfile.copy(favoriteGenres = computed)
+            persistProfile()
+        }
+    }
+
     fun updateReadingProgress(novelId: String, chapterNumber: Int) {
         val target = getNovelById(novelId) ?: return
         val clamped = chapterNumber.coerceIn(1, target.chapters.coerceAtLeast(1))
@@ -682,15 +1482,6 @@ object NovelRepository {
         GuestStorage.saveReadingProgress(savedProgress)
         GuestStorage.saveBookshelves(savedBookshelves)
 
-        // Update favorite genres organically from novels the user reads
-        if (target.genres.isNotEmpty()) {
-            val mergedGenres = (userProfile.favoriteGenres + target.genres).distinct().take(5)
-            if (mergedGenres != userProfile.favoriteGenres) {
-                userProfile = userProfile.copy(favoriteGenres = mergedGenres)
-                persistProfile()
-            }
-        }
-
         val updater: (Novel) -> Novel = { n ->
             if (n.id == novelId) n.copy(readingProgress = newProgress, bookshelf = newShelf) else n
         }
@@ -701,6 +1492,7 @@ object NovelRepository {
             novels = novels + updated
             remoteNovels = remoteNovels.map(updater)
         }
+        refreshFavoriteGenres()
     }
 
     fun toggleReviewHelpful(novelId: String, reviewId: String) {
@@ -741,6 +1533,7 @@ object NovelRepository {
                 remoteNovels = remoteNovels.map { if (it.id == novelId) updated else it }
             }
         }
+        refreshFavoriteGenres()
     }
 
     fun addReview(novelId: String, stars: Float, content: String, isSpoiler: Boolean, progressTag: String?) {
@@ -785,6 +1578,21 @@ object NovelRepository {
         myReview = newRev
     }
 
+    fun addComment(novelId: String, content: String) {
+        val clean = content.trim()
+        if (clean.isBlank()) return
+        val newComment = CommentItem(
+            id = "cmt_${System.currentTimeMillis()}",
+            userName = userProfile.name,
+            avatarColor = avatarColor,
+            content = clean,
+            timestampText = "Baru saja"
+        )
+        val updated = listOf(newComment) + commentsByNovel[novelId].orEmpty()
+        commentsByNovel[novelId] = updated
+        GuestStorage.saveComments(commentsByNovel.toMap())
+    }
+
     fun updateUserProfile(name: String, username: String, email: String, bio: String) {
         userProfile = userProfile.copy(
             name = name,
@@ -793,6 +1601,40 @@ object NovelRepository {
             bio = bio
         )
         persistProfile()
+    }
+
+    fun updateProfileAvatarImage(path: String) {
+        avatarImagePath = path
+        GuestStorage.saveProfileMedia(avatarImagePath, bannerImagePath)
+    }
+
+    fun updateProfileBannerImage(path: String) {
+        bannerImagePath = path
+        GuestStorage.saveProfileMedia(avatarImagePath, bannerImagePath)
+    }
+
+    fun updateProfileBannerColor(colorHex: Long) {
+        bannerColor = colorHex
+        bannerImagePath = ""
+        GuestStorage.saveProfileBannerColor(colorHex)
+        GuestStorage.saveProfileMedia(avatarImagePath, "")
+    }
+
+    fun setProfileMusicTrack(track: ProfileMusicTrack?) {
+        profileMusic = track
+        GuestStorage.saveProfileMusic(track)
+    }
+
+    fun toggleSavedMusicTrack(track: ProfileMusicTrack): Boolean {
+        val exists = savedMusicTracks.any { it.videoId == track.videoId }
+        val updated = if (exists) {
+            savedMusicTracks.filterNot { it.videoId == track.videoId }
+        } else {
+            listOf(track) + savedMusicTracks
+        }
+        savedMusicTracks = updated
+        GuestStorage.saveSavedMusicTracks(updated)
+        return !exists
     }
 
     fun updateNotificationSettings(settings: NotificationSettings) {

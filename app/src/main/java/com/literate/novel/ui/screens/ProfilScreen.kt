@@ -1,5 +1,16 @@
 package com.literate.novel.ui.screens
 
+import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,438 +18,828 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicItem
+import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.GuestStorage
+import com.literate.novel.data.LyricLine
+import com.literate.novel.data.LyricsApi
+import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
-import com.literate.novel.ui.components.LiterateIcons
+import com.literate.novel.data.ProfileMusicPlayer
+import com.literate.novel.data.ProfileMusicTrack
+import com.literate.novel.ui.components.CollectionGridItem
+import com.literate.novel.ui.components.ManageCollectionToolbar
+import com.literate.novel.ui.components.ManageableCollectionGrid
 import com.literate.novel.ui.components.NetworkImage
+import com.literate.novel.ui.components.ProfileMusicPickerSheet
+import com.literate.novel.ui.components.ProfileMusicTrimmerSheet
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
+import java.io.File
 
 @Composable
 fun ProfilScreen(
+    isActiveTab: Boolean = true,
     onNavigateToAccountInfo: () -> Unit = {},
     onNavigateToNotification: () -> Unit = {},
     onNavigateToPrivacy: () -> Unit = {},
     onNavigateToHelp: () -> Unit = {},
     onNovelClick: (String) -> Unit = {},
+    onComicClick: (String) -> Unit = {},
     onGenreClick: (String) -> Unit = {},
     onEditReviewClick: () -> Unit = {},
+    onSignInClick: () -> Unit = {},
+    onSignUpClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
+    if (!NovelRepository.isLoggedIn) {
+        GuestProfilePrompt(
+            onSignInClick = onSignInClick,
+            onSignUpClick = onSignUpClick
+        )
+        return
+    }
     val profile = NovelRepository.userProfile
-    val latestReviewPair = NovelRepository.myReviewsList.firstOrNull()
-    var showAllMyReviewsDialog by remember { mutableStateOf(false) }
-    var showLogoutDialog by remember { mutableStateOf(false) }
+    val avatarImagePath = NovelRepository.avatarImagePath
+    val bannerImagePath = NovelRepository.bannerImagePath
+    val avatarBitmap = remember(avatarImagePath) {
+        if (avatarImagePath.isNotBlank() && File(avatarImagePath).exists()) {
+            BitmapFactory.decodeFile(avatarImagePath)?.asImageBitmap()
+        } else null
+    }
+    val bannerBitmap = remember(bannerImagePath) {
+        if (bannerImagePath.isNotBlank() && File(bannerImagePath).exists()) {
+            BitmapFactory.decodeFile(bannerImagePath)?.asImageBitmap()
+        } else null
+    }
+    val profileMusic = NovelRepository.profileMusic
+    var showMusicPicker by remember { mutableStateOf(false) }
+    var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
+
+    LaunchedEffect(profileMusic?.videoId, profileMusic?.startSeconds) {
+        profileMusic?.let { ProfileMusicPlayer.preload(it) }
+    }
+    LaunchedEffect(Unit) {
+        com.literate.novel.data.YouTubeMusicApi.getForYouSongs()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            ProfileMusicPlayer.stop()
+        }
+    }
+    var isManagingCollection by remember { mutableStateOf(false) }
+    var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val collectionOrderKeys = remember {
+        mutableStateListOf<String>().apply { addAll(GuestStorage.loadCollectionOrder()) }
+    }
+    var isDraggingCollection by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isActiveTab) {
+        if (!isActiveTab && isManagingCollection) {
+            isManagingCollection = false
+            selectedCollectionKeys = emptySet()
+            isDraggingCollection = false
+        }
+    }
+
+    val collectionNovels = remember(NovelRepository.novels.toList(), NovelRepository.remoteNovels.toList()) {
+        (NovelRepository.novels + NovelRepository.remoteNovels)
+            .distinctBy { it.id }
+            .filter { it.bookshelf != null }
+    }
+    val collectionComics = BookshelfType.entries
+        .flatMap { ComicRepository.getBookmarkedComics(it) }
+        .distinctBy { it.id }
+    val collectionItemMap = LinkedHashMap<String, CollectionGridItem>().apply {
+        collectionComics.forEach { comic ->
+            put(
+                "c_${comic.id}",
+                CollectionGridItem(
+                    key = "c_${comic.id}",
+                    title = comic.title,
+                    coverUrl = comic.coverUrl,
+                    fallbackTitle = comic.title,
+                    badgeText = ComicRepository.getComicBookshelf(comic.id)?.label ?: "Disimpan",
+                    badgeColor = MintPrimary,
+                    payload = comic
+                )
+            )
+        }
+        collectionNovels.forEach { novel ->
+            put(
+                "n_${novel.id}",
+                CollectionGridItem(
+                    key = "n_${novel.id}",
+                    title = novel.title,
+                    coverUrl = novel.coverUrl,
+                    fallbackTitle = novel.originalTitle.ifBlank { novel.title },
+                    badgeText = novel.readingProgress?.let { "Ch. ${it.currentChapter}" }
+                        ?: novel.bookshelf?.label
+                        ?: "${novel.chapters} Ch",
+                    badgeColor = MintPrimary,
+                    payload = novel
+                )
+            )
+        }
+    }
+    val validCollectionOrder = collectionOrderKeys.filter { it in collectionItemMap }
+    val remainingCollectionOrder = collectionItemMap.keys.filter { it !in validCollectionOrder }
+    val orderedCollectionKeys = validCollectionOrder + remainingCollectionOrder
+    val allCollectionSelected = orderedCollectionKeys.isNotEmpty() && orderedCollectionKeys.all { it in selectedCollectionKeys }
 
     LazyColumn(
+        userScrollEnabled = !isDraggingCollection,
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
-            .padding(horizontal = 16.dp)
     ) {
-        // 1. Header Title & Subtitle
+        // 1. TikTok-style Banner + Overlapping Centered Avatar & Identity
         item {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Profil",
-                color = TextPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Ruang untuk semua cerita tentangmu.",
-                color = TextSecondary,
-                fontSize = 13.sp
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // Top Banner Background
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(132.dp)
+                ) {
+                    if (bannerBitmap != null) {
+                        Image(
+                            bitmap = bannerBitmap,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(NovelRepository.bannerColor))
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color(0x18000000),
+                                        BgDark.copy(alpha = 0.65f)
+                                    )
+                                )
+                            )
+                    )
+                }
 
-        // 2. User Info Card
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CardDark,
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Avatar [ Foto ]
+                // Left PP + Right (Name & Stats below banner), followed by Left-Aligned Bio + Music + Edit Profil
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 96.dp, start = 16.dp, end = 16.dp),
+                    horizontalAlignment = Alignment.Start
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
                         Surface(
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(84.dp)
+                                .border(3.dp, BgDark, CircleShape)
                                 .clickable(onClick = onNavigateToAccountInfo),
                             shape = CircleShape,
-                            color = Color(NovelRepository.avatarColor),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                            color = Color(NovelRepository.avatarColor)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = NovelRepository.avatarText,
-                                    color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
-                                    fontSize = if (NovelRepository.avatarText == "[ Foto ]") 11.sp else 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                if (avatarBitmap != null) {
+                                    Image(
+                                        bitmap = avatarBitmap,
+                                        contentDescription = "Foto profil",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Text(
+                                        text = NovelRepository.avatarText,
+                                        color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
+                                        fontSize = if (NovelRepository.avatarText == "[ Foto ]") 12.sp else 24.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(16.dp))
 
-                        Column {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 42.dp)
+                        ) {
                             Text(
                                 text = profile.name,
                                 color = TextPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = profile.username,
-                                color = MintSecondary,
-                                fontSize = 13.sp
+                                color = TextMuted.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatColumn(
+                            number = "${NovelRepository.collectionCount}",
+                            label = "Koleksi",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(modifier = Modifier.width(1.dp).height(24.dp).background(DividerDark))
+                        StatColumn(
+                            number = "${NovelRepository.readingCount}",
+                            label = "Dibaca",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(modifier = Modifier.width(1.dp).height(24.dp).background(DividerDark))
+                        StatColumn(
+                            number = "${NovelRepository.finishedCount}",
+                            label = "Selesai",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Text(
                         text = profile.bio,
-                        color = Color(0xFFE5E7EB),
-                        fontSize = 13.sp
+                        color = Color(0xFFD4D4D8),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.Start
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Compact Rounded Profile Music Pill (30s YT Music) + Bottom-to-Top Scrolling Lyrics
+                    if (profileMusic != null) {
+                        val isPlayingThis = ProfileMusicPlayer.currentVideoId == profileMusic.videoId &&
+                            ProfileMusicPlayer.isPlaying
+                        val isLoadingThis = ProfileMusicPlayer.currentVideoId == profileMusic.videoId &&
+                            ProfileMusicPlayer.isLoading
+                        var lyrics by remember(profileMusic.videoId) { mutableStateOf<List<LyricLine>>(emptyList()) }
+                        var trackBpm by remember(profileMusic.videoId) { mutableFloatStateOf(95f) }
+                        LaunchedEffect(profileMusic.videoId, profileMusic.startSeconds) {
+                            ProfileMusicPlayer.preload(profileMusic)
+                        }
+                        LaunchedEffect(profileMusic.videoId, profileMusic.title, profileMusic.artist) {
+                            val loadedLyrics = LyricsApi.getLyrics(
+                                title = profileMusic.title,
+                                artist = profileMusic.artist,
+                                durationSeconds = profileMusic.durationSeconds
+                            )
+                            lyrics = loadedLyrics
+                            trackBpm = LyricsApi.getTrackBpm(
+                                title = profileMusic.title,
+                                artist = profileMusic.artist,
+                                lyrics = loadedLyrics
+                            )
+                        }
+                        val targetLyricPos = if (isPlayingThis) {
+                            ProfileMusicPlayer.currentPositionSeconds
+                        } else {
+                            profileMusic.startSeconds.toFloat()
+                        }
+                        val activeLyric = remember(lyrics, targetLyricPos) {
+                            if (lyrics.isEmpty()) {
+                                ""
+                            } else {
+                                lyrics.lastOrNull { it.timeSec <= targetLyricPos + 0.3f }?.text
+                                    ?: lyrics.firstOrNull()?.text.orEmpty()
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                modifier = Modifier.clickable { showMusicPicker = true },
+                                shape = RoundedCornerShape(50),
+                                color = CardDark,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isPlayingThis) Color.White else DividerDark
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .clickable {
+                                                ProfileMusicPlayer.togglePlay30s(
+                                                    track = profileMusic,
+                                                    startSeconds = profileMusic.startSeconds,
+                                                    onError = onShowMessage
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        when {
+                                            isLoadingThis -> CircularProgressIndicator(
+                                                color = Color.Black,
+                                                strokeWidth = 1.5.dp,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            isPlayingThis -> Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .background(Color.Black, RoundedCornerShape(1.5.dp))
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Putar musik profil",
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "${profileMusic.title} · ${profileMusic.artist}",
+                                        color = TextPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 95.dp)
+                                    )
+                                }
+                            }
+
+                            if (isPlayingThis) {
+                                if (activeLyric.isNotBlank()) {
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = 150.dp)
+                                            .height(30.dp)
+                                            .clipToBounds(),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = activeLyric,
+                                            transitionSpec = {
+                                                (slideInVertically(tween(380)) { it } + fadeIn(tween(320)))
+                                                    .togetherWith(
+                                                        slideOutVertically(tween(380)) { -it } + fadeOut(tween(260))
+                                                    )
+                                            },
+                                            label = "profileLyricScroll"
+                                        ) { line ->
+                                            Text(
+                                                text = line,
+                                                color = Color.White.copy(alpha = 0.88f),
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(8.dp))
+                                MiniAudioSpectrum(
+                                    bpm = trackBpm,
+                                    isAudioOutputting = ProfileMusicPlayer.isAudioOutputting,
+                                    positionSec = ProfileMusicPlayer.currentPositionSeconds,
+                                    lyrics = lyrics,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 4.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            modifier = Modifier.clickable { showMusicPicker = true },
+                            shape = RoundedCornerShape(50),
+                            color = CardDark,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, DividerDark)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Tambah musik",
+                                    tint = MintSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Musik Profil",
+                                    color = TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Edit Profil Button
+                    // Full-width Edit Profil Button
                     Button(
                         onClick = onNavigateToAccountInfo,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp),
+                            .height(38.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MintPrimary,
-                            contentColor = Color.Black
+                            containerColor = CardDarkSecondary,
+                            contentColor = TextPrimary
                         ),
-                        shape = RoundedCornerShape(21.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = "Edit Profil",
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(22.dp))
         }
 
-        // 3. Stats Tri-Card (5 Koleksi | 2 Dibaca | 1 Selesai)
+        // 2. Genre Favorit
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CardDark,
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+            val accurateGenres = remember(
+                NovelRepository.novels.toList(),
+                NovelRepository.remoteNovels.toList(),
+                collectionComics,
+                profile.favoriteGenres
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StatColumn(number = "${NovelRepository.collectionCount}", label = "Koleksi")
-                    Box(modifier = Modifier.width(1.dp).height(32.dp).background(DividerDark))
-                    StatColumn(number = "${NovelRepository.readingCount}", label = "Dibaca")
-                    Box(modifier = Modifier.width(1.dp).height(32.dp).background(DividerDark))
-                    StatColumn(number = "${NovelRepository.finishedCount}", label = "Selesai")
-                }
+                NovelRepository.computeAccurateFavoriteGenres().ifEmpty { profile.favoriteGenres }
             }
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-
-        // 4. Section: Genre Favorit
-        item {
-            SectionHeader(title = "Genre Favorit")
-            Spacer(modifier = Modifier.height(10.dp))
-            if (profile.favoriteGenres.isEmpty()) {
-                Text(
-                    text = "Belum ada genre favorit. Mulai baca novel untuk mengisi otomatis.",
-                    color = TextMuted,
-                    fontSize = 12.sp
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    profile.favoriteGenres.take(4).forEach { genre ->
-                        Surface(
-                            modifier = Modifier.clickable { onGenreClick(genre) },
-                            color = InputBg,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = genre,
-                                color = CyanAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-
-        // 5. Section: Rating & Ulasan Saya
-        item {
-            SectionHeader(
-                title = "Rating & Ulasan Saya",
-                trailingText = if (NovelRepository.myReviewsList.isNotEmpty()) "Lihat semua ›" else null,
-                onTrailingClick = { showAllMyReviewsDialog = true }
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (latestReviewPair == null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = CardDark,
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SectionHeader(title = "Genre Favorit")
+                Spacer(modifier = Modifier.height(10.dp))
+                if (accurateGenres.isEmpty()) {
                     Text(
-                        text = "Belum ada rating atau ulasan. Buka novel lalu ketuk Rate Now untuk memberi ulasan!",
+                        text = "Belum ada genre favorit. Mulai baca novel atau komik untuk mengisi otomatis.",
                         color = TextMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(14.dp)
+                        fontSize = 12.sp
                     )
-                }
-            } else {
-                val (revTitle, revItem) = latestReviewPair
-                val reviewedNovel = NovelRepository.novels.find { it.title == revTitle }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = CardDark,
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
+                } else {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (reviewedNovel != null) {
+                        accurateGenres.forEach { genre ->
                             Surface(
-                                modifier = Modifier
-                                    .size(width = 52.dp, height = 72.dp)
-                                    .clickable { onNovelClick(reviewedNovel.id) },
-                                shape = RoundedCornerShape(6.dp)
+                                modifier = Modifier.clickable { onGenreClick(genre) },
+                                color = CardDark,
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                             ) {
-                                NetworkImage(
-                                    url = reviewedNovel.coverUrl,
-                                    contentDescription = reviewedNovel.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = revTitle,
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                for (i in 1..5) {
-                                    Text(
-                                        text = "★",
-                                        color = if (revItem.stars >= i) GoldStar else TextMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "${revItem.stars}",
-                                    color = GoldStar,
+                                    text = genre,
+                                    color = Color.White,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = revItem.content,
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Ubah ulasan ›",
-                                color = MintSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable(onClick = onEditReviewClick)
-                            )
                         }
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(22.dp))
         }
 
-        // 6. Section: Pengaturan Akun
+        // 3. Koleksi (TikTok-style 3-column grid)
         item {
-            SectionHeader(title = "Pengaturan Akun")
-            Spacer(modifier = Modifier.height(10.dp))
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SectionHeader(
+                    title = "Koleksi (${orderedCollectionKeys.size})",
+                    trailingText = if (orderedCollectionKeys.isEmpty()) null else if (isManagingCollection) "Selesai" else "Kelola ›",
+                    onTrailingClick = {
+                        isManagingCollection = !isManagingCollection
+                        if (!isManagingCollection) {
+                            selectedCollectionKeys = emptySet()
+                            isDraggingCollection = false
+                        }
+                    }
+                )
+                if (isManagingCollection && orderedCollectionKeys.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ManageCollectionToolbar(
+                        allSelected = allCollectionSelected,
+                        selectedCount = selectedCollectionKeys.size,
+                        onToggleSelectAll = {
+                            selectedCollectionKeys = if (allCollectionSelected) emptySet() else orderedCollectionKeys.toSet()
+                        },
+                        onDeleteSelected = {
+                            selectedCollectionKeys.forEach { key ->
+                                when (val payload = collectionItemMap[key]?.payload) {
+                                    is ComicItem -> ComicRepository.updateComicBookshelf(payload, null)
+                                    is Novel -> NovelRepository.updateBookshelf(payload.id, null)
+                                }
+                            }
+                            collectionOrderKeys.removeAll(selectedCollectionKeys)
+                            GuestStorage.saveCollectionOrder(collectionOrderKeys.toList())
+                            selectedCollectionKeys = emptySet()
+                            if (collectionOrderKeys.isEmpty()) isManagingCollection = false
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
 
-            AccountMenuItem(
-                title = "Informasi Akun",
-                subtitle = "Nama, email, dan kata sandi",
-                onClick = onNavigateToAccountInfo
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            AccountMenuItem(
-                title = "Notifikasi",
-                subtitle = "Atur pembaruan novel dan aktivitas",
-                onClick = onNavigateToNotification
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            AccountMenuItem(
-                title = "Privasi",
-                subtitle = "Kelola visibilitas profil dan ulasan",
-                onClick = onNavigateToPrivacy
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            AccountMenuItem(
-                title = "Bantuan & Tentang",
-                subtitle = "Pusat bantuan dan informasi LITERATE",
-                onClick = onNavigateToHelp
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Keluar Akun Button
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showLogoutDialog = true },
-                color = ButtonDarkBg,
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Keluar Akun",
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
+                if (orderedCollectionKeys.isEmpty()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = CardDark,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "Belum ada novel atau komik di koleksimu. Buka novel atau komik lalu ketuk Simpan untuk menambah koleksi!",
+                            color = TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    ManageableCollectionGrid(
+                        itemMap = collectionItemMap,
+                        orderKeys = collectionOrderKeys,
+                        orderedKeys = orderedCollectionKeys,
+                        isManaging = isManagingCollection,
+                        selectedKeys = selectedCollectionKeys,
+                        onToggleSelect = { itemKey ->
+                            selectedCollectionKeys = if (itemKey in selectedCollectionKeys) {
+                                selectedCollectionKeys - itemKey
+                            } else {
+                                selectedCollectionKeys + itemKey
+                            }
+                        },
+                        onItemClick = { itemObj ->
+                            when (val payload = itemObj.payload) {
+                                is ComicItem -> onComicClick(payload.id)
+                                is Novel -> onNovelClick(payload.id)
+                            }
+                        },
+                        onDraggingChange = { isDraggingCollection = it },
+                        onPersistOrder = { GuestStorage.saveCollectionOrder(it) }
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Footer
-            Text(
-                text = "LITERATE · Temukan cerita berikutnya.",
-                color = TextMuted,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(28.dp))
         }
     }
 
-    if (showAllMyReviewsDialog) {
-        AlertDialog(
-            onDismissRequest = { showAllMyReviewsDialog = false },
-            containerColor = CardDark,
-            title = {
-                Text("Rating & Ulasan Saya (${NovelRepository.myReviewsList.size})", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    if (showMusicPicker) {
+        ProfileMusicPickerSheet(
+            onDismiss = { showMusicPicker = false },
+            onSelectTrack = { selected ->
+                showMusicPicker = false
+                trimmingTrack = selected
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NovelRepository.myReviewsList.forEach { (title, rev) ->
-                        Surface(color = InputBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text("★ ${rev.stars}", color = GoldStar, fontSize = 12.sp)
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(rev.content, color = TextSecondary, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAllMyReviewsDialog = false }) {
-                    Text("Tutup", color = CyanAccent)
-                }
-            }
+            onShowMessage = onShowMessage
         )
     }
 
-    if (showLogoutDialog) {
-        AlertDialog(
-            onDismissRequest = { showLogoutDialog = false },
-            containerColor = CardDark,
-            title = {
-                Text("Keluar Akun?", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    trimmingTrack?.let { track ->
+        ProfileMusicTrimmerSheet(
+            track = track,
+            onDismiss = { trimmingTrack = null },
+            onConfirm = { trimmed ->
+                NovelRepository.setProfileMusicTrack(trimmed)
+                trimmingTrack = null
+                onShowMessage("Musik profil dipasang!")
             },
-            text = {
-                Text("Kamu bisa masuk kembali kapan saja menggunakan tombol Sign in di atas.", color = TextSecondary, fontSize = 13.sp)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    NovelRepository.signOut()
-                    showLogoutDialog = false
-                    onShowMessage("Berhasil keluar dari akun.")
-                }) {
-                    Text("Keluar", color = MintPrimary, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) {
-                    Text("Batal", color = TextSecondary)
-                }
-            }
+            onShowMessage = onShowMessage
         )
     }
 }
 
 @Composable
-private fun StatColumn(number: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun GuestProfilePrompt(
+    onSignInClick: () -> Unit,
+    onSignUpClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgDark)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 280.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Masuk ke Akun Literate",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Masuk atau daftar untuk melihat dan mengatur profilmu.",
+                color = TextSecondary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+                onClick = onSignInClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color.Black
+                )
+            ) {
+                Text("Sign In", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onSignUpClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = TextPrimary
+                )
+            ) {
+                Text("Sign Up", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniAudioSpectrum(
+    bpm: Float,
+    isAudioOutputting: Boolean,
+    positionSec: Float,
+    lyrics: List<LyricLine>,
+    modifier: Modifier = Modifier
+) {
+    // Determine whether the song is currently in an active vocal/beat section or a quiet gap
+    val sectionEnergy = remember(isAudioOutputting, positionSec, lyrics) {
+        if (!isAudioOutputting) {
+            0f
+        } else if (lyrics.isEmpty()) {
+            0.85f
+        } else {
+            val firstTime = lyrics.first().timeSec
+            if (positionSec < firstTime - 1.5f) {
+                // Quiet intro before vocals start
+                0.14f
+            } else {
+                val curIdx = lyrics.indexOfLast { it.timeSec <= positionSec + 0.25f }
+                if (curIdx < 0) {
+                    0.2f
+                } else {
+                    val cur = lyrics[curIdx]
+                    val next = lyrics.getOrNull(curIdx + 1)
+                    val sinceLine = (positionSec - cur.timeSec).coerceAtLeast(0f)
+                    val gapToNext = if (next != null) (next.timeSec - cur.timeSec) else 4f
+                    when {
+                        // Long gap between lyrics (quiet break / instrumental pause) -> flatten out
+                        gapToNext > 5.5f && sinceLine > 3.2f -> 0.10f
+                        // Active singing window right after line starts
+                        sinceLine <= 2.6f -> 0.95f
+                        else -> 0.45f
+                    }
+                }
+            }
+        }
+    }
+    val smoothEnergy by animateFloatAsState(
+        targetValue = sectionEnergy,
+        animationSpec = tween(durationMillis = 360),
+        label = "spectrumSectionEnergy"
+    )
+
+    var timeSec by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var startNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos == 0L) startNanos = frameNanos
+                timeSec = (frameNanos - startNanos) / 1_000_000_000f
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier.height(20.dp)
+    ) {
+        val w = size.width
+        val midY = size.height / 2f
+        if (w <= 0f) return@Canvas
+
+        val path = Path()
+        val steps = 140
+        // Contrast curve: slow songs (~65-80 BPM) move gently; fast songs (~130-170 BPM) move briskly
+        val norm = ((bpm - 60f) / 100f).coerceIn(0f, 1.25f)
+        val tempoHz = 0.55f + norm * 0.7f + norm * norm * 2.5f
+        val beatPulse = kotlin.math.abs(kotlin.math.sin((timeSec * tempoHz * kotlin.math.PI).toDouble())).toFloat()
+        val phraseSwell = kotlin.math.abs(kotlin.math.sin((timeSec * tempoHz * kotlin.math.PI * 0.45f + 0.8f).toDouble())).toFloat()
+        val dynamicLevel = ((0.20f + 0.80f * (0.65f * beatPulse + 0.35f * phraseSwell)) * smoothEnergy)
+            .coerceIn(0f, 1f)
+
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps.toFloat()
+            val x = t * w
+            val bell = kotlin.math.sin(t * kotlin.math.PI).toFloat()
+            val spatialEnv = 0.40f + 0.60f * kotlin.math.abs(
+                kotlin.math.sin((t * 5.5f + timeSec * tempoHz * 0.8f).toDouble())
+            ).toFloat()
+            val carrier = kotlin.math.sin((t * 42f - timeSec * tempoHz * 3.0f).toDouble()).toFloat()
+            val y = midY + carrier * bell * spatialEnv * dynamicLevel * (size.height * 0.45f)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = Color.White.copy(alpha = 0.92f),
+            style = Stroke(
+                width = 1.4.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
+
+@Composable
+private fun StatColumn(
+    number: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(
             text = number,
             color = TextPrimary,
-            fontSize = 18.sp,
+            fontSize = 17.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -449,49 +850,3 @@ private fun StatColumn(number: String, label: String) {
         )
     }
 }
-
-@Composable
-private fun AccountMenuItem(
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        color = CardDark,
-        shape = RoundedCornerShape(10.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = TextMuted,
-                    fontSize = 11.sp
-                )
-            }
-            Icon(
-                imageVector = LiterateIcons.ChevronRight,
-                contentDescription = null,
-                tint = TextMuted,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-

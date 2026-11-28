@@ -118,23 +118,31 @@ object SakuraNovelApi {
             val chapterCount = obj.optInt("count", 0).coerceAtLeast(1)
             val rawDesc = decodeHtmlEntities(obj.optString("description", ""))
             val synopsis = rawDesc.ifBlank {
-                "Novel terjemahan Bahasa Indonesia dari katalog SakuraNovel dengan total $chapterCount chapter. Tambahkan ke perpustakaan dan bagikan ulasanmu bersama komunitas LITERATE."
+                "Novel terjemahan Bahasa Indonesia dengan total $chapterCount chapter. Tambahkan ke perpustakaan dan bagikan ulasanmu bersama komunitas LITERATE."
             }
 
             val inferredGenres = inferGenresFromTitle(title)
-            val status = if (chapterCount >= 400) "Tamat" else "Ongoing"
+            val status = if (
+                rawDesc.contains("Tamat", ignoreCase = true) ||
+                rawDesc.contains("Completed", ignoreCase = true) ||
+                title.contains("[Tamat]", ignoreCase = true) ||
+                title.contains("[End]", ignoreCase = true)
+            ) "Tamat" else "Ongoing"
+            val bundledCover = if (LiterateCache.hasAsset("covers/sn_$wpId.jpg")) {
+                "asset://covers/sn_$wpId.jpg"
+            } else ""
 
             list.add(
                 Novel(
                     id = "sn_$wpId",
                     title = title,
-                    coverUrl = "",
+                    coverUrl = bundledCover,
                     rating = 0.0,
                     totalVotes = 0,
                     status = status,
                     chapters = chapterCount,
                     genres = inferredGenres,
-                    author = "SakuraNovel",
+                    author = "Unknown",
                     originalLanguage = "Bahasa Indonesia (TL)",
                     releaseYear = 2024,
                     synopsis = synopsis,
@@ -259,7 +267,7 @@ object SakuraNovelApi {
     }
 
     suspend fun fetchChapterContent(postId: Int): String? = withContext(Dispatchers.IO) {
-        val cacheKey = "sakura_post_content_$postId"
+        val cacheKey = "sakura_post_content_v3_$postId"
         // Chapter text is immutable; reuse disk cache immediately for instant offline reading
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cached ->
             if (cached.isNotBlank()) return@withContext cached
@@ -297,7 +305,20 @@ object SakuraNovelApi {
 
     private fun htmlToReadableParagraphs(html: String): String {
         if (html.isBlank()) return ""
-        var text = html
+        var text = AutoTranslator.preserveInlineImages(html, "https://sakuranovel.id")
+            // Replace hotlink-protected SakuraNovel CH*-IMG* URLs with open official CDN mirrors when available
+            .replace(Regex("""\[\[IMG:https?://sakuranovel\.id/wp-content/uploads/[^/\]]+/[^/\]]+/CH1-IMG\d+\.[^\]\s]+\]\]""", RegexOption.IGNORE_CASE)) {
+                "[[IMG:https://static.wikia.nocookie.net/the-regressor-and-the-blind-saint/images/e/e2/Official_Image_%28Chapter_1%29.png/revision/latest]]"
+            }
+            .replace(Regex("""\[\[IMG:https?://sakuranovel\.id/wp-content/uploads/[^/\]]+/[^/\]]+/CH2-IMG\d+\.[^\]\s]+\]\]""", RegexOption.IGNORE_CASE)) {
+                "[[IMG:https://static.wikia.nocookie.net/the-regressor-and-the-blind-saint/images/d/d6/Official_Image_%28Chapter_2%29.png/revision/latest]]"
+            }
+            .replace(Regex("""\[\[IMG:https?://sakuranovel\.id/wp-content/uploads/[^/\]]+/[^/\]]+/CH3-IMG\d+\.[^\]\s]+\]\]""", RegexOption.IGNORE_CASE)) {
+                "[[IMG:https://static.wikia.nocookie.net/the-regressor-and-the-blind-saint/images/0/0e/Official_Image_%28Chapter_3%29.png/revision/latest]]"
+            }
+            .replace(Regex("""\[\[IMG:https?://sakuranovel\.id/wp-content/uploads/[^/\]]+/[^/\]]+/CH4-IMG\d+\.[^\]\s]+\]\]""", RegexOption.IGNORE_CASE)) {
+                "[[IMG:https://static.wikia.nocookie.net/the-regressor-and-the-blind-saint/images/9/9b/Official_Image_%28Chapter_4%29.png/revision/latest]]"
+            }
             // Strip scripts, styles, and HTML comments
             .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")

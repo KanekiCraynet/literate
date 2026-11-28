@@ -32,6 +32,7 @@ object LiterateCache {
     }
 
     private val coverUrlMap = ConcurrentHashMap<String, String>()
+    private val bundledCoverNames = HashSet<String>()
 
     fun init(context: Context) {
         if (rootDir != null) return
@@ -46,7 +47,26 @@ object LiterateCache {
         imagesDir = img
         apiDir = api
         coverMapFile = File(base, "cover_urls.json")
+        try {
+            appCtx.assets.list("covers")?.forEach { name ->
+                bundledCoverNames.add(name)
+            }
+        } catch (_: Exception) {
+        }
         loadCoverUrlMapFromDisk()
+    }
+
+    fun hasAsset(assetPath: String): Boolean {
+        if (assetPath.startsWith("covers/")) {
+            return bundledCoverNames.contains(assetPath.removePrefix("covers/"))
+        }
+        val ctx = appContext ?: return false
+        return try {
+            ctx.assets.open(assetPath).close()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun getBitmapFromAssets(assetPath: String): Bitmap? {
@@ -133,9 +153,11 @@ object LiterateCache {
 
     // --- 2. Cover URL Map Persistent Cache ---
 
-    fun getCachedCoverUrl(titleKey: String): String? = coverUrlMap[titleKey]
+    fun getCachedCoverUrl(titleKey: String): String? =
+        coverUrlMap[titleKey]?.takeIf { it.isNotBlank() }
 
     fun putCachedCoverUrl(titleKey: String, url: String) {
+        if (url.isBlank()) return
         coverUrlMap[titleKey] = url
         saveCoverUrlMapToDisk()
     }
@@ -148,7 +170,10 @@ object LiterateCache {
             val keys = json.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
-                coverUrlMap[k] = json.optString(k, "")
+                val v = json.optString(k, "")
+                if (v.isNotBlank()) {
+                    coverUrlMap[k] = v
+                }
             }
         } catch (_: Exception) {
         }

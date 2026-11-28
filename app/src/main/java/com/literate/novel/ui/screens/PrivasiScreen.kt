@@ -13,7 +13,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.os.Environment
+import androidx.compose.ui.platform.LocalContext
+import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.NovelRepository
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
@@ -23,6 +30,7 @@ fun PrivasiScreen(
     onBackClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val initial = NovelRepository.privacySettings
     var visibility by remember { mutableStateOf(initial.profileVisibility) }
     var showLibrary by remember { mutableStateOf(initial.showLibrary) }
@@ -30,6 +38,18 @@ fun PrivasiScreen(
     var showRating by remember { mutableStateOf(initial.showRatingAndReview) }
     var isSaved by remember { mutableStateOf(false) }
     var activeInfoDialog by remember { mutableStateOf<String?>(null) }
+
+    val savePrivacyNow: () -> Unit = {
+        NovelRepository.updatePrivacySettings(
+            initial.copy(
+                profileVisibility = visibility,
+                showLibrary = showLibrary,
+                showReadingProgress = showProgress,
+                showRatingAndReview = showRating
+            )
+        )
+        isSaved = false
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -41,7 +61,7 @@ fun PrivasiScreen(
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "‹ Profil / Pengaturan",
+                text = "‹ Kembali",
                 color = MintSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -97,7 +117,7 @@ fun PrivasiScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
-                                .clickable { visibility = "Publik" },
+                                .clickable { visibility = "Publik"; savePrivacyNow() },
                             color = if (visibility == "Publik") MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -116,7 +136,7 @@ fun PrivasiScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
-                                .clickable { visibility = "Privat" },
+                                .clickable { visibility = "Privat"; savePrivacyNow() },
                             color = if (visibility == "Privat") MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -151,21 +171,14 @@ fun PrivasiScreen(
                 title = "Tampilkan Perpustakaan",
                 subtitle = "Izinkan pembaca lain melihat koleksimu.",
                 checked = showLibrary,
-                onCheckedChange = { showLibrary = it }
+                onCheckedChange = { showLibrary = it; savePrivacyNow() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             PrivacyToggleCard(
                 title = "Tampilkan Progres Bacaan",
                 subtitle = "Bagikan novel dan progres yang sedang dibaca.",
                 checked = showProgress,
-                onCheckedChange = { showProgress = it }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            PrivacyToggleCard(
-                title = "Tampilkan Rating & Ulasan",
-                subtitle = "Ulasanmu dapat muncul di profil publik.",
-                checked = showRating,
-                onCheckedChange = { showRating = it }
+                onCheckedChange = { showProgress = it; savePrivacyNow() }
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -177,7 +190,7 @@ fun PrivasiScreen(
 
             PrivacyLinkItem(
                 title = "Unduh Data Saya",
-                subtitle = "Dapatkan salinan profil, koleksi, dan ulasan.",
+                subtitle = "Dapatkan salinan profil dan koleksi.",
                 onClick = { activeInfoDialog = "download" }
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -239,10 +252,11 @@ fun PrivasiScreen(
     }
 
     if (activeInfoDialog != null) {
+        val comicCollectionCount = BookshelfType.entries.sumOf { ComicRepository.getBookmarkedComics(it).size }
         val (dialogTitle, dialogBody) = when (activeInfoDialog) {
-            "download" -> "Unduh Data Saya" to "Ringkasan data akun kamu:\n• Profil: ${NovelRepository.userProfile.name} (${NovelRepository.userProfile.username})\n• Koleksi Rak Buku: ${NovelRepository.collectionCount} novel\n• Total Ulasan: ${NovelRepository.ratedCount} ulasan\n\nPermintaan salinan data siap diproses."
+            "download" -> "Unduh Data Saya" to "Ringkasan data akun kamu:\n• Profil: ${NovelRepository.userProfile.name} (${NovelRepository.userProfile.username})\n• Koleksi Novel: ${NovelRepository.collectionCount} novel\n• Koleksi Komik: $comicCollectionCount komik\n\nFile JSON akan disimpan ke folder Unduhan aplikasi."
             "blocked" -> "Akun Diblokir" to "Saat ini kamu belum memblokir akun pembaca mana pun."
-            else -> "Kebijakan Privasi LITERATE" to "LITERATE menghargai privasimu. Data profil, rak buku digital, dan ulasan hanya digunakan untuk personalisasi pengalaman membaca dan tidak dibagikan ke pihak ketiga tanpa persetujuanmu."
+            else -> "Literate Privacy Policy" to "Literate respects your privacy. Your profile details, digital bookshelves, and reading history are stored locally on your device solely to personalize your reading experience and are never sold or shared with third parties."
         }
         AlertDialog(
             onDismissRequest = { activeInfoDialog = null },
@@ -252,7 +266,23 @@ fun PrivasiScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (activeInfoDialog == "download") {
-                        onShowMessage("Salinan data akun berhasil disiapkan!")
+                        try {
+                            val exportObj = JSONObject().apply {
+                                put("name", NovelRepository.userProfile.name)
+                                put("username", NovelRepository.userProfile.username)
+                                put("email", NovelRepository.userProfile.email)
+                                put("bio", NovelRepository.userProfile.bio)
+                                put("novels", JSONArray(NovelRepository.novels.filter { it.bookshelf != null }.map { it.title }))
+                                val comics = BookshelfType.entries.flatMap { ComicRepository.getBookmarkedComics(it) }.distinctBy { it.id }
+                                put("comics", JSONArray(comics.map { it.title }))
+                            }
+                            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                            val outFile = File(dir, "literate_data_${System.currentTimeMillis()}.json")
+                            outFile.writeText(exportObj.toString(2))
+                            onShowMessage("Data disimpan ke ${outFile.name}")
+                        } catch (_: Exception) {
+                            onShowMessage("Gagal mengekspor data akun.")
+                        }
                     }
                     activeInfoDialog = null
                 }) {
