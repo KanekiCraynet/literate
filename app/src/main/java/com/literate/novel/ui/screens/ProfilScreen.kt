@@ -148,13 +148,30 @@ fun ProfilScreen(
     ) {
         (NovelRepository.novels + NovelRepository.remoteNovels)
             .distinctBy { it.id }
-            .filter { it.bookshelf != null }
+            .filter { it.bookshelf != null || it.readingProgress != null }
     }
-    val collectionComics = BookshelfType.entries
-        .flatMap { ComicRepository.getBookmarkedComics(it) }
-        .distinctBy { it.id }
+    val comicProgressEntries = remember(ComicRepository.comicBookshelves, collectionVersion) {
+        GuestStorage.loadAllComicProgress()
+    }
+    val comicProgressIds = remember(comicProgressEntries) {
+        comicProgressEntries.map { it.comicId }.toSet()
+    }
+    val collectionComics = remember(
+        ComicRepository.comicBookshelves,
+        comicProgressEntries,
+        collectionVersion
+    ) {
+        val bookmarked = BookshelfType.entries.flatMap { ComicRepository.getBookmarkedComics(it) }
+        val fromProgress = comicProgressEntries.mapNotNull { entry ->
+            ComicRepository.ensureComicRegistered(entry)
+            ComicRepository.getComicById(entry.comicId)
+        }
+        (bookmarked + fromProgress).distinctBy { it.id }
+    }
     val collectionItemMap = LinkedHashMap<String, CollectionGridItem>().apply {
         collectionComics.forEach { comic ->
+            val shelfLabel = ComicRepository.getComicBookshelf(comic.id)?.label
+                ?: if (comic.id in comicProgressIds) "Sedang Dibaca" else "Disimpan"
             put(
                 "c_${comic.id}",
                 CollectionGridItem(
@@ -162,7 +179,7 @@ fun ProfilScreen(
                     title = comic.title,
                     coverUrl = comic.coverUrl,
                     fallbackTitle = comic.title,
-                    badgeText = ComicRepository.getComicBookshelf(comic.id)?.label ?: "Disimpan",
+                    badgeText = shelfLabel,
                     badgeColor = MintPrimary,
                     payload = comic
                 )
@@ -302,8 +319,14 @@ fun ProfilScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     val totalCollectionCount = orderedCollectionKeys.size
-                    val totalReadingCount = collectionNovels.count { it.bookshelf == BookshelfType.CURRENTLY_READING } +
-                        collectionComics.count { ComicRepository.getComicBookshelf(it.id) == BookshelfType.CURRENTLY_READING }
+                    val totalReadingCount = collectionNovels.count {
+                        it.bookshelf == BookshelfType.CURRENTLY_READING ||
+                            (it.bookshelf == null && it.readingProgress != null)
+                    } + collectionComics.count {
+                        val shelf = ComicRepository.getComicBookshelf(it.id)
+                        shelf == BookshelfType.CURRENTLY_READING ||
+                            (shelf == null && it.id in comicProgressIds)
+                    }
                     val totalFinishedCount = collectionNovels.count { it.bookshelf == BookshelfType.READ } +
                         collectionComics.count { ComicRepository.getComicBookshelf(it.id) == BookshelfType.READ }
 

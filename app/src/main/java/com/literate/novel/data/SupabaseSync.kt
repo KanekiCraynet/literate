@@ -961,6 +961,11 @@ object SupabaseSync {
                         url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
                         bearer = token
                     )
+                    requestJson(
+                        method = "DELETE",
+                        url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                        bearer = token
+                    )
                 } else {
                     val payload = JSONObject().apply {
                         put("user_id", uid)
@@ -1016,6 +1021,23 @@ object SupabaseSync {
             } catch (_: Exception) {
             } finally {
                 syncPauseUntilMs = System.currentTimeMillis() + 800L
+            }
+        }
+    }
+
+    fun deleteReadingProgress(itemType: String, itemId: String) {
+        collectionOrderVersion++
+        if (!hasSession) return
+        val uid = currentUserId() ?: return
+        scope.launch {
+            runCatching {
+                val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
+                val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
+                requestJson(
+                    method = "DELETE",
+                    url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                    bearer = currentAccessToken()
+                )
             }
         }
     }

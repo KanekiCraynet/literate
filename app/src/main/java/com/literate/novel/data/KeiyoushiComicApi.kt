@@ -137,14 +137,17 @@ object KeiyoushiComicApi {
         if (comic.id.startsWith("wz_")) {
             return@withContext WurmzApi.fetchComicDetail(comic)
         }
-        if (comic.id.startsWith("wc_")) {
-            return@withContext WeebCentralApi.fetchComicDetail(comic)
+        if (comic.id.startsWith("sg_")) {
+            return@withContext ShinigamiApi.fetchComicDetail(comic)
+        }
+        if (comic.id.startsWith("md_")) {
+            return@withContext MangaDexApi.fetchComicDetail(comic)
         }
         if (comic.id.startsWith("wt_")) {
             return@withContext WebtoonsIdApi.fetchComicDetail(comic)
         }
         if (!comic.id.startsWith("km_")) {
-            return@withContext MangaPillApi.fetchComicDetail(comic)
+            return@withContext comic
         }
         val url = if (comic.path.startsWith("http")) comic.path else "$WEB_BASE${comic.path}"
         val cacheKey = "keiyoushi_komiku_detail_${comic.id}"
@@ -209,14 +212,17 @@ object KeiyoushiComicApi {
         if (chapterPath.contains("wurmz.net")) {
             return@withContext WurmzApi.fetchChapterPages(chapterPath)
         }
-        if (chapterPath.contains("weebcentral.com")) {
-            return@withContext WeebCentralApi.fetchChapterPages(chapterPath)
+        if (chapterPath.startsWith("sg_ch_")) {
+            return@withContext ShinigamiApi.fetchChapterPages(chapterPath)
+        }
+        if (chapterPath.startsWith("md_ch_")) {
+            return@withContext MangaDexApi.fetchChapterPages(chapterPath)
         }
         if (chapterPath.contains("webtoons.com")) {
             return@withContext WebtoonsIdApi.fetchChapterPages(chapterPath)
         }
-        if (!chapterPath.contains("komiku.org") && chapterPath.startsWith("/chapters/")) {
-            return@withContext MangaPillApi.fetchChapterPages(chapterPath)
+        if (!chapterPath.contains("komiku.org") && !chapterPath.startsWith("http")) {
+            return@withContext emptyList()
         }
         val url = if (chapterPath.startsWith("http")) chapterPath else "$WEB_BASE$chapterPath"
         val cacheKey = "keiyoushi_komiku_pages_v2_$url"

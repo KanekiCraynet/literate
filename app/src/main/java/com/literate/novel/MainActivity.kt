@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -644,15 +645,16 @@ fun LiterateApp(
                 val activeOverlayKey = when {
                     detailNovelId != null -> "novel_${detailNovelId}"
                     detailComicId != null -> "comic_${detailComicId}"
-                    currentSubScreen == AppSubScreen.GLOBAL_SEARCH -> "global_search"
-                    currentSubScreen != AppSubScreen.NONE -> "sub_${currentSubScreen.name}"
+                    currentSubScreen != AppSubScreen.NONE && currentSubScreen != AppSubScreen.GLOBAL_SEARCH -> "sub_${currentSubScreen.name}"
                     else -> ""
                 }
 
                 var globalSearchQuery by remember { mutableStateOf("") }
                 var globalSearchScope by remember { mutableStateOf("Semua") }
 
-                val isViewingProfil = tabs[pagerState.currentPage] == NavigationTab.PROFIL && activeOverlayKey.isEmpty()
+                val isViewingProfil = tabs[pagerState.currentPage] == NavigationTab.PROFIL &&
+                    activeOverlayKey.isEmpty() &&
+                    currentSubScreen == AppSubScreen.NONE
                 LaunchedEffect(isViewingProfil) {
                     if (!isViewingProfil) {
                         com.literate.novel.data.ProfileMusicPlayer.stop()
@@ -670,6 +672,52 @@ fun LiterateApp(
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                if (activeOverlayKey.isNotEmpty() || currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        ev.changes.forEach { it.consume() }
+                                    }
+                                }
+                            }
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = currentSubScreen == AppSubScreen.GLOBAL_SEARCH,
+                    enter = slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
+                    exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(160))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(BgDark)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                    ) {
+                        GlobalSearchScreen(
+                            query = globalSearchQuery,
+                            onQueryChange = { globalSearchQuery = it },
+                            scopeFilter = globalSearchScope,
+                            onScopeFilterChange = { globalSearchScope = it },
+                            onBackClick = {
+                                globalSearchQuery = ""
+                                globalSearchScope = "Semua"
+                                currentSubScreen = AppSubScreen.NONE
+                            },
+                            onNovelClick = { id -> detailNovelId = id },
+                            onComicClick = { cid -> detailComicId = cid }
+                        )
                     }
                 }
 
@@ -695,32 +743,6 @@ fun LiterateApp(
                 ) { viewKey ->
                     when {
                         viewKey.isEmpty() -> Unit
-                        viewKey == "global_search" -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(BgDark)
-                                    .clickable(
-                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {}
-                                    )
-                            ) {
-                                GlobalSearchScreen(
-                                    query = globalSearchQuery,
-                                    onQueryChange = { globalSearchQuery = it },
-                                    scopeFilter = globalSearchScope,
-                                    onScopeFilterChange = { globalSearchScope = it },
-                                    onBackClick = {
-                                        globalSearchQuery = ""
-                                        globalSearchScope = "Semua"
-                                        currentSubScreen = AppSubScreen.NONE
-                                    },
-                                    onNovelClick = { id -> detailNovelId = id },
-                                    onComicClick = { cid -> detailComicId = cid }
-                                )
-                            }
-                        }
                         viewKey == "sub_${AppSubScreen.INFORMASI_AKUN.name}" -> {
                             Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
                                 InformasiAkunScreen(

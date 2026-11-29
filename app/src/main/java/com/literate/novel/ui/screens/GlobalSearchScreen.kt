@@ -129,17 +129,21 @@ fun GlobalSearchScreen(
                         val merged = withContext(Dispatchers.Default) {
                             val seen = HashSet<String>()
                             val seenIds = HashSet<String>()
-                            val combined = (instantLocalNovels + NovelRepository.remoteNovels).filter {
-                                val k = SearchAliasHelper.normalize(it.title)
-                                k.isNotBlank() && seenIds.add(it.id) && seen.add(k)
-                            }
-                            combined
+                            (instantLocalNovels + NovelRepository.remoteNovels)
+                                .asSequence()
                                 .map { n -> n to SearchAliasHelper.scoreTitleMatch(n.title, aliases) }
                                 .filter { it.second >= 60 }
-                                .sortedByDescending { it.second }
+                                .sortedWith(
+                                    compareByDescending<Pair<com.literate.novel.data.Novel, Int>> { it.second }
+                                        .thenByDescending { it.first.chapters }
+                                )
                                 .map { it.first }
+                                .filter {
+                                    val k = SearchAliasHelper.canonicalGroupKey(it.title).ifBlank { SearchAliasHelper.normalize(it.title) }
+                                    k.isNotBlank() && seenIds.add(it.id) && seen.add(k)
+                                }
                                 .take(8)
-                                .distinctBy { it.id }
+                                .toList()
                         }
                         GlobalSearchMemoryCache.novels[cacheKey] = merged
                         novelResults = merged
@@ -148,12 +152,10 @@ fun GlobalSearchScreen(
                 if (includeComics && cachedComics == null) {
                     launch {
                         val limit = if (remoteQuery.contains("umineko", ignoreCase = true)) 12 else 6
-                        val comics = withTimeoutOrNull(2200L) {
+                        val comics = withTimeoutOrNull(3200L) {
                             ComicRepository.searchComicsRanked(remoteQuery, typeFilter = null).take(limit)
                         }.orEmpty().distinctBy { it.id }
-                        if (comics.isNotEmpty()) {
-                            GlobalSearchMemoryCache.comics[cacheKey] = comics
-                        }
+                        GlobalSearchMemoryCache.comics[cacheKey] = comics
                         comicResults = comics
                     }
                 }

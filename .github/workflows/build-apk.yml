@@ -102,6 +102,66 @@ jobs:
           files: app/build/outputs/apk/release/LITERATE.apk
           make_latest: true
 
+      - name: Cleanup Previous Releases & Tags (Keep Only Latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEEP_TAG: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, urllib.parse, urllib.request
+
+          token = os.environ["GH_TOKEN"]
+          keep_tag = os.environ["KEEP_TAG"]
+          repo = os.environ["REPO"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def api(method, path):
+              req = urllib.request.Request(f"https://api.github.com{path}", headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      body = resp.read().decode("utf-8")
+                      return json.loads(body) if body else None
+              except Exception as e:
+                  print(f"{method} {path} -> {e}")
+                  return None
+
+          # 1. Delete all releases except KEEP_TAG
+          for page in range(1, 20):
+              releases = api("GET", f"/repos/{repo}/releases?per_page=100&page={page}") or []
+              if not releases:
+                  break
+              deleted_any = False
+              for rel in releases:
+                  tag = rel.get("tag_name", "")
+                  if tag != keep_tag:
+                      print(f"Deleting old release: {tag} (id={rel['id']})")
+                      api("DELETE", f"/repos/{repo}/releases/{rel['id']}")
+                      deleted_any = True
+              if len(releases) < 100 or not deleted_any:
+                  break
+
+          # 2. Delete all git tags except KEEP_TAG
+          for page in range(1, 20):
+              tags = api("GET", f"/repos/{repo}/tags?per_page=100&page={page}") or []
+              if not tags:
+                  break
+              deleted_any = False
+              for t in tags:
+                  name = t.get("name", "")
+                  if name != keep_tag:
+                      enc = urllib.parse.quote(name, safe="")
+                      print(f"Deleting old tag: {name}")
+                      api("DELETE", f"/repos/{repo}/git/refs/tags/{enc}")
+                      deleted_any = True
+              if len(tags) < 100 or not deleted_any:
+                  break
+          EOF
+
       - name: Upload APK Artifact (Backup)
         uses: actions/upload-artifact@v4
         with:

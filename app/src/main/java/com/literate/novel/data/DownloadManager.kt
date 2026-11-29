@@ -186,7 +186,9 @@ object DownloadManager {
                             connectTimeout = 9000
                             readTimeout = 12000
                             setRequestProperty("User-Agent", "Mozilla/5.0")
-                            if (imgUrl.contains("komiku")) {
+                            if (imgUrl.contains("shinigami")) {
+                                setRequestProperty("Referer", "https://s1.shinigami.mx/")
+                            } else if (imgUrl.contains("komiku")) {
                                 setRequestProperty("Referer", "https://komiku.org/")
                             } else if (imgUrl.contains("pstatic.net") || imgUrl.contains("webtoons.com")) {
                                 setRequestProperty("Referer", "https://www.webtoons.com/")

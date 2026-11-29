@@ -22,6 +22,10 @@ object SearchAliasHelper {
         listOf("tensei shitara slime datta ken", "that time i got reincarnated as a slime", "tensura"),
         listOf("mushoku tensei", "jobless reincarnation", "mokuen"),
         listOf("the beginning after the end", "tbate"),
+        listOf("tokidoki bosotto russia-go de dereru tonari no alya-san", "roshidere", "alya sometimes hides her feelings in russian", "roshi-dere"),
+        listOf("otonari no tenshi-sama", "the angel next door spoils me rotten"),
+        listOf("gimai seikatsu", "days with my stepsister"),
+        listOf("keikenzumi", "our dating story", "kimizero"),
         listOf("lord of the mysteries", "lord of mysteries", "lotm"),
         listOf("trash of the count's family", "lout of count's family", "tcf"),
         listOf("kaiju no 8", "8kaijuu", "kaijuu 8-gou"),
@@ -55,6 +59,21 @@ object SearchAliasHelper {
         if (norm.isBlank()) return ""
         for (group in curatedAliasGroups) {
             if (group.any { normalize(it) == norm }) {
+                return normalize(group.first())
+            }
+        }
+        return norm
+    }
+
+    fun canonicalGroupKey(title: String): String {
+        val norm = normalize(title)
+        if (norm.isBlank()) return ""
+        for (group in curatedAliasGroups) {
+            if (group.any { alias ->
+                    val a = normalize(alias)
+                    a.isNotBlank() && (norm == a || (a.length >= 6 && norm.contains(a)))
+                }
+            ) {
                 return normalize(group.first())
             }
         }

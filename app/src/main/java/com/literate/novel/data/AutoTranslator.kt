@@ -60,6 +60,44 @@ object AutoTranslator {
         return "en"
     }
 
+    /**
+     * Ultra-fast EN -> ID translation for comic speech bubbles:
+     * uses on-device ML Kit (~20ms, zero network) once ready, otherwise
+     * warms up the model in background and races GTX with a tight 2.2s timeout.
+     */
+    suspend fun translateEnToIdFast(text: String): String = withContext(Dispatchers.IO) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return@withContext text
+        val src = mlKitLang("en")
+        if (mlKitReady[src] == true) {
+            translateViaMlKit(trimmed, "en")?.let { return@withContext it }
+        }
+        val gtx = kotlinx.coroutines.withTimeoutOrNull(1800L) {
+            translateGtxProgressive(trimmed, null)
+        }
+        if (!gtx.isNullOrBlank()) return@withContext gtx
+        translateViaMlKit(trimmed, "en") ?: trimmed
+    }
+
+    suspend fun warmupEnToIdModel() = withContext(Dispatchers.IO) {
+        val src = mlKitLang("en")
+        if (mlKitReady[src] == true) return@withContext
+        runCatching {
+            val translator = mlKitTranslators.getOrPut(src) {
+                com.google.mlkit.nl.translate.Translation.getClient(
+                    com.google.mlkit.nl.translate.TranslatorOptions.Builder()
+                        .setSourceLanguage(src)
+                        .setTargetLanguage(com.google.mlkit.nl.translate.TranslateLanguage.INDONESIAN)
+                        .build()
+                )
+            }
+            translator.downloadModelIfNeeded(
+                com.google.mlkit.common.model.DownloadConditions.Builder().build()
+            ).awaitTask()
+            mlKitReady[src] = true
+        }
+    }
+
     suspend fun translateEnToId(
         text: String,
         cacheKey: String? = null,

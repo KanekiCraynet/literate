@@ -709,6 +709,26 @@ object GuestStorage {
         p.edit().putString("comic_library_progress_json", arr.toString()).apply()
     }
 
+    fun removeComicProgressEntry(comicId: String) {
+        val p = prefs ?: return
+        val remaining = loadAllComicProgress().filter { it.comicId != comicId }
+        val arr = JSONArray()
+        for (e in remaining) {
+            arr.put(
+                JSONObject().apply {
+                    put("comicId", e.comicId)
+                    put("title", e.title)
+                    put("coverUrl", e.coverUrl)
+                    put("currentChapter", e.currentChapter)
+                    put("totalChapters", e.totalChapters)
+                    put("path", e.path)
+                    put("updatedAt", e.updatedAt)
+                }
+            )
+        }
+        p.edit().putString("comic_library_progress_json", arr.toString()).apply()
+    }
+
     fun loadAllComicProgress(): List<ComicProgressEntry> {
         val raw = prefs?.getString("comic_library_progress_json", null) ?: return emptyList()
         val list = ArrayList<ComicProgressEntry>()

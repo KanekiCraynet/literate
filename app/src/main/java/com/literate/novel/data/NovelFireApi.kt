@@ -190,6 +190,12 @@ object NovelFireApi {
 
     suspend fun fetchChapters(slug: String, page: Int = 1): Pair<List<ChapterItem>, Boolean> =
         withContext(Dispatchers.IO) {
+            if (slug.equals("the-angel-next-door-spoils-me-rotten", ignoreCase = true)) {
+                val (zkChapters, _) = ZeroKaitoApi.fetchChapters(ZeroKaitoApi.encodeNovelId("Otonari no Tenshi-sama"))
+                if (zkChapters.isNotEmpty()) {
+                    return@withContext zkChapters to false
+                }
+            }
             val url = "$BASE_URL/book/$slug/chapters?page=$page"
             val cacheKey = "nf_chapters_${slug}_p$page"
             val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
@@ -269,7 +275,11 @@ object NovelFireApi {
         }
         val cacheKey = "nf_content_v3_$chapterUrl"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: httpGet(chapterUrl)?.also {
+                if (it.contains("""id="content"""")) {
+                    LiterateCache.putCachedApiResponse(cacheKey, it)
+                }
+            }
             ?: return@withContext null
 
         val startIdx = html.indexOf("""id="content"""")

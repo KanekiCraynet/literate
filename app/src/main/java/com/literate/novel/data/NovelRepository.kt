@@ -639,7 +639,7 @@ object NovelRepository {
         )
     )
 
-    var novels by mutableStateOf(initialNovels)
+    var novels by mutableStateOf(initialNovels + ZeroKaitoApi.getCoreCatalog())
         private set
 
     // Saved guest state maps (mirrored with GuestStorage)
@@ -842,6 +842,7 @@ object NovelRepository {
 
             val isSearch = searchTrimmed.isNotBlank()
             val reqTimeout = if (isSearch) 2800L else 10000L
+            var zkResults = emptyList<Novel>()
             val (result, nfResults, syoResults) = coroutineScope {
                 val snTask = async {
                     withTimeoutOrNull(reqTimeout) {
@@ -872,39 +873,48 @@ object NovelRepository {
                         } else emptyList()
                     }.orEmpty()
                 }
-                Triple(snTask.await(), nfTask.await(), syoTask.await())
+                val zkTask = if (nextPage == 1) async {
+                    withTimeoutOrNull(8000L) { ZeroKaitoApi.fetchAllCatalog() }.orEmpty()
+                } else null
+                val snRes = snTask.await()
+                val nfRes = nfTask.await()
+                val syoRes = syoTask.await()
+                zkResults = zkTask?.await().orEmpty()
+                Triple(snRes, nfRes, syoRes)
             }
             if (myRequestId != activeRequestId) return
 
-            val mergedRemote = (syoResults + result?.novels.orEmpty() + nfResults)
-            if (result == null && nfResults.isEmpty() && syoResults.isEmpty()) {
+            val mergedRemote = (zkResults + syoResults + result?.novels.orEmpty() + nfResults)
+            if (result == null && nfResults.isEmpty() && syoResults.isEmpty() && zkResults.isEmpty()) {
                 hasMoreRemote = false
                 remoteError = true
                 return
             }
 
             if (mergedRemote.isNotEmpty()) {
-                val syoTitleKeys = syoResults.map { SearchAliasHelper.normalize(it.title) }.toSet()
+                val sortedIncoming = mergedRemote.sortedByDescending { it.chapters }
+                val existingByNorm = remoteNovels.associateBy { SearchAliasHelper.normalize(it.title) }.toMutableMap()
                 val existingLocalTitles = novels.map { SearchAliasHelper.normalize(it.title) }.toSet()
-                val existingRemoteNonSyo = remoteNovels
-                    .filter { !it.id.startsWith("syo_") && SearchAliasHelper.normalize(it.title) in syoTitleKeys }
-                    .map { it.id }
-                    .toSet()
-                val baseRemote = if (existingRemoteNonSyo.isEmpty()) remoteNovels
-                else remoteNovels.filterNot { it.id in existingRemoteNonSyo }
 
-                val deduped = withContext(Dispatchers.Default) {
-                    val seen = (existingLocalTitles + baseRemote.map { SearchAliasHelper.normalize(it.title) }).toMutableSet()
-                    mergedRemote
-                        .filter { n ->
-                            val key = SearchAliasHelper.normalize(n.title)
-                            val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
-                            val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
-                            matchGenre && matchStatus && seen.add(key)
+                val toAdd = mutableListOf<Novel>()
+                for (n in sortedIncoming) {
+                    val key = SearchAliasHelper.normalize(n.title)
+                    val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
+                    val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
+                    if (!matchGenre || !matchStatus) continue
+
+                    val prev = existingByNorm[key]
+                    if (prev != null) {
+                        if (n.chapters > prev.chapters) {
+                            existingByNorm[key] = applySavedState(n)
                         }
-                        .map { applySavedState(it) }
+                    } else if (key !in existingLocalTitles) {
+                        val applied = applySavedState(n)
+                        existingByNorm[key] = applied
+                        toAdd.add(applied)
+                    }
                 }
-                remoteNovels = baseRemote + deduped
+                remoteNovels = existingByNorm.values.toList()
                 currentRemotePage = nextPage
                 hasMoreRemote = !isSearch && (result?.hasNextPage == true || nfResults.isNotEmpty() || syoResults.isNotEmpty())
                 val totalCnt = result?.totalCount ?: 0
@@ -937,6 +947,47 @@ object NovelRepository {
 
     suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false): Boolean {
         val target = getNovelById(novelId) ?: return false
+        if (novelId.startsWith("zk_")) {
+            if (target.chaptersList.isNotEmpty()) return true
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val (chList, thumbCover) = withTimeoutOrNull(30000L) {
+                        ZeroKaitoApi.fetchChapters(novelId)
+                    } ?: (emptyList<ChapterItem>() to null)
+                    withContext(Dispatchers.Main) {
+                        if (chList.isNotEmpty()) {
+                            hasMoreChaptersMap[novelId] = false
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) {
+                                    n.copy(
+                                        coverUrl = n.coverUrl.ifBlank { thumbCover.orEmpty() },
+                                        chapters = chList.size,
+                                        chaptersList = chList
+                                    )
+                                } else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            reconcileOngoingShelfOnChapterUpdate(novelId, chList.size)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        loadingChapterNovels[novelId] = false
+                        inflightChapterJobs.remove(novelId)
+                    }
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
         if ((novelId.startsWith("cm_") && novelId != "cm_knightsmagic") ||
             novelId == "nf_konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17" ||
             novelId == "nf_overlord-wn" ||
@@ -1275,6 +1326,12 @@ object NovelRepository {
         DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)?.let { return it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
         if (!chapter.externalUrl.isNullOrBlank()) {
+            if (chapter.externalUrl.contains("zerokaito.blogspot.com")) {
+                val idBody = withTimeoutOrNull(18000L) {
+                    ZeroKaitoApi.fetchChapterContent(chapter.externalUrl)
+                }
+                if (!idBody.isNullOrBlank()) return idBody
+            }
             if (chapter.externalUrl.contains("darktranslation.com")) {
                 val idBody = withTimeoutOrNull(18000L) {
                     AkashicRecordsApi.fetchDarkTranslationChapterContent(chapter.externalUrl)
@@ -1657,16 +1714,20 @@ object NovelRepository {
             lastReadText = "Terakhir dibaca baru saja"
         )
         val isLastChapter = clamped >= target.chapters && !hasMoreChapters(novelId)
-        val newShelf = when {
-            isLastChapter && isChapterFinished -> BookshelfType.READ
-            target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
-            else -> BookshelfType.CURRENTLY_READING
-        }
+        val newShelf: BookshelfType? = if (target.bookshelf != null) {
+            when {
+                isLastChapter && isChapterFinished -> BookshelfType.READ
+                target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
+                else -> BookshelfType.CURRENTLY_READING
+            }
+        } else null
 
         savedProgress[novelId] = newProgress
-        savedBookshelves[novelId] = newShelf
+        if (newShelf != null) {
+            savedBookshelves[novelId] = newShelf
+            GuestStorage.saveBookshelves(savedBookshelves)
+        }
         GuestStorage.saveReadingProgress(savedProgress)
-        GuestStorage.saveBookshelves(savedBookshelves)
 
         val updater: (Novel) -> Novel = { n ->
             if (n.id == novelId) n.copy(readingProgress = newProgress, bookshelf = newShelf) else n
@@ -1679,7 +1740,7 @@ object NovelRepository {
             remoteNovels = remoteNovels.map(updater)
         }
         SupabaseSync.pushReadingProgress("novel", novelId, clamped, target.chapters)
-        if (target.bookshelf != newShelf) {
+        if (newShelf != null && target.bookshelf != newShelf) {
             SupabaseSync.pushCollectionItem("novel", novelId, target.title, target.coverUrl, newShelf)
         }
         refreshFavoriteGenres()
@@ -1732,23 +1793,45 @@ object NovelRepository {
     fun getNovelById(id: String): Novel? =
         novels.find { it.id == id } ?: remoteNovels.find { it.id == id }
 
+    fun removeNovelProgress(novelId: String) {
+        savedProgress.remove(novelId)
+        GuestStorage.saveReadingProgress(savedProgress)
+        val updater: (Novel) -> Novel = { n ->
+            if (n.id == novelId) n.copy(readingProgress = null) else n
+        }
+        novels = novels.map(updater)
+        remoteNovels = remoteNovels.map(updater)
+        SupabaseSync.deleteReadingProgress("novel", novelId)
+    }
+
     fun updateBookshelf(novelId: String, shelf: BookshelfType?) {
         if (shelf != null) {
             savedBookshelves[novelId] = shelf
         } else {
             savedBookshelves.remove(novelId)
+            savedProgress.remove(novelId)
+            GuestStorage.saveReadingProgress(savedProgress)
+            SupabaseSync.deleteReadingProgress("novel", novelId)
         }
         GuestStorage.saveBookshelves(savedBookshelves)
 
         val inLocal = novels.any { it.id == novelId }
         if (inLocal) {
             novels = novels.map {
-                if (it.id == novelId) it.copy(bookshelf = shelf) else it
+                if (it.id == novelId) {
+                    it.copy(
+                        bookshelf = shelf,
+                        readingProgress = if (shelf == null) null else it.readingProgress
+                    )
+                } else it
             }
         } else {
             val remote = remoteNovels.find { it.id == novelId }
             if (remote != null) {
-                val updated = remote.copy(bookshelf = shelf)
+                val updated = remote.copy(
+                    bookshelf = shelf,
+                    readingProgress = if (shelf == null) null else remote.readingProgress
+                )
                 novels = novels + updated
                 remoteNovels = remoteNovels.map { if (it.id == novelId) updated else it }
             }

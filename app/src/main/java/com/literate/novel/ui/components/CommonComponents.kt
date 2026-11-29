@@ -609,7 +609,9 @@ fun NetworkImage(
                                 )
                                 setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
                                 setRequestProperty("Connection", "close")
-                                if (targetUrl.contains("readdetectiveconan.com") || targetUrl.contains("mangapill")) {
+                                if (targetUrl.contains("shinigami")) {
+                                    setRequestProperty("Referer", "https://s1.shinigami.mx/")
+                                } else if (targetUrl.contains("readdetectiveconan.com") || targetUrl.contains("mangapill")) {
                                     setRequestProperty("Referer", "https://mangapill.com/")
                                 } else if (targetUrl.contains("komiku")) {
                                     setRequestProperty("Referer", "https://komiku.org/")

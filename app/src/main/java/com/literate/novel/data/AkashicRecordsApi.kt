@@ -3,6 +3,7 @@ package com.literate.novel.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -57,10 +58,7 @@ object AkashicRecordsApi {
             "nf_konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17" -> fetchKonoSubaVol1To17()
             "nf_overlord-wn" -> fetchOverlordWnAllChapters()
             "nf_86-eighty-six" -> fetchDarkTranslation86Chapters()
-            "cm_higehiro" -> fetchCrimsonPagesBySlug(
-                cacheKey,
-                Regex("""^jk-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
-            )
+            "cm_higehiro" -> fetchHigehiroChapters()
             "cm_knightsmagic" -> fetchWpCategoryPosts(
                 site = "notrans.wordpress.com",
                 category = "knights-magic-ln"
@@ -304,21 +302,34 @@ object AkashicRecordsApi {
             .ifBlank { raw }
     }
 
-    private fun fetchCrimsonPagesBySlug(cacheKey: String, slugRegex: Regex): List<ChapterItem> {
+    private fun fetchHigehiroChapters(): List<ChapterItem> {
+        val url = "$WP_API/crimsonmagic.me/posts/?type=page&search=Shaved&number=100&order=ASC&order_by=date&fields=ID,title,slug"
+        val cacheKey = "wp_cm_higehiro_v1"
+        val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
+            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: return emptyList()
+        return parseWpList(raw, "crimsonmagic.me", Regex("""^jk-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE))
+    }
+
+    private suspend fun fetchCrimsonPagesBySlug(cacheKey: String, slugRegex: Regex): List<ChapterItem> = coroutineScope {
+        val pagesRaw = (1..2).map { page ->
+            async {
+                val url = "$WP_API/crimsonmagic.me/posts/?type=page&number=100&page=$page&order=ASC&order_by=date&fields=ID,title,slug"
+                val pKey = "${cacheKey}_p$page"
+                LiterateCache.getCachedApiResponse(pKey, allowExpired = false)
+                    ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(pKey, it) }
+                    ?: LiterateCache.getCachedApiResponse(pKey, allowExpired = true)
+            }
+        }.awaitAll()
         val allPairs = ArrayList<Pair<String, String>>()
-        for (page in 1..2) {
-            val url = "$WP_API/crimsonmagic.me/posts/?type=page&number=100&page=$page&order=ASC&order_by=date&fields=ID,title,slug"
-            val pKey = "${cacheKey}_p$page"
-            val raw = LiterateCache.getCachedApiResponse(pKey, allowExpired = false)
-                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(pKey, it) }
-                ?: LiterateCache.getCachedApiResponse(pKey, allowExpired = true)
-                ?: break
+        for (raw in pagesRaw) {
             val parsed = parseWpList(raw, "crimsonmagic.me", slugRegex)
             parsed.forEach { ch ->
                 if (!ch.externalUrl.isNullOrBlank()) allPairs.add(ch.title to ch.externalUrl)
             }
         }
-        return allPairs.mapIndexed { idx, (title, apiUrl) ->
+        allPairs.mapIndexed { idx, (title, apiUrl) ->
             ChapterItem(idx + 1, title, "—", "10 min read", externalUrl = apiUrl)
         }
     }

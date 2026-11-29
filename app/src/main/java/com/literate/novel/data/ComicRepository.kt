@@ -40,6 +40,18 @@ object ComicRepository {
         for (c in GuestStorage.loadBookmarkedComicMetas()) {
             comicLookup.putIfAbsent(c.id, c)
         }
+        // Clean up stale broken comic progress entries (e.g. raw ID saved as title)
+        for (entry in GuestStorage.loadAllComicProgress()) {
+            if (entry.title.isBlank() || entry.title == entry.comicId) {
+                GuestStorage.removeComicProgressEntry(entry.comicId)
+                SupabaseSync.deleteReadingProgress("comic", entry.comicId)
+            }
+        }
+    }
+
+    fun removeComicProgress(comicId: String) {
+        GuestStorage.removeComicProgressEntry(comicId)
+        SupabaseSync.deleteReadingProgress("comic", comicId)
     }
 
     fun getComicBookshelf(comicId: String): BookshelfType? = comicBookshelves[comicId]
@@ -47,7 +59,11 @@ object ComicRepository {
     fun updateComicBookshelf(comic: ComicItem, shelf: BookshelfType?) {
         comicLookup[comic.id] = comic
         val next = comicBookshelves.toMutableMap()
-        if (shelf == null) next.remove(comic.id) else {
+        if (shelf == null) {
+            next.remove(comic.id)
+            GuestStorage.removeComicProgressEntry(comic.id)
+            SupabaseSync.deleteReadingProgress("comic", comic.id)
+        } else {
             next[comic.id] = shelf
             GuestStorage.saveBookmarkedComicMeta(comic)
         }
@@ -78,14 +94,16 @@ object ComicRepository {
         SupabaseSync.pushReadingProgress("comic", comic.id, safeCur, safeTotal)
 
         val currentShelf = getComicBookshelf(comic.id)
-        val isLastChapter = safeCur >= safeTotal
-        val newShelf = when {
-            isLastChapter && isChapterFinished -> BookshelfType.READ
-            currentShelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
-            else -> BookshelfType.CURRENTLY_READING
-        }
-        if (currentShelf != newShelf) {
-            updateComicBookshelf(comic, newShelf)
+        if (currentShelf != null) {
+            val isLastChapter = safeCur >= safeTotal
+            val newShelf = when {
+                isLastChapter && isChapterFinished -> BookshelfType.READ
+                currentShelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
+                else -> BookshelfType.CURRENTLY_READING
+            }
+            if (currentShelf != newShelf) {
+                updateComicBookshelf(comic, newShelf)
+            }
         }
     }
 
@@ -113,6 +131,11 @@ object ComicRepository {
 
     fun applyCloudReadingProgress(entries: List<GuestStorage.ComicProgressEntry>) {
         for (entry in entries) {
+            if (entry.title.isBlank() || entry.title == entry.comicId) {
+                GuestStorage.removeComicProgressEntry(entry.comicId)
+                SupabaseSync.deleteReadingProgress("comic", entry.comicId)
+                continue
+            }
             ensureComicRegistered(entry)
             GuestStorage.saveComicProgressEntry(entry)
         }
@@ -162,24 +185,36 @@ object ComicRepository {
                 trimmed.contains("umineko", ignoreCase = true)
             val tasks = when {
                 isUmineko -> listOf(
-                    async { withTimeoutOrNull(2500L) { MangaPillApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() }
+                    async { withTimeoutOrNull(2500L) { ShinigamiApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(2500L) { KomikIndoApi.searchComics("Umineko", typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(2500L) { KeiyoushiComicApi.fetchCatalog(typeFilter, page = 1, query = "Umineko") }.orEmpty() },
+                    async { withTimeoutOrNull(2000L) { WurmzApi.searchComics("Umineko", typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(2000L) { MangaDexApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() }
                 )
                 typeFilter == ComicType.WEBTOON -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() }
                 )
                 typeFilter == ComicType.MANHWA -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() }
+                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1600L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { KeiyoushiComicApi.fetchCatalog(typeFilter, page = 1, query = primaryQuery) }.orEmpty() }
+                    async { withTimeoutOrNull(1400L) { KeiyoushiComicApi.fetchCatalog(typeFilter, page = 1, query = primaryQuery) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() }
                 )
                 else -> listOf(
-                    async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() }
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { WurmzApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KomikIndoApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KeiyoushiComicApi.fetchCatalog(null, page = 1, query = primaryQuery) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() }
                 )
             }
             tasks.awaitAll().flatten()
@@ -194,9 +229,8 @@ object ComicRepository {
                     if (altQuery != null) {
                         add(async { withTimeoutOrNull(1200L) { WurmzApi.searchComics(altQuery, typeFilter) }.orEmpty() })
                         add(async { withTimeoutOrNull(1200L) { KomikIndoApi.searchComics(altQuery, typeFilter) }.orEmpty() })
+                        add(async { withTimeoutOrNull(1200L) { KeiyoushiComicApi.fetchCatalog(typeFilter, page = 1, query = altQuery) }.orEmpty() })
                     }
-                    add(async { withTimeoutOrNull(1200L) { WeebCentralApi.searchComics(primaryQuery, typeFilter) }.orEmpty() })
-                    add(async { withTimeoutOrNull(1200L) { MangaPillApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() })
                 }
                 tasks.awaitAll().flatten()
             }
@@ -207,12 +241,14 @@ object ComicRepository {
         val dedupedById = rawAll.filter { seenIds.add(it.id) }
 
         fun sourcePriority(id: String): Int = when {
+            id.startsWith("sg_") -> 50 // Shinigami ID (Indonesian, huge & complete catalog)
             id.startsWith("ki_") -> 48 // KomikIndo ID (Indonesian, reliable active CDN)
             id.startsWith("wz_") -> 44 // Wurmz ID (Indonesian scanlations)
             id.startsWith("km_") -> 40 // Komiku ID (Indonesian)
+            id.startsWith("md_") -> 26 // MangaDex (ID + EN complete chapters)
             id.startsWith("wt_") -> 20 // Webtoon ID (lower priority if Daily Pass 7 ch)
             id.startsWith("wc_") -> 18 // WeebCentral (English full chapters)
-            else -> 10                 // MangaPill fallback
+            else -> 12                 // MangaPill fallback
         }
 
         val scored = dedupedById.mapNotNull { item ->
@@ -323,37 +359,47 @@ object ComicRepository {
 
             val fetched = if (typeFilter == ComicType.WEBTOON) {
                 val wtPage = if (reset) 1 else (currentPage / 4) + 1
-                val (wtList, kmList, kiList) = coroutineScope {
+                val results = coroutineScope {
+                    val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
                     val wt = async { WebtoonsIdApi.fetchCatalog(page = wtPage, query = "") }
                     val km = pagesToFetch.map { p ->
                         async { KeiyoushiComicApi.fetchCatalog(typeFilter, page = p, query = "") }
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = wtPage) }
-                    Triple(wt.await(), km.awaitAll().flatten(), ki.await())
+                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await())
                 }
                 if (myReq != activeReqId) return
-                wtList + kmList + kiList
+                results[0] + results[1] + results[2] + results[3]
             } else if (typeFilter == null && reset) {
-                val (wtList, kmList, kiList) = coroutineScope {
+                val results = coroutineScope {
+                    val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(null, page = 1) }.orEmpty() }
                     val wt = async { WebtoonsIdApi.fetchCatalog(page = 1, query = "") }
                     val km = pagesToFetch.map { p ->
                         async { KeiyoushiComicApi.fetchCatalog(null, page = p, query = "") }
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(null, page = 1) }
-                    Triple(wt.await(), km.awaitAll().flatten(), ki.await())
+                    val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
+                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await())
                 }
                 if (myReq != activeReqId) return
-                kiList + kmList + wtList
+                results[0] + results[3] + results[2] + results[1] + results[4]
             } else {
-                val (kiList, kmList) = coroutineScope {
-                    val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = (currentPage / 4) + 1) }
+                val subPage = (currentPage / 4) + 1
+                val results = coroutineScope {
+                    val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
+                    val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = subPage) }
                     val km = pagesToFetch.map { p ->
                         async { KeiyoushiComicApi.fetchCatalog(typeFilter, page = p, query = "") }
                     }
-                    ki.await() to km.awaitAll().flatten()
+                    val md = async {
+                        if (typeFilter == ComicType.MANGA || typeFilter == null) {
+                            withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", typeFilter, page = subPage) }.orEmpty()
+                        } else emptyList()
+                    }
+                    listOf(sg.await(), ki.await(), km.awaitAll().flatten(), md.await())
                 }
                 if (myReq != activeReqId) return
-                kiList + kmList
+                results[0] + results[1] + results[2] + results[3]
             }
 
             if (fetched.isNotEmpty()) {
@@ -403,22 +449,65 @@ object ComicRepository {
                 c.copy(chapters = sanitizeChapters(c.chapters))
             }
 
-            // If chapters are empty OR Umineko non-MangaPill (incomplete KomikIndo), fallback to MangaPill
-            if ((loaded.chapters.isEmpty() || (loaded.title.contains("Umineko", ignoreCase = true) && !loaded.id.startsWith("mp_"))) && !loaded.id.startsWith("mp_")) {
-                val mpMatches = MangaPillApi.searchComics(loaded.title, loaded.type, page = 1)
-                val bestMp = mpMatches.firstOrNull { m ->
-                    SearchAliasHelper.canonicalKey(m.title) == SearchAliasHelper.canonicalKey(loaded.title)
-                } ?: mpMatches.firstOrNull()
-                if (bestMp != null) {
-                    val mpLoaded = MangaPillApi.fetchComicDetail(bestMp).let { c ->
+            // Override ("timpa") incomplete comics if Shinigami has a more complete Indonesian chapter list
+            if (!loaded.id.startsWith("sg_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 60)) {
+                val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
+                val sgMatches = aliases.flatMap { q ->
+                    withTimeoutOrNull(2200L) { ShinigamiApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
+                }
+                val loadedKey = SearchAliasHelper.canonicalKey(loaded.title)
+                val bestSg = sgMatches.firstOrNull { s ->
+                    SearchAliasHelper.canonicalKey(s.title) == loadedKey ||
+                        SearchAliasHelper.scoreTitleMatch(s.title, aliases) >= 820
+                }
+                if (bestSg != null && (bestSg.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
+                    val sgLoaded = ShinigamiApi.fetchComicDetail(bestSg).let { c ->
                         c.copy(chapters = sanitizeChapters(c.chapters))
                     }
-                    if (mpLoaded.chapters.size > loaded.chapters.size) {
+                    if (sgLoaded.chapters.size > loaded.chapters.size) {
                         loaded = loaded.copy(
-                            synopsis = loaded.synopsis.ifBlank { mpLoaded.synopsis },
-                            genres = if (mpLoaded.genres.size > loaded.genres.size) mpLoaded.genres else loaded.genres,
-                            chapters = mpLoaded.chapters
+                            synopsis = loaded.synopsis.ifBlank { sgLoaded.synopsis },
+                            genres = if (sgLoaded.genres.size > loaded.genres.size) sgLoaded.genres else loaded.genres,
+                            chapters = sgLoaded.chapters
                         )
+                    }
+                }
+            }
+
+            // If chapters are empty or incomplete (< 25), check MangaDex Indonesian & Komiku/KomikIndo for more chapters
+            if (loaded.chapters.isEmpty() || loaded.chapters.size < 25) {
+                if (!loaded.id.startsWith("md_")) {
+                    val mdMatches = withTimeoutOrNull(2500L) { MangaDexApi.searchComics(loaded.title, loaded.type, page = 1) }.orEmpty()
+                    val bestMd = mdMatches.firstOrNull { m ->
+                        SearchAliasHelper.canonicalKey(m.title) == SearchAliasHelper.canonicalKey(loaded.title)
+                    } ?: mdMatches.firstOrNull()
+                    if (bestMd != null) {
+                        val mdLoaded = MangaDexApi.fetchComicDetail(bestMd).let { c ->
+                            c.copy(chapters = sanitizeChapters(c.chapters))
+                        }
+                        if (mdLoaded.chapters.size > loaded.chapters.size) {
+                            loaded = loaded.copy(
+                                synopsis = loaded.synopsis.ifBlank { mdLoaded.synopsis },
+                                genres = if (mdLoaded.genres.size > loaded.genres.size) mdLoaded.genres else loaded.genres,
+                                chapters = mdLoaded.chapters
+                            )
+                        }
+                    }
+                }
+                if (!loaded.id.startsWith("km_") && loaded.title.contains("Umineko", ignoreCase = true)) {
+                    val kmMatches = withTimeoutOrNull(2500L) { KeiyoushiComicApi.fetchCatalog(loaded.type, page = 1, query = "Umineko") }.orEmpty()
+                    val bestKm = kmMatches.firstOrNull()
+                    if (bestKm != null) {
+                        val kmLoaded = KeiyoushiComicApi.fetchComicDetail(bestKm).let { c ->
+                            c.copy(chapters = sanitizeChapters(c.chapters))
+                        }
+                        if (kmLoaded.chapters.size > loaded.chapters.size) {
+                            loaded = loaded.copy(
+                                synopsis = loaded.synopsis.ifBlank { kmLoaded.synopsis },
+                                genres = if (kmLoaded.genres.size > loaded.genres.size) kmLoaded.genres else loaded.genres,
+                                chapters = kmLoaded.chapters
+                            )
+                        }
                     }
                 }
             }

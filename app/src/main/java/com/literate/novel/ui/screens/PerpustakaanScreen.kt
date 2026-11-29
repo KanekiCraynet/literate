@@ -84,9 +84,40 @@ fun PerpustakaanScreen(
         }
     }
 
-    val comicProgressList = remember { GuestStorage.loadAllComicProgress() }
-    val collectionCount = NovelRepository.collectionCount + comicProgressList.size
-    val savedCount = NovelRepository.savedCount + comicProgressList.size
+    val collectionVersion = SupabaseSync.collectionOrderVersion
+    val allBookmarkedNovels = remember(
+        NovelRepository.novels.toList(),
+        NovelRepository.remoteNovels.toList(),
+        collectionVersion
+    ) {
+        (NovelRepository.novels + NovelRepository.remoteNovels)
+            .distinctBy { it.id }
+            .filter { it.bookshelf != null || it.readingProgress != null }
+    }
+    val comicProgressList = remember(
+        ComicRepository.comicBookshelves,
+        collectionVersion
+    ) {
+        GuestStorage.loadAllComicProgress()
+    }
+    val allBookmarkedComics = remember(
+        ComicRepository.comicBookshelves,
+        comicProgressList,
+        collectionVersion
+    ) {
+        val bookmarked = BookshelfType.entries.flatMap { ComicRepository.getBookmarkedComics(it) }
+        val fromProgress = comicProgressList.mapNotNull { entry ->
+            ComicRepository.ensureComicRegistered(entry)
+            ComicRepository.getComicById(entry.comicId)
+        }
+        (bookmarked + fromProgress).distinctBy { it.id }
+    }
+    val savedNovels = allBookmarkedNovels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
+    val savedComics = allBookmarkedComics.filter {
+        ComicRepository.getComicBookshelf(it.id) == BookshelfType.WANT_TO_READ
+    }
+    val collectionCount = allBookmarkedNovels.size + allBookmarkedComics.size
+    val savedCount = savedNovels.size + savedComics.size
     val filters = listOf("Semua ($collectionCount)", "Disimpan ($savedCount)")
 
     LazyColumn(
@@ -212,7 +243,12 @@ fun PerpustakaanScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            val readingNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.CURRENTLY_READING }
+            val readingNovels = (NovelRepository.novels + NovelRepository.remoteNovels)
+                .distinctBy { it.id }
+                .filter {
+                    it.bookshelf == BookshelfType.CURRENTLY_READING ||
+                        (it.bookshelf == null && it.readingProgress != null)
+                }
             if (readingNovels.isEmpty() && comicProgressList.isEmpty()) {
                 item {
                     Surface(
@@ -436,9 +472,6 @@ fun PerpustakaanScreen(
 
         // 5. Section: Disimpan untuk Nanti
         if (selectedFilterIndex != 2) {
-            val savedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
-            val savedComics = ComicRepository.getBookmarkedComics(BookshelfType.WANT_TO_READ) +
-                ComicRepository.getBookmarkedComics(BookshelfType.CURRENTLY_READING)
             val rawMap = LinkedHashMap<String, Any>().apply {
                 savedComics.forEach { put("c_${it.id}", it) }
                 savedNovels.forEach { put("n_${it.id}", it) }
