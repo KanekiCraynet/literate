@@ -584,8 +584,14 @@ object SupabaseSync {
             digest,
             android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
         )
+        val stateBytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val state = android.util.Base64.encodeToString(
+            stateBytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+        )
+        GuestStorage.savePendingOAuthState(state)
         val redirect = java.net.URLEncoder.encode("literate://auth-callback", "UTF-8")
-        return "$baseUrl/auth/v1/authorize?provider=$provider&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=s256"
+        return "$baseUrl/auth/v1/authorize?provider=$provider&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=s256&state=$state"
     }
 
     suspend fun completeOAuthFromUri(uri: android.net.Uri): Result<Boolean> = withContext(Dispatchers.IO) {
@@ -598,35 +604,40 @@ object SupabaseSync {
                     if (idx > 0) part.substring(0, idx) to java.net.URLDecoder.decode(part.substring(idx + 1), "UTF-8") else null
                 }.toMap()
 
+            val expectedState = GuestStorage.loadPendingOAuthState()
+            GuestStorage.clearPendingOAuthState()
+            val returnedState = fragmentMap["state"] ?: uri.getQueryParameter("state") ?: ""
+            if (expectedState.isBlank() || returnedState.isBlank() || returnedState != expectedState) {
+                return@withContext Result.failure(IllegalStateException("Sesi OAuth tidak valid atau sudah kedaluwarsa."))
+            }
+
             val verifier = GuestStorage.loadPendingPkceVerifier()
             GuestStorage.clearPendingPkceVerifier()
             if (verifier.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Sesi OAuth tidak valid atau sudah kedaluwarsa."))
             }
 
-            var accessToken = fragmentMap["access_token"] ?: uri.getQueryParameter("access_token") ?: ""
-            var refreshToken = fragmentMap["refresh_token"] ?: uri.getQueryParameter("refresh_token") ?: ""
+            var accessToken = ""
+            var refreshToken = ""
 
-            if (accessToken.isBlank()) {
-                val authCode = uri.getQueryParameter("code") ?: fragmentMap["code"] ?: ""
-                if (authCode.isNotBlank()) {
-                    val pkcePayload = JSONObject().apply {
-                        put("auth_code", authCode)
-                        put("code_verifier", verifier)
-                    }
-                    val (tCode, tBody) = requestJson(
-                        method = "POST",
-                        url = "$baseUrl/auth/v1/token?grant_type=pkce",
-                        body = pkcePayload.toString()
-                    )
-                    if (tCode in 200..299) {
-                        val tJson = JSONObject(tBody)
-                        accessToken = tJson.optString("access_token", "")
-                        refreshToken = tJson.optString("refresh_token", "")
-                    } else {
-                        val err = parseErrorMessage(tBody) ?: "Gagal menukar kode OAuth ($tCode)"
-                        return@withContext Result.failure(IllegalStateException(err))
-                    }
+            val authCode = uri.getQueryParameter("code") ?: fragmentMap["code"] ?: ""
+            if (authCode.isNotBlank()) {
+                val pkcePayload = JSONObject().apply {
+                    put("auth_code", authCode)
+                    put("code_verifier", verifier)
+                }
+                val (tCode, tBody) = requestJson(
+                    method = "POST",
+                    url = "$baseUrl/auth/v1/token?grant_type=pkce",
+                    body = pkcePayload.toString()
+                )
+                if (tCode in 200..299) {
+                    val tJson = JSONObject(tBody)
+                    accessToken = tJson.optString("access_token", "")
+                    refreshToken = tJson.optString("refresh_token", "")
+                } else {
+                    val err = parseErrorMessage(tBody) ?: "Gagal menukar kode OAuth ($tCode)"
+                    return@withContext Result.failure(IllegalStateException(err))
                 }
             }
 
@@ -1047,17 +1058,11 @@ object SupabaseSync {
                 outFile.writeBytes(bytes)
                 return outFile.absolutePath
             }
-            val parsed = URL(url)
-            if (!parsed.protocol.equals("https", ignoreCase = true)) return ""
-            val host = parsed.host?.lowercase() ?: return ""
-            if (host == "localhost" || host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
-                return ""
-            }
-            val conn = (parsed.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 15_000
-            }
+            val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+                c.requestMethod = "GET"
+                c.connectTimeout = 10_000
+                c.readTimeout = 15_000
+            } ?: return ""
             val code = conn.responseCode
             if (code in 200..299) {
                 val maxBytes = 10 * 1024 * 1024

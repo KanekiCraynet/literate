@@ -85,15 +85,58 @@ object ImageCache {
             val u = URL(rawUrl)
             if (!u.protocol.equals("https", ignoreCase = true)) return false
             val h = u.host?.lowercase() ?: return false
+            val is172Private = h.startsWith("172.") && run {
+                val second = h.substringAfter("172.").substringBefore(".").toIntOrNull()
+                second != null && second in 16..31
+            }
             h != "localhost" &&
                 !h.startsWith("127.") &&
                 !h.startsWith("10.") &&
+                !is172Private &&
                 !h.startsWith("192.168.") &&
                 !h.startsWith("169.254.") &&
-                h != "0.0.0.0"
+                h != "0.0.0.0" &&
+                h != "::1"
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * Opens an HTTPS connection, following redirects manually (max 5 hops) and
+     * re-validating every hop with [isSafeExternalHttpsUrl]. Returns null when
+     * any hop is unsafe, the redirect chain is too long, or a hop has no Location.
+     * The returned connection is already connected; the caller must disconnect it.
+     */
+    fun openSafeHttpsConnection(
+        startUrl: String,
+        configure: (HttpURLConnection) -> Unit = {}
+    ): HttpURLConnection? {
+        var current = startUrl
+        repeat(6) {
+            if (!isSafeExternalHttpsUrl(current)) return null
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 9000
+                readTimeout = 14000
+                configure(this)
+            }
+            conn.connect()
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() }
+                conn.disconnect()
+                if (location == null) return null
+                current = try {
+                    URL(URL(current), location).toString()
+                } catch (_: Exception) {
+                    return null
+                }
+            } else {
+                return conn
+            }
+        }
+        return null
     }
 
     suspend fun resolveCoverUrl(title: String): String {
@@ -602,37 +645,36 @@ fun NetworkImage(
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
                         var downloaded: ByteArray? = null
                         for (attempt in 0..1) {
-                            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-                                instanceFollowRedirects = true
-                                connectTimeout = 9000
-                                readTimeout = 14000
-                                setRequestProperty(
+                            val conn = ImageCache.openSafeHttpsConnection(targetUrl) { c ->
+                                c.connectTimeout = 9000
+                                c.readTimeout = 14000
+                                c.setRequestProperty(
                                     "User-Agent",
                                     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
                                 )
-                                setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-                                setRequestProperty("Connection", "close")
+                                c.setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+                                c.setRequestProperty("Connection", "close")
                                 if (targetUrl.contains("shinigami")) {
-                                    setRequestProperty("Referer", "https://s1.shinigami.mx/")
+                                    c.setRequestProperty("Referer", "https://s1.shinigami.mx/")
                                 } else if (targetUrl.contains("readdetectiveconan.com") || targetUrl.contains("mangapill")) {
-                                    setRequestProperty("Referer", "https://mangapill.com/")
+                                    c.setRequestProperty("Referer", "https://mangapill.com/")
                                 } else if (targetUrl.contains("komiku")) {
-                                    setRequestProperty("Referer", "https://komiku.org/")
+                                    c.setRequestProperty("Referer", "https://komiku.org/")
                                 } else if (targetUrl.contains("pstatic.net") || targetUrl.contains("webtoons.com")) {
-                                    setRequestProperty("Referer", "https://www.webtoons.com/")
+                                    c.setRequestProperty("Referer", "https://www.webtoons.com/")
                                 } else if (targetUrl.contains("weebcentral.com") || targetUrl.contains("compsci88.com") || targetUrl.contains("lastation.us")) {
-                                    setRequestProperty("Referer", "https://weebcentral.com/")
+                                    c.setRequestProperty("Referer", "https://weebcentral.com/")
                                 } else if (targetUrl.contains("komikindo") || targetUrl.contains(".lol/") || targetUrl.contains(".asia/")) {
-                                    setRequestProperty("Referer", "https://komikindo.ch/")
+                                    c.setRequestProperty("Referer", "https://komikindo.ch/")
                                 } else if (targetUrl.contains("wurmz.net") || targetUrl.contains("klikcdn.com") || targetUrl.contains("uqni.net")) {
-                                    setRequestProperty("Referer", "https://wurmz.net/")
+                                    c.setRequestProperty("Referer", "https://wurmz.net/")
                                 } else if (targetUrl.contains("sakuranovel.id")) {
-                                    setRequestProperty("Referer", "https://sakuranovel.id/")
+                                    c.setRequestProperty("Referer", "https://sakuranovel.id/")
                                 } else if (targetUrl.contains("wikia.nocookie.net") || targetUrl.contains("fandom.com")) {
-                                    setRequestProperty("Referer", "https://www.fandom.com/")
+                                    c.setRequestProperty("Referer", "https://www.fandom.com/")
                                 }
-                                doInput = true
-                            }
+                                c.doInput = true
+                            } ?: continue
                             try {
                                 conn.connect()
                                 val code = conn.responseCode

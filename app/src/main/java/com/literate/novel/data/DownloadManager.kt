@@ -173,27 +173,26 @@ object DownloadManager {
                     val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
                     val outFile = File(dir, fname)
                     if (!outFile.exists() || outFile.length() == 0L) {
-                        val conn = (URL(imgUrl).openConnection() as HttpURLConnection).apply {
-                            instanceFollowRedirects = true
-                            connectTimeout = 9000
-                            readTimeout = 12000
-                            setRequestProperty("User-Agent", "Mozilla/5.0")
+                        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(imgUrl) { c ->
+                            c.connectTimeout = 9000
+                            c.readTimeout = 12000
+                            c.setRequestProperty("User-Agent", "Mozilla/5.0")
                             if (imgUrl.contains("shinigami")) {
-                                setRequestProperty("Referer", "https://s1.shinigami.mx/")
+                                c.setRequestProperty("Referer", "https://s1.shinigami.mx/")
                             } else if (imgUrl.contains("komiku")) {
-                                setRequestProperty("Referer", "https://komiku.org/")
+                                c.setRequestProperty("Referer", "https://komiku.org/")
                             } else if (imgUrl.contains("pstatic.net") || imgUrl.contains("webtoons.com")) {
-                                setRequestProperty("Referer", "https://www.webtoons.com/")
+                                c.setRequestProperty("Referer", "https://www.webtoons.com/")
                             } else if (imgUrl.contains("weebcentral.com") || imgUrl.contains("compsci88.com") || imgUrl.contains("lastation.us")) {
-                                setRequestProperty("Referer", "https://weebcentral.com/")
+                                c.setRequestProperty("Referer", "https://weebcentral.com/")
                             } else if (imgUrl.contains("komikindo") || imgUrl.contains(".lol/")) {
-                                setRequestProperty("Referer", "https://komikindo.ch/")
+                                c.setRequestProperty("Referer", "https://komikindo.ch/")
                             } else if (imgUrl.contains("wurmz.net") || imgUrl.contains("klikcdn.com") || imgUrl.contains("uqni.net")) {
-                                setRequestProperty("Referer", "https://wurmz.net/")
+                                c.setRequestProperty("Referer", "https://wurmz.net/")
                             } else {
-                                setRequestProperty("Referer", "https://mangapill.com/")
+                                c.setRequestProperty("Referer", "https://mangapill.com/")
                             }
-                        }
+                        } ?: return@forEachIndexed
                         try {
                             if (conn.responseCode in 200..299) {
                                 val bytes = conn.inputStream.use { it.readBytes() }
