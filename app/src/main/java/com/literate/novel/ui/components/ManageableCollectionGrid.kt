@@ -221,7 +221,7 @@ fun ManageableCollectionGrid(
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
-        val columns = 4
+        val columns = 3
         val spacingDp = 8.dp
         val cardWidthDp = (maxWidth - spacingDp * (columns - 1)) / columns.toFloat()
         val coverHeightDp = cardWidthDp / 0.72f

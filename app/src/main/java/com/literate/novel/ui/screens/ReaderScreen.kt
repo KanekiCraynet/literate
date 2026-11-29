@@ -397,9 +397,11 @@ fun ReaderScreen(
     val hasPrev = currentIndex > 0
     val hasNext = currentIndex < chapters.lastIndex || NovelRepository.hasMoreChapters(novelId)
 
-    LaunchedEffect(novelId, visibleChapterNumber, chapterProgressPercent, isLoadingContent, hasNext) {
+    LaunchedEffect(novelId, visibleChapterNumber, chapterProgressPercent, isLoadingContent, chapters.size) {
         val totalCh = (novel?.chapters ?: chapters.size).coerceAtLeast(1)
-        if (!isLoadingContent && !hasNext && chapterProgressPercent >= 100 && visibleChapterNumber >= totalCh) {
+        val lastChNum = chapters.lastOrNull()?.number ?: totalCh
+        val atFinalChapter = visibleChapterNumber >= totalCh || visibleChapterNumber >= lastChNum
+        if (!isLoadingContent && !NovelRepository.hasMoreChapters(novelId) && chapterProgressPercent >= 100 && atFinalChapter) {
             NovelRepository.updateReadingProgress(novelId, visibleChapterNumber, isChapterFinished = true)
         }
     }

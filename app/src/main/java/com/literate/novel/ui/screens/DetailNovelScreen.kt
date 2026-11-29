@@ -382,8 +382,6 @@ fun DetailNovelScreen(
                     Column(modifier = Modifier.padding(16.dp)) {
                         DetailRow(label = "Penulis", value = novel.author)
                         HorizontalDivider(color = DividerDark, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 10.dp))
-                        DetailRow(label = "Bahasa", value = novel.originalLanguage)
-                        HorizontalDivider(color = DividerDark, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 10.dp))
                         DetailRow(label = "Tahun Rilis", value = "${novel.releaseYear}")
                     }
                 }

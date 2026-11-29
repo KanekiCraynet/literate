@@ -651,6 +651,102 @@ object NovelRepository {
             synopsis = "Kronik evolusi spekulatif umat manusia selama miliaran tahun ke depan setelah bertemu peradaban alien Qu yang kejam—mengisahkan kehancuran, mutasi aneh, kebangkitan kembali, hingga punahnya keturunan manusia di galaksi.",
             chaptersList = ScribdApi.buildAllTomorrowsChapters(),
             reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_metamorfosis",
+            title = "Metamorfosis",
+            coverUrl = "https://imgv2-1-f.scribdassets.com/img/document/825597091/original/b580993308/1?v=1",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 23,
+            genres = listOf("Psychological", "Drama", "Fantasy", "Mystery"),
+            author = "Franz Kafka",
+            originalLanguage = "German (Indonesia)",
+            releaseYear = 1915,
+            synopsis = "Suatu pagi Gregor Samsa terbangun dari mimpi buruk dan mendapati dirinya telah berubah menjadi serangga raksasa. Terisolasi di kamarnya sendiri, ia harus menghadapi keterasingan keluarga, tekanan ekonomi, dan rapuhnya ikatan kemanusiaan.",
+            chaptersList = ScribdApi.buildMetamorfosisChapters(),
+            reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_karamazov_1",
+            title = "Karamazov Bersaudara (Buku I Bagian 1)",
+            coverUrl = "https://imgv2-2-f.scribdassets.com/img/document/785805928/original/c88d4218fa/1?v=1",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 5,
+            genres = listOf("Drama", "Psychological", "Mystery", "Historical"),
+            author = "Fyodor Dostoevsky",
+            originalLanguage = "Russian (Indonesia)",
+            releaseYear = 1880,
+            synopsis = "Kisah keluarga Karamazov di Rusia abad ke-19 yang penuh konflik moral, iman, keraguan, dan intrik keluarga antara Fyodor Pavlovich Karamazov dan keempat putranya.",
+            chaptersList = ScribdApi.buildKaramazovChapters(),
+            reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_narnia_keponakan",
+            title = "The Chronicles of Narnia: Keponakan Penyihir",
+            coverUrl = "https://imgv2-2-f.scribdassets.com/img/document/21279296/original/c660a6c9dd/1?v=1",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 56,
+            genres = listOf("Fantasy", "Adventure", "Mystery"),
+            author = "C.S. Lewis",
+            originalLanguage = "English (Indonesia)",
+            releaseYear = 1955,
+            synopsis = "Digory Kirke dan Polly Plummer secara tidak sengaja terlempar ke dunia lain melalui cincin sihir paman Andrew, menyaksikan langsung penciptaan tanah Narnia oleh sang singa agung, Aslan.",
+            chaptersList = ScribdApi.buildNarniaKeponakanChapters(),
+            reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_narnia_lion",
+            title = "The Chronicles of Narnia: The Lion, the Witch and the Wardrobe",
+            coverUrl = "https://imgv2-1-f.scribdassets.com/img/document/10026457/original/66657a051a/1?v=1",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 9,
+            genres = listOf("Fantasy", "Adventure", "Action"),
+            author = "C.S. Lewis",
+            originalLanguage = "English (Indonesia)",
+            releaseYear = 1950,
+            synopsis = "Empat bersaudara Pevensie—Peter, Susan, Edmund, dan Lucy—menemukan lemari pakaian ajaib yang membawa mereka ke Narnia yang sedang membeku di bawah kutukan Penyihir Putih.",
+            chaptersList = ScribdApi.buildNarniaLionChapters(),
+            reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_ihnm",
+            title = "I Have No Mouth, and I Must Scream",
+            coverUrl = "https://upload.wikimedia.org/wikipedia/en/4/47/IHaveNoMouth.jpg",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 3,
+            genres = listOf("Sci-Fi", "Horror", "Psychological", "Dark"),
+            author = "Harlan Ellison",
+            originalLanguage = "English",
+            releaseYear = 1967,
+            synopsis = "Setelah Perang Dingin memicu kebangkitan superkomputer kejam bernama AM yang memusnahkan seluruh umat manusia, hanya lima orang tersisa yang disiksa tanpa henti selama lebih dari satu abad.",
+            chaptersList = ScribdApi.buildIHaveNoMouthChapters(),
+            reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_hp_5",
+            title = "Harry Potter dan Orde Phoenix",
+            coverUrl = "https://imgv2-2-f.scribdassets.com/img/document/888726161/original/dd68ea687f/1?v=1",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 164,
+            genres = listOf("Fantasy", "Adventure", "Mystery", "School Life"),
+            author = "J.K. Rowling",
+            originalLanguage = "English (Indonesia)",
+            releaseYear = 2003,
+            synopsis = "Di tahun kelimanya di Hogwarts, Harry Potter harus menghadapi penyangkalan Kementerian Sihir atas kembalinya Lord Voldemort, aturan ketat Dolores Umbridge, serta membentuk Laskar Dumbledore secara rahasia.",
+            chaptersList = ScribdApi.buildHarryPotter5Chapters(),
+            reviews = emptyList()
         )
     )
 
@@ -1356,10 +1452,18 @@ object NovelRepository {
                 if (!idBody.isNullOrBlank()) return idBody
             }
             if (chapter.externalUrl.startsWith("scribd://")) {
-                val idBody = withTimeoutOrNull(20000L) {
+                val body = withTimeoutOrNull(20000L) {
                     ScribdApi.fetchChapterContent(chapter.externalUrl)
                 }
-                if (!idBody.isNullOrBlank()) return idBody
+                if (!body.isNullOrBlank()) {
+                    if (chapter.externalUrl.startsWith("scribd://888585392/") && appSettings.autoTranslateId) {
+                        return AutoTranslator.translateEnToId(
+                            body,
+                            cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
+                        )
+                    }
+                    return body
+                }
             }
             if (chapter.externalUrl.contains("darktranslation.com")) {
                 val idBody = withTimeoutOrNull(18000L) {
@@ -1771,14 +1875,15 @@ object NovelRepository {
             totalChapters = target.chapters,
             lastReadText = "Terakhir dibaca baru saja"
         )
+        val isCompleted = target.status.equals("Completed", ignoreCase = true) ||
+            target.status.equals("Tamat", ignoreCase = true)
         val isLastChapter = clamped >= target.chapters && !hasMoreChapters(novelId)
-        val newShelf: BookshelfType? = if (target.bookshelf != null) {
-            when {
-                isLastChapter && isChapterFinished -> BookshelfType.READ
-                target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
-                else -> BookshelfType.CURRENTLY_READING
-            }
-        } else null
+        val newShelf: BookshelfType? = when {
+            isLastChapter && isChapterFinished && (target.bookshelf != null || isCompleted) -> BookshelfType.READ
+            target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
+            target.bookshelf != null -> BookshelfType.CURRENTLY_READING
+            else -> null
+        }
 
         savedProgress[novelId] = newProgress
         if (newShelf != null) {
