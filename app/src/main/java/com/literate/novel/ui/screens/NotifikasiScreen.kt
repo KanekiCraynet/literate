@@ -1,5 +1,10 @@
 package com.literate.novel.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,10 +15,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.literate.novel.data.NovelRepository
+import com.literate.novel.notifications.LiterateNotificationScheduler
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 
@@ -22,9 +30,9 @@ fun NotifikasiScreen(
     onBackClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val initial = NovelRepository.notificationSettings
     var appNotification by remember { mutableStateOf(initial.appNotification) }
-    var emailNotification by remember { mutableStateOf(initial.emailNotification) }
     var newChapter by remember { mutableStateOf(initial.newChapter) }
     var reviewReply by remember { mutableStateOf(initial.reviewReply) }
     var novelRecommendation by remember { mutableStateOf(initial.novelRecommendation) }
@@ -33,20 +41,35 @@ fun NotifikasiScreen(
     var quietTimeRange by remember { mutableStateOf(initial.quietTimeRange) }
     var showQuietTimeDialog by remember { mutableStateOf(false) }
     var isSaved by remember { mutableStateOf(false) }
+
     val savePrefsNow: () -> Unit = {
-        NovelRepository.updateNotificationSettings(
-            initial.copy(
-                appNotification = appNotification,
-                emailNotification = emailNotification,
-                newChapter = newChapter,
-                reviewReply = reviewReply,
-                novelRecommendation = novelRecommendation,
-                readingReminder = readingReminder,
-                quietTimeEnabled = quietTimeEnabled,
-                quietTimeRange = quietTimeRange
-            )
+        val updated = initial.copy(
+            appNotification = appNotification,
+            emailNotification = false,
+            newChapter = newChapter,
+            reviewReply = reviewReply,
+            novelRecommendation = novelRecommendation,
+            readingReminder = readingReminder,
+            quietTimeEnabled = quietTimeEnabled,
+            quietTimeRange = quietTimeRange
         )
+        NovelRepository.updateNotificationSettings(updated)
+        LiterateNotificationScheduler.syncSchedule(context, updated)
         isSaved = false
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            appNotification = true
+            savePrefsNow()
+            onShowMessage("Notifikasi aplikasi diaktifkan")
+        } else {
+            appNotification = false
+            savePrefsNow()
+            onShowMessage("Izin notifikasi ditolak di perangkat")
+        }
     }
 
     LazyColumn(
@@ -94,14 +117,20 @@ fun NotifikasiScreen(
                 title = "Notifikasi Aplikasi",
                 subtitle = "Terima pemberitahuan langsung di perangkat.",
                 checked = appNotification,
-                onCheckedChange = { appNotification = it; savePrefsNow() }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            NotificationToggleCard(
-                title = "Notifikasi Email",
-                subtitle = "Kirim ringkasan aktivitas ke alamat emailmu.",
-                checked = emailNotification,
-                onCheckedChange = { emailNotification = it; savePrefsNow() }
+                onCheckedChange = { enabled ->
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            return@NotificationToggleCard
+                        }
+                    }
+                    appNotification = enabled
+                    savePrefsNow()
+                }
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -181,18 +210,18 @@ fun NotifikasiScreen(
 
             Button(
                 onClick = {
-                    NovelRepository.updateNotificationSettings(
-                        initial.copy(
-                            appNotification = appNotification,
-                            emailNotification = emailNotification,
-                            newChapter = newChapter,
-                            reviewReply = reviewReply,
-                            novelRecommendation = novelRecommendation,
-                            readingReminder = readingReminder,
-                            quietTimeEnabled = quietTimeEnabled,
-                            quietTimeRange = quietTimeRange
-                        )
+                    val updated = initial.copy(
+                        appNotification = appNotification,
+                        emailNotification = false,
+                        newChapter = newChapter,
+                        reviewReply = reviewReply,
+                        novelRecommendation = novelRecommendation,
+                        readingReminder = readingReminder,
+                        quietTimeEnabled = quietTimeEnabled,
+                        quietTimeRange = quietTimeRange
                     )
+                    NovelRepository.updateNotificationSettings(updated)
+                    LiterateNotificationScheduler.syncSchedule(context, updated)
                     isSaved = true
                     onShowMessage("Preferensi notifikasi disimpan!")
                 },

@@ -82,6 +82,10 @@ class MainActivity : ComponentActivity() {
         DownloadManager.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
+        com.literate.novel.notifications.LiterateNotificationScheduler.syncSchedule(
+            applicationContext,
+            NovelRepository.notificationSettings
+        )
         SupabaseSync.startRealtimeCollectionSync()
         handleOAuthIntent(intent)
         setContent {

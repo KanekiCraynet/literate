@@ -838,7 +838,7 @@ object NovelRepository {
             } else ""
 
             val isSearch = searchTrimmed.isNotBlank()
-            val reqTimeout = if (isSearch) 2800L else 10000L
+            val reqTimeout = if (isSearch) 5000L else 10000L
             var zkResults = emptyList<Novel>()
             val (result, nfResults, syoResults) = coroutineScope {
                 val snTask = async {
@@ -871,7 +871,7 @@ object NovelRepository {
                     }.orEmpty()
                 }
                 val zkTask = if (nextPage == 1) async {
-                    withTimeoutOrNull(8000L) { ZeroKaitoApi.fetchAllCatalog() }.orEmpty()
+                    withTimeoutOrNull(if (isSearch) 1500L else 8000L) { ZeroKaitoApi.fetchAllCatalog() }.orEmpty()
                 } else null
                 val snRes = snTask.await()
                 val nfRes = nfTask.await()
@@ -951,7 +951,21 @@ object NovelRepository {
             val deferred = repoScope.async {
                 try {
                     val (chList, thumbCover) = withTimeoutOrNull(30000L) {
-                        ZeroKaitoApi.fetchChapters(novelId)
+                        ZeroKaitoApi.fetchChapters(novelId) { partial, pThumb ->
+                            repoScope.launch(Dispatchers.Main) {
+                                val updater: (Novel) -> Novel = { n ->
+                                    if (n.id == novelId && n.chaptersList.size < partial.size) {
+                                        n.copy(
+                                            coverUrl = n.coverUrl.ifBlank { pThumb.orEmpty() },
+                                            chapters = maxOf(n.chapters, partial.size),
+                                            chaptersList = partial
+                                        )
+                                    } else n
+                                }
+                                novels = novels.map(updater)
+                                remoteNovels = remoteNovels.map(updater)
+                            }
+                        }
                     } ?: (emptyList<ChapterItem>() to null)
                     withContext(Dispatchers.Main) {
                         if (chList.isNotEmpty()) {

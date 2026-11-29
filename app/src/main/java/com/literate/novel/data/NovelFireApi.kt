@@ -2,6 +2,9 @@ package com.literate.novel.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
@@ -49,15 +52,39 @@ object NovelFireApi {
     suspend fun searchNovels(query: String): List<Novel> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return@withContext emptyList()
-        val enc = URLEncoder.encode(trimmed, "UTF-8")
+        val words = trimmed.split(Regex("\\s+")).filter { it.length >= 2 }
+        if (words.size < 2) {
+            return@withContext fetchSearchSingle(trimmed)
+        }
+        val queries = buildList {
+            add(trimmed)
+            add(words.reversed().joinToString(" "))
+            words.sortedByDescending { it.length }.take(2).forEach { add(it) }
+        }.distinct()
+
+        val all = coroutineScope {
+            queries.map { q ->
+                async { fetchSearchSingle(q) }
+            }.awaitAll().flatten()
+        }
+        all.distinctBy { it.id }
+            .sortedByDescending { SearchAliasHelper.scoreTitleMatch(it.title, listOf(trimmed)) }
+    }
+
+    private fun fetchSearchSingle(query: String): List<Novel> {
+        val enc = URLEncoder.encode(query, "UTF-8")
         val url = "$BASE_URL/search?keyword=$enc"
         val cacheKey = "nf_search_$enc"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
             ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
             ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: return@withContext emptyList()
+            ?: return emptyList()
 
-        parseNovelCards(html)
+        val searchSection = html.substringBefore("""<section class="popular-novels"""")
+        if (searchSection.contains("with 0 results", ignoreCase = true)) {
+            return emptyList()
+        }
+        return parseNovelCards(searchSection)
     }
 
     private fun parseNovelCards(html: String): List<Novel> {
@@ -270,13 +297,19 @@ object NovelFireApi {
             return@withContext fetchWtrLabChapterContent(rawId, chapterNo)
         }
         val cacheKey = "nf_content_v3_$chapterUrl"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(chapterUrl)?.also {
-                if (it.contains("""id="content"""")) {
-                    LiterateCache.putCachedApiResponse(cacheKey, it)
-                }
-            }
+        var html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            ?: httpGet(chapterUrl)
             ?: return@withContext null
+
+        if (!html.contains("""id="content"""")) {
+            val jsRedirect = Regex("""window\.location\.href\s*=\s*["']([^"']+)["']""")
+                .find(html)?.groupValues?.get(1)?.replace("\\/", "/")
+            if (!jsRedirect.isNullOrBlank() && jsRedirect.startsWith("http")) {
+                html = httpGet(jsRedirect) ?: return@withContext null
+            }
+        }
+        if (!html.contains("""id="content"""")) return@withContext null
+        LiterateCache.putCachedApiResponse(cacheKey, html)
 
         val startIdx = html.indexOf("""id="content"""")
         if (startIdx < 0) return@withContext null

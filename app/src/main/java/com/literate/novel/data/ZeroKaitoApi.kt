@@ -289,7 +289,10 @@ object ZeroKaitoApi {
         return if (chs.size > currentCount) (chs to (matched.coverUrl.ifBlank { thumb.orEmpty() })) else null
     }
 
-    suspend fun fetchChapters(novelId: String): Pair<List<ChapterItem>, String?> = withContext(Dispatchers.IO) {
+    suspend fun fetchChapters(
+        novelId: String,
+        onPartial: ((List<ChapterItem>, String?) -> Unit)? = null
+    ): Pair<List<ChapterItem>, String?> = withContext(Dispatchers.IO) {
         val label = decodeLabel(novelId)
         val encLabel = URLEncoder.encode(label, "UTF-8").replace("+", "%20")
         val cacheKey = "zk_ch_v3_${label.hashCode()}"
@@ -298,7 +301,7 @@ object ZeroKaitoApi {
             if (parsed.first.isNotEmpty()) return@withContext parsed
         }
 
-        val firstRaw = httpGet("$BASE_URL/feeds/posts/summary/-/$encLabel?alt=json&start-index=1&max-results=10")
+        val firstRaw = httpGet("$BASE_URL/feeds/posts/summary/-/$encLabel?alt=json&start-index=1&max-results=150")
             ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let {
                 return@withContext parseCachedChapterList(it)
             }
@@ -307,7 +310,7 @@ object ZeroKaitoApi {
         val items = ArrayList<Pair<String, String>>()
         var firstThumb: String? = null
         var totalResults = 0
-        var pageSize = 10
+        var pageSize = 14
         try {
             val feedObj = JSONObject(firstRaw).optJSONObject("feed")
             totalResults = feedObj?.optJSONObject("openSearch\$totalResults")?.optString("\$t", "0")?.toIntOrNull() ?: 0
@@ -319,6 +322,13 @@ object ZeroKaitoApi {
         } catch (_: Exception) {
         }
 
+        if (items.isNotEmpty() && onPartial != null) {
+            val partial = items.reversed().mapIndexed { idx, (title, url) ->
+                ChapterItem(number = idx + 1, title = title, reads = "", readTime = "LN", externalUrl = url)
+            }
+            onPartial(partial, firstThumb)
+        }
+
         if (totalResults > pageSize && pageSize > 0) {
             val starts = ArrayList<Int>()
             var idx = 1 + pageSize
@@ -326,22 +336,20 @@ object ZeroKaitoApi {
                 starts.add(idx)
                 idx += pageSize
             }
-            for (chunk in starts.chunked(10)) {
-                val pages = coroutineScope {
-                    chunk.map { startIdx ->
-                        async {
-                            httpGet("$BASE_URL/feeds/posts/summary/-/$encLabel?alt=json&start-index=$startIdx&max-results=$pageSize")
-                        }
-                    }.awaitAll()
-                }
-                for (rawPage in pages) {
-                    if (rawPage.isNullOrBlank()) continue
-                    try {
-                        val entries = JSONObject(rawPage).optJSONObject("feed")?.optJSONArray("entry") ?: continue
-                        val pageThumb = extractEntriesFromFeedArray(entries, items)
-                        if (firstThumb == null) firstThumb = pageThumb
-                    } catch (_: Exception) {
+            val pages = coroutineScope {
+                starts.map { startIdx ->
+                    async {
+                        httpGet("$BASE_URL/feeds/posts/summary/-/$encLabel?alt=json&start-index=$startIdx&max-results=150")
                     }
+                }.awaitAll()
+            }
+            for (rawPage in pages) {
+                if (rawPage.isNullOrBlank()) continue
+                try {
+                    val entries = JSONObject(rawPage).optJSONObject("feed")?.optJSONArray("entry") ?: continue
+                    val pageThumb = extractEntriesFromFeedArray(entries, items)
+                    if (firstThumb == null) firstThumb = pageThumb
+                } catch (_: Exception) {
                 }
             }
         }

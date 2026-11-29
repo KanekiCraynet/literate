@@ -116,7 +116,7 @@ fun GlobalSearchScreen(
             coroutineScope {
                 if (includeNovels && cachedNovels == null) {
                     launch {
-                        withTimeoutOrNull(1800L) {
+                        withTimeoutOrNull(5500L) {
                             NovelRepository.loadRemoteNovels(
                                 search = remoteQuery,
                                 genre = "Semua",
