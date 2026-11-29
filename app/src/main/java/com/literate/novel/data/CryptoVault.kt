@@ -22,6 +22,7 @@ object CryptoVault {
     private const val GCM_TAG_BITS = 128
     private const val PBKDF2_ITERATIONS = 120_000
     private const val PBKDF2_KEY_BITS = 256
+    private const val CLOUD_SALT_LEN = 16
 
     private val secureRandom = SecureRandom()
 
@@ -53,7 +54,10 @@ object CryptoVault {
                 ks.deleteEntry(LOCAL_KEY_ALIAS)
                 encryptWithLocalKey(plaintext)
             } catch (_: Exception) {
-                plaintext
+                // Fail closed: never persist the secret in plaintext. "" is the
+                // same "absent" signal decryptLocal already returns on failure,
+                // and every caller treats "" as "no value stored".
+                ""
             }
         }
     }
@@ -85,8 +89,44 @@ object CryptoVault {
         }
     }
 
+    /**
+     * Derives a cloud wrapping key from a password and an explicit salt.
+     * New wraps must use a random salt from [generateCloudSalt] and store it
+     * alongside the wrapped value (see GuestStorage sb_cloud_key_salt).
+     */
+    fun deriveCloudKey(password: String, salt: ByteArray): ByteArray {
+        return deriveCloudKeyWithSalt(password, salt)
+    }
+
+    /**
+     * Generates a fresh random salt for [deriveCloudKey]. One salt per
+     * account; never reuse a salt across accounts or wrapping secrets.
+     */
+    fun generateCloudSalt(): ByteArray {
+        return ByteArray(CLOUD_SALT_LEN).also { secureRandom.nextBytes(it) }
+    }
+
+    /**
+     * Legacy deterministic salt derivation ("literate-zk-v1:" + identifier).
+     * Kept only so data wrapped before random salts can still be unwrapped
+     * (see [unwrapMasterKeyWithLegacyFallback]). Do not use for new wraps:
+     * identical (password, identifier) pairs always derived the same key.
+     */
+    @Deprecated(
+        message = "Deterministic salt: same (password, identifier) always derives the same key. " +
+            "Use deriveCloudKey(password, salt) with a random salt from generateCloudSalt() for new wraps.",
+        replaceWith = ReplaceWith("deriveCloudKey(password, salt)")
+    )
     fun deriveCloudKey(password: String, saltIdentifier: String): ByteArray {
-        val salt = ("literate-zk-v1:" + saltIdentifier.trim().lowercase()).toByteArray(Charsets.UTF_8)
+        return deriveCloudKeyWithSalt(password, legacySalt(saltIdentifier))
+    }
+
+    /** The old deterministic salt bytes. Used only by the legacy derivation path. */
+    private fun legacySalt(saltIdentifier: String): ByteArray {
+        return ("literate-zk-v1:" + saltIdentifier.trim().lowercase()).toByteArray(Charsets.UTF_8)
+    }
+
+    private fun deriveCloudKeyWithSalt(password: String, salt: ByteArray): ByteArray {
         val chars = password.toCharArray()
         val spec = PBEKeySpec(chars, salt, PBKDF2_ITERATIONS, PBKDF2_KEY_BITS)
         return try {
@@ -109,15 +149,72 @@ object CryptoVault {
         }
     }
 
+    /**
+     * Wraps a master key with a key derived from [wrappingSecret] and an
+     * explicit random salt (see [generateCloudSalt]). The caller must store
+     * the salt alongside the wrapped value to unwrap it later.
+     */
+    fun wrapMasterKey(masterKey: ByteArray, wrappingSecret: String, salt: ByteArray): String {
+        val wrappingKey = deriveCloudKey(wrappingSecret.trim(), salt)
+        return wrapMasterKeyWithKey(masterKey, wrappingKey)
+    }
+
+    /** Legacy deterministic-salt wrap. Kept for compatibility only; new wraps must pass a random salt. */
+    @Deprecated(
+        message = "Deterministic salt. Use wrapMasterKey(masterKey, wrappingSecret, salt) with a random salt from generateCloudSalt().",
+        replaceWith = ReplaceWith("wrapMasterKey(masterKey, wrappingSecret, salt)")
+    )
     fun wrapMasterKey(masterKey: ByteArray, wrappingSecret: String, saltIdentifier: String): String {
-        val wrappingKey = deriveCloudKey(wrappingSecret.trim(), saltIdentifier)
+        val wrappingKey = deriveCloudKeyWithSalt(wrappingSecret.trim(), legacySalt(saltIdentifier))
+        return wrapMasterKeyWithKey(masterKey, wrappingKey)
+    }
+
+    private fun wrapMasterKeyWithKey(masterKey: ByteArray, wrappingKey: ByteArray): String {
         val b64Master = Base64.encodeToString(masterKey, Base64.NO_WRAP)
         return encryptCloud(b64Master, wrappingKey)
     }
 
+    /** Unwraps a value wrapped with [wrapMasterKey] using the stored random salt. */
+    fun unwrapMasterKey(wrapped: String, wrappingSecret: String, salt: ByteArray): ByteArray? {
+        if (wrapped.isBlank()) return null
+        val wrappingKey = deriveCloudKey(wrappingSecret.trim(), salt)
+        return unwrapMasterKeyWithKey(wrapped, wrappingKey)
+    }
+
+    /** Legacy deterministic-salt unwrap. Kept for compatibility only. */
+    @Deprecated(
+        message = "Deterministic salt. Prefer unwrapMasterKey(wrapped, wrappingSecret, salt), " +
+            "or unwrapMasterKeyWithLegacyFallback() to also open data wrapped before random salts.",
+        replaceWith = ReplaceWith("unwrapMasterKey(wrapped, wrappingSecret, salt)")
+    )
     fun unwrapMasterKey(wrapped: String, wrappingSecret: String, saltIdentifier: String): ByteArray? {
         if (wrapped.isBlank()) return null
-        val wrappingKey = deriveCloudKey(wrappingSecret.trim(), saltIdentifier)
+        val wrappingKey = deriveCloudKeyWithSalt(wrappingSecret.trim(), legacySalt(saltIdentifier))
+        return unwrapMasterKeyWithKey(wrapped, wrappingKey)
+    }
+
+    /**
+     * Unwraps a wrapped master key, trying the stored random [salt] first and
+     * falling back to the legacy deterministic derivation ([saltIdentifier])
+     * so data wrapped before random salts can still be opened. New wraps
+     * should be re-wrapped with a random salt after a successful legacy
+     * fallback unwrap.
+     */
+    fun unwrapMasterKeyWithLegacyFallback(
+        wrapped: String,
+        wrappingSecret: String,
+        salt: ByteArray?,
+        saltIdentifier: String
+    ): ByteArray? {
+        if (wrapped.isBlank()) return null
+        if (salt != null) {
+            unwrapMasterKey(wrapped, wrappingSecret, salt)?.let { return it }
+        }
+        val legacyKey = deriveCloudKeyWithSalt(wrappingSecret.trim(), legacySalt(saltIdentifier))
+        return unwrapMasterKeyWithKey(wrapped, legacyKey)
+    }
+
+    private fun unwrapMasterKeyWithKey(wrapped: String, wrappingKey: ByteArray): ByteArray? {
         val b64Master = decryptCloud(wrapped, wrappingKey) ?: return null
         return try {
             val decoded = Base64.decode(b64Master, Base64.NO_WRAP)

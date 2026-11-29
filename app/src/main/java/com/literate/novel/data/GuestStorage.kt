@@ -851,6 +851,28 @@ object GuestStorage {
         p.edit().putString("sb_cloud_key", CryptoVault.encryptLocal(b64)).apply()
     }
 
+    /**
+     * Stores the random PBKDF2 salt (see CryptoVault.generateCloudSalt) that
+     * belongs to the wrapped cloud key, next to sb_cloud_key. The salt is not
+     * secret, but it is stored encrypted like the key itself. Returns null
+     * when no salt was stored (e.g. data wrapped before random salts).
+     */
+    fun saveCloudKeySalt(salt: ByteArray) {
+        val p = prefs ?: return
+        val b64 = android.util.Base64.encodeToString(salt, android.util.Base64.NO_WRAP)
+        p.edit().putString("sb_cloud_key_salt", CryptoVault.encryptLocal(b64)).apply()
+    }
+
+    fun loadCloudKeySalt(): ByteArray? {
+        val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key_salt", "") ?: "")
+        if (raw.isBlank()) return null
+        return try {
+            android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun loadCloudKey(): ByteArray? {
         val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key", "") ?: "")
         if (raw.isBlank()) return null
@@ -868,6 +890,7 @@ object GuestStorage {
             .remove("sb_refresh_token")
             .remove("sb_user_id")
             .remove("sb_cloud_key")
+            .remove("sb_cloud_key_salt")
             .apply()
     }
 
