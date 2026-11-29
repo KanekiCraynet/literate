@@ -281,167 +281,149 @@ fun EditProfilScreen(
         }
 
         item {
-            Text(
-                text = "Identitas",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-            )
-            Surface(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = CardDark
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    EditProfileRow(
-                        label = "Nama",
-                        value = profile.name,
-                        onClick = { editingField = EditProfileField.NAME }
-                    )
-                    EditProfileRow(
-                        label = "Username",
-                        value = "@$cleanUsername",
-                        onClick = { editingField = EditProfileField.USERNAME }
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val handle = "@$cleanUsername"
-                                clipboardManager.setText(AnnotatedString(handle))
-                                onShowMessage("Username disalin!")
+                com.literate.novel.ui.components.SectionHeader(title = "Profil Pengguna")
+                EditProfileRow(
+                    label = "Nama",
+                    value = profile.name,
+                    onClick = { editingField = EditProfileField.NAME }
+                )
+                EditProfileRow(
+                    label = "Username",
+                    value = "@$cleanUsername",
+                    onClick = { editingField = EditProfileField.USERNAME },
+                    trailingContent = {
+                        Surface(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clickable {
+                                    val handle = "@$cleanUsername"
+                                    clipboardManager.setText(AnnotatedString(handle))
+                                    onShowMessage("Username disalin!")
+                                },
+                            color = InputBg,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CopyGlyph(modifier = Modifier.size(15.dp), color = Color.White)
                             }
-                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(modifier = Modifier.width(116.dp))
-                        Text(
-                            text = "Salin username",
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        CopyGlyph(modifier = Modifier.size(16.dp), color = Color.White)
+                        }
                     }
-                }
+                )
             }
             Spacer(modifier = Modifier.height(18.dp))
         }
 
         item {
-            Text(
-                text = "Info dasar",
-                color = TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-            )
-            Surface(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = CardDark
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    EditProfileRow(
-                        label = "Bio",
-                        value = profile.bio.ifBlank { "Tambahkan bio" },
-                        isPlaceholder = profile.bio.isBlank(),
-                        maxLines = 3,
-                        onClick = { editingField = EditProfileField.BIO }
-                    )
-                    EditProfileRow(
-                        label = "Email",
-                        value = profile.email.ifBlank { "Tambahkan email" },
-                        isPlaceholder = profile.email.isBlank(),
-                        onClick = { editingField = EditProfileField.EMAIL }
-                    )
-                    EditProfileRow(
-                        label = "Akun Google",
-                        value = if (SupabaseSync.isGoogleLinked) {
-                            SupabaseSync.linkedGoogleEmail.ifBlank { "Tertaut" }
+                com.literate.novel.ui.components.SectionHeader(title = "Tentang & Akun")
+                EditProfileRow(
+                    label = "Bio",
+                    value = profile.bio.ifBlank { "Tambahkan bio" },
+                    isPlaceholder = profile.bio.isBlank(),
+                    maxLines = 3,
+                    onClick = { editingField = EditProfileField.BIO }
+                )
+                EditProfileRow(
+                    label = "Email",
+                    value = profile.email.ifBlank { "Tambahkan email" },
+                    isPlaceholder = profile.email.isBlank(),
+                    onClick = { editingField = EditProfileField.EMAIL }
+                )
+                EditProfileRow(
+                    label = "Akun Google",
+                    value = if (SupabaseSync.isGoogleLinked) {
+                        SupabaseSync.linkedGoogleEmail.ifBlank { "Tertaut" }
+                    } else {
+                        "Tidak tertaut"
+                    },
+                    isPlaceholder = !SupabaseSync.isGoogleLinked,
+                    onClick = {
+                        if (SupabaseSync.isGoogleLinked) {
+                            showUnbindGoogleDialog = true
                         } else {
-                            "Tidak tertaut"
-                        },
-                        isPlaceholder = !SupabaseSync.isGoogleLinked,
-                        onClick = {
-                            if (SupabaseSync.isGoogleLinked) {
-                                showUnbindGoogleDialog = true
-                            } else {
-                                onShowMessage("Tidak ada akun Google yang tertaut.")
-                            }
+                            onShowMessage("Tidak ada akun Google yang tertaut.")
                         }
-                    )
-                }
+                    }
+                )
             }
             Spacer(modifier = Modifier.height(18.dp))
         }
 
         item {
-            Text(
-                text = "Musik di profil Anda",
-                color = TextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-            )
-            Surface(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = CardDark
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                com.literate.novel.ui.components.SectionHeader(title = "Musik Profil")
                 if (profileMusic != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showMusicPicker = true }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = CardDark,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                     ) {
-                        Text(
-                            text = "♫  ${profileMusic.title} • ${profileMusic.artist}",
-                            color = TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(
-                            onClick = { trimmingTrack = profileMusic },
-                            modifier = Modifier.size(30.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showMusicPicker = true }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Potong klip 30 detik",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        IconButton(
-                            onClick = {
-                                NovelRepository.setProfileMusicTrack(null)
-                                onShowMessage("Musik profil dihapus.")
-                            },
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Hapus musik",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Lagu Terpasang",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "♫  ${profileMusic.title} • ${profileMusic.artist}",
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { trimmingTrack = profileMusic },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Potong klip 30 detik",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            IconButton(
+                                onClick = {
+                                    NovelRepository.setProfileMusicTrack(null)
+                                    onShowMessage("Musik profil dihapus.")
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hapus musik",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -934,37 +916,50 @@ private fun EditProfileRow(
     value: String,
     isPlaceholder: Boolean = false,
     maxLines: Int = 1,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = CardDark,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
     ) {
-        Text(
-            text = label,
-            color = TextSecondary,
-            fontSize = 14.sp,
-            modifier = Modifier.width(116.dp)
-        )
-        Text(
-            text = value,
-            color = if (isPlaceholder) TextMuted else TextPrimary,
-            fontSize = 14.sp,
-            fontWeight = if (isPlaceholder) FontWeight.Normal else FontWeight.SemiBold,
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = TextSecondary,
-            modifier = Modifier.size(20.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = value,
+                    color = if (isPlaceholder) TextMuted else TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = if (isPlaceholder) FontWeight.Normal else FontWeight.SemiBold,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (trailingContent != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                trailingContent()
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }
 

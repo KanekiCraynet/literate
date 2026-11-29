@@ -88,8 +88,7 @@ object ShinigamiApi {
                 val latestCh = obj.optInt("latest_chapter_number", 0)
                 val statusInt = obj.optInt("status", 1)
                 val status = when (statusInt) {
-                    2 -> "Tamat"
-                    3 -> "Hiatus"
+                    2 -> "Completed"
                     else -> "Ongoing"
                 }
 
@@ -182,7 +181,7 @@ object ShinigamiApi {
         val seenIds = HashSet<String>()
         var cursor: String? = null
         var page = 1
-        for (iter in 0 until 20) {
+        for (iter in 0 until 80) {
             val chUrl = buildString {
                 append("$API_BASE/chapter/$mangaId/list?page=$page&page_size=100&sort_by=chapter_number&sort_order=asc")
                 if (!cursor.isNullOrBlank()) {

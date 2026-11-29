@@ -116,7 +116,7 @@ object KeiyoushiComicApi {
                     type = comicType,
                     path = fullUrl,
                     coverUrl = cover,
-                    status = "Tersedia",
+                    status = "Ongoing",
                     genres = genres,
                     synopsis = synopsis,
                     estimatedChapters = chMatch
@@ -196,7 +196,7 @@ object KeiyoushiComicApi {
 
         comic.copy(
             coverUrl = resolvedCover,
-            synopsis = synopsis.ifBlank { "Baca ${comic.title} Bahasa Indonesia di LITERATE." },
+            synopsis = synopsis,
             chapters = chapters
         )
     }

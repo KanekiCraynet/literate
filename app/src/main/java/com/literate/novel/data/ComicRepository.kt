@@ -332,27 +332,33 @@ object ComicRepository {
         val scored = dedupedById.mapNotNull { item ->
             val baseScore = SearchAliasHelper.scoreTitleMatch(item.title, variants)
             if (baseScore < 60) return@mapNotNull null
-            val chapterWeight = item.estimatedChapters.coerceAtMost(300)
+            val chapterWeight = item.estimatedChapters.coerceAtMost(2000)
             val bonus = sourcePriority(item.id)
             item to (baseScore + chapterWeight * 2 + bonus)
         }
 
         if (scored.isEmpty()) return@withContext emptyList()
 
-        val sorted = scored
-            .sortedWith(
-                compareByDescending<Pair<ComicItem, Int>> { it.second }
-                    .thenByDescending { it.first.estimatedChapters }
-            )
-
-        val seenCanonical = HashSet<String>()
-        val uniqueBest = ArrayList<ComicItem>()
-        for ((item, _) in sorted) {
-            val key = SearchAliasHelper.canonicalKey(item.title)
-            if (key.isNotBlank() && seenCanonical.add(key)) {
-                uniqueBest.add(item)
+        val grouped = LinkedHashMap<String, MutableList<Pair<ComicItem, Int>>>()
+        for (pair in scored) {
+            val key = SearchAliasHelper.canonicalGroupKey(pair.first.title)
+            if (key.isNotBlank()) {
+                grouped.getOrPut(key) { ArrayList() }.add(pair)
             }
         }
+
+        val uniqueBest = grouped.values.map { group ->
+            val bestScore = group.maxOf { it.second }
+            val bestItem = group.maxWith(
+                compareBy<Pair<ComicItem, Int>> { it.first.estimatedChapters }
+                    .thenBy { sourcePriority(it.first.id) }
+                    .thenBy { it.second }
+            ).first
+            bestItem to bestScore
+        }.sortedWith(
+            compareByDescending<Pair<ComicItem, Int>> { it.second }
+                .thenByDescending { it.first.estimatedChapters }
+        ).map { it.first }
 
         val isUminekoQuery = trimmed.contains("umineko", ignoreCase = true)
         val sortedResult = if (isUminekoQuery) {
@@ -504,14 +510,7 @@ object ComicRepository {
         if (list.size < 3) return list
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
             .sortedBy { it.second ?: Double.MAX_VALUE }
-        val kept = ArrayList<ComicChapter>(keyed.size)
-        var prev: Double? = null
-        for ((ch, n) in keyed) {
-            if (n != null && prev != null && n - prev > 30) break
-            kept.add(ch)
-            if (n != null) prev = n
-        }
-        return kept.mapIndexed { idx, ch -> ch.copy(number = idx + 1) }
+        return keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
     }
 
     suspend fun loadDetailIfNeeded(comicId: String): ComicItem? {
@@ -525,14 +524,14 @@ object ComicRepository {
                 c.copy(chapters = sanitizeChapters(c.chapters))
             }
 
-            if (!loaded.id.startsWith("sg_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 60)) {
+            if (!loaded.id.startsWith("sg_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)) {
                 val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
                 val sgMatches = aliases.flatMap { q ->
                     withTimeoutOrNull(2200L) { ShinigamiApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
                 }
-                val loadedKey = SearchAliasHelper.canonicalKey(loaded.title)
+                val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
                 val bestSg = sgMatches.firstOrNull { s ->
-                    SearchAliasHelper.canonicalKey(s.title) == loadedKey ||
+                    SearchAliasHelper.canonicalGroupKey(s.title) == loadedKey ||
                         SearchAliasHelper.scoreTitleMatch(s.title, aliases) >= 820
                 }
                 if (bestSg != null && (bestSg.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
@@ -549,11 +548,15 @@ object ComicRepository {
                 }
             }
 
-            if (loaded.chapters.isEmpty() || loaded.chapters.size < 25) {
+            if (loaded.chapters.isEmpty() || loaded.chapters.size < 180) {
                 if (!loaded.id.startsWith("md_")) {
-                    val mdMatches = withTimeoutOrNull(2500L) { MangaDexApi.searchComics(loaded.title, loaded.type, page = 1) }.orEmpty()
+                    val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
+                    val mdMatches = aliases.flatMap { q ->
+                        withTimeoutOrNull(2500L) { MangaDexApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
+                    }
+                    val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
                     val bestMd = mdMatches.firstOrNull { m ->
-                        SearchAliasHelper.canonicalKey(m.title) == SearchAliasHelper.canonicalKey(loaded.title)
+                        SearchAliasHelper.canonicalGroupKey(m.title) == loadedKey
                     } ?: mdMatches.firstOrNull()
                     if (bestMd != null) {
                         val mdLoaded = MangaDexApi.fetchComicDetail(bestMd).let { c ->
@@ -586,14 +589,14 @@ object ComicRepository {
                 }
             }
 
-            if (!loaded.id.startsWith("wz_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 40)) {
+            if (!loaded.id.startsWith("wz_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)) {
                 val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
                 val wurmzMatches = aliases.flatMap { q ->
                     WurmzApi.searchComics(q, typeFilter = null)
                 }
-                val loadedKey = SearchAliasHelper.canonicalKey(loaded.title)
+                val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
                 val bestWurmz = wurmzMatches.firstOrNull { w ->
-                    SearchAliasHelper.canonicalKey(w.title) == loadedKey ||
+                    SearchAliasHelper.canonicalGroupKey(w.title) == loadedKey ||
                         SearchAliasHelper.scoreTitleMatch(w.title, aliases) >= 820
                 }
                 if (bestWurmz != null && (bestWurmz.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
@@ -608,6 +611,26 @@ object ComicRepository {
                         )
                     }
                 }
+            }
+
+            if (loaded.synopsis.isBlank() || loaded.synopsis.contains("di LITERATE", ignoreCase = true)) {
+                val aniSyn = withTimeoutOrNull(2500L) {
+                    SearchAliasHelper.fetchAniListSynopsis(loaded.title)
+                }
+                if (!aniSyn.isNullOrBlank()) {
+                    loaded = loaded.copy(synopsis = aniSyn)
+                } else if (loaded.synopsis.isBlank()) {
+                    loaded = loaded.copy(synopsis = "Sinopsis belum tersedia dari sumber.")
+                }
+            }
+
+            val cleanStatus = when {
+                loaded.status.equals("Tamat", ignoreCase = true) ||
+                    loaded.status.equals("Completed", ignoreCase = true) -> "Completed"
+                else -> "Ongoing"
+            }
+            if (cleanStatus != loaded.status) {
+                loaded = loaded.copy(status = cleanStatus)
             }
 
             comicLookup[comicId] = loaded

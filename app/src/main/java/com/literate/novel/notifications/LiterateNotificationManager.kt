@@ -20,10 +20,13 @@ object LiterateNotificationManager {
     const val CHANNEL_CHAPTERS = "literate_chapters"
     const val CHANNEL_RECOMMENDATIONS = "literate_recommendations"
     const val CHANNEL_REMINDERS = "literate_reminders"
+    const val CHANNEL_UPDATES = "literate_updates"
 
     private const val NOTIF_ID_CHAPTER = 1001
     private const val NOTIF_ID_RECOMMENDATION = 1002
     private const val NOTIF_ID_REMINDER = 1003
+    private const val NOTIF_ID_UPDATE = 1004
+    private const val PREFS_STATE = "literate_notif_state_v1"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -49,6 +52,13 @@ object LiterateNotificationManager {
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Pengingat harian untuk melanjutkan bacaanmu."
+            },
+            NotificationChannel(
+                CHANNEL_UPDATES,
+                "Pembaruan Aplikasi",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Pemberitahuan ketika versi baru LITERATE tersedia."
             }
         )
         channels.forEach { manager.createNotificationChannel(it) }
@@ -128,6 +138,26 @@ object LiterateNotificationManager {
             notifId = NOTIF_ID_REMINDER,
             title = "Waktunya Membaca",
             body = body
+        )
+    }
+
+    fun showUpdateAvailableNotification(context: Context, versionName: String) {
+        val appCtx = context.applicationContext
+        com.literate.novel.data.GuestStorage.init(appCtx)
+        val settings = com.literate.novel.data.GuestStorage.loadNotificationSettings()
+        if (!settings.appNotification || !settings.appUpdate || isInQuietTime(settings) || !hasPermission(appCtx)) return
+
+        val prefs = appCtx.getSharedPreferences(PREFS_STATE, Context.MODE_PRIVATE)
+        val lastVer = prefs.getString("last_notified_update_version", "")
+        if (lastVer == versionName) return
+        prefs.edit().putString("last_notified_update_version", versionName).apply()
+
+        postNotification(
+            context = appCtx,
+            channelId = CHANNEL_UPDATES,
+            notifId = NOTIF_ID_UPDATE,
+            title = "Update LITERATE Tersedia",
+            body = "Versi terbaru v$versionName siap diunduh."
         )
     }
 

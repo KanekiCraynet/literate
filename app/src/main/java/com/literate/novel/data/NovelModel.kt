@@ -97,6 +97,7 @@ data class NotificationSettings(
     val reviewReply: Boolean = true,
     val novelRecommendation: Boolean = false,
     val readingReminder: Boolean = true,
+    val appUpdate: Boolean = true,
     val quietTimeEnabled: Boolean = true,
     val quietTimeRange: String = "22.00 – 07.00"
 )

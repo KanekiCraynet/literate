@@ -48,7 +48,7 @@ fun KomikScreen(
     var isActionLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    val statusOptions = listOf("Semua", "Ongoing", "Tamat")
+    val statusOptions = listOf("Semua", "Ongoing", "Completed")
     val genreOptions = listOf(
         "Semua",
         "Action", "Adventure", "Comedy", "Dark", "Drama",
@@ -641,6 +641,8 @@ fun ComicDetailScreen(
 
         if (comic.synopsis.isNotBlank()) {
             item {
+                var isComicSynopsisExpanded by remember(comic.id) { mutableStateOf(false) }
+                var isComicSynopsisOverflowing by remember(comic.id) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -652,8 +654,25 @@ fun ComicDetailScreen(
                         text = comic.synopsis,
                         color = Color(0xFFD4D4D8),
                         fontSize = 13.sp,
-                        lineHeight = 19.sp
+                        lineHeight = 19.sp,
+                        maxLines = if (isComicSynopsisExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result ->
+                            if (!isComicSynopsisExpanded) {
+                                isComicSynopsisOverflowing = result.hasVisualOverflow || result.didOverflowHeight
+                            }
+                        }
                     )
+                    if (isComicSynopsisOverflowing || isComicSynopsisExpanded) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (isComicSynopsisExpanded) "Tampilkan lebih sedikit" else "Selengkapnya",
+                            color = MintSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { isComicSynopsisExpanded = !isComicSynopsisExpanded }
+                        )
+                    }
                 }
             }
         }

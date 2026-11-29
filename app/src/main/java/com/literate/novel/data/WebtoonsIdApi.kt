@@ -101,7 +101,7 @@ object WebtoonsIdApi {
                     type = ComicType.WEBTOON,
                     path = fullUrl,
                     coverUrl = cover,
-                    status = "Tersedia",
+                    status = "Ongoing",
                     genres = listOf(genreLabel),
                     synopsis = ""
                 )
@@ -121,14 +121,13 @@ object WebtoonsIdApi {
 
         val synopsisMatch = Regex(""""synopsis":"((?:[^"\\]|\\.)*)"""").find(detailHtml)
         val synopsis = decodeJsonString(synopsisMatch?.groupValues?.get(1).orEmpty())
-            .ifBlank { "Baca ${comic.title} Bahasa Indonesia di LITERATE." }
 
         val statusMatch = Regex(""""titleStatusString":"((?:[^"\\]|\\.)*)"""").find(detailHtml)
         val rawStatusText = decodeJsonString(statusMatch?.groupValues?.get(1).orEmpty())
         val statusText = when {
             rawStatusText.contains("COMPLETED", ignoreCase = true) ||
                 rawStatusText.contains("Tamat", ignoreCase = true) ||
-                rawStatusText.equals("END", ignoreCase = true) -> "Tamat"
+                rawStatusText.equals("END", ignoreCase = true) -> "Completed"
             rawStatusText.contains("ONGOING", ignoreCase = true) ||
                 rawStatusText.contains("Bersambung", ignoreCase = true) -> "Ongoing"
             else -> comic.status

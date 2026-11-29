@@ -88,7 +88,7 @@ object SyosetsuApi {
                 val totalCh = obj.optInt("general_all_no", 1).coerceAtLeast(1)
                 val endFlag = obj.optInt("end", 1)
                 val novelType = obj.optInt("noveltype", 1)
-                val status = if (novelType == 2 || endFlag == 0) "Tamat" else "Ongoing"
+                val status = if (novelType == 2 || endFlag == 0) "Completed" else "Ongoing"
                 val keyword = obj.optString("keyword", "")
                 val genres = keyword.split(Regex("""[\s　]+"""))
                     .map { it.trim() }

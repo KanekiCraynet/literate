@@ -141,7 +141,6 @@ object WurmzApi {
         val unescaped = html.replace("\\\"", "\"")
         val descMatch = Regex(""""@type":"ComicSeries"[\s\S]*?"description":"((?:[^"\\]|\\.)*)"""").find(unescaped)
         val synopsis = decodeJsonText(descMatch?.groupValues?.get(1).orEmpty())
-            .ifBlank { "Baca ${comic.title} Bahasa Indonesia di LITERATE." }
 
         val genreArrMatch = Regex(""""genre":\[([^\]]+)\]""").find(unescaped)
         val parsedGenres = genreArrMatch?.groupValues?.get(1)
@@ -172,7 +171,7 @@ object WurmzApi {
         val resolvedStatus = when {
             rawStatus.contains("completed", ignoreCase = true) ||
                 rawStatus.contains("tamat", ignoreCase = true) ||
-                rawStatus.contains("finished", ignoreCase = true) -> "Tamat"
+                rawStatus.contains("finished", ignoreCase = true) -> "Completed"
             rawStatus.contains("ongoing", ignoreCase = true) ||
                 rawStatus.contains("publishing", ignoreCase = true) ||
                 rawStatus.contains("berjalan", ignoreCase = true) -> "Ongoing"

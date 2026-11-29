@@ -339,22 +339,30 @@ fun DetailNovelScreen(
                         displaySynopsis = tr.ifBlank { novel.synopsis }
                     }
                 }
+                var isSynopsisOverflowing by remember(novel.id) { mutableStateOf(false) }
                 Text(
                     text = displaySynopsis,
                     color = Color(0xFFD4D4D8),
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
                     maxLines = if (isSynopsisExpanded) Int.MAX_VALUE else 4,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        if (!isSynopsisExpanded) {
+                            isSynopsisOverflowing = result.hasVisualOverflow || result.didOverflowHeight
+                        }
+                    }
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = if (isSynopsisExpanded) "Tampilkan lebih sedikit" else "Selengkapnya",
-                    color = MintSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clickable { isSynopsisExpanded = !isSynopsisExpanded }
-                )
+                if (isSynopsisOverflowing || isSynopsisExpanded) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (isSynopsisExpanded) "Tampilkan lebih sedikit" else "Selengkapnya",
+                        color = MintSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { isSynopsisExpanded = !isSynopsisExpanded }
+                    )
+                }
             }
         }
 

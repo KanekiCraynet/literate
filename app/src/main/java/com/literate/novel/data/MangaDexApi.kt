@@ -90,10 +90,8 @@ object MangaDexApi {
                 }
 
                 val status = when (attrs.optString("status")) {
-                    "completed" -> "Tamat"
-                    "ongoing" -> "Ongoing"
-                    "hiatus" -> "Hiatus"
-                    else -> "Tersedia"
+                    "completed" -> "Completed"
+                    else -> "Ongoing"
                 }
 
                 val genres = ArrayList<String>()
@@ -153,9 +151,9 @@ object MangaDexApi {
         val limit = 500
         for (page in 0 until 4) {
             val feedUrl = "$API_BASE/manga/$mangaId/feed?limit=$limit&offset=$offset" +
-                "&translatedLanguage[]=id" +
+                "&translatedLanguage[]=id&translatedLanguage[]=en" +
                 "&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica"
-            val cacheKey = "mangadex_feed_${mangaId}_$offset"
+            val cacheKey = "mangadex_feed_v2_${mangaId}_$offset"
             val json = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
                 ?: httpGet(feedUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
                 ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)

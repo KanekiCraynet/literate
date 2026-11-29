@@ -37,6 +37,7 @@ fun NotifikasiScreen(
     var reviewReply by remember { mutableStateOf(initial.reviewReply) }
     var novelRecommendation by remember { mutableStateOf(initial.novelRecommendation) }
     var readingReminder by remember { mutableStateOf(initial.readingReminder) }
+    var appUpdate by remember { mutableStateOf(initial.appUpdate) }
     var quietTimeEnabled by remember { mutableStateOf(initial.quietTimeEnabled) }
     var quietTimeRange by remember { mutableStateOf(initial.quietTimeRange) }
     var showQuietTimeDialog by remember { mutableStateOf(false) }
@@ -50,6 +51,7 @@ fun NotifikasiScreen(
             reviewReply = reviewReply,
             novelRecommendation = novelRecommendation,
             readingReminder = readingReminder,
+            appUpdate = appUpdate,
             quietTimeEnabled = quietTimeEnabled,
             quietTimeRange = quietTimeRange
         )
@@ -159,6 +161,13 @@ fun NotifikasiScreen(
                 checked = readingReminder,
                 onCheckedChange = { readingReminder = it; savePrefsNow() }
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            NotificationToggleCard(
+                title = "Update Aplikasi",
+                subtitle = "Pemberitahuan ketika versi baru LITERATE tersedia.",
+                checked = appUpdate,
+                onCheckedChange = { appUpdate = it; savePrefsNow() }
+            )
             Spacer(modifier = Modifier.height(16.dp))
         }
 
@@ -217,6 +226,7 @@ fun NotifikasiScreen(
                         reviewReply = reviewReply,
                         novelRecommendation = novelRecommendation,
                         readingReminder = readingReminder,
+                        appUpdate = appUpdate,
                         quietTimeEnabled = quietTimeEnabled,
                         quietTimeRange = quietTimeRange
                     )

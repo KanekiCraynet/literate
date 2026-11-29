@@ -73,7 +73,7 @@ object WeebCentralApi {
                         type = inferredType,
                         path = fullUrl,
                         coverUrl = cover,
-                        status = "Tersedia",
+                        status = "Ongoing",
                         genres = listOf(inferredType.label),
                         synopsis = ""
                     )
@@ -94,7 +94,6 @@ object WeebCentralApi {
 
         val synMatch = Regex("""<p[^>]+class="[^"]*whitespace-pre-wrap[^"]*"[^>]*>([\s\S]*?)</p>""").find(detailHtml)
         val synopsis = decodeHtml(synMatch?.groupValues?.get(1).orEmpty())
-            .ifBlank { "Baca ${comic.title} di LITERATE." }
 
         val chListUrl = "$BASE_URL/series/$seriesId/full-chapter-list"
         val chCacheKey = "keiyoushi_wc_chapters_$seriesId"

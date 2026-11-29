@@ -49,7 +49,7 @@ object KomikIndoApi {
         }
         val statusParam = when (status) {
             "Ongoing" -> "&status=Ongoing"
-            "Tamat" -> "&status=Completed"
+            "Tamat", "Completed" -> "&status=Completed"
             else -> ""
         }
         val genreParam = if (genre != "Semua" && genre.isNotBlank()) {
@@ -128,7 +128,7 @@ object KomikIndoApi {
 
             val resolvedStatus = when (statusHint) {
                 "Ongoing" -> "Ongoing"
-                "Tamat" -> "Tamat"
+                "Tamat", "Completed" -> "Completed"
                 else -> "Ongoing"
             }
             val resolvedGenres = if (genreHint != "Semua" && genreHint.isNotBlank()) {
@@ -167,13 +167,12 @@ object KomikIndoApi {
 
         val synMatch = Regex("""<div[^>]+class="entry-content[^"]*"[^>]*>[\s\S]*?<p>([\s\S]*?)</p>""").find(html)
         val synopsis = decodeHtml(synMatch?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), " ").orEmpty())
-            .ifBlank { "Baca ${comic.title} Bahasa Indonesia di LITERATE." }
 
         val statusMatch = Regex("""<span>\s*<b>\s*Status:\s*</b>\s*([^<]+)</span>""", RegexOption.IGNORE_CASE).find(html)
         val rawStatus = statusMatch?.groupValues?.get(1)?.trim().orEmpty()
         val resolvedStatus = when {
             rawStatus.contains("Berjalan", ignoreCase = true) || rawStatus.contains("Ongoing", ignoreCase = true) -> "Ongoing"
-            rawStatus.contains("Tamat", ignoreCase = true) || rawStatus.contains("Completed", ignoreCase = true) -> "Tamat"
+            rawStatus.contains("Tamat", ignoreCase = true) || rawStatus.contains("Completed", ignoreCase = true) -> "Completed"
             else -> comic.status
         }
 

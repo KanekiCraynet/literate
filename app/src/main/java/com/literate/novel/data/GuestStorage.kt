@@ -459,6 +459,7 @@ object GuestStorage {
             .putBoolean("notif_reply", s.reviewReply)
             .putBoolean("notif_rec", s.novelRecommendation)
             .putBoolean("notif_rem", s.readingReminder)
+            .putBoolean("notif_update", s.appUpdate)
             .putBoolean("notif_quiet", s.quietTimeEnabled)
             .putString("notif_quiet_range", s.quietTimeRange)
             .apply()
@@ -474,6 +475,7 @@ object GuestStorage {
             reviewReply = p.getBoolean("notif_reply", true),
             novelRecommendation = p.getBoolean("notif_rec", false),
             readingReminder = p.getBoolean("notif_rem", true),
+            appUpdate = p.getBoolean("notif_update", true),
             quietTimeEnabled = p.getBoolean("notif_quiet", true),
             quietTimeRange = p.getString("notif_quiet_range", "22.00 – 07.00") ?: "22.00 – 07.00"
         )

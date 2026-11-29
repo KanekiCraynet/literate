@@ -42,7 +42,7 @@ fun JelajahScreen(
     val listState = remember { androidx.compose.foundation.lazy.LazyListState() }
     val scope = rememberCoroutineScope()
 
-    val statusOptions = listOf("Semua", "Ongoing", "Tamat")
+    val statusOptions = listOf("Semua", "Ongoing", "Completed")
     val genreOptions = listOf(
         "Semua",
         "Action", "Adventure", "Comedy", "Dark", "Drama",

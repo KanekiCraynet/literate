@@ -110,7 +110,7 @@ object MangaPillApi {
                     type = inferredType,
                     path = path,
                     coverUrl = cover,
-                    status = "Tersedia",
+                    status = "Ongoing",
                     genres = listOf(inferredType.label, "Action")
                 )
             )
@@ -155,7 +155,7 @@ object MangaPillApi {
 
         comic.copy(
             coverUrl = resolvedCover,
-            synopsis = synopsis.ifBlank { "Baca ${comic.title} (${comic.type.label}) langsung di LITERATE." },
+            synopsis = synopsis,
             chapters = chapters
         )
     }

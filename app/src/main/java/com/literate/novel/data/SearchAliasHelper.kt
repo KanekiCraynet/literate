@@ -44,7 +44,8 @@ object SearchAliasHelper {
         listOf("akashic records of bastard magic instructor", "akashic records", "rokudenashi", "rokudenashi majutsu koushi"),
         listOf("higehiro", "i shaved then i brought a high school girl home"),
         listOf("konosuba", "god's blessing on this wonderful world"),
-        listOf("knight's & magic", "knights and magic")
+        listOf("knight's & magic", "knights and magic"),
+        listOf("my food seems to be very cute", "my food looks very cute", "wo de shiwu kan qilai hen keai")
     )
 
     fun normalize(raw: String): String {
@@ -68,16 +69,29 @@ object SearchAliasHelper {
     fun canonicalGroupKey(title: String): String {
         val norm = normalize(title)
         if (norm.isBlank()) return ""
+        val epSuffix = Regex("""\bepisode\s*\d+\b""").find(norm)?.value
+        val stemmed = norm
+            .replace(Regex("""\b([a-z]{3,})s\b"""), "$1")
+            .replace(Regex("""\s+s\b"""), "")
+            .replace(Regex("""^(the|a|an)\s+"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
         for (group in curatedAliasGroups) {
             if (group.any { alias ->
                     val a = normalize(alias)
-                    a.isNotBlank() && (norm == a || (a.length >= 6 && norm.contains(a)))
+                    val aStem = a.replace(Regex("""\b([a-z]{3,})s\b"""), "$1").replace(Regex("""\s+s\b"""), "")
+                    a.isNotBlank() && (
+                        norm == a ||
+                            stemmed == aStem ||
+                            (a.length >= 6 && (norm.contains(a) || stemmed.contains(aStem)))
+                        )
                 }
             ) {
-                return normalize(group.first())
+                val base = normalize(group.first())
+                return if (epSuffix != null) "$base $epSuffix" else base
             }
         }
-        return norm
+        return stemmed.ifBlank { norm }
     }
 
     fun getCuratedAliases(query: String): List<String> {
@@ -129,6 +143,64 @@ object SearchAliasHelper {
             }
         }
         variants.take(4)
+    }
+
+    suspend fun fetchAniListSynopsis(title: String): String? = withContext(Dispatchers.IO) {
+        val trimmed = title.trim()
+        if (trimmed.length < 2) return@withContext null
+        val cacheKey = "anilist_syn_${normalize(trimmed)}"
+        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.takeIf { it.isNotBlank() }?.let {
+            return@withContext it
+        }
+        val gql = """
+            query (${"$"}search: String) {
+              Media(search: ${"$"}search, type: MANGA) {
+                description(asHtml: false)
+              }
+            }
+        """.trimIndent()
+        val body = JSONObject().apply {
+            put("query", gql)
+            put("variables", JSONObject().put("search", trimmed))
+        }.toString()
+        val conn = (URL("https://graphql.anilist.co").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 2000
+            readTimeout = 2500
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+            if (conn.responseCode in 200..299) {
+                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val desc = JSONObject(raw)
+                    .optJSONObject("data")
+                    ?.optJSONObject("Media")
+                    ?.optString("description")
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+                    ?.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                    ?.replace(Regex("<[^>]+>"), "")
+                    ?.replace("&quot;", "\"")
+                    ?.replace("&amp;", "&")
+                    ?.replace("&#39;", "'")
+                    ?.replace("&lt;", "<")
+                    ?.replace("&gt;", ">")
+                    ?.trim()
+                if (!desc.isNullOrBlank()) {
+                    LiterateCache.putCachedApiResponse(cacheKey, desc)
+                    return@withContext desc
+                }
+            }
+            null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun fetchAniListMangaTitles(query: String): String? {

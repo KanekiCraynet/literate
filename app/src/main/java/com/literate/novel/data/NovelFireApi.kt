@@ -114,7 +114,7 @@ object NovelFireApi {
             val chMatch = Regex("""([\d,]+)\s*Chapters""", RegexOption.IGNORE_CASE).find(block)
             val chCount = chMatch?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()?.coerceAtLeast(1) ?: 100
 
-            val status = if (Regex("""(?:class="[^"]*\bcompleted\b[^"]*"|>\s*Completed\s*<)""", RegexOption.IGNORE_CASE).containsMatchIn(block)) "Tamat" else "Ongoing"
+            val status = if (Regex("""(?:class="[^"]*\bcompleted\b[^"]*"|>\s*Completed\s*<)""", RegexOption.IGNORE_CASE).containsMatchIn(block)) "Completed" else "Ongoing"
 
             result.add(
                 Novel(
@@ -176,9 +176,9 @@ object NovelFireApi {
             if (it >= 0) html.substring(it, (it + 1500).coerceAtMost(html.length)) else ""
         }
         val status = when {
-            Regex("""<strong[^>]*class="[^"]*\bcompleted\b""", RegexOption.IGNORE_CASE).containsMatchIn(statsSlice) -> "Tamat"
+            Regex("""<strong[^>]*class="[^"]*\bcompleted\b""", RegexOption.IGNORE_CASE).containsMatchIn(statsSlice) -> "Completed"
             Regex("""<strong[^>]*class="[^"]*\bongoing\b""", RegexOption.IGNORE_CASE).containsMatchIn(statsSlice) -> "Ongoing"
-            statsSlice.contains("Completed", ignoreCase = true) -> "Tamat"
+            statsSlice.contains("Completed", ignoreCase = true) -> "Completed"
             else -> "Ongoing"
         }
 

@@ -1299,6 +1299,7 @@ object SupabaseSync {
                         put("newChapter", notificationSettings.newChapter)
                         put("novelRecommendation", notificationSettings.novelRecommendation)
                         put("readingReminder", notificationSettings.readingReminder)
+                        put("appUpdate", notificationSettings.appUpdate)
                         put("quietTimeEnabled", notificationSettings.quietTimeEnabled)
                         put("quietTimeRange", notificationSettings.quietTimeRange)
                     })
@@ -1434,6 +1435,7 @@ object SupabaseSync {
                 newChapter = notifObj?.optBoolean("newChapter", true) ?: true,
                 novelRecommendation = notifObj?.optBoolean("novelRecommendation", true) ?: true,
                 readingReminder = notifObj?.optBoolean("readingReminder", false) ?: false,
+                appUpdate = notifObj?.optBoolean("appUpdate", true) ?: true,
                 quietTimeEnabled = notifObj?.optBoolean("quietTimeEnabled", false) ?: false,
                 quietTimeRange = notifObj?.optString("quietTimeRange", "22:00 - 07:00")?.ifBlank { "22:00 - 07:00" } ?: "22:00 - 07:00"
             )

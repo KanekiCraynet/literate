@@ -138,6 +138,10 @@ object AppUpdater {
                         null
                     }
                 }
+                com.literate.novel.notifications.LiterateNotificationManager.showUpdateAvailableNotification(
+                    appContext,
+                    info.versionName
+                )
                 lastCheckMs = System.currentTimeMillis()
             } catch (_: Exception) {
 

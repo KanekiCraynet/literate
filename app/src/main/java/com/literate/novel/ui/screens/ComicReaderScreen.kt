@@ -1,6 +1,10 @@
 package com.literate.novel.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,11 +22,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.ComicChapter
@@ -86,6 +96,9 @@ fun ComicReaderScreen(
     var loadError by remember { mutableStateOf(false) }
     var retryKey by remember { mutableStateOf(0) }
     var showChapterListDialog by remember { mutableStateOf(false) }
+    var zoomScale by remember { mutableStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var readerSize by remember { mutableStateOf(IntSize.Zero) }
 
     val listState = remember(comicId, currentChapterNumber) { LazyListState() }
     val scope = rememberCoroutineScope()
@@ -396,8 +409,72 @@ fun ComicReaderScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
+                .onSizeChanged { readerSize = it }
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { isFullscreen = !isFullscreen })
+                    detectTapGestures(
+                        onTap = { isFullscreen = !isFullscreen },
+                        onDoubleTap = { tap ->
+                            if (zoomScale > 1.05f) {
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            } else {
+                                zoomScale = 2f
+                                val maxX = (readerSize.width * (zoomScale - 1f)) / 2f
+                                val maxY = (readerSize.height * (zoomScale - 1f)) / 2f
+                                val targetX = ((readerSize.width / 2f) - tap.x) * (zoomScale - 1f)
+                                val targetY = ((readerSize.height / 2f) - tap.y) * (zoomScale - 1f)
+                                panOffset = Offset(
+                                    x = targetX.coerceIn(-maxX, maxX),
+                                    y = targetY.coerceIn(-maxY, maxY)
+                                )
+                            }
+                        }
+                    )
+                }
+                .pointerInput(readerSize) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.count { it.pressed }
+                            if (pressed >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val newScale = (zoomScale * zoomChange).coerceIn(1f, 10f)
+                                val maxX = (readerSize.width * (newScale - 1f)) / 2f
+                                val maxY = (readerSize.height * (newScale - 1f)) / 2f
+                                zoomScale = newScale
+                                panOffset = if (newScale <= 1.01f) {
+                                    Offset.Zero
+                                } else {
+                                    Offset(
+                                        x = (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                        y = (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                    )
+                                }
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            } else if (pressed == 1 && zoomScale > 1.05f) {
+                                val panChange = event.calculatePan()
+                                val maxX = (readerSize.width * (zoomScale - 1f)) / 2f
+                                val maxY = (readerSize.height * (zoomScale - 1f)) / 2f
+                                val canPanY = (panChange.y > 0f && panOffset.y < maxY - 0.5f) ||
+                                    (panChange.y < 0f && panOffset.y > -maxY + 0.5f)
+                                val canPanX = (panChange.x > 0f && panOffset.x < maxX - 0.5f) ||
+                                    (panChange.x < 0f && panOffset.x > -maxX + 0.5f)
+                                val newX = (panOffset.x + panChange.x).coerceIn(-maxX, maxX)
+                                val newY = if (canPanY) {
+                                    (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                } else {
+                                    panOffset.y
+                                }
+                                panOffset = Offset(newX, newY)
+                                if (canPanY || (canPanX && kotlin.math.abs(panChange.x) > kotlin.math.abs(panChange.y))) {
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
                 }
         ) {
             when {
@@ -446,7 +523,14 @@ fun ComicReaderScreen(
                 else -> {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = zoomScale
+                                scaleY = zoomScale
+                                translationX = panOffset.x
+                                translationY = panOffset.y
+                            }
                     ) {
                         itemsIndexed(
                             streamEntries,

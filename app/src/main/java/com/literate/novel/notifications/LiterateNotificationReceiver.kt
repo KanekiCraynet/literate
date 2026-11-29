@@ -40,7 +40,10 @@ class LiterateNotificationReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 when (action) {
-                    ACTION_CHECK_NEW_CHAPTERS -> if (settings.newChapter) handleNewChapters(appCtx)
+                    ACTION_CHECK_NEW_CHAPTERS -> {
+                        if (settings.newChapter) handleNewChapters(appCtx)
+                        com.literate.novel.data.AppUpdater.checkForUpdate(appCtx)
+                    }
                     ACTION_RECOMMENDATION -> if (settings.novelRecommendation) handleRecommendation(appCtx)
                     ACTION_READING_REMINDER -> if (settings.readingReminder) handleReadingReminder(appCtx)
                 }

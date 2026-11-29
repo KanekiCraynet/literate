@@ -125,7 +125,7 @@ object SakuraNovelApi {
                 rawDesc.contains("Completed", ignoreCase = true) ||
                 title.contains("[Tamat]", ignoreCase = true) ||
                 title.contains("[End]", ignoreCase = true)
-            ) "Tamat" else "Ongoing"
+            ) "Completed" else "Ongoing"
             val bundledCover = if (LiterateCache.hasAsset("covers/sn_$wpId.jpg")) {
                 "asset://covers/sn_$wpId.jpg"
             } else ""

@@ -25,7 +25,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/nx104505-R5GadGxArOAe.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 24,
             genres = listOf("Drama", "Romance", "Slice of Life"),
             author = "Shimesaba",
@@ -65,7 +65,7 @@ object NovelRepository {
             coverUrl = "",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 55,
             genres = listOf("Fantasy", "Comedy", "Adventure", "Isekai"),
             author = "Natsume Akatsuki",
@@ -85,7 +85,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 200,
             genres = listOf("Fantasy", "Comedy", "Adventure", "Isekai"),
             author = "Natsume Akatsuki",
@@ -105,7 +105,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx86646-sbVRzOZ2OJ32.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 42,
             genres = listOf("Fantasy", "Action", "Comedy", "School Life"),
             author = "Tarou Hitsuji",
@@ -145,7 +145,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/the-beginning-after-the-end.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 480,
             genres = listOf("Fantasy", "Action", "Adventure", "Drama"),
             author = "TurtleMe",
@@ -206,7 +206,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/mushoku-tensei.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 285,
             genres = listOf("Fantasy", "Action", "Drama", "Adventure", "Isekai"),
             author = "Rifujin na Magonote",
@@ -226,7 +226,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/mushoku-tensei.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 286,
             genres = listOf("Fantasy", "Action", "Drama", "Adventure", "Isekai"),
             author = "Rifujin na Magonote",
@@ -246,7 +246,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/classroom-of-the-elite-year-1.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 502,
             genres = listOf("Psychological", "Drama", "School Life"),
             author = "Shougo Kinugasa",
@@ -326,7 +326,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/tensei-shitara-slime-datta-ken.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 417,
             genres = listOf("Fantasy", "Action", "Adventure", "Comedy", "Isekai"),
             author = "Fuse",
@@ -346,7 +346,7 @@ object NovelRepository {
             coverUrl = "https://novelfire.net/server-1/overlord-wn.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 127,
             genres = listOf("Fantasy", "Action", "Dark", "Isekai"),
             author = "Kugane Maruyama",
@@ -366,7 +366,7 @@ object NovelRepository {
             coverUrl = "asset://covers/lotm.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 1432,
             genres = listOf("Drama", "Horror", "Mature", "Mystery", "Psychological", "Seinen", "Supranatural"),
             author = "Cuttlefish That Loves Diving",
@@ -391,7 +391,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b159123-156N3R8TARgK.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 376,
             genres = listOf("Mystery", "Psychological", "Supernatural", "Drama", "Horror"),
             author = "Ryukishi07",
@@ -411,7 +411,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b108050-ZGWnOokjiHG7.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 2334,
             genres = listOf("Xianxia", "Dark", "Mystery", "Action", "Fantasy"),
             author = "Gu Zhen Ren",
@@ -431,7 +431,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx130613-J0EcUYmtPH85.png",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 1463,
             genres = listOf("Sci-Fi", "Action", "Reincarnation", "Comedy"),
             author = "Chocolion",
@@ -453,7 +453,7 @@ object NovelRepository {
             coverUrl = "asset://covers/magus.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 1200,
             genres = listOf("Sci-Fi", "Dark", "Fantasy", "Action"),
             author = "The Plagiarist",
@@ -475,7 +475,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx153936-msfOD3UBIDiB.png",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 1314,
             genres = listOf("Xianxia", "Comedy", "Action", "Fantasy"),
             author = "Er Gen",
@@ -497,7 +497,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx119257-Pi21aq3ey9GG.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 552,
             genres = listOf("Action", "Fantasy", "Mystery", "Psychological"),
             author = "Sing-Shong",
@@ -520,7 +520,7 @@ object NovelRepository {
             coverUrl = "asset://covers/sololeveling.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 270,
             genres = listOf("Action", "Fantasy", "Dark"),
             author = "Chu-Gong",
@@ -560,7 +560,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/b108152-QG8LtVNX5ox2.png",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 1492,
             genres = listOf("Fantasy", "Sci-Fi", "Action"),
             author = "Er Mu",
@@ -581,7 +581,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx152128-hk1Dq8zlEPVn.png",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 398,
             genres = listOf("Action", "Fantasy", "Mystery", "Comedy"),
             author = "Jee Gab Song",
@@ -601,7 +601,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx114198-0qSpHmfzpv5K.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 549,
             genres = listOf("Action", "Fantasy", "Dark", "Psychological"),
             author = "Ro Yu-jin",
@@ -622,7 +622,7 @@ object NovelRepository {
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/55986-vkY74zhp8SQ2.jpg",
             rating = 0.0,
             totalVotes = 0,
-            status = "Tamat",
+            status = "Completed",
             chapters = 2088,
             genres = listOf("Xianxia", "Action", "Dark", "Fantasy"),
             author = "Er Gen",
@@ -634,6 +634,22 @@ object NovelRepository {
                 ChapterItem(2, "Chapter 2: Heng Yue Sect", "—", "8 min read"),
                 ChapterItem(3, "Chapter 3: The Heaven Defying Bead", "—", "9 min read")
             ),
+            reviews = emptyList()
+        ),
+        Novel(
+            id = "scribd_all_tomorrows",
+            title = "All Tomorrows",
+            coverUrl = "https://imgv2-2-f.scribdassets.com/img/document/890791524/original/80534197fd/1?v=1",
+            rating = 0.0,
+            totalVotes = 0,
+            status = "Completed",
+            chapters = 25,
+            genres = listOf("Sci-Fi", "Horror", "Fantasy", "Mystery"),
+            author = "C.M. Kosemen",
+            originalLanguage = "English (Indonesia)",
+            releaseYear = 2006,
+            synopsis = "Kronik evolusi spekulatif umat manusia selama miliaran tahun ke depan setelah bertemu peradaban alien Qu yang kejam—mengisahkan kehancuran, mutasi aneh, kebangkitan kembali, hingga punahnya keturunan manusia di galaksi.",
+            chaptersList = ScribdApi.buildAllTomorrowsChapters(),
             reviews = emptyList()
         )
     )
@@ -762,7 +778,7 @@ object NovelRepository {
                     rawDesc.contains("Completed", ignoreCase = true) ||
                     title.contains("[Tamat]", ignoreCase = true) ||
                     title.contains("[End]", ignoreCase = true)
-                ) "Tamat" else "Ongoing"
+                ) "Completed" else "Ongoing"
 
                 added.add(
                     Novel(
@@ -1336,6 +1352,12 @@ object NovelRepository {
             if (chapter.externalUrl.contains("zerokaito.blogspot.com")) {
                 val idBody = withTimeoutOrNull(18000L) {
                     ZeroKaitoApi.fetchChapterContent(chapter.externalUrl)
+                }
+                if (!idBody.isNullOrBlank()) return idBody
+            }
+            if (chapter.externalUrl.startsWith("scribd://")) {
+                val idBody = withTimeoutOrNull(20000L) {
+                    ScribdApi.fetchChapterContent(chapter.externalUrl)
                 }
                 if (!idBody.isNullOrBlank()) return idBody
             }

@@ -85,7 +85,7 @@ object ZeroKaitoApi {
             title = "Mikkakan no Koufuku (Three Days of Happiness)",
             coverUrl = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx98361-Zn6ICdUCq7pf.jpg",
             chapters = 20,
-            status = "Tamat",
+            status = "Completed",
             genres = listOf("Drama", "Psychological", "Romance"),
             synopsis = "Kusunoki menjual sisa umur hidupnya demi uang dan hanya menyisakan tiga bulan terakhir, diawasi oleh seorang pengamat bernama Miyagi."
         ),
@@ -94,7 +94,7 @@ object ZeroKaitoApi {
             title = "Kou-2 ni Time Leap Shita Ore ga, Touji Suki Datta Sensei ni Kokutta Kekka",
             coverUrl = "",
             chapters = 80,
-            status = "Tamat",
+            status = "Completed",
             genres = listOf("Romance", "Comedy", "School"),
             synopsis = "Setelah melompat waktu kembali ke masa SMA kelas 2, sang tokoh utama memberanikan diri menyatakan perasaannya kepada guru yang dulu ia sukai."
         ),
@@ -157,7 +157,7 @@ object ZeroKaitoApi {
             title = "Boku to Shinigami no Nanokakan",
             coverUrl = "",
             chapters = 15,
-            status = "Tamat",
+            status = "Completed",
             genres = listOf("Drama", "Supernatural", "Romance"),
             synopsis = "Kisah tujuh hari penuh makna bersama seorang dewa kematian sebelum batas waktu terakhir tiba."
         )

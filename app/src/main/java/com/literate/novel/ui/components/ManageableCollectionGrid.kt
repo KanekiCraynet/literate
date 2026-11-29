@@ -221,13 +221,14 @@ fun ManageableCollectionGrid(
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
+        val columns = 4
         val spacingDp = 8.dp
-        val cardWidthDp = (maxWidth - spacingDp * 2) / 3f
+        val cardWidthDp = (maxWidth - spacingDp * (columns - 1)) / columns.toFloat()
         val coverHeightDp = cardWidthDp / 0.72f
         val cardTotalHeightDp = coverHeightDp + 44.dp
         val colStepPx = with(density) { (cardWidthDp + spacingDp).toPx() }
         val rowStepPx = with(density) { cardTotalHeightDp.toPx() }
-        val rowCount = (orderedKeys.size + 2) / 3
+        val rowCount = (orderedKeys.size + columns - 1) / columns
         val totalGridHeightDp = cardTotalHeightDp * rowCount
 
         val stableKeys = itemMap.keys.toList()
@@ -244,8 +245,8 @@ fun ManageableCollectionGrid(
                         val isSelected = itemKey in selectedKeys
                         val isDragging = draggingKey == itemKey
 
-                        val col = slotIndex % 3
-                        val row = slotIndex / 3
+                        val col = slotIndex % columns
+                        val row = slotIndex / columns
                         val targetSlotX = (col * colStepPx).roundToInt()
                         val targetSlotY = (row * rowStepPx).roundToInt()
 
@@ -285,8 +286,8 @@ fun ManageableCollectionGrid(
                                                 orderKeys.addAll(currentOrder)
                                             }
                                             val startIdx = orderKeys.indexOf(itemKey).coerceAtLeast(0)
-                                            dragOriginSlotX = (startIdx % 3) * colStepPx
-                                            dragOriginSlotY = (startIdx / 3) * rowStepPx
+                                            dragOriginSlotX = (startIdx % columns) * colStepPx
+                                            dragOriginSlotY = (startIdx / columns) * rowStepPx
                                             dragFingerOffsetX = 0f
                                             dragFingerOffsetY = 0f
                                             draggingKey = itemKey
@@ -312,9 +313,9 @@ fun ManageableCollectionGrid(
 
                                             val centerX = dragOriginSlotX + dragFingerOffsetX + colStepPx * 0.45f
                                             val centerY = dragOriginSlotY + dragFingerOffsetY + rowStepPx * 0.45f
-                                            val targetCol = (centerX / colStepPx).toInt().coerceIn(0, 2)
+                                            val targetCol = (centerX / colStepPx).toInt().coerceIn(0, columns - 1)
                                             val targetRow = (centerY / rowStepPx).toInt().coerceAtLeast(0)
-                                            val targetIdx = (targetRow * 3 + targetCol).coerceIn(0, (orderKeys.size - 1).coerceAtLeast(0))
+                                            val targetIdx = (targetRow * columns + targetCol).coerceIn(0, (orderKeys.size - 1).coerceAtLeast(0))
                                             val curIdx = orderKeys.indexOf(itemKey)
                                             if (curIdx >= 0 && targetIdx != curIdx) {
                                                 orderKeys.removeAt(curIdx)
