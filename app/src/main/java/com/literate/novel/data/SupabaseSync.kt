@@ -54,6 +54,11 @@ object SupabaseSync {
                 bearer = token,
                 body = payload.toString()
             )
+            requestJson(
+                method = "POST",
+                url = "$baseUrl/auth/v1/logout?scope=others",
+                bearer = token
+            )
         } catch (_: Exception) {
         }
     }
@@ -734,6 +739,14 @@ object SupabaseSync {
                 url = "$baseUrl/auth/v1/user",
                 bearer = token
             )
+            if (code == 401 || code == 403) {
+                GuestStorage.saveActiveDeviceSessionId("")
+                withContext(Dispatchers.Main) {
+                    NovelRepository.signOut()
+                    sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+                }
+                return
+            }
             if (code !in 200..299) return
             val userObj = JSONObject(body)
             val authEmail = userObj.optString("email", "").trim()
@@ -1089,6 +1102,9 @@ object SupabaseSync {
                 if (hasSession && isForegroundActive && System.currentTimeMillis() >= syncPauseUntilMs) {
                     val uid = currentUserId()
                     val token = currentAccessToken()
+                    if (tick % 2 == 0) {
+                        refreshAuthIdentitiesInternal(token)
+                    }
                     if (tick % 3 == 0) {
                         pullCloudCollectionsAndProgress(uid, token, forceApplyCollections = false)
                     } else {
@@ -1681,6 +1697,14 @@ object SupabaseSync {
                     prefer = null,
                     body = body
                 )
+                if (code == 400 || code == 401 || code == 403) {
+                    GuestStorage.saveActiveDeviceSessionId("")
+                    scope.launch(Dispatchers.Main) {
+                        NovelRepository.signOut()
+                        sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+                    }
+                    return null
+                }
                 if (code !in 200..299) return null
                 val json = JSONObject(resp)
                 val newAccess = json.optString("access_token", "").trim()
