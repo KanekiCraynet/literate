@@ -55,7 +55,7 @@ fun NotifikasiScreen(
             .background(BgDark)
             .padding(horizontal = 16.dp)
     ) {
-        // 1. Back link
+
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -70,7 +70,6 @@ fun NotifikasiScreen(
             Spacer(modifier = Modifier.height(6.dp))
         }
 
-        // 2. Title & Subtitle
         item {
             Text(
                 text = "Notifikasi",
@@ -87,7 +86,6 @@ fun NotifikasiScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 3. Section: Saluran Notifikasi
         item {
             SectionHeader(title = "Saluran Notifikasi")
             Spacer(modifier = Modifier.height(10.dp))
@@ -108,7 +106,6 @@ fun NotifikasiScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 4. Section: Novel & Aktivitas
         item {
             SectionHeader(title = "Novel & Aktivitas")
             Spacer(modifier = Modifier.height(10.dp))
@@ -136,7 +133,6 @@ fun NotifikasiScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 5. Section: Waktu Tenang
         item {
             SectionHeader(title = "Waktu Tenang")
             Spacer(modifier = Modifier.height(10.dp))
@@ -183,7 +179,6 @@ fun NotifikasiScreen(
             }
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Simpan Preferensi Button
             Button(
                 onClick = {
                     NovelRepository.updateNotificationSettings(

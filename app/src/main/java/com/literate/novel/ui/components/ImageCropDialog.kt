@@ -114,7 +114,7 @@ fun ImageCropDialog(
                 .background(BgDark)
                 .padding(16.dp)
         ) {
-            // Header
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -138,7 +138,6 @@ fun ImageCropDialog(
                         val bw = sourceBitmap.width.toFloat()
                         val bh = sourceBitmap.height.toFloat()
 
-                        // Base fit scale (ContentScale.Fit)
                         val fitScale = min(cw / bw, ch / bh)
                         val dispW = bw * fitScale * scale
                         val dispH = bh * fitScale * scale
@@ -186,7 +185,6 @@ fun ImageCropDialog(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Crop viewport
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -217,7 +215,6 @@ fun ImageCropDialog(
                         }
                 )
 
-                // Dimmed overlay with clear cutout for crop area
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cropRect = cropRectFor(IntSize(size.width.toInt(), size.height.toInt()))
                     val cutout = Path().apply {
@@ -256,7 +253,6 @@ fun ImageCropDialog(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Zoom slider + hint (handy for both touch & emulator mouse)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),

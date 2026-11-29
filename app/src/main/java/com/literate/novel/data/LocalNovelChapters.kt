@@ -1,10 +1,5 @@
 package com.literate.novel.data
 
-/**
- * Built-in Bahasa Indonesia chapter content for featured novels that are not hosted
- * on SakuraNovel (plus offline fallback for the 4 SakuraNovel-linked featured novels),
- * ensuring every single novel in LITERATE can be read immediately.
- */
 object LocalNovelChapters {
 
     fun getChapterContent(novelId: String, chapterNumber: Int): String? {
@@ -395,7 +390,7 @@ object LocalNovelChapters {
                 Jalan keabadian bukan untuk mereka yang lemah. Dan Wang Lin telah melangkah terlalu jauh untuk berbalik arah.
             """.trimIndent()
         ),
-        // Offline fallbacks for the 4 SakuraNovel-linked featured novels (when no internet & uncached)
+
         "lotm" to mapOf(
             1 to """
                 Sakit sekali! Kepalanya terasa berdenyut hebat seolah baru saja dipukul dengan tongkat besi.

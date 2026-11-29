@@ -157,12 +157,8 @@ object YouTubeMusicApi {
         }
     }
 
-    /**
-     * Resolves a playable audio stream URL for the given YouTube Music track.
-     * Returns Pair(audioUrl, supportsFullSeek).
-     */
     suspend fun resolvePlayableAudioUrl(track: ProfileMusicTrack): Pair<String, Boolean>? = withContext(Dispatchers.IO) {
-        // 1. Try YouTube InnerTube ANDROID_VR player
+
         try {
             val conn = (URL(YT_PLAYER_URL).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -209,7 +205,6 @@ object YouTubeMusicApi {
         } catch (_: Exception) {
         }
 
-        // 2. Reliable 30s audio preview fallback via iTunes Search API for the exact YT Music title + artist
         try {
             val query = URLEncoder.encode("${track.title} ${track.artist}", "UTF-8")
             val url = "https://itunes.apple.com/search?term=$query&media=music&entity=song&limit=1"

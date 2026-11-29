@@ -36,6 +36,8 @@ object SupabaseSync {
     @Volatile
     private var lastCollectionsSnapshot: String = ""
     @Volatile
+    private var lastProgressSnapshot: String = ""
+    @Volatile
     private var realtimeSyncJob: kotlinx.coroutines.Job? = null
     private val refreshLock = Any()
     private val baseUrl: String = BuildConfig.SUPABASE_URL.trimEnd('/')
@@ -920,11 +922,19 @@ object SupabaseSync {
     fun startRealtimeCollectionSync() {
         if (!isConfigured || realtimeSyncJob?.isActive == true) return
         realtimeSyncJob = scope.launch {
+            var tick = 0
             while (true) {
                 if (hasSession && isForegroundActive && System.currentTimeMillis() >= syncPauseUntilMs) {
-                    syncCollectionsFromCloudInternal(currentUserId(), currentAccessToken())
+                    val uid = currentUserId()
+                    val token = currentAccessToken()
+                    if (tick % 3 == 0) {
+                        pullCloudCollectionsAndProgress(uid, token, forceApplyCollections = false)
+                    } else {
+                        syncCollectionsFromCloudInternal(uid, token)
+                    }
+                    tick++
                 }
-                kotlinx.coroutines.delay(1500L)
+                kotlinx.coroutines.delay(2000L)
             }
         }
     }
@@ -933,7 +943,7 @@ object SupabaseSync {
         if (!hasSession || !isConfigured) return
         scope.launch {
             if (System.currentTimeMillis() >= syncPauseUntilMs) {
-                syncCollectionsFromCloudInternal(currentUserId(), currentAccessToken())
+                pullCloudCollectionsAndProgress(currentUserId(), currentAccessToken(), forceApplyCollections = false)
             }
         }
     }
@@ -1023,6 +1033,10 @@ object SupabaseSync {
                 syncPauseUntilMs = System.currentTimeMillis() + 800L
             }
         }
+    }
+
+    fun notifyCollectionChanged() {
+        collectionOrderVersion++
     }
 
     fun deleteReadingProgress(itemType: String, itemId: String) {
@@ -1334,54 +1348,69 @@ object SupabaseSync {
         return comicItems
     }
 
-    private suspend fun pullCloudCollectionsAndProgress(uid: String, token: String) {
+    private suspend fun pullCloudCollectionsAndProgress(
+        uid: String,
+        token: String,
+        forceApplyCollections: Boolean = true
+    ) {
         try {
-            val comicItems = syncCollectionsFromCloudInternal(uid, token, forceApply = true)
+            val comicItems = syncCollectionsFromCloudInternal(uid, token, forceApply = forceApplyCollections)
 
             val (rCode, rBody) = requestJson(
                 method = "GET",
                 url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&select=*",
                 bearer = token
             )
+            if (rCode !in 200..299) return
+
             val novelProgress = mutableMapOf<String, ReadingProgress>()
             val comicProgress = mutableListOf<GuestStorage.ComicProgressEntry>()
+            val progSnap = StringBuilder()
 
-            if (rCode in 200..299) {
-                val arr = JSONArray(rBody)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val itemType = obj.optString("item_type", "")
-                    val itemId = obj.optString("item_id", "")
-                    val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
-                    val totCh = obj.optInt("total_chapters", 1).coerceAtLeast(curCh)
-                    if (itemId.isBlank()) continue
+            val arr = JSONArray(rBody)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val itemType = obj.optString("item_type", "")
+                val itemId = obj.optString("item_id", "")
+                val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
+                val totCh = obj.optInt("total_chapters", 1).coerceAtLeast(curCh)
+                if (itemId.isBlank()) continue
 
-                    if (itemType == "novel") {
-                        novelProgress[itemId] = ReadingProgress(
+                progSnap.append(itemType).append('|').append(itemId)
+                    .append('|').append(curCh).append('|').append(totCh).append(';')
+
+                if (itemType == "novel") {
+                    novelProgress[itemId] = ReadingProgress(
+                        currentChapter = curCh,
+                        totalChapters = totCh,
+                        lastReadText = "Chapter $curCh/$totCh"
+                    )
+                } else if (itemType == "comic") {
+                    val matchedComic = comicItems.find { it.id == itemId }
+                    comicProgress.add(
+                        GuestStorage.ComicProgressEntry(
+                            comicId = itemId,
+                            title = matchedComic?.title ?: itemId,
+                            coverUrl = matchedComic?.coverUrl ?: "",
                             currentChapter = curCh,
                             totalChapters = totCh,
-                            lastReadText = "Chapter $curCh/$totCh"
+                            path = matchedComic?.path ?: "",
+                            updatedAt = System.currentTimeMillis()
                         )
-                    } else if (itemType == "comic") {
-                        val matchedComic = comicItems.find { it.id == itemId }
-                        comicProgress.add(
-                            GuestStorage.ComicProgressEntry(
-                                comicId = itemId,
-                                title = matchedComic?.title ?: itemId,
-                                coverUrl = matchedComic?.coverUrl ?: "",
-                                currentChapter = curCh,
-                                totalChapters = totCh,
-                                path = matchedComic?.path ?: "",
-                                updatedAt = System.currentTimeMillis()
-                            )
-                        )
-                    }
+                    )
                 }
             }
+
+            val snapStr = progSnap.toString()
+            if (!forceApplyCollections && snapStr == lastProgressSnapshot) {
+                return
+            }
+            lastProgressSnapshot = snapStr
 
             withContext(Dispatchers.Main) {
                 NovelRepository.applyCloudReadingProgress(novelProgress)
                 ComicRepository.applyCloudReadingProgress(comicProgress)
+                collectionOrderVersion++
             }
         } catch (_: Exception) {
         }

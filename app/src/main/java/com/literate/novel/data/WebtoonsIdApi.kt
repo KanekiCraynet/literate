@@ -8,10 +8,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Powered by Keiyoushi Extensions (src/all/webtoons — webtoons.com/id)
- * Provides Bahasa Indonesia LINE Webtoon Originals & Canvas titles (including WEE!!!, etc.).
- */
 object WebtoonsIdApi {
     private const val WEB_BASE = "https://www.webtoons.com"
     private const val MOBILE_BASE = "https://m.webtoons.com"

@@ -72,7 +72,6 @@ object FlipHtml5Api {
             }
         if (tocLines.isEmpty()) return emptyList()
 
-        // Find starting page index for each TOC chapter heading
         val searchStart = (tocIndex + 1).coerceAtMost(pages.size)
         val matchedStarts = ArrayList<Pair<String, Int>>()
         var cursor = searchStart

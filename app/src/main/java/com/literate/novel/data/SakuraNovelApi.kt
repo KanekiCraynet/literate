@@ -39,7 +39,6 @@ object SakuraNovelApi {
         val requestUrl = sb.toString()
         val cacheKey = "sakura_seri_$requestUrl"
 
-        // 1. Instant hit from persistent disk cache (24h TTL)
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { cached ->
             parseCachedSeriPayload(cached, page)?.let { return@withContext it }
         }
@@ -56,7 +55,7 @@ object SakuraNovelApi {
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                // Offline/error fallback to expired disk cache if available
+
                 LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
                     parseCachedSeriPayload(stale, page)?.let { return@withContext it }
                 }
@@ -70,7 +69,6 @@ object SakuraNovelApi {
                 return@withContext SakuraPageResult(emptyList(), false, total)
             }
 
-            // Save wrapped response (with total & totalPages) to disk cache
             val wrapper = JSONObject().apply {
                 put("total", total)
                 put("totalPages", totalPages)
@@ -82,7 +80,7 @@ object SakuraNovelApi {
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            // Offline fallback to expired cache
+
             LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
                 parseCachedSeriPayload(stale, page)?.let { return@withContext it }
             }
@@ -268,7 +266,7 @@ object SakuraNovelApi {
 
     suspend fun fetchChapterContent(postId: Int): String? = withContext(Dispatchers.IO) {
         val cacheKey = "sakura_post_content_v3_$postId"
-        // Chapter text is immutable; reuse disk cache immediately for instant offline reading
+
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cached ->
             if (cached.isNotBlank()) return@withContext cached
         }
@@ -306,7 +304,7 @@ object SakuraNovelApi {
     private fun htmlToReadableParagraphs(html: String): String {
         if (html.isBlank()) return ""
         var text = AutoTranslator.preserveInlineImages(html, "https://sakuranovel.id")
-            // Replace hotlink-protected SakuraNovel CH*-IMG* URLs with open official CDN mirrors when available
+
             .replace(Regex("""\[\[IMG:https?://sakuranovel\.id/wp-content/uploads/[^/\]]+/[^/\]]+/CH1-IMG\d+\.[^\]\s]+\]\]""", RegexOption.IGNORE_CASE)) {
                 "[[IMG:https://static.wikia.nocookie.net/the-regressor-and-the-blind-saint/images/e/e2/Official_Image_%28Chapter_1%29.png/revision/latest]]"
             }
@@ -319,18 +317,17 @@ object SakuraNovelApi {
             .replace(Regex("""\[\[IMG:https?://sakuranovel\.id/wp-content/uploads/[^/\]]+/[^/\]]+/CH4-IMG\d+\.[^\]\s]+\]\]""", RegexOption.IGNORE_CASE)) {
                 "[[IMG:https://static.wikia.nocookie.net/the-regressor-and-the-blind-saint/images/9/9b/Official_Image_%28Chapter_4%29.png/revision/latest]]"
             }
-            // Strip scripts, styles, and HTML comments
+
             .replace(Regex("<script[^>]*>[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<style[^>]*>[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<!--[\\s\\S]*?-->"), "")
-            // Convert block breaks & line breaks into newlines
+
             .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("</(p|div|h[1-6]|li|blockquote|tr)>", RegexOption.IGNORE_CASE), "\n\n")
             .replace(Regex("<hr\\s*/?>", RegexOption.IGNORE_CASE), "\n\n———\n\n")
-            // Strip all remaining HTML tags
+
             .replace(Regex("<[^>]*>"), "")
 
-        // Decode HTML entities (named + numeric)
         text = decodeAllEntities(text)
             .replace("& bdquo;", "“")
             .replace("&ldquo;", "“")
@@ -338,7 +335,6 @@ object SakuraNovelApi {
             .replace("\r\n", "\n")
             .replace("\r", "\n")
 
-        // Normalize into clean paragraphs
         return text
             .split("\n")
             .map { it.trim().replace(Regex("[ \\t]+"), " ") }
@@ -374,14 +370,13 @@ object SakuraNovelApi {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
 
-        // Decode remaining decimal numeric entities &#NNNN;
         result = Regex("&#(\\d+);").replace(result) { m ->
             val code = m.groupValues[1].toIntOrNull()
             if (code != null && code in 32..0x10FFFF) {
                 String(Character.toChars(code))
             } else ""
         }
-        // Decode remaining hex numeric entities &#xHHHH;
+
         result = Regex("&#[xX]([0-9a-fA-F]+);").replace(result) { m ->
             val code = m.groupValues[1].toIntOrNull(16)
             if (code != null && code in 32..0x10FFFF) {

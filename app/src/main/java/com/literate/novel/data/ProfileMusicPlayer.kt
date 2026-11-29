@@ -39,7 +39,18 @@ object ProfileMusicPlayer {
     private var currentErrorCallback: (String) -> Unit = {}
     private var usingWebView: Boolean = false
     private var pendingStartSec: Int = 0
+    @Volatile
+    private var isProfileActive: Boolean = false
     private val scope = CoroutineScope(Dispatchers.Main)
+
+    fun setProfileActive(active: Boolean) {
+        isProfileActive = active
+        if (!active) {
+            stop(unloadWebView = true)
+        } else {
+            try { webView?.onResume() } catch (_: Exception) {}
+        }
+    }
 
     var currentVideoId by mutableStateOf<String?>(null)
         private set
@@ -84,13 +95,17 @@ object ProfileMusicPlayer {
                 fun onPlaying(actualSec: Double, durationSec: Double) {
                     Log.d("ProfileMusic", "YT WebView onPlaying actualSec=$actualSec duration=$durationSec")
                     scope.launch {
+                        if (!isProfileActive) {
+                            stop(unloadWebView = true)
+                            return@launch
+                        }
                         if (usingWebView && currentVideoId != null) {
                             if (durationSec > 10.0) {
                                 actualDurationSeconds = durationSec.toInt()
                             }
                             isLoading = false
                             isPlaying = true
-                            start30sTimer()
+                            start30sTimer(actualSec.toFloat())
                         }
                     }
                 }
@@ -173,10 +188,11 @@ object ProfileMusicPlayer {
     }
 
     fun preload(track: ProfileMusicTrack) {
-        if (!NovelRepository.isLoggedIn) return
+        if (!NovelRepository.isLoggedIn || !isProfileActive) return
         if (isPlaying || isLoading) return
         if (loadedWebVideoId == track.videoId) return
         val wv = webView ?: return
+        try { wv.onResume() } catch (_: Exception) {}
         isPreloadingWebView = true
         loadedWebVideoId = track.videoId
         pendingStartSec = track.startSeconds.coerceAtLeast(0)
@@ -250,14 +266,18 @@ object ProfileMusicPlayer {
         view?.evaluateJavascript(js, null)
     }
 
-    private fun start30sTimer() {
+    private fun start30sTimer(initialSec: Float = pendingStartSec.toFloat()) {
         timerJob?.cancel()
-        progressFraction = 0f
-        currentPositionSeconds = pendingStartSec.toFloat()
+        progressFraction = ((initialSec - pendingStartSec).coerceAtLeast(0f) / 30f).coerceIn(0f, 1f)
+        currentPositionSeconds = initialSec
         timerJob = scope.launch {
-            val startAtMs = System.currentTimeMillis()
+            val baseMediaPosMs = mediaPlayer?.let { runCatching { it.currentPosition }.getOrNull() } ?: 0
             while (isPlaying) {
-                delay(150)
+                if (!isProfileActive) {
+                    stop(unloadWebView = true)
+                    break
+                }
+                delay(80)
                 if (usingWebView && webView != null) {
                     val pollJs = """
                         (function(){
@@ -282,24 +302,28 @@ object ProfileMusicPlayer {
                         if (isPlaying) {
                             isAudioOutputting = active
                         }
-                        if (sec >= 0f && isPlaying) {
+                        if (sec >= 0f && isPlaying && active) {
                             val rel = (sec - pendingStartSec).coerceAtLeast(0f)
                             progressFraction = (rel / 30f).coerceIn(0f, 1f)
-                            currentPositionSeconds = pendingStartSec + rel
+                            currentPositionSeconds = sec
                             if (rel >= 30f) {
                                 stop()
                             }
                         }
                     }
                 } else {
-                    isAudioOutputting = isPlaying
-                    val elapsed = (System.currentTimeMillis() - startAtMs).coerceAtLeast(0L)
-                    val relSec = elapsed / 1000f
-                    progressFraction = (elapsed / 30_000f).coerceIn(0f, 1f)
-                    currentPositionSeconds = pendingStartSec + relSec
-                    if (elapsed >= 30_000L) {
-                        stop()
-                        break
+                    val mp = mediaPlayer
+                    val posMs = mp?.let { runCatching { it.currentPosition }.getOrNull() } ?: baseMediaPosMs
+                    val mpPlaying = mp?.let { runCatching { it.isPlaying }.getOrNull() } ?: false
+                    isAudioOutputting = isPlaying && mpPlaying
+                    if (isPlaying && mpPlaying) {
+                        val relSec = ((posMs - baseMediaPosMs).coerceAtLeast(0)) / 1000f
+                        progressFraction = (relSec / 30f).coerceIn(0f, 1f)
+                        currentPositionSeconds = pendingStartSec + relSec
+                        if (relSec >= 30f) {
+                            stop()
+                            break
+                        }
                     }
                 }
             }
@@ -450,20 +474,24 @@ object ProfileMusicPlayer {
         return (ratio * totalPreviewMs * 0.78f).toInt().coerceIn(0, (totalPreviewMs - 2000).coerceAtLeast(0))
     }
 
-    fun stop() {
+    fun stop(unloadWebView: Boolean = false) {
         playbackJob?.cancel()
         playbackJob = null
         timerJob?.cancel()
         timerJob = null
-        if (usingWebView) {
-            try {
-                val resetSec = pendingStartSec.coerceAtLeast(0)
-                webView?.evaluateJavascript(
-                    "if(window.__litPoll)clearInterval(window.__litPoll);var v=document.querySelector('video');if(v){v.pause();if(Math.abs(v.currentTime-$resetSec)>1.5)v.currentTime=$resetSec;}",
-                    null
-                )
-            } catch (_: Exception) {
+        isPreloadingWebView = false
+        try {
+            val resetSec = pendingStartSec.coerceAtLeast(0)
+            webView?.evaluateJavascript(
+                "if(window.__litPoll)clearInterval(window.__litPoll);var v=document.querySelector('video');if(v){v.muted=true;v.pause();if(Math.abs(v.currentTime-$resetSec)>1.5)v.currentTime=$resetSec;}",
+                null
+            )
+            if (unloadWebView) {
+                loadedWebVideoId = null
+                webView?.loadUrl("about:blank")
+                webView?.onPause()
             }
+        } catch (_: Exception) {
         }
         usingWebView = false
         try {

@@ -7,10 +7,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * English Light Novel provider (novelfire.net) with full chapters for
- * Classroom of the Elite, Re:Zero, Mushoku Tensei, etc., auto-translated to Indonesian.
- */
 object NovelFireApi {
     private const val BASE_URL = "https://novelfire.net"
     private const val USER_AGENT =

@@ -64,7 +64,7 @@ fun BerandaScreen(
             .background(BgDark),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
-        // 1. Full-Bleed Editorial Hero Showcase (Borderless, Cinema Scrim)
+
         if (spotlightNovel != null) {
         item(key = "hero_${spotlightNovel.id}") {
             Box(
@@ -187,7 +187,6 @@ fun BerandaScreen(
         }
         }
 
-        // 2. Genre Pills (Borderless Tonal Capsules)
         item {
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -215,7 +214,6 @@ fun BerandaScreen(
             }
         }
 
-        // 3. Lanjutkan Membaca (Only shown if user has active reading progress)
         if (readingNovels.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(22.dp))
@@ -292,7 +290,6 @@ fun BerandaScreen(
             }
         }
 
-        // 4. Novel Pilihan (Borderless Editorial Book Shelf)
         item {
             Spacer(modifier = Modifier.height(24.dp))
             SectionHeader(
@@ -318,7 +315,6 @@ fun BerandaScreen(
             }
         }
 
-        // 5. Katalog Terjemahan (Clean 3-Column Bookstore Shelf — Zero Card Borders)
         if (catalogNovels.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(26.dp))

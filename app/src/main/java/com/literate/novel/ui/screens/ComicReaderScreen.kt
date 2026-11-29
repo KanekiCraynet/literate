@@ -190,7 +190,6 @@ fun ComicReaderScreen(
         restoredScrollForChapter = true
     }
 
-    // Seamless continuous bridge: pre-fetch & append next chapter when approaching end
     LaunchedEffect(comicId, currentChapterNumber, streamEntries.size, isLoadingPages) {
         if (isLoadingPages || streamEntries.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
@@ -283,7 +282,7 @@ fun ComicReaderScreen(
             .fillMaxSize()
             .background(BgDark)
     ) {
-        // Top Bar (hidden in Fullscreen mode)
+
         if (!isFullscreen) {
             Surface(
                 color = SurfaceDark,
@@ -393,7 +392,6 @@ fun ComicReaderScreen(
             }
         }
 
-        // Comic Vertical Webtoon / Manga Scroll Body (tap toggles Fullscreen)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -513,7 +511,6 @@ fun ComicReaderScreen(
             }
         }
 
-        // Bottom Bar with Progress Bar + Percentage (hidden in Fullscreen mode)
         if (!isFullscreen) {
             Surface(
                 color = SurfaceDark,

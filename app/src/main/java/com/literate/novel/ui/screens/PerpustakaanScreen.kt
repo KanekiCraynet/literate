@@ -127,7 +127,7 @@ fun PerpustakaanScreen(
             .background(BgDark)
             .padding(horizontal = 16.dp)
     ) {
-        // 1. Header Title & Subtitle
+
         item {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
@@ -145,7 +145,6 @@ fun PerpustakaanScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 2. Dual Stats Container (5 Koleksi | 1 Dirating)
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -160,7 +159,7 @@ fun PerpustakaanScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left: Koleksi
+
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.weight(1f)
@@ -179,7 +178,6 @@ fun PerpustakaanScreen(
                         )
                     }
 
-                    // Divider
                     Box(
                         modifier = Modifier
                             .width(1.dp)
@@ -187,7 +185,6 @@ fun PerpustakaanScreen(
                             .background(DividerDark)
                     )
 
-                    // Right: Disimpan
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.weight(1f)
@@ -210,7 +207,6 @@ fun PerpustakaanScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 3. Filter Pills [Semua (N)], [Disimpan (N)], [Dirating]
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -236,7 +232,6 @@ fun PerpustakaanScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
 
-        // 4. Section: Lanjutkan Membaca
         if (selectedFilterIndex == 0) {
             item {
                 SectionHeader(title = "Lanjutkan Membaca")
@@ -364,7 +359,7 @@ fun PerpustakaanScreen(
                     border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        // Top row: SEDANG DIBACA + menu
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -398,7 +393,6 @@ fun PerpustakaanScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Middle row: Thumbnail + Details
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 modifier = Modifier.size(width = 48.dp, height = 66.dp),
@@ -434,7 +428,6 @@ fun PerpustakaanScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Bottom progress row: Chapter X / Y and percentage
                         if (progress != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -453,7 +446,7 @@ fun PerpustakaanScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            // Custom progress line
+
                             LinearProgressIndicator(
                                 progress = { progress.percentage / 100f },
                                 modifier = Modifier
@@ -470,7 +463,6 @@ fun PerpustakaanScreen(
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
 
-        // 5. Section: Disimpan untuk Nanti
         if (selectedFilterIndex != 2) {
             val rawMap = LinkedHashMap<String, Any>().apply {
                 savedComics.forEach { put("c_${it.id}", it) }
@@ -598,7 +590,6 @@ fun PerpustakaanScreen(
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
 
-        // 6. Section: Selesai Dibaca
         if (selectedFilterIndex == 0) {
             item {
                 SectionHeader(title = "Selesai Dibaca")
@@ -682,7 +673,6 @@ fun PerpustakaanScreen(
                         HorizontalDivider(color = DividerDark, thickness = 0.5.dp)
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Bottom action: Bacaan dituntaskan
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically

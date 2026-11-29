@@ -8,10 +8,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Shinigami ID API client (https://s1.shinigami.mx / https://api.shinigami.io/v1).
- * Provides 1,600+ Bahasa Indonesia Manga, Manhwa, and Manhua titles with fast JSON endpoints.
- */
 object ShinigamiApi {
     private const val API_BASE = "https://api.shinigami.io/v1"
     private const val ORIGIN = "https://s1.shinigami.mx"
@@ -136,11 +132,31 @@ object ShinigamiApi {
         }
     }
 
+    suspend fun fetchMetaById(mangaId: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        val cleanId = mangaId.removePrefix("sg_").trim()
+        if (cleanId.isBlank()) return@withContext null
+        val detailUrl = "$API_BASE/manga/detail/$cleanId"
+        val detailKey = "shinigami_detail_$cleanId"
+        val detailJson = LiterateCache.getCachedApiResponse(detailKey, allowExpired = false)
+            ?: httpGet(detailUrl)?.also { LiterateCache.putCachedApiResponse(detailKey, it) }
+            ?: LiterateCache.getCachedApiResponse(detailKey, allowExpired = true)
+            ?: return@withContext null
+        try {
+            val d = JSONObject(detailJson).optJSONObject("data") ?: return@withContext null
+            val title = d.optString("title").trim()
+            if (title.isBlank()) return@withContext null
+            val cover = d.optString("cover_portrait_url").trim()
+                .ifBlank { d.optString("cover_image_url").trim() }
+            title to cover
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val mangaId = comic.id.removePrefix("sg_")
         var updatedComic = comic
 
-        // Fetch detail metadata if synopsis or genres are missing
         if (updatedComic.synopsis.isBlank() || updatedComic.genres.isEmpty()) {
             val detailUrl = "$API_BASE/manga/detail/$mangaId"
             val detailKey = "shinigami_detail_$mangaId"
@@ -162,7 +178,6 @@ object ShinigamiApi {
             }
         }
 
-        // Fetch full chapter list with cursor/page pagination
         val allChapters = ArrayList<Pair<Double, ComicChapter>>()
         val seenIds = HashSet<String>()
         var cursor: String? = null

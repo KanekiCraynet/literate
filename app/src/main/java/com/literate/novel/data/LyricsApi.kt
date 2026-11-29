@@ -49,7 +49,7 @@ object LyricsApi {
     private fun estimateBpmFromLyrics(lyrics: List<LyricLine>): Float {
         val span = (lyrics.last().timeSec - lyrics.first().timeSec).coerceAtLeast(1f)
         val avgGap = span / (lyrics.size - 1).coerceAtLeast(1)
-        // ~1.8s/line = fast (~145 BPM), ~5.0s/line = slow (~68 BPM)
+
         val t = ((5.0f - avgGap) / (5.0f - 1.8f)).coerceIn(0f, 1f)
         return 68f + t * (145f - 68f)
     }

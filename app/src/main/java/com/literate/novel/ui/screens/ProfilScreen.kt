@@ -213,10 +213,10 @@ fun ProfilScreen(
             .fillMaxSize()
             .background(BgDark)
     ) {
-        // 1. TikTok-style Banner + Overlapping Centered Avatar & Identity
+
         item {
             Box(modifier = Modifier.fillMaxWidth()) {
-                // Top Banner Background
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -251,7 +251,6 @@ fun ProfilScreen(
                     )
                 }
 
-                // Left PP + Right (Name & Stats below banner), followed by Left-Aligned Bio + Music + Edit Profil
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -365,7 +364,6 @@ fun ProfilScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Compact Rounded Profile Music Pill (30s YT Music) + Bottom-to-Top Scrolling Lyrics
                     if (profileMusic != null) {
                         val isPlayingThis = ProfileMusicPlayer.currentVideoId == profileMusic.videoId &&
                             ProfileMusicPlayer.isPlaying
@@ -540,7 +538,6 @@ fun ProfilScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Full-width Edit Profil Button
                     Button(
                         onClick = onNavigateToAccountInfo,
                         modifier = Modifier
@@ -563,7 +560,6 @@ fun ProfilScreen(
             Spacer(modifier = Modifier.height(22.dp))
         }
 
-        // 2. Genre Favorit
         item {
             val accurateGenres = remember(
                 NovelRepository.novels.toList(),
@@ -611,7 +607,6 @@ fun ProfilScreen(
             Spacer(modifier = Modifier.height(22.dp))
         }
 
-        // 3. Koleksi (TikTok-style 3-column grid)
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SectionHeader(
@@ -810,7 +805,7 @@ private fun MiniAudioSpectrum(
     lyrics: List<LyricLine>,
     modifier: Modifier = Modifier
 ) {
-    // Determine whether the song is currently in an active vocal/beat section or a quiet gap
+
     val sectionEnergy = remember(isAudioOutputting, positionSec, lyrics) {
         if (!isAudioOutputting) {
             0f
@@ -819,7 +814,7 @@ private fun MiniAudioSpectrum(
         } else {
             val firstTime = lyrics.first().timeSec
             if (positionSec < firstTime - 1.5f) {
-                // Quiet intro before vocals start
+
                 0.14f
             } else {
                 val curIdx = lyrics.indexOfLast { it.timeSec <= positionSec + 0.25f }
@@ -831,9 +826,9 @@ private fun MiniAudioSpectrum(
                     val sinceLine = (positionSec - cur.timeSec).coerceAtLeast(0f)
                     val gapToNext = if (next != null) (next.timeSec - cur.timeSec) else 4f
                     when {
-                        // Long gap between lyrics (quiet break / instrumental pause) -> flatten out
+
                         gapToNext > 5.5f && sinceLine > 3.2f -> 0.10f
-                        // Active singing window right after line starts
+
                         sinceLine <= 2.6f -> 0.95f
                         else -> 0.45f
                     }
@@ -867,7 +862,7 @@ private fun MiniAudioSpectrum(
 
         val path = Path()
         val steps = 140
-        // Contrast curve: slow songs (~65-80 BPM) move gently; fast songs (~130-170 BPM) move briskly
+
         val norm = ((bpm - 60f) / 100f).coerceIn(0f, 1.25f)
         val tempoHz = 0.55f + norm * 0.7f + norm * norm * 2.5f
         val beatPulse = kotlin.math.abs(kotlin.math.sin((timeSec * tempoHz * kotlin.math.PI).toDouble())).toFloat()

@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
-// Reactive app theme palette — updates live when user changes theme in Pengaturan
 var BgDark by mutableStateOf(Color(0xFF000000))
 var SurfaceDark by mutableStateOf(Color(0xFF0F0F16))
 var CardDark by mutableStateOf(Color(0xFF12121A))
@@ -92,7 +91,7 @@ fun applyAppTheme(themeName: String) {
             ButtonDarkBorder = Color(0xFFD1D5DB)
             DividerDark = Color(0xFFE5E7EB)
         }
-        else -> { // AMOLED
+        else -> {
             BgDark = Color(0xFF000000)
             SurfaceDark = Color(0xFF0F0F16)
             CardDark = Color(0xFF12121A)

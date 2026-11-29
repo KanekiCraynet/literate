@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Initialize 2-layer RAM + persistent Disk Cache (up to 150 MB), Downloads & local Guest storage
+
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
         GuestStorage.init(applicationContext)
@@ -141,13 +141,11 @@ fun LiterateApp(
 
     val context = androidx.compose.ui.platform.LocalContext.current
 
-    // Load bundled SakuraNovel catalog off the main UI thread for smooth startup
     LaunchedEffect(Unit) {
         NovelRepository.loadBundledSakuraCatalogAsync()
         AppUpdater.checkForUpdate(context)
     }
 
-    // Full-screen Novel Reader Mode
     val activeReading = readingTarget
     if (activeReading != null) {
         ReaderScreen(
@@ -158,7 +156,6 @@ fun LiterateApp(
         return
     }
 
-    // Full-screen Comic (Manga / Manhwa / Webtoon) Reader Mode
     val activeComicReading = comicReadingTarget
     if (activeComicReading != null) {
         ComicReaderScreen(
@@ -169,12 +166,10 @@ fun LiterateApp(
         return
     }
 
-    // Dialog states
     var ratingNovelTarget by remember { mutableStateOf<Novel?>(null) }
     var showAuthDialog by remember { mutableStateOf(false) }
     var isSignUpDialog by remember { mutableStateOf(false) }
 
-    // Sidebar Drawer State
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var showSidebarLogoutDialog by remember { mutableStateOf(false) }
     var cacheSizeLabel by remember { mutableStateOf("0 B") }
@@ -201,7 +196,6 @@ fun LiterateApp(
         }
     }
 
-    // Refresh cache size & check for updates whenever sidebar opens
     LaunchedEffect(drawerState.isOpen) {
         if (drawerState.isOpen) {
             AppUpdater.checkForUpdate(context)
@@ -253,7 +247,7 @@ fun LiterateApp(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 16.dp)
                 ) {
-                    // Sidebar Brand Header
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -281,7 +275,6 @@ fun LiterateApp(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // User Profile Summary Card in Sidebar
                     Surface(
                         color = InputBg,
                         shape = RoundedCornerShape(12.dp),
@@ -408,7 +401,6 @@ fun LiterateApp(
                         Spacer(modifier = Modifier.height(10.dp))
                     }
 
-                    // Persistent Cache Status & Clear Button
                     Surface(
                         color = InputBg,
                         shape = RoundedCornerShape(10.dp),
@@ -546,7 +538,7 @@ fun LiterateApp(
                         com.literate.novel.data.ProfileMusicPlayer.stop()
                     }
                 }
-                // Keep HorizontalPager persistently mounted so Back navigation never recreates tabs or glitches
+
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
@@ -656,9 +648,7 @@ fun LiterateApp(
                     activeOverlayKey.isEmpty() &&
                     currentSubScreen == AppSubScreen.NONE
                 LaunchedEffect(isViewingProfil) {
-                    if (!isViewingProfil) {
-                        com.literate.novel.data.ProfileMusicPlayer.stop()
-                    }
+                    com.literate.novel.data.ProfileMusicPlayer.setProfileActive(isViewingProfil)
                 }
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
@@ -855,7 +845,6 @@ fun LiterateApp(
         }
     }
 
-    // System Back: close sub-screens cleanly and close open sidebar drawer without exiting APK
     androidx.activity.compose.BackHandler(
         enabled = currentSubScreen != AppSubScreen.NONE && detailNovelId == null && detailComicId == null
     ) {
@@ -865,7 +854,6 @@ fun LiterateApp(
         coroutineScope.launch { drawerState.close() }
     }
 
-    // Sidebar Logout Dialog
     if (showSidebarLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showSidebarLogoutDialog = false },
@@ -894,7 +882,6 @@ fun LiterateApp(
         )
     }
 
-    // Auth Dialog
     if (showAuthDialog) {
         AuthDialog(
             isSignUp = isSignUpDialog,

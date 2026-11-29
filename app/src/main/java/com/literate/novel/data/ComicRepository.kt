@@ -8,12 +8,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 object ComicRepository {
 
-    // Live Keiyoushi Extensions (Komiku ID) catalog + curated fallback
     var comics by mutableStateOf<List<ComicItem>>(emptyList())
         private set
 
@@ -32,6 +32,7 @@ object ComicRepository {
 
     private val loadingDetails = mutableStateMapOf<String, Boolean>()
     private val comicLookup = mutableMapOf<String, ComicItem>()
+    private val repoScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     var comicBookshelves by mutableStateOf(GuestStorage.loadComicBookshelves())
         private set
@@ -39,13 +40,6 @@ object ComicRepository {
     init {
         for (c in GuestStorage.loadBookmarkedComicMetas()) {
             comicLookup.putIfAbsent(c.id, c)
-        }
-        // Clean up stale broken comic progress entries (e.g. raw ID saved as title)
-        for (entry in GuestStorage.loadAllComicProgress()) {
-            if (entry.title.isBlank() || entry.title == entry.comicId) {
-                GuestStorage.removeComicProgressEntry(entry.comicId)
-                SupabaseSync.deleteReadingProgress("comic", entry.comicId)
-            }
         }
     }
 
@@ -129,15 +123,99 @@ object ComicRepository {
         GuestStorage.saveComicBookshelves(shelves)
     }
 
+    fun cleanComicTitle(raw: String): String = raw
+        .replace(Regex("""^(?:Baca\s+(?:Komik|Manga|Manhwa|Manhua)\s+)""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s*(?:Bahasa\s+Indonesia|Sub\s+Indo|Indonesia)\s*$""", RegexOption.IGNORE_CASE), "")
+        .trim()
+
+    private fun isUuidLike(text: String): Boolean {
+        val clean = text.removePrefix("sg_").removePrefix("md_").trim()
+        return Regex("""^[0-9a-fA-F]{8}[-\s][0-9a-fA-F]{4}[-\s][0-9a-fA-F]{4}[-\s][0-9a-fA-F]{4}[-\s][0-9a-fA-F]{12}$""")
+            .matches(clean)
+    }
+
+    private fun readableTitleFromId(id: String): String {
+        val slug = id
+            .removePrefix("wz_manga_")
+            .removePrefix("wz_manhwa_")
+            .removePrefix("wz_")
+            .removePrefix("ki_")
+            .removePrefix("km_")
+            .removePrefix("sg_")
+            .removePrefix("md_")
+            .removePrefix("wt_")
+        if (isUuidLike(slug)) return ""
+        return cleanComicTitle(
+            slug.replace('-', ' ').replace('_', ' ').trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } }
+        ).ifBlank { id }
+    }
+
+    private val resolvingMetaIds = java.util.Collections.synchronizedSet(HashSet<String>())
+
     fun applyCloudReadingProgress(entries: List<GuestStorage.ComicProgressEntry>) {
-        for (entry in entries) {
-            if (entry.title.isBlank() || entry.title == entry.comicId) {
-                GuestStorage.removeComicProgressEntry(entry.comicId)
-                SupabaseSync.deleteReadingProgress("comic", entry.comicId)
-                continue
+        val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
+        val toResolve = ArrayList<String>()
+        val normalized = entries.map { entry ->
+            val prev = existingById[entry.comicId]
+            val mem = getComicById(entry.comicId)
+            val rawTitle = when {
+                entry.title.isNotBlank() && entry.title != entry.comicId && !isUuidLike(entry.title) -> entry.title
+                mem != null && mem.title.isNotBlank() && mem.title != mem.id && !isUuidLike(mem.title) -> mem.title
+                prev != null && prev.title.isNotBlank() && prev.title != prev.comicId && !isUuidLike(prev.title) -> prev.title
+                else -> readableTitleFromId(entry.comicId)
             }
-            ensureComicRegistered(entry)
-            GuestStorage.saveComicProgressEntry(entry)
+            val cleanTitle = cleanComicTitle(rawTitle).ifBlank { "Memuat komik..." }
+            val cover = entry.coverUrl
+                .ifBlank { mem?.coverUrl.orEmpty() }
+                .ifBlank { prev?.coverUrl.orEmpty() }
+            val path = entry.path
+                .ifBlank { mem?.path.orEmpty() }
+                .ifBlank { prev?.path.orEmpty() }
+
+            if ((rawTitle.isBlank() || cover.isBlank()) && entry.comicId.startsWith("sg_")) {
+                toResolve.add(entry.comicId)
+            }
+
+            val fixed = entry.copy(
+                title = cleanTitle,
+                coverUrl = cover,
+                path = path
+            )
+            ensureComicRegistered(fixed)
+            fixed
+        }
+        GuestStorage.replaceAllComicProgress(normalized)
+
+        for (cid in toResolve.distinct()) {
+            if (!resolvingMetaIds.add(cid)) continue
+            repoScope.launch {
+                try {
+                    val meta = ShinigamiApi.fetchMetaById(cid) ?: return@launch
+                    val (realTitle, realCover) = meta
+                    val cleaned = cleanComicTitle(realTitle).ifBlank { realTitle }
+                    val curList = GuestStorage.loadAllComicProgress()
+                    val target = curList.find { it.comicId == cid } ?: return@launch
+                    val updated = target.copy(
+                        title = cleaned,
+                        coverUrl = realCover.ifBlank { target.coverUrl }
+                    )
+                    GuestStorage.saveComicProgressEntry(updated)
+                    comicLookup[cid]?.let { old ->
+                        comicLookup[cid] = old.copy(
+                            title = cleaned,
+                            coverUrl = realCover.ifBlank { old.coverUrl }
+                        )
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        SupabaseSync.notifyCollectionChanged()
+                    }
+                } finally {
+                    resolvingMetaIds.remove(cid)
+                }
+            }
         }
     }
 
@@ -220,7 +298,6 @@ object ComicRepository {
             tasks.awaitAll().flatten()
         }
 
-        // Only query fallback/AniList alias sources if primary returned nothing
         if (rawAll.isEmpty()) {
             variants = withTimeoutOrNull(1000L) { SearchAliasHelper.resolveComicAliases(trimmed) } ?: variants
             val altQuery = variants.getOrNull(1)
@@ -241,14 +318,14 @@ object ComicRepository {
         val dedupedById = rawAll.filter { seenIds.add(it.id) }
 
         fun sourcePriority(id: String): Int = when {
-            id.startsWith("sg_") -> 50 // Shinigami ID (Indonesian, huge & complete catalog)
-            id.startsWith("ki_") -> 48 // KomikIndo ID (Indonesian, reliable active CDN)
-            id.startsWith("wz_") -> 44 // Wurmz ID (Indonesian scanlations)
-            id.startsWith("km_") -> 40 // Komiku ID (Indonesian)
-            id.startsWith("md_") -> 26 // MangaDex (ID + EN complete chapters)
-            id.startsWith("wt_") -> 20 // Webtoon ID (lower priority if Daily Pass 7 ch)
-            id.startsWith("wc_") -> 18 // WeebCentral (English full chapters)
-            else -> 12                 // MangaPill fallback
+            id.startsWith("sg_") -> 50
+            id.startsWith("ki_") -> 48
+            id.startsWith("wz_") -> 44
+            id.startsWith("km_") -> 40
+            id.startsWith("md_") -> 26
+            id.startsWith("wt_") -> 20
+            id.startsWith("wc_") -> 18
+            else -> 12
         }
 
         val scored = dedupedById.mapNotNull { item ->
@@ -267,7 +344,6 @@ object ComicRepository {
                     .thenByDescending { it.first.estimatedChapters }
             )
 
-        // Deduplicate twin/alias titles -> keep only the single entry with most chapters & best match
         val seenCanonical = HashSet<String>()
         val uniqueBest = ArrayList<ComicItem>()
         for ((item, _) in sorted) {
@@ -352,9 +428,9 @@ object ComicRepository {
             }
 
             val pagesToFetch = if (reset) {
-                (1..4).toList() // Load 40 comics immediately
+                (1..4).toList()
             } else {
-                listOf(currentPage + 1, currentPage + 2, currentPage + 3) // +30 comics per batch
+                listOf(currentPage + 1, currentPage + 2, currentPage + 3)
             }
 
             val fetched = if (typeFilter == ComicType.WEBTOON) {
@@ -423,7 +499,6 @@ object ComicRepository {
     private fun chapterNum(title: String): Double? =
         Regex("""(\d+(?:\.\d+)?)""").find(title)?.groupValues?.get(1)?.toDoubleOrNull()
 
-    /** Sort numerically and drop stray outlier chapters (e.g. 96 -> 461 jumps) in O(N log N). */
     fun sanitizeChapters(list: List<ComicChapter>): List<ComicChapter> {
         if (list.size < 3) return list
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
@@ -449,7 +524,6 @@ object ComicRepository {
                 c.copy(chapters = sanitizeChapters(c.chapters))
             }
 
-            // Override ("timpa") incomplete comics if Shinigami has a more complete Indonesian chapter list
             if (!loaded.id.startsWith("sg_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 60)) {
                 val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
                 val sgMatches = aliases.flatMap { q ->
@@ -474,7 +548,6 @@ object ComicRepository {
                 }
             }
 
-            // If chapters are empty or incomplete (< 25), check MangaDex Indonesian & Komiku/KomikIndo for more chapters
             if (loaded.chapters.isEmpty() || loaded.chapters.size < 25) {
                 if (!loaded.id.startsWith("md_")) {
                     val mdMatches = withTimeoutOrNull(2500L) { MangaDexApi.searchComics(loaded.title, loaded.type, page = 1) }.orEmpty()
@@ -512,7 +585,6 @@ object ComicRepository {
                 }
             }
 
-            // Only check Wurmz fallback when chapters look incomplete (< 40) or from Webtoon Daily Pass
             if (!loaded.id.startsWith("wz_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 40)) {
                 val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
                 val wurmzMatches = aliases.flatMap { q ->

@@ -125,7 +125,6 @@ fun ReaderScreen(
     var loadError by remember { mutableStateOf(false) }
     var retryKey by remember { mutableStateOf(0) }
 
-    // Persisted Reader preferences (saved locally on device)
     val initialPrefs = remember { GuestStorage.loadReaderPrefs() }
     var themeMode by remember {
         mutableStateOf(
@@ -151,12 +150,10 @@ fun ReaderScreen(
     var showChapterListDialog by remember { mutableStateOf(false) }
     var showWordReplaceDialog by remember { mutableStateOf(false) }
 
-    // Per-novel custom word replacement rules (strictly scoped to this novelId)
     var wordRules by remember(novelId) {
         mutableStateOf(GuestStorage.loadWordReplacements(novelId))
     }
 
-    // Fresh scroll state per chapter + restore saved position if opening same chapter
     val listState = remember(novelId, currentChapterNumber) { LazyListState() }
     val scope = rememberCoroutineScope()
 
@@ -167,7 +164,6 @@ fun ReaderScreen(
     val currentChapter: ChapterItem? = chapters.getOrNull(currentIndex)
     val isLoadingChaptersForThis = NovelRepository.isLoadingChaptersFor(novelId)
 
-    // Single sequential loader: fetch chapter list first if needed, then fetch chapter text.
     LaunchedEffect(novelId, currentChapterNumber, retryKey) {
         isLoadingContent = true
         loadError = false
@@ -182,7 +178,7 @@ fun ReaderScreen(
 
             if (needsChapterList) {
                 if (isDirectSyo) {
-                    // Don't block reader on TOC HTML for Syosetu — load chapter list in background!
+
                     scope.launch { NovelRepository.loadSakuraChaptersIfNeeded(novelId) }
                 } else {
                     NovelRepository.loadSakuraChaptersIfNeeded(novelId)
@@ -204,7 +200,6 @@ fun ReaderScreen(
                 )
             }
 
-            // If jumping directly to a chapter beyond page 1 on a SakuraNovel series, fetch that exact page
             if ((targetCh == null || targetCh.postId == null) && wpSeriId != null) {
                 val targetPage = ((currentChapterNumber - 1) / 25) + 1
                 val indexInPage = (currentChapterNumber - 1) % 25
@@ -227,7 +222,6 @@ fun ReaderScreen(
                 loadError = false
                 NovelRepository.updateReadingProgress(novelId, resolvedCh.number)
 
-                // Pre-fetch next chapter in background for instant navigation
                 val idx = latestChapters.indexOfFirst { it.number == resolvedCh.number }
                 val nextCh = if (idx >= 0) latestChapters.getOrNull(idx + 1) else null
                 if (NovelRepository.appSettings.autoPreloadNext && nextCh?.postId != null) {
@@ -311,7 +305,6 @@ fun ReaderScreen(
         )
     }
 
-    // Restore exact scroll position when chapter finishes loading
     LaunchedEffect(novelId, currentChapterNumber, paragraphs.size) {
         if (paragraphs.isNotEmpty()) {
             val saved = GuestStorage.loadReaderScrollPosition(novelId)
@@ -322,7 +315,6 @@ fun ReaderScreen(
         }
     }
 
-    // Persist exact scroll position while reading & immediately on close/leave
     LaunchedEffect(novelId, currentChapterNumber, listState) {
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .debounce(350L)
@@ -351,7 +343,6 @@ fun ReaderScreen(
         }
     }
 
-    // Real-time active chapter & reading progress percentage (tracks current + bridged chapters)
     val visibleChapterState by remember(novelId, currentChapterNumber, isLoadingContent, paragraphs.size, appendedChapters, listState) {
         derivedStateOf {
             val baseNum = currentChapter?.number ?: currentChapterNumber
@@ -438,7 +429,7 @@ fun ReaderScreen(
             .fillMaxSize()
             .background(themeMode.bg)
     ) {
-        // 1. Reader Top Bar (hidden in Fullscreen mode)
+
         if (!isFullscreen) {
             Surface(
                 color = themeMode.surface,
@@ -582,8 +573,6 @@ fun ReaderScreen(
         }
         }
 
-        // Seamless continuous bridge: immediately pre-render next chapter (no scroll wait),
-        // then append further chapters as user scrolls
         LaunchedEffect(novelId, currentChapterNumber, isLoadingContent, paragraphs.size, appSettings.autoNextChapterScroll) {
             if (isLoadingContent || paragraphs.isEmpty() || !appSettings.autoNextChapterScroll) return@LaunchedEffect
 
@@ -625,7 +614,6 @@ fun ReaderScreen(
                 }
         }
 
-        // 2. Reading Body (tap toggles Fullscreen)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -698,7 +686,7 @@ fun ReaderScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
                         verticalArrangement = Arrangement.spacedBy((fontSizeSp * 1.35f).coerceAtLeast(22f).dp)
                     ) {
-                        // Chapter Title Header
+
                         item {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
@@ -723,7 +711,6 @@ fun ReaderScreen(
                             }
                         }
 
-                        // Chapter Paragraphs
                         itemsIndexed(
                             items = paragraphs,
                             key = { idx, _ -> "p_$idx" },
@@ -732,7 +719,6 @@ fun ReaderScreen(
                             ReaderParagraphItem(paragraph = paragraph, bodyTextStyle = bodyTextStyle)
                         }
 
-                        // Seamlessly Bridged Next Chapters
                         appendedChapters.forEach { (nextCh, nextParas) ->
                             item(key = "br_${nextCh.number}") {
                                 Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
@@ -790,7 +776,6 @@ fun ReaderScreen(
             }
         }
 
-        // 3. Reader Bottom Navigation & Progress Bar (hidden in Fullscreen mode)
         if (!isFullscreen) {
             Surface(
                 color = themeMode.surface,
@@ -860,7 +845,6 @@ fun ReaderScreen(
         }
     }
 
-    // Reader Typography & Theme Settings Dialog
     if (showSettingsDialog) {
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
@@ -875,7 +859,7 @@ fun ReaderScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Theme Mode
+
                     Column {
                         Text("Tema Latar", color = TextSecondary, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(6.dp))
@@ -912,7 +896,6 @@ fun ReaderScreen(
                         }
                     }
 
-                    // Font Size
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -960,7 +943,6 @@ fun ReaderScreen(
                         }
                     }
 
-                    // Font Family
                     Column {
                         Text("Jenis Huruf", color = TextSecondary, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(6.dp))
@@ -994,7 +976,6 @@ fun ReaderScreen(
                         }
                     }
 
-                    // Line Spacing
                     Column {
                         Text("Spasi Baris", color = TextSecondary, fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(6.dp))
@@ -1036,7 +1017,6 @@ fun ReaderScreen(
         )
     }
 
-    // Chapter Switcher Dialog inside Reader
     if (showChapterListDialog) {
         var chapterQuery by remember { mutableStateOf("") }
         val filteredChapters = remember(chapters, chapterQuery) {
@@ -1162,7 +1142,6 @@ fun ReaderScreen(
         )
     }
 
-    // Per-Novel Custom Word Replacement Dialog ("Ganti Kata" - scoped strictly to this novelId)
     if (showWordReplaceDialog) {
         var fromWord by remember { mutableStateOf("") }
         var toWord by remember { mutableStateOf("") }

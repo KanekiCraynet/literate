@@ -92,7 +92,7 @@ object SearchAliasHelper {
                         (a.length >= 6 && Regex("""\b${Regex.escape(a)}\b""").containsMatchIn(norm))
                 }
             ) {
-                // Put canonical full title first so remote APIs search by full title (e.g. lotm -> lord of the mysteries)
+
                 group.forEach { out.add(it) }
             }
         }

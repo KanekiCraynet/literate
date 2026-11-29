@@ -54,7 +54,6 @@ fun JelajahScreen(
         "Thriller", "Tragedy", "Wuxia", "Xianxia", "Xuanhuan"
     )
 
-    // Live fetch from catalog whenever search/genre/status changes (debounced so typing never lags)
     LaunchedEffect(searchQuery, selectedGenre, selectedStatus) {
         val q = searchQuery.trim()
         if (q.length == 1) return@LaunchedEffect
@@ -128,7 +127,6 @@ fun JelajahScreen(
         )
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Fixed Search Box (outside LazyColumn so IME typing never stutters)
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -168,7 +166,7 @@ fun JelajahScreen(
                 .weight(1f),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            // Filter Row: Status Pills + Compact Filter Toggle (Status & Genre)
+
             item {
                 Row(
                     modifier = Modifier
@@ -369,7 +367,6 @@ fun JelajahScreen(
                 }
             }
 
-            // Pagination / Footer
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 if (NovelRepository.isLoadingRemote && combinedNovels.isNotEmpty()) {

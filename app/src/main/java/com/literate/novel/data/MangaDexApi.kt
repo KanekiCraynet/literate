@@ -8,10 +8,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * MangaDex API v5 client for searching manga, fetching Indonesian + English
- * chapter feeds, and resolving At-Home chapter page image URLs.
- */
 object MangaDexApi {
     private const val API_BASE = "https://api.mangadex.org"
     private const val USER_AGENT = "LITERATE-Android/1.0"
@@ -151,7 +147,7 @@ object MangaDexApi {
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val mangaId = comic.id.removePrefix("md_")
-        val allChapters = LinkedHashMap<String, Triple<Double, String, String>>() // key -> (num, title, path)
+        val allChapters = LinkedHashMap<String, Triple<Double, String, String>>()
 
         var offset = 0
         val limit = 500
@@ -188,7 +184,7 @@ object MangaDexApi {
                 val chPath = if (lang == "id") "md_ch_id_$chId" else "md_ch_en_$chId"
 
                 val existing = allChapters[chNumStr]
-                // Prefer Indonesian ('id') over English ('en') for the same chapter number
+
                 if (existing == null || (lang == "id" && existing.third.startsWith("md_ch_en_"))) {
                     allChapters[chNumStr] = Triple(chNum, displayTitle, chPath)
                 }

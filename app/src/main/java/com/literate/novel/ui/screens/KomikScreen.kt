@@ -95,7 +95,6 @@ fun KomikScreen(
         )
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Fixed Search Box (outside LazyColumn so IME typing never stutters)
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -135,7 +134,6 @@ fun KomikScreen(
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
 
-        // Filter Row: Type Pills + Compact Filter Toggle (Status & Genre)
         item {
             Row(
                 modifier = Modifier
@@ -473,7 +471,7 @@ fun ComicDetailScreen(
             .background(BgDark),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
-        // Hero Banner
+
         item {
             Box(
                 modifier = Modifier
@@ -569,7 +567,6 @@ fun ComicDetailScreen(
             }
         }
 
-        // Primary Read + Bookmark Buttons (Side-by-Side)
         item {
             val currentShelf = ComicRepository.getComicBookshelf(comic.id)
             Row(
@@ -642,7 +639,6 @@ fun ComicDetailScreen(
             }
         }
 
-        // Synopsis
         if (comic.synopsis.isNotBlank()) {
             item {
                 Column(
@@ -662,7 +658,6 @@ fun ComicDetailScreen(
             }
         }
 
-        // Chapters List with Download Button
         item {
             Column(
                 modifier = Modifier

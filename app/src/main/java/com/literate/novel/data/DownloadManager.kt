@@ -12,10 +12,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Persistent on-device Download Manager for both Novel chapters (text) and Comic chapters (images).
- * Stored in app.filesDir/downloads so chapters remain readable offline even if cache is cleared.
- */
 object DownloadManager {
     private var downloadsRoot: File? = null
 
@@ -67,8 +63,6 @@ object DownloadManager {
             downloadedComicChapters.putAll(foundComics)
         }
     }
-
-    // --- Novel Chapter Downloads ---
 
     fun isNovelChapterDownloaded(novelId: String, chapterNumber: Int): Boolean =
         downloadedNovelChapters[safeKey(novelId)]?.contains(chapterNumber) == true
@@ -127,8 +121,6 @@ object DownloadManager {
         val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
         downloadedNovelChapters[sId] = cur
     }
-
-    // --- Comic (Manga / Manhwa / Webtoon) Chapter Downloads ---
 
     private fun safeKey(id: String): String = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
 

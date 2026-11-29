@@ -70,7 +70,6 @@ fun SystemBarsFullscreenEffect(isFullscreen: Boolean) {
     }
 }
 
-// 2-Layer RAM + Disk Image Cache & Multi-Source Cover Resolver (MangaUpdates + AniList + MangaDex + Google Books)
 object ImageCache {
     private val resolveSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 8) }
     val imageDownloadSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 10) }
@@ -117,7 +116,6 @@ object ImageCache {
             LiterateCache.getCachedCoverUrl(cleanKey)?.let { return@withPermit it }
             if (missingCoverKeys.contains(cleanKey)) return@withPermit ""
 
-            // Multi-source cover resolver: AniList -> NovelFire -> MangaUpdates -> Kitsu -> MangaDex -> Google Books -> EN fallback -> Bing Image
             var found = fetchAniListCover(cleanTitle)
                 .ifBlank { fetchNovelFireCover(cleanTitle) }
                 .ifBlank { fetchMangaUpdatesCover(cleanTitle) }
@@ -450,7 +448,7 @@ private fun decodeDownsampledBitmap(
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
         var sampleSize = 1
-        // Limit only by width (> 1600px) so tall Webtoon strips stay razor-sharp
+
         while (boundsOpts.outWidth / sampleSize > 1600) {
             sampleSize *= 2
         }
@@ -558,10 +556,15 @@ fun NetworkImage(
     var bitmap by remember(cacheKey) {
         mutableStateOf(ImageCache.getRam(cacheKey))
     }
+    var isLoading by remember(cacheKey) {
+        mutableStateOf(bitmap == null && (url.isNotBlank() || !fallbackTitle.isNullOrBlank()))
+    }
 
     LaunchedEffect(cacheKey) {
         if (bitmap == null) {
-            val loaded = withContext(Dispatchers.IO) {
+            isLoading = true
+            try {
+                val loaded = withContext(Dispatchers.IO) {
                 try {
                     if (url.startsWith("asset://")) {
                         LiterateCache.getBitmapFromAssets(url.removePrefix("asset://"))?.let {
@@ -660,8 +663,11 @@ fun NetworkImage(
                     null
                 }
             }
-            if (loaded != null) {
-                bitmap = loaded
+                if (loaded != null) {
+                    bitmap = loaded
+                }
+            } finally {
+                isLoading = false
             }
         }
     }
@@ -707,41 +713,31 @@ fun NetworkImage(
             )
         }
     } else {
-        // Editorial book cover fallback (no ugly '[ Cover ]' wireframe!)
-        val paletteIdx = abs((fallbackTitle ?: cacheKey).hashCode()) % bookCoverPalettes.size
-        val colors = bookCoverPalettes[paletteIdx]
         val placeholderModifier = if (highRes && contentScale != ContentScale.Crop) modifier.height(320.dp) else modifier
         Box(
-            modifier = placeholderModifier.background(Brush.verticalGradient(colors))
+            modifier = placeholderModifier.background(Color(0xFF141820)),
+            contentAlignment = Alignment.Center
         ) {
-            // Subtle book-spine highlight on the left edge
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .width(4.dp)
-                    .background(Color.White.copy(alpha = 0.08f))
-            )
-            if (showPlaceholderText && !fallbackTitle.isNullOrBlank()) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(if (highRes) 26.dp else 18.dp),
+                    color = MintPrimary,
+                    strokeWidth = 2.dp
+                )
+            } else if (showPlaceholderText && !fallbackTitle.isNullOrBlank()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.Bottom
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(16.dp)
-                            .height(1.5.dp)
-                            .background(MintPrimary.copy(alpha = 0.55f))
-                    )
                     Text(
                         text = fallbackTitle,
-                        color = Color.White.copy(alpha = 0.9f),
+                        color = Color.White.copy(alpha = 0.72f),
                         fontSize = 10.sp,
                         lineHeight = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Serif,
-                        maxLines = 4,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -785,7 +781,6 @@ fun LiterateTopBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // LITERATE Badge
         Surface(
             color = MintPrimary,
             shape = RoundedCornerShape(4.dp)
@@ -924,7 +919,6 @@ fun LiterateBottomBar(
             val indicatorWidth = 36.dp
             val indicatorOffset = (slotWidth * effectivePos) + (slotWidth - indicatorWidth) / 2f
 
-            // Sliding blue/mint highlight pill that tracks horizontal swipe & glides smoothly on tap
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)

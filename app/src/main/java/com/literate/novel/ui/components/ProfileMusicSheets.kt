@@ -59,7 +59,7 @@ fun ProfileMusicPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Untuk Anda, 1: Sedang Tren, 2: Tersimpan
+    var selectedTab by remember { mutableIntStateOf(0) }
     var tracks by remember { mutableStateOf<List<ProfileMusicTrack>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
@@ -115,7 +115,7 @@ fun ProfileMusicPickerSheet(
                 .fillMaxHeight(0.86f)
                 .padding(horizontal = 16.dp)
         ) {
-            // Clean Header (no subtitle, no YT Music badge)
+
             Text(
                 text = "Pilih Musik Profil",
                 color = Color.White,
@@ -125,7 +125,6 @@ fun ProfileMusicPickerSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Search Bar
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -374,7 +373,7 @@ fun ProfileMusicTrimmerSheet(
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar: Back (←), Title, "Pasang" Mint Pill
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -419,7 +418,6 @@ fun ProfileMusicTrimmerSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Horizontal Song Card (Literate style)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -485,7 +483,6 @@ fun ProfileMusicTrimmerSheet(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Controls row: hint aligned left + Play/Stop button on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -531,7 +528,6 @@ fun ProfileMusicTrimmerSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Interactive Accurate Waveform Spectrum
             val liveDuration = if (ProfileMusicPlayer.currentVideoId == track.videoId && ProfileMusicPlayer.actualDurationSeconds > 30) {
                 ProfileMusicPlayer.actualDurationSeconds
             } else {
@@ -544,7 +540,7 @@ fun ProfileMusicTrimmerSheet(
                 val seed = (track.videoId.hashCode() and 0x7FFFFFFF).toFloat()
                 List(48) { idx ->
                     val t = idx / 47f
-                    // Realistic song energy envelope: intro -> verse -> chorus -> bridge -> chorus -> outro
+
                     val envelope = when {
                         t < 0.12f -> 0.32f + (t / 0.12f) * 0.28f
                         t < 0.28f -> 0.55f
@@ -627,7 +623,6 @@ fun ProfileMusicTrimmerSheet(
                         )
                     }
 
-                    // Start needle (jarum penanda titik awal 30s)
                     val needleTop = 6.dp.toPx()
                     val needleBottom = h - 4.dp.toPx()
                     drawLine(
@@ -642,7 +637,6 @@ fun ProfileMusicTrimmerSheet(
                         center = Offset(windowLeft, needleTop)
                     )
 
-                    // Playhead needle while playing
                     if (isPlaying) {
                         drawLine(
                             color = Color.White.copy(alpha = 0.85f),

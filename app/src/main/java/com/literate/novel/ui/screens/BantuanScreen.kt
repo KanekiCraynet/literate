@@ -68,7 +68,7 @@ fun BantuanScreen(
             .background(BgDark)
             .padding(horizontal = 16.dp)
     ) {
-        // 1. Back link
+
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -83,7 +83,6 @@ fun BantuanScreen(
             Spacer(modifier = Modifier.height(6.dp))
         }
 
-        // 2. Title & Subtitle
         item {
             Text(
                 text = "Bantuan & Tentang",
@@ -101,7 +100,6 @@ fun BantuanScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 3. Search Box
         item {
             OutlinedTextField(
                 value = searchQuery,
@@ -136,7 +134,6 @@ fun BantuanScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
 
-        // 4. Section: Pertanyaan yang Sering Diajukan (FAQ)
         item {
             SectionHeader(title = "Pertanyaan yang Sering Diajukan")
             Spacer(modifier = Modifier.height(10.dp))
@@ -189,7 +186,6 @@ fun BantuanScreen(
             }
         }
 
-        // 5. Section: Layanan Dukungan Pengguna
         item {
             Spacer(modifier = Modifier.height(20.dp))
             SectionHeader(title = "Layanan Dukungan Pengguna")
@@ -248,7 +244,6 @@ fun BantuanScreen(
             Spacer(modifier = Modifier.height(20.dp))
         }
 
-        // 6. Section: Tentang Literate
         item {
             SectionHeader(title = "Tentang Literate")
             Spacer(modifier = Modifier.height(10.dp))

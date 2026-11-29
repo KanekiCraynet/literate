@@ -61,7 +61,7 @@ fun PrivasiScreen(
             .background(BgDark)
             .padding(horizontal = 16.dp)
     ) {
-        // 1. Back link
+
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -76,7 +76,6 @@ fun PrivasiScreen(
             Spacer(modifier = Modifier.height(6.dp))
         }
 
-        // 2. Title & Subtitle
         item {
             Text(
                 text = "Privasi",
@@ -93,7 +92,6 @@ fun PrivasiScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 3. Section: Visibilitas Profil
         item {
             SectionHeader(title = "Visibilitas Profil")
             Spacer(modifier = Modifier.height(10.dp))
@@ -116,7 +114,7 @@ fun PrivasiScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Publik Option
+
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -135,7 +133,6 @@ fun PrivasiScreen(
                             }
                         }
 
-                        // Privat Option
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -166,7 +163,6 @@ fun PrivasiScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 4. Section: Aktivitas & Koleksi
         item {
             SectionHeader(title = "Aktivitas & Koleksi")
             Spacer(modifier = Modifier.height(10.dp))
@@ -187,7 +183,6 @@ fun PrivasiScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 5. Section: Data & Keamanan
         item {
             SectionHeader(title = "Data & Keamanan")
             Spacer(modifier = Modifier.height(10.dp))
@@ -234,7 +229,6 @@ fun PrivasiScreen(
             )
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Simpan Pengaturan Button
             Button(
                 onClick = {
                     NovelRepository.updatePrivacySettings(

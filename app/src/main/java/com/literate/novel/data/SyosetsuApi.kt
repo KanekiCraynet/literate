@@ -8,10 +8,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Official Syosetsu (Narou) JSON API + HTML chapter reader (1.2M+ Japanese Web/Light Novels),
- * auto-translated to Indonesian by AutoTranslator (sl=auto).
- */
 object SyosetsuApi {
     private const val API_BASE = "https://api.syosetu.com/novelapi/api/"
     private const val WEB_BASE = "https://ncode.syosetu.com"
@@ -81,7 +77,7 @@ object SyosetsuApi {
         val list = ArrayList<Novel>()
         try {
             val arr = JSONArray(jsonRaw)
-            // index 0 is metadata {"allcount": ...}
+
             for (i in 1 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val ncode = obj.optString("ncode", "").trim().lowercase()
@@ -90,8 +86,8 @@ object SyosetsuApi {
                 val writer = obj.optString("writer", "Unknown").trim().ifBlank { "Unknown" }
                 val story = obj.optString("story", "").trim()
                 val totalCh = obj.optInt("general_all_no", 1).coerceAtLeast(1)
-                val endFlag = obj.optInt("end", 1) // 0 = completed, 1 = ongoing
-                val novelType = obj.optInt("noveltype", 1) // 2 = short story (always completed)
+                val endFlag = obj.optInt("end", 1)
+                val novelType = obj.optInt("noveltype", 1)
                 val status = if (novelType == 2 || endFlag == 0) "Tamat" else "Ongoing"
                 val keyword = obj.optString("keyword", "")
                 val genres = keyword.split(Regex("""[\s　]+"""))

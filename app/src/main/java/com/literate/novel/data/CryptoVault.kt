@@ -13,12 +13,6 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Zero-Knowledge & Hardware-Backed Encryption Vault:
- * - Local storage uses Android Keystore AES-256-GCM (device-bound, unreadable outside the app).
- * - Cloud sync uses PBKDF2-HMAC-SHA256 + AES-256-GCM derived strictly on-device from the user's password,
- *   so Supabase / database admins only see opaque ciphertext ("enc:v1:...").
- */
 object CryptoVault {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val LOCAL_KEY_ALIAS = "literate_device_master_v1"

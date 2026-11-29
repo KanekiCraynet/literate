@@ -7,10 +7,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Powered by Keiyoushi Extensions (src/id/komiku — komiku.org / api.komiku.org)
- * Provides thousands of Bahasa Indonesia Manga, Manhwa, and Webtoon/Manhua titles & chapters.
- */
 object KeiyoushiComicApi {
     private const val API_BASE = "https://api.komiku.org"
     private const val WEB_BASE = "https://komiku.org"
@@ -98,7 +94,7 @@ object KeiyoushiComicApi {
             }
 
             val titleMatch = Regex("""<h3>\s*([^<]+?)\s*</h3>""").find(block)
-            val title = decodeHtml(titleMatch?.groupValues?.get(1).orEmpty())
+            val title = ComicRepository.cleanComicTitle(decodeHtml(titleMatch?.groupValues?.get(1).orEmpty()))
             if (title.isBlank()) continue
 
             val descMatch = Regex("""<p>\s*([^<]+?)\s*</p>""").find(block)

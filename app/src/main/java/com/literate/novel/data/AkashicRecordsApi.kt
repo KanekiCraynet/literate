@@ -10,13 +10,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * WordPress.com Public REST JSON API provider (public-api.wordpress.com)
- * Works reliably on Android 7+ without origin HTTP/1.1 stream drops.
- * Hosts:
- * - crimsonmagic.me (Akashic Records Vol 1-4, KonoSuba + Spin-offs, Higehiro Vol 1-2)
- * - notrans.wordpress.com (Akashic Records Vol 6-7 + Memory Records, Knight's & Magic)
- */
 object AkashicRecordsApi {
     private const val WP_API = "https://public-api.wordpress.com/rest/v1.1/sites"
     private const val USER_AGENT =

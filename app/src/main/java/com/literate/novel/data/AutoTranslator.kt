@@ -47,24 +47,19 @@ object AutoTranslator {
     private fun detectSourceLang(text: String): String {
         for (ch in text) {
             val code = ch.code
-            // Hiragana / Katakana -> Japanese
+
             if (code in 0x3040..0x30FF) return "ja"
         }
         for (ch in text) {
             val code = ch.code
-            // CJK Unified Ideographs without Kana -> Chinese
+
             if (code in 0x4E00..0x9FFF) return "zh-CN"
-            // Hangul -> Korean
+
             if (code in 0xAC00..0xD7AF) return "ko"
         }
         return "en"
     }
 
-    /**
-     * Ultra-fast EN -> ID translation for comic speech bubbles:
-     * uses on-device ML Kit (~20ms, zero network) once ready, otherwise
-     * warms up the model in background and races GTX with a tight 2.2s timeout.
-     */
     suspend fun translateEnToIdFast(text: String): String = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
         if (trimmed.isBlank()) return@withContext text
@@ -115,7 +110,6 @@ object AutoTranslator {
 
             val srcLang = detectSourceLang(trimmed)
 
-            // Engine 1 (Fastest when online): Progressive Google Translate (GTX + Clients5 POST fallback)
             val gtxOut = translateGtxProgressive(trimmed, onPartial)
             if (gtxOut != null) {
                 if (!cacheKey.isNullOrBlank() && gtxOut != text) {
@@ -124,7 +118,6 @@ object AutoTranslator {
                 return@withContext gtxOut
             }
 
-            // Engine 2 (Zero-quota fallback): Google ML Kit on-device NMT (preserves per-paragraph breaks)
             val mlKitOut = translateViaMlKit(trimmed, srcLang, onPartial)
             if (mlKitOut != null) {
                 if (!cacheKey.isNullOrBlank() && mlKitOut != text) {
@@ -228,7 +221,6 @@ object AutoTranslator {
         }
         if (cur.isNotEmpty()) batches.add(cur.toString())
 
-        // Launch ALL non-image batches concurrently right away so remaining batches don't wait behind batch[0]
         return coroutineScope {
             val jobs = batches.mapIndexed { idx, b ->
                 async {
@@ -349,7 +341,6 @@ object AutoTranslator {
             val paragraphs = text.split(Regex("""\n{2,}""")).map { it.trim() }.filter { it.isNotBlank() }
             if (paragraphs.isEmpty()) return null
 
-            // Batch short paragraphs (~450 chars) so ML Kit runs ~10x faster on long chapters
             val mlBatches = ArrayList<String>()
             val mlCur = StringBuilder()
             for (p in paragraphs) {
@@ -410,7 +401,7 @@ object AutoTranslator {
         if (chunk.length <= 450) {
             translateViaMyMemory(chunk, srcLang)?.let { return it }
         } else {
-            // Split oversized chunk into <=420 char sub-chunks for MyMemory
+
             val subOut = ArrayList<String>()
             var s = 0
             while (s < chunk.length) {

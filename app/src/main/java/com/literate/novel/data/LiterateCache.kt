@@ -11,18 +11,12 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * 2-Layer Cache System (RAM LRU + Persistent Disk Cache up to 150 MB)
- * - Images: RAM LruCache (24 MB) + Disk JPEG cache (up to 150 MB, auto-evicts oldest)
- * - API JSON (SakuraNovel catalog, search, chapters): Disk cache with 24h TTL + offline fallback
- * - Cover URL map (SakuraNovel title -> HD cover URL): Persisted JSON map on disk
- */
 object LiterateCache {
     private val INITIAL_RAM_BYTES: Int = (Runtime.getRuntime().maxMemory() / 8L)
         .toInt()
         .coerceIn(10 * 1024 * 1024, 64 * 1024 * 1024)
-    private const val MAX_DISK_IMAGE_BYTES = 150L * 1024 * 1024 // 150 MB Disk image cache
-    private const val API_TTL_MS = 24L * 60 * 60 * 1000         // 24 hours
+    private const val MAX_DISK_IMAGE_BYTES = 150L * 1024 * 1024
+    private const val API_TTL_MS = 24L * 60 * 60 * 1000
 
     @Volatile
     var isLowRamDeviceTier: Boolean = false
@@ -53,7 +47,6 @@ object LiterateCache {
         val appCtx = context.applicationContext
         appContext = appCtx
 
-        // Hardware-adaptive RAM cache sizing: ultra-light on 2GB RAM, ultra-spacious on 4GB-16GB+ RAM
         try {
             val am = appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
             val memInfo = android.app.ActivityManager.MemoryInfo()
@@ -151,8 +144,6 @@ object LiterateCache {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    // --- 1. Image RAM + Disk Cache ---
-
     fun getBitmapFromRam(key: String): Bitmap? = ramImages.get(key)
 
     @Suppress("DEPRECATION")
@@ -225,8 +216,6 @@ object LiterateCache {
         }
     }
 
-    // --- 2. Cover URL Map Persistent Cache ---
-
     fun getCachedCoverUrl(titleKey: String): String? =
         coverUrlMap[titleKey]?.takeIf { it.isNotBlank() }
 
@@ -266,8 +255,6 @@ object LiterateCache {
         }
     }
 
-    // --- 3. API Response Disk Cache (with TTL + Offline Fallback) ---
-
     fun getCachedApiResponse(cacheKey: String, allowExpired: Boolean = false): String? {
         val dir = apiDir ?: return null
         val file = File(dir, "${md5(cacheKey)}.json")
@@ -289,8 +276,6 @@ object LiterateCache {
         } catch (_: Exception) {
         }
     }
-
-    // --- 4. Cache Stats & Clear ---
 
     fun getTotalDiskCacheBytes(): Long {
         val dir = rootDir ?: return 0L

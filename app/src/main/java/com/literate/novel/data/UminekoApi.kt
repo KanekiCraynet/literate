@@ -6,10 +6,6 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Full Umineko no Naku Koro ni (Episodes 1-8, 376 chapters) provider via LPArchive,
- * auto-translated to Indonesian by AutoTranslator.
- */
 object UminekoApi {
     private const val BASE_URL = "https://lparchive.org/Umineko-no-Naku-Koro-ni"
     private const val USER_AGENT =

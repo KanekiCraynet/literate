@@ -140,7 +140,7 @@ object AppUpdater {
                 }
                 lastCheckMs = System.currentTimeMillis()
             } catch (_: Exception) {
-                // Keep silent when offline or rate-limited; button stays hidden if no update known
+
             } finally {
                 withContext(Dispatchers.Main) { isChecking = false }
             }

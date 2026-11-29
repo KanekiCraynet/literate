@@ -126,12 +126,10 @@ object MangaPillApi {
             ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
             ?: return@withContext comic
 
-        // Parse cover if missing
         val coverMatch = Regex("""<img[^>]+data-src="(https://[^"]+)"[^>]*class="[^"]*object-cover""").find(html)
             ?: Regex("""<meta\s+property="og:image"\s+content="([^"]+)"""").find(html)
         val resolvedCover = comic.coverUrl.ifBlank { coverMatch?.groupValues?.get(1)?.trim() ?: "" }
 
-        // Parse synopsis
         val synMatch = Regex("""<p\s+class="text-sm text--secondary">([^<]+)</p>""").find(html)
         val synopsis = synMatch?.groupValues?.get(1)?.trim()
             ?.replace("&#39;", "'")
@@ -139,7 +137,6 @@ object MangaPillApi {
             ?.ifBlank { comic.synopsis }
             ?: comic.synopsis
 
-        // Parse chapters (page lists newest-first, so reverse to Chapter 1..N)
         val chRegex = Regex("""href="(/chapters/[^"]+)"[^>]*>([^<]+)<""")
         val rawChapters = chRegex.findAll(html).map { m ->
             m.groupValues[1].trim() to m.groupValues[2].trim()

@@ -22,7 +22,7 @@ data class AppSettings(
     val appTheme: String = "AMOLED",
     val customFontName: String = "",
     val customFontPath: String = "",
-    val readerFontStyle: String = "SANS", // SANS, SERIF, MONO, CUSTOM
+    val readerFontStyle: String = "SANS",
     val autoNextChapterScroll: Boolean = true,
     val fullscreenReader: Boolean = true,
     val keepScreenOn: Boolean = true,
@@ -42,10 +42,6 @@ data class WordReplaceRule(
     val wholeWord: Boolean = true
 )
 
-/**
- * Local on-device persistence for Guest & User data using Android SharedPreferences.
- * Stores profile, bookshelves, reading progress, user reviews, settings, and reader preferences.
- */
 object GuestStorage {
     private const val PREFS_NAME = "literate_guest_storage_v1"
     private var prefs: SharedPreferences? = null
@@ -61,8 +57,6 @@ object GuestStorage {
     }
 
     fun getAppFilesDir(): java.io.File? = appFilesDir
-
-    // --- Profile & Account ---
 
     fun saveProfile(
         profile: UserProfile,
@@ -263,8 +257,6 @@ object GuestStorage {
         }
     }
 
-    // --- Bookshelves (novelId -> BookshelfType.name) ---
-
     fun saveBookshelves(map: Map<String, BookshelfType>) {
         val p = prefs ?: return
         val obj = JSONObject()
@@ -290,8 +282,6 @@ object GuestStorage {
         }
         return result
     }
-
-    // --- Comic Bookshelves (comicId -> BookshelfType.name) ---
 
     fun saveComicBookshelves(map: Map<String, BookshelfType>) {
         val p = prefs ?: return
@@ -369,8 +359,6 @@ object GuestStorage {
         return list
     }
 
-    // --- Reading Progress (novelId -> ReadingProgress) ---
-
     fun saveReadingProgress(map: Map<String, ReadingProgress>) {
         val p = prefs ?: return
         val obj = JSONObject()
@@ -406,10 +394,6 @@ object GuestStorage {
         }
         return result
     }
-
-
-
-    // --- User Reviews ---
 
     fun saveUserReviews(list: List<SavedUserReview>) {
         val p = prefs ?: return
@@ -466,10 +450,6 @@ object GuestStorage {
         return result
     }
 
-
-
-    // --- Notification & Privacy Settings ---
-
     fun saveNotificationSettings(s: NotificationSettings) {
         val p = prefs ?: return
         p.edit()
@@ -519,8 +499,6 @@ object GuestStorage {
             showRatingAndReview = p.getBoolean("priv_rev", true)
         )
     }
-
-    // --- Novel Comments (novelId -> List<CommentItem>) ---
 
     fun saveComments(map: Map<String, List<CommentItem>>) {
         val p = prefs ?: return
@@ -572,10 +550,6 @@ object GuestStorage {
         return result
     }
 
-
-
-    // --- Reader Preferences ---
-
     fun saveReaderPrefs(r: ReaderPrefs) {
         val p = prefs ?: return
         p.edit()
@@ -626,8 +600,6 @@ object GuestStorage {
         )
     }
 
-    // --- Exact Per-Novel Reading Scroll Position ---
-
     fun saveReaderScrollPosition(novelId: String, pos: ReaderScrollPosition) {
         val p = prefs ?: return
         val obj = JSONObject().apply {
@@ -651,8 +623,6 @@ object GuestStorage {
             null
         }
     }
-
-    // --- Exact Per-Comic Reading Progress & Scroll Position ---
 
     fun saveComicScrollPosition(comicId: String, pos: ReaderScrollPosition) {
         val p = prefs ?: return
@@ -694,6 +664,25 @@ object GuestStorage {
         val updated = (listOf(entry) + existing).take(50)
         val arr = JSONArray()
         for (e in updated) {
+            arr.put(
+                JSONObject().apply {
+                    put("comicId", e.comicId)
+                    put("title", e.title)
+                    put("coverUrl", e.coverUrl)
+                    put("currentChapter", e.currentChapter)
+                    put("totalChapters", e.totalChapters)
+                    put("path", e.path)
+                    put("updatedAt", e.updatedAt)
+                }
+            )
+        }
+        p.edit().putString("comic_library_progress_json", arr.toString()).apply()
+    }
+
+    fun replaceAllComicProgress(entries: List<ComicProgressEntry>) {
+        val p = prefs ?: return
+        val arr = JSONArray()
+        for (e in entries.take(50)) {
             arr.put(
                 JSONObject().apply {
                     put("comicId", e.comicId)
@@ -755,8 +744,6 @@ object GuestStorage {
         }
         return list.sortedByDescending { it.updatedAt }
     }
-
-    // --- Per-Novel Custom Word Replacements (Isolated per novelId) ---
 
     fun saveWordReplacements(novelId: String, rules: List<WordReplaceRule>) {
         val p = prefs ?: return

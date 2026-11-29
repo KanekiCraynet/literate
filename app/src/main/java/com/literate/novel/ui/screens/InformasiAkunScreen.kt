@@ -108,7 +108,7 @@ fun InformasiAkunScreen(
             .background(BgDark)
             .padding(horizontal = 16.dp)
     ) {
-        // 1. Back link
+
         item {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -123,7 +123,6 @@ fun InformasiAkunScreen(
             Spacer(modifier = Modifier.height(6.dp))
         }
 
-        // 2. Title & Subtitle
         item {
             Text(
                 text = "Pengaturan",
@@ -140,7 +139,6 @@ fun InformasiAkunScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 3. Section: Tampilan & Pembaca
         item {
             SectionHeader(title = "Tampilan & Pembaca")
             Spacer(modifier = Modifier.height(10.dp))
@@ -179,7 +177,6 @@ fun InformasiAkunScreen(
             Spacer(modifier = Modifier.height(18.dp))
         }
 
-        // 5. Section: Terjemahan & Penyimpanan
         item {
             SectionHeader(title = "Terjemahan & Penyimpanan")
             Spacer(modifier = Modifier.height(10.dp))

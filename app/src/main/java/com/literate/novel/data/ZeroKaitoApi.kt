@@ -361,7 +361,6 @@ object ZeroKaitoApi {
             LiterateCache.putCachedApiResponse(cacheKey, cacheObj.toString())
         }
 
-        // Blogger feeds are newest-first; reverse for chronological reading order
         val chapters = items.reversed().mapIndexed { idx, (title, url) ->
             ChapterItem(
                 number = idx + 1,

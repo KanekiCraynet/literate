@@ -70,7 +70,6 @@ fun RatingDialog(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Borderless Clean Star Selector
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally

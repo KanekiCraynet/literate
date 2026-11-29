@@ -73,7 +73,6 @@ fun GlobalSearchScreen(
         val remoteQuery = aliases.firstOrNull() ?: q
         val cacheKey = SearchAliasHelper.normalize(remoteQuery)
 
-        // 1. Instant 0ms local + cached results (no delay, no stutter!)
         val cachedNovels = if (includeNovels) GlobalSearchMemoryCache.novels[cacheKey] else emptyList()
         val cachedComics = if (includeComics) GlobalSearchMemoryCache.comics[cacheKey] else emptyList()
 
@@ -111,7 +110,6 @@ fun GlobalSearchScreen(
             return@LaunchedEffect
         }
 
-        // Tiny debounce only for remote network requests while typing fast
         delay(80)
         isSearching = true
         try {
@@ -175,7 +173,7 @@ fun GlobalSearchScreen(
                 onClick = {}
             )
     ) {
-        // Search Header
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -226,7 +224,6 @@ fun GlobalSearchScreen(
             )
         }
 
-        // Scope Filter Chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()

@@ -7,10 +7,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Powered by Keiyoushi Extensions (src/en/weebcentral — weebcentral.com)
- * Provides complete chapter lists (e.g. Detective Conan 1,169+ chapters, full Manga & Manhwa).
- */
 object WeebCentralApi {
     private const val BASE_URL = "https://weebcentral.com"
     private const val USER_AGENT =

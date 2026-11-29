@@ -58,7 +58,7 @@ data class Novel(
     val coverUrl: String,
     val rating: Double,
     val totalVotes: Int,
-    val status: String, // "Tamat" or "Ongoing"
+    val status: String,
     val chapters: Int,
     val genres: List<String>,
     val author: String,
@@ -103,7 +103,7 @@ data class NotificationSettings(
 
 @Immutable
 data class PrivacySettings(
-    val profileVisibility: String = "Publik", // "Publik" or "Privat"
+    val profileVisibility: String = "Publik",
     val showLibrary: Boolean = false,
     val showReadingProgress: Boolean = false,
     val showRatingAndReview: Boolean = true

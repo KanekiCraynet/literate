@@ -18,7 +18,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 object NovelRepository {
 
-    // Catalog of 12 featured novels — ZERO dummy ratings, reviews, bookshelves, or reading progress.
     private val initialNovels = listOf(
         Novel(
             id = "cm_higehiro",
@@ -642,7 +641,6 @@ object NovelRepository {
     var novels by mutableStateOf(initialNovels + ZeroKaitoApi.getCoreCatalog())
         private set
 
-    // Saved guest state maps (mirrored with GuestStorage)
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
     private val savedProgress = mutableMapOf<String, ReadingProgress>()
     private val savedReviewsByNovel = mutableMapOf<String, MutableList<ReviewItem>>()
@@ -792,7 +790,6 @@ object NovelRepository {
         }
     }
 
-    // Live-fetched novels from SakuraNovel WordPress REST API (478+ Bahasa Indonesia novels)
     var remoteNovels by mutableStateOf<List<Novel>>(emptyList())
         private set
     var remoteTotalCount by mutableStateOf(478)
@@ -934,8 +931,6 @@ object NovelRepository {
         }
     }
 
-    // Per-novel chapter loading state backed by non-cancelling repoScope so navigating
-    // from DetailNovelScreen -> ReaderScreen awaits the in-flight request instead of cancelling/skipping it!
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inflightChapterJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
     private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
@@ -1067,7 +1062,7 @@ object NovelRepository {
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
-                            // Translate Japanese chapter titles in background without blocking reader
+
                             repoScope.launch {
                                 val translated = SyosetsuApi.translateChapterTitlesInBackground(ncode, nextPage, chList)
                                 if (!translated.isNullOrEmpty()) {
@@ -1222,7 +1217,6 @@ object NovelRepository {
         }
         val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return true
 
-        // If a fetch for this novel is already in progress, await it instead of returning false!
         inflightChapterJobs[novelId]?.let { activeJob ->
             if (activeJob.isActive) {
                 return activeJob.await()
@@ -1272,7 +1266,6 @@ object NovelRepository {
                         remoteNovels = remoteNovels.map(updater)
                         reconcileOngoingShelfOnChapterUpdate(novelId, totalCh)
 
-                        // Fetch remaining pages in background so all real chapter titles & postIds are populated
                         if (nextPage == 1 && result.hasNextPage && totalCh > perPage) {
                             val totalPages = ((totalCh + perPage - 1) / perPage).coerceAtMost(20)
                             repoScope.launch {
@@ -1380,8 +1373,6 @@ object NovelRepository {
         }
         return LocalNovelChapters.getChapterContent(novelId, chapter.number)
     }
-
-    // --- Guest / User State (Starts at ZERO, persisted locally in GuestStorage) ---
 
     var isLoggedIn by mutableStateOf(false)
     var avatarColor by mutableStateOf(0xFF1F1E2E)

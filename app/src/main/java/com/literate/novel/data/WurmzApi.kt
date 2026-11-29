@@ -7,10 +7,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Powered by Keiyoushi Extensions (src/id/wurmz — wurmz.net)
- * Provides Bahasa Indonesia Manga, Manhwa, and Manhua catalogs & chapters.
- */
 object WurmzApi {
     private const val BASE_URL = "https://wurmz.net"
     private const val USER_AGENT =
@@ -201,7 +197,7 @@ object WurmzApi {
                 if (it.isNotEmpty()) LiterateCache.putCachedApiResponse(cacheKey, html)
             }
         }
-        // Fallback away from dead yuucdn.net mirror to KomikIndo
+
         if (images.isEmpty() || images.any { it.contains("yuucdn.net", ignoreCase = true) }) {
             val m = Regex("""/manga/([^/]+)/chapter-([0-9]+(?:\.[0-9]+)?)""", RegexOption.IGNORE_CASE).find(url)
             if (m != null) {

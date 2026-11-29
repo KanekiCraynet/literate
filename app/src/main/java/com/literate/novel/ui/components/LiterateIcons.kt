@@ -11,25 +11,25 @@ object LiterateIcons {
     val ComicPanels: ImageVector by lazy {
         ImageVector.Builder("ComicPanels", 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black)) {
-                // Top-left panel
+
                 moveTo(3f, 3f)
                 horizontalLineTo(11f)
                 verticalLineTo(13f)
                 horizontalLineTo(3f)
                 close()
-                // Bottom-left panel
+
                 moveTo(3f, 15f)
                 horizontalLineTo(11f)
                 verticalLineTo(21f)
                 horizontalLineTo(3f)
                 close()
-                // Top-right panel
+
                 moveTo(13f, 3f)
                 horizontalLineTo(21f)
                 verticalLineTo(9f)
                 horizontalLineTo(13f)
                 close()
-                // Bottom-right panel
+
                 moveTo(13f, 11f)
                 horizontalLineTo(21f)
                 verticalLineTo(21f)
@@ -255,9 +255,6 @@ object LiterateIcons {
         }.build()
     }
 
-    /**
-     * Smooth, geometric rounded-tip 5-point star (filled) — modern editorial look, zero jagged corners.
-     */
     val StarRounded: ImageVector by lazy {
         ImageVector.Builder("StarRounded", 24.dp, 24.dp, 24f, 24f).apply {
             path(fill = SolidColor(Color.Black)) {
@@ -283,9 +280,6 @@ object LiterateIcons {
         }.build()
     }
 
-    /**
-     * Matching smooth rounded-tip 5-point star (outline) with clean stroke width.
-     */
     val StarBorder: ImageVector by lazy {
         ImageVector.Builder("StarBorder", 24.dp, 24.dp, 24f, 24f).apply {
             path(

@@ -83,7 +83,7 @@ fun DetailNovelScreen(
             .fillMaxSize()
             .background(BgDark)
     ) {
-        // 1. Hero Artwork Banner with Floating Book Cover & Title
+
         item {
             Box(
                 modifier = Modifier
@@ -113,7 +113,6 @@ fun DetailNovelScreen(
                         )
                 )
 
-                // Clean translucent back button
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -133,7 +132,6 @@ fun DetailNovelScreen(
                     }
                 }
 
-                // Foreground Cover + Details
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -203,7 +201,6 @@ fun DetailNovelScreen(
             }
         }
 
-        // 2. Action Buttons (Borderless Clean Buttons)
         item {
             val resumeChapterNum = remember(novel.readingProgress, novel.chaptersList) {
                 val savedCh = novel.readingProgress?.currentChapter
@@ -282,7 +279,6 @@ fun DetailNovelScreen(
             }
         }
 
-        // 3. Status & Chapters Meta Strip (Borderless)
         item {
             Surface(
                 modifier = Modifier
@@ -309,7 +305,6 @@ fun DetailNovelScreen(
             }
         }
 
-        // 4. Sinopsis Section
         item {
             Column(
                 modifier = Modifier
@@ -363,7 +358,6 @@ fun DetailNovelScreen(
             }
         }
 
-        // 5. Detail Novel Section (Borderless Card)
         item {
             Column(
                 modifier = Modifier
@@ -388,7 +382,6 @@ fun DetailNovelScreen(
             }
         }
 
-        // 6. Daftar Chapter Section (Aligned with ComicDetailModal: inline search + individual cards)
         item {
             Column(
                 modifier = Modifier
@@ -617,7 +610,6 @@ fun DetailNovelScreen(
             }
         }
 
-        // 8. Novel Terkait (Clean Borderless 3-Column Book Covers)
         item {
             Column(
                 modifier = Modifier
@@ -687,7 +679,6 @@ fun DetailNovelScreen(
         }
     }
 
-    // All Chapters Dialog
     if (showAllChaptersDialog) {
         var chapterQuery by remember { mutableStateOf("") }
         var chapterLimit by remember { mutableIntStateOf(20) }
@@ -882,7 +873,6 @@ fun DetailNovelScreen(
         )
     }
 
-    // All Reviews Dialog
     if (showAllReviewsDialog) {
         AlertDialog(
             onDismissRequest = { showAllReviewsDialog = false },

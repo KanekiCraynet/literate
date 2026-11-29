@@ -76,7 +76,7 @@ fun EditProfilScreen(
     var showBannerOptionsDialog by remember { mutableStateOf(false) }
     var showMusicPicker by remember { mutableStateOf(false) }
     var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
-    var pendingCrop by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) } // Uri to isAvatar
+    var pendingCrop by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
     val profileMusic = NovelRepository.profileMusic
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
@@ -117,10 +117,10 @@ fun EditProfilScreen(
             .fillMaxSize()
             .background(BgDark)
     ) {
-        // 1. Top Banner + Overlapping Centered Avatar + "Ubah foto"
+
         item {
             Box(modifier = Modifier.fillMaxWidth()) {
-                // Banner
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -153,7 +153,6 @@ fun EditProfilScreen(
                             )
                     )
 
-                    // Top bar controls over banner
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -211,7 +210,6 @@ fun EditProfilScreen(
                     }
                 }
 
-                // Rounded top dark sheet + overlapping avatar
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -238,7 +236,6 @@ fun EditProfilScreen(
                     }
                 }
 
-                // Centered overlapping Avatar with camera icon
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -279,7 +276,6 @@ fun EditProfilScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        // 2. Identity Card (Nama, Username, Salin Username)
         item {
             Text(
                 text = "Identitas",
@@ -335,7 +331,6 @@ fun EditProfilScreen(
             Spacer(modifier = Modifier.height(18.dp))
         }
 
-        // 3. Section: Info dasar (Bio & Email)
         item {
             Text(
                 text = "Info dasar",
@@ -370,7 +365,6 @@ fun EditProfilScreen(
             Spacer(modifier = Modifier.height(18.dp))
         }
 
-        // 4. Section: Musik Profil (IG style 30s YT Music)
         item {
             Text(
                 text = "Musik di profil Anda",
@@ -486,7 +480,6 @@ fun EditProfilScreen(
         )
     }
 
-    // Photo options dialog (Galeri / Warna Avatar / Hapus Foto)
     if (showPhotoOptionsDialog) {
         val avatarPalette = listOf(
             0xFF1F1E2E,
@@ -575,18 +568,18 @@ fun EditProfilScreen(
 
     if (showBannerOptionsDialog) {
         val discordBannerColors = listOf(
-            0xFF2B2D31L, // Discord Charcoal
-            0xFF18181BL, // Obsidian
-            0xFF5865F2L, // Discord Blurple
-            0xFF3B82F6L, // Blue
-            0xFF00A8FCL, // Sky
-            0xFF57F287L, // Mint Green
-            0xFF23A55AL, // Emerald
-            0xFFFEE75CL, // Yellow
-            0xFFEB459EL, // Fuchsia
-            0xFFED4245L, // Crimson
-            0xFF9B59B6L, // Purple
-            0xFF71717AL  // Muted Gray
+            0xFF2B2D31L,
+            0xFF18181BL,
+            0xFF5865F2L,
+            0xFF3B82F6L,
+            0xFF00A8FCL,
+            0xFF57F287L,
+            0xFF23A55AL,
+            0xFFFEE75CL,
+            0xFFEB459EL,
+            0xFFED4245L,
+            0xFF9B59B6L,
+            0xFF71717AL
         )
         AlertDialog(
             onDismissRequest = { showBannerOptionsDialog = false },
@@ -656,7 +649,6 @@ fun EditProfilScreen(
         )
     }
 
-    // Inline field editor dialog
     editingField?.let { field ->
         val title = when (field) {
             EditProfileField.NAME -> "Ubah Nama"
@@ -1004,14 +996,13 @@ private fun CameraGlyph(modifier: Modifier = Modifier, color: Color = Color.Whit
         val bodyHeight = h * 0.62f
         val radius = w * 0.14f
 
-        // Camera body
         drawRoundRect(
             color = color,
             topLeft = Offset(w * 0.06f, bodyTop),
             size = Size(w * 0.88f, bodyHeight),
             cornerRadius = CornerRadius(radius, radius)
         )
-        // Top viewfinder bump
+
         val bumpPath = Path().apply {
             moveTo(w * 0.32f, bodyTop)
             lineTo(w * 0.39f, h * 0.12f)
@@ -1021,7 +1012,6 @@ private fun CameraGlyph(modifier: Modifier = Modifier, color: Color = Color.Whit
         }
         drawPath(path = bumpPath, color = color)
 
-        // Lens cutout ring
         drawCircle(
             color = Color(0xCC0D1821),
             radius = w * 0.19f,

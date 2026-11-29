@@ -7,11 +7,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/**
- * Powered by Keiyoushi Extensions (src/id/komikindo — komikindo.ch)
- * Provides complete Bahasa Indonesia Manga, Manhwa, and Manhua/Webtoon catalogs
- * (including 1,072+ chapters of Detective Conan in Bahasa Indonesia).
- */
 object KomikIndoApi {
     private const val BASE_URL = "https://komikindo.ch"
     private const val USER_AGENT =
@@ -128,7 +123,7 @@ object KomikIndoApi {
                 .firstOrNull { it.isNotBlank() }
                 ?: Regex("""title="Komik\s+([^"]+)"""").find(block)?.groupValues?.get(1)
                 ?: continue
-            val title = decodeHtml(titleMatch)
+            val title = ComicRepository.cleanComicTitle(decodeHtml(titleMatch))
             if (title.isBlank()) continue
 
             val resolvedStatus = when (statusHint) {
