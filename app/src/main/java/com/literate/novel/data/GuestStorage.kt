@@ -816,6 +816,16 @@ object GuestStorage {
         prefs?.edit()?.remove("sb_pkce_verifier")?.apply()
     }
 
+    fun savePendingOAuthState(state: String) {
+        prefs?.edit()?.putString("sb_oauth_state", CryptoVault.encryptLocal(state))?.apply()
+    }
+
+    fun loadPendingOAuthState(): String = CryptoVault.decryptLocal(prefs?.getString("sb_oauth_state", "") ?: "")
+
+    fun clearPendingOAuthState() {
+        prefs?.edit()?.remove("sb_oauth_state")?.apply()
+    }
+
     private const val EMAIL_SEND_COOLDOWN_MS = 3_600_000L
 
     fun getEmailCooldownRemainingMs(purpose: String, email: String): Long {
