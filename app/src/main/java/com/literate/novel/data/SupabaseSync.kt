@@ -22,6 +22,9 @@ sealed class AuthOutcome {
 }
 
 object SupabaseSync {
+    /** Max age of a pending OAuth state before the callback is rejected (10 minutes). */
+    private const val OAUTH_STATE_MAX_AGE_MS = 10 * 60 * 1000L
+
     var needsUsernameSetup by mutableStateOf(false)
         private set
     var isSyncingAuthProfile by mutableStateOf(false)
@@ -619,9 +622,16 @@ object SupabaseSync {
                 }.toMap()
 
             val expectedState = GuestStorage.loadPendingOAuthState()
+            val stateSavedAt = GuestStorage.loadPendingOAuthStateTimestamp()
             GuestStorage.clearPendingOAuthState()
             val returnedState = fragmentMap["state"] ?: uri.getQueryParameter("state") ?: ""
-            if (expectedState.isBlank() || returnedState.isBlank() || returnedState != expectedState) {
+            val stateAgeMs = System.currentTimeMillis() - stateSavedAt
+            if (expectedState.isBlank() || returnedState.isBlank() || returnedState != expectedState ||
+                stateSavedAt <= 0L || stateAgeMs > OAUTH_STATE_MAX_AGE_MS
+            ) {
+                // Clear the PKCE verifier together with the state so a failed
+                // state check never leaves a stale verifier behind.
+                GuestStorage.clearPendingPkceVerifier()
                 return@withContext Result.failure(IllegalStateException("Sesi OAuth tidak valid atau sudah kedaluwarsa."))
             }
 
