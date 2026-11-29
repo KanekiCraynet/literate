@@ -8,8 +8,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 
 object ScribdApi {
     private val DOC_URLS = mapOf(
@@ -58,18 +56,25 @@ object ScribdApi {
         return list
     }
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 10000
-            readTimeout = 15000
-            setRequestProperty(
+    // Only the Scribd document host and its asset CDN may be fetched.
+    // The JSONP page URLs are extracted from Scribd HTML with a regex that
+    // already pins html.scribdassets.com; the host check here is the
+    // enforcement point.
+    val ALLOWED_HOSTS = setOf("id.scribd.com", "html.scribdassets.com")
+    private val ASSET_HOSTS = setOf("html.scribdassets.com")
+
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
             )
-            setRequestProperty("Accept", "*/*")
-        }
+            c.setRequestProperty("Accept", "*/*")
+        } ?: return null
         return try {
             if (conn.responseCode !in 200..299) return null
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -283,20 +288,24 @@ object ScribdApi {
     }
 
     private fun isIllustrationImage(url: String): Boolean {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 8000
-            readTimeout = 10000
-            setRequestProperty(
+        // The URL comes from Scribd page HTML: only the asset CDN is
+        // accepted (the caller also filters on "scribdassets.com/", which
+        // is a substring match and must not be trusted on its own).
+        if (!isAllowedHost(url, ASSET_HOSTS)) return false
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 8000
+            c.readTimeout = 10000
+            c.setRequestProperty(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
             )
-        }
+        } ?: return false
         return try {
             if (conn.responseCode !in 200..299) return false
             val opts = BitmapFactory.Options().apply { inSampleSize = 16 }
-            val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it, null, opts) } ?: return false
+            val bytes = conn.inputStream.use { it.readCappedBytes() }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return false
             try {
                 val w = bmp.width
                 val h = bmp.height

@@ -10,8 +10,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicLong
 
@@ -259,16 +257,20 @@ object AutoTranslator {
 
     private fun translateViaClients5Post(chunk: String): String? {
         val body = ("q=" + URLEncoder.encode(chunk, "UTF-8")).toByteArray(Charsets.UTF_8)
-        val conn = (URL(CLIENTS5_T_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 6000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-        }
+        // Fixed host; the safe connection re-validates every redirect hop.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+            CLIENTS5_T_URL,
+            configure = { c ->
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.connectTimeout = 6000
+                c.readTimeout = 10000
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")
+                c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            },
+            writeBody = { c -> c.outputStream.use { it.write(body) } }
+        ) ?: return null
         return try {
-            conn.outputStream.use { it.write(body) }
             val code = conn.responseCode
             if (code in 200..299) {
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
@@ -425,12 +427,13 @@ object AutoTranslator {
 
     private fun translateViaGtx(chunk: String): String? {
         val enc = URLEncoder.encode(chunk, "UTF-8")
-        val conn = (URL("$GTX_URL$enc").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 6000
-            readTimeout = 8000
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
+        // Fixed host; the safe connection re-validates every redirect hop.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection("$GTX_URL$enc") { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 6000
+            c.readTimeout = 8000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0")
+        } ?: return null
         return try {
             val code = conn.responseCode
             if (code in 200..299) {
@@ -465,14 +468,15 @@ object AutoTranslator {
     private fun translateViaMyMemory(chunk: String, srcLang: String): String? {
         val encQ = URLEncoder.encode(chunk, "UTF-8")
         val encPair = URLEncoder.encode("$srcLang|id", "UTF-8")
-        val conn = (URL("$MYMEMORY_URL?q=$encQ&langpair=$encPair").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 7000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", "LiterateReader/1.0")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Connection", "close")
-        }
+        // Fixed host; the safe connection re-validates every redirect hop.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection("$MYMEMORY_URL?q=$encQ&langpair=$encPair") { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 7000
+            c.readTimeout = 10000
+            c.setRequestProperty("User-Agent", "LiterateReader/1.0")
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("Connection", "close")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }

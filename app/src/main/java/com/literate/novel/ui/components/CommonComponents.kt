@@ -108,12 +108,19 @@ object ImageCache {
      * re-validating every hop with [isSafeExternalHttpsUrl]. Returns null when
      * any hop is unsafe, the redirect chain is too long, or a hop has no Location.
      * The returned connection is already connected; the caller must disconnect it.
+     *
+     * [writeBody], when given, is invoked on the first hop only, before
+     * connect() reads the status line — this is how POST/PUT bodies are sent.
+     * Redirect hops are followed without a body, matching the standard
+     * 301/302/303 behaviour. A body failure fails the whole fetch (null).
      */
     fun openSafeHttpsConnection(
         startUrl: String,
-        configure: (HttpURLConnection) -> Unit = {}
+        configure: (HttpURLConnection) -> Unit = {},
+        writeBody: ((HttpURLConnection) -> Unit)? = null
     ): HttpURLConnection? {
         var current = startUrl
+        var firstHop = true
         repeat(6) {
             if (!isSafeExternalHttpsUrl(current)) return null
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
@@ -121,6 +128,15 @@ object ImageCache {
                 connectTimeout = 9000
                 readTimeout = 14000
                 configure(this)
+            }
+            if (firstHop) {
+                firstHop = false
+                try {
+                    writeBody?.invoke(conn)
+                } catch (_: Exception) {
+                    conn.disconnect()
+                    return null
+                }
             }
             conn.connect()
             val code = conn.responseCode
@@ -195,21 +211,26 @@ object ImageCache {
     }
 
     private fun fetchMangaUpdatesCover(title: String): String {
-        val conn = (URL("https://api.mangaupdates.com/v1/series/search").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 5000
-            readTimeout = 5000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val payload = JSONObject().apply {
+            put("search", title)
+            put("perpage", 3)
+        }.toString()
+        val conn = openSafeHttpsConnection(
+            "https://api.mangaupdates.com/v1/series/search",
+            configure = { c ->
+                c.requestMethod = "POST"
+                c.connectTimeout = 5000
+                c.readTimeout = 5000
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")
+            },
+            writeBody = { c -> c.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) } }
+        ) ?: return ""
         return try {
-            val payload = JSONObject().apply {
-                put("search", title)
-                put("perpage", 3)
-            }.toString()
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 val results = JSONObject(text).optJSONArray("results") ?: return ""
@@ -252,21 +273,26 @@ object ImageCache {
     }
 
     private fun queryAniListCover(title: String, query: String): String {
-        val conn = (URL("https://graphql.anilist.co").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 4500
-            readTimeout = 4500
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val payload = JSONObject().apply {
+            put("query", query)
+            put("variables", JSONObject().put("s", title))
+        }.toString()
+        val conn = openSafeHttpsConnection(
+            "https://graphql.anilist.co",
+            configure = { c ->
+                c.requestMethod = "POST"
+                c.connectTimeout = 4500
+                c.readTimeout = 4500
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Accept", "application/json")
+                c.setRequestProperty("User-Agent", "Mozilla/5.0")
+            },
+            writeBody = { c -> c.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) } }
+        ) ?: return ""
         return try {
-            val payload = JSONObject().apply {
-                put("query", query)
-                put("variables", JSONObject().put("s", title))
-            }.toString()
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 JSONObject(text)
@@ -286,13 +312,15 @@ object ImageCache {
     private fun fetchMangaDexCover(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
         val url = "https://api.mangadex.org/manga?title=$encoded&limit=1&includes[]=cover_art"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "LiterateReader/1.0")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val conn = openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("User-Agent", "LiterateReader/1.0")
+        } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
@@ -320,13 +348,15 @@ object ImageCache {
 
     private fun fetchKitsuCover(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
-        val conn = (URL("https://kitsu.io/api/edge/manga?filter[text]=$encoded&page[limit]=3").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            setRequestProperty("Accept", "application/vnd.api+json")
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val conn = openSafeHttpsConnection("https://kitsu.io/api/edge/manga?filter[text]=$encoded&page[limit]=3") { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.setRequestProperty("Accept", "application/vnd.api+json")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0")
+        } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
@@ -358,13 +388,15 @@ object ImageCache {
     private fun fetchGoogleBooksCover(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
         val url = "https://www.googleapis.com/books/v1/volumes?q=$encoded&maxResults=5"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val conn = openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("User-Agent", "Mozilla/5.0")
+        } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
@@ -388,12 +420,14 @@ object ImageCache {
 
     private fun fetchBingImageCover(title: String): String {
         val encoded = URLEncoder.encode("$title light novel", "UTF-8")
-        val conn = (URL("https://www.bing.com/images/search?q=$encoded&first=1").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val conn = openSafeHttpsConnection("https://www.bing.com/images/search?q=$encoded&first=1") { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+        } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
                 val html = conn.inputStream.bufferedReader().use { it.readText() }
@@ -422,12 +456,14 @@ object ImageCache {
 
     private fun fetchNovelFireCover(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
-        val conn = (URL("https://novelfire.net/search?keyword=$encoded").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 5000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val conn = openSafeHttpsConnection("https://novelfire.net/search?keyword=$encoded") { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+        } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
                 val html = conn.inputStream.bufferedReader().use { it.readText() }
@@ -459,12 +495,14 @@ object ImageCache {
 
     private fun translateTitleToEn(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
-        val conn = (URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 3500
-            readTimeout = 3500
-            setRequestProperty("User-Agent", "Mozilla/5.0")
-        }
+        // Fixed host; routed through the safe connection so redirects are
+        // re-validated per hop instead of followed blindly.
+        val conn = openSafeHttpsConnection("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded") { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 3500
+            c.readTimeout = 3500
+            c.setRequestProperty("User-Agent", "Mozilla/5.0")
+        } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
                 val text = conn.inputStream.bufferedReader().use { it.readText() }

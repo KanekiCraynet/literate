@@ -7,24 +7,31 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 object AkashicRecordsApi {
     private const val WP_API = "https://public-api.wordpress.com/rest/v1.1/sites"
+    // Chapter content is only ever served by the WordPress.com public API;
+    // direct blog URLs are rejected in fetchChapterContent (they cannot
+    // return the WP-API JSON this parser expects anyway).
+    val WP_API_HOSTS = setOf("public-api.wordpress.com")
+    val DARKTRANSLATION_HOSTS = setOf("darktranslation.com", "www.darktranslation.com")
+    // Hosts the chapter dispatcher may route to AkashicRecordsApi. The fetch
+    // itself still only accepts WP_API_HOSTS; direct blog URLs are refused
+    // there and fall through to the next fallback.
+    val WP_DISPATCH_HOSTS = setOf("*.wordpress.com", "crimsonmagic.me", "www.crimsonmagic.me", "public-api.wordpress.com")
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private fun httpGetJson(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 10000
-            readTimeout = 15000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Connection", "close")
-        }
+    private fun httpGetJson(url: String, allowedHosts: Set<String> = WP_API_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("Connection", "close")
+        } ?: return null
         return try {
             val code = conn.responseCode
             if (code in 200..299) {
@@ -138,7 +145,7 @@ object AkashicRecordsApi {
         val url = "https://darktranslation.com/novel/eighty-six-bahasa-indonesia/"
         val cacheKey = "dt_86_toc_v1"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: httpGetJson(url, DARKTRANSLATION_HOSTS)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
             ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
             ?: return emptyList()
 
@@ -194,7 +201,7 @@ object AkashicRecordsApi {
     suspend fun fetchDarkTranslationChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
         val cacheKey = "dt_body_v1_${chapterUrl.hashCode()}"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGetJson(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: httpGetJson(chapterUrl, DARKTRANSLATION_HOSTS)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
             ?: return@withContext null
 
         val start = html.indexOf("""class="entry-content""")

@@ -4,8 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object YouTubeMusicApi {
@@ -42,18 +40,6 @@ object YouTubeMusicApi {
 
     private fun searchSongsInternal(query: String, limit: Int): List<ProfileMusicTrack> {
         return try {
-            val conn = (URL(YT_MUSIC_SEARCH_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10000
-                readTimeout = 10000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Origin", "https://music.youtube.com")
-                setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-                )
-            }
             val payload = JSONObject().apply {
                 put("context", JSONObject().apply {
                     put("client", JSONObject().apply {
@@ -66,7 +52,23 @@ object YouTubeMusicApi {
                 put("query", query)
                 put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ==")
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            // Fixed host; the safe connection re-validates every redirect hop.
+            val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+                YT_MUSIC_SEARCH_URL,
+                configure = { c ->
+                    c.requestMethod = "POST"
+                    c.connectTimeout = 10000
+                    c.readTimeout = 10000
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setRequestProperty("Origin", "https://music.youtube.com")
+                    c.setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                    )
+                },
+                writeBody = { c -> c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) } }
+            ) ?: return emptyList()
             if (conn.responseCode !in 200..299) return emptyList()
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             parseSearchResponse(body, limit)
@@ -160,17 +162,6 @@ object YouTubeMusicApi {
     suspend fun resolvePlayableAudioUrl(track: ProfileMusicTrack): Pair<String, Boolean>? = withContext(Dispatchers.IO) {
 
         try {
-            val conn = (URL(YT_PLAYER_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 8000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty(
-                    "User-Agent",
-                    "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                )
-            }
             val payload = JSONObject().apply {
                 put("context", JSONObject().apply {
                     put("client", JSONObject().apply {
@@ -185,8 +176,25 @@ object YouTubeMusicApi {
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode in 200..299) {
+            // Fixed host; the safe connection re-validates every redirect hop.
+            val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+                YT_PLAYER_URL,
+                configure = { c ->
+                    c.requestMethod = "POST"
+                    c.connectTimeout = 8000
+                    c.readTimeout = 8000
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setRequestProperty(
+                        "User-Agent",
+                        "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                    )
+                },
+                writeBody = { c -> c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) } }
+            )
+            // A null connection only skips the player lookup; the iTunes
+            // fallback below still runs.
+            if (conn != null && conn.responseCode in 200..299) {
                 val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                 if (root.optJSONObject("playabilityStatus")?.optString("status") == "OK") {
                     val adaptive = root.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
@@ -208,10 +216,11 @@ object YouTubeMusicApi {
         try {
             val query = URLEncoder.encode("${track.title} ${track.artist}", "UTF-8")
             val url = "https://itunes.apple.com/search?term=$query&media=music&entity=song&limit=1"
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 8000
-            }
+            // Fixed host; the safe connection re-validates every redirect hop.
+            val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+            } ?: return@withContext null
             if (conn.responseCode in 200..299) {
                 val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                 val results = root.optJSONArray("results")

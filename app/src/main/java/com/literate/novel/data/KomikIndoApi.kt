@@ -3,25 +3,24 @@ package com.literate.novel.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object KomikIndoApi {
     private const val BASE_URL = "https://komikindo.ch"
+    val ALLOWED_HOSTS = setOf("komikindo.ch", "www.komikindo.ch")
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 9000
-            readTimeout = 14000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            setRequestProperty("Referer", "$BASE_URL/")
-        }
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 9000
+            c.readTimeout = 14000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            c.setRequestProperty("Referer", "$BASE_URL/")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -200,7 +199,9 @@ object KomikIndoApi {
             val hrefEnd = scoped.indexOf("\"", hrefIdx + 6)
             if (hrefEnd <= hrefIdx + 6) continue
             val chUrl = scoped.substring(hrefIdx + 6, hrefEnd).trim()
-            if (!chUrl.startsWith("http") || !seenUrls.add(chUrl)) continue
+            // Chapter links come from the scraped page: only komikindo.ch
+            // links are kept.
+            if (!chUrl.startsWith("http") || !isAllowedHost(chUrl, ALLOWED_HOSTS) || !seenUrls.add(chUrl)) continue
 
             val aClose = scoped.indexOf(">", hrefEnd)
             val aEnd = scoped.indexOf("</a>", aClose.coerceAtLeast(0))

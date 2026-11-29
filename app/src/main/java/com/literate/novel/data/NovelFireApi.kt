@@ -6,8 +6,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object NovelFireApi {
@@ -15,16 +13,23 @@ object NovelFireApi {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 5000
-            readTimeout = 8000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            setRequestProperty("Referer", "$BASE_URL/")
-        }
+    // Hosts this API may fetch. fetchChapterContent is the generic fallback
+    // in NovelRepository.loadChapterContent, so it must refuse any host
+    // outside this list instead of fetching an arbitrary chapter URL.
+    val ALLOWED_HOSTS = setOf("novelfire.net", "www.novelfire.net")
+    private val WTR_LAB_HOSTS = setOf("wtr-lab.com", "www.wtr-lab.com")
+    private val FANDOM_HOSTS = setOf("you-zitsu.fandom.com")
+
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 8000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            c.setRequestProperty("Referer", "$BASE_URL/")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -296,6 +301,10 @@ object NovelFireApi {
             val chapterNo = parts.getOrNull(1)?.toIntOrNull() ?: return@withContext null
             return@withContext fetchWtrLabChapterContent(rawId, chapterNo)
         }
+        // SSRF guard: only NovelFire chapter pages may be fetched here. Any
+        // other host is refused instead of being fetched as a generic page
+        // (the old fallback fetched arbitrary URLs).
+        if (!isAllowedHost(chapterUrl, ALLOWED_HOSTS)) return@withContext null
         val cacheKey = "nf_content_v3_$chapterUrl"
         var html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
             ?: httpGet(chapterUrl)
@@ -357,17 +366,21 @@ object NovelFireApi {
             return it
         }
         return try {
-            val reqConn = (URL("https://wtr-lab.com/api/reader/get").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 10000
-                readTimeout = 12000
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                setRequestProperty("Referer", "https://wtr-lab.com/")
-            }
             val reqBody = """{"translate":"ai","language":"en","raw_id":$rawId,"chapter_no":$chapterNo,"retry":false,"force_retry":false}"""
-            reqConn.outputStream.use { it.write(reqBody.toByteArray(Charsets.UTF_8)) }
+            // Fixed host; the safe connection re-validates every redirect hop.
+            val reqConn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+                "https://wtr-lab.com/api/reader/get",
+                configure = { c ->
+                    c.requestMethod = "POST"
+                    c.doOutput = true
+                    c.connectTimeout = 10000
+                    c.readTimeout = 12000
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    c.setRequestProperty("Referer", "https://wtr-lab.com/")
+                },
+                writeBody = { c -> c.outputStream.use { it.write(reqBody.toByteArray(Charsets.UTF_8)) } }
+            ) ?: return null
             if (reqConn.responseCode !in 200..299) {
                 reqConn.disconnect()
                 return null
@@ -378,7 +391,9 @@ object NovelFireApi {
             if (contentPath.isBlank()) return null
 
             val contentUrl = if (contentPath.startsWith("http")) contentPath else "https://wtr-lab.com$contentPath"
-            val contentJsonStr = httpGet(contentUrl) ?: return null
+            // content_url comes from the wtr-lab API response: only the
+            // wtr-lab host is accepted, never an arbitrary URL.
+            val contentJsonStr = httpGet(contentUrl, WTR_LAB_HOSTS) ?: return null
             val dataObj = org.json.JSONObject(contentJsonStr)
                 .optJSONObject("data")
                 ?.optJSONObject("data")
@@ -424,7 +439,7 @@ object NovelFireApi {
         val apiUrl = "https://you-zitsu.fandom.com/api.php?action=query&titles=${URLEncoder.encode(titles, "UTF-8")}&prop=imageinfo&iiprop=url&format=json"
         val cacheKey = "cote_illust_${volNum}_${neededNums.joinToString("_")}"
         val jsonRaw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(apiUrl)?.also { if (it.contains("imageinfo")) LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: httpGet(apiUrl, FANDOM_HOSTS)?.also { if (it.contains("imageinfo")) LiterateCache.putCachedApiResponse(cacheKey, it) }
             ?: return paragraphs
 
         val urlByNum = HashMap<Int, String>()

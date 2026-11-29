@@ -4,25 +4,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object SyosetsuApi {
     private const val API_BASE = "https://api.syosetu.com/novelapi/api/"
     private const val WEB_BASE = "https://ncode.syosetu.com"
+    val ALLOWED_HOSTS = setOf("api.syosetu.com", "ncode.syosetu.com")
+    private val CHAPTER_HOSTS = setOf("ncode.syosetu.com")
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 7000
-            readTimeout = 10000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json,text/html")
-        }
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 7000
+            c.readTimeout = 10000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "application/json,text/html")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -123,6 +123,7 @@ object SyosetsuApi {
     suspend fun fetchChapters(ncode: String, page: Int = 1): Pair<List<ChapterItem>, Boolean> =
         withContext(Dispatchers.IO) {
             val cleanCode = ncode.trim().lowercase()
+            if (!isPathSafeToken(cleanCode)) return@withContext emptyList<ChapterItem>() to false
             val url = if (page <= 1) "$WEB_BASE/$cleanCode/" else "$WEB_BASE/$cleanCode/?p=$page"
             val cacheKey = "syo_ch_${cleanCode}_p$page"
             val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
@@ -191,7 +192,7 @@ object SyosetsuApi {
     suspend fun fetchChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
         val cacheKey = "syo_content_${chapterUrl.hashCode()}"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+            ?: httpGet(chapterUrl, CHAPTER_HOSTS)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
             ?: return@withContext null
 
         val marker = """class="js-novel-text p-novel__text""""

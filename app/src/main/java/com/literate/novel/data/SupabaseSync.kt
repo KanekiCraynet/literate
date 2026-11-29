@@ -15,7 +15,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
-import java.net.URL
 
 sealed class AuthOutcome {
     data class Success(val message: String) : AuthOutcome()
@@ -1031,17 +1030,22 @@ object SupabaseSync {
         contentType: String,
         bytes: ByteArray
     ): Pair<Int, String> {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("apikey", anonKey)
-            setRequestProperty("Authorization", "Bearer $bearer")
-            setRequestProperty("Content-Type", contentType)
-            setRequestProperty("x-upsert", "true")
-            doOutput = true
-            outputStream.use { it.write(bytes) }
-        }
+        // Fixed host (the app's own Supabase project URL from BuildConfig);
+        // the safe connection re-validates every redirect hop.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+            url,
+            configure = { c ->
+                c.requestMethod = "POST"
+                c.connectTimeout = 15_000
+                c.readTimeout = 20_000
+                c.setRequestProperty("apikey", anonKey)
+                c.setRequestProperty("Authorization", "Bearer $bearer")
+                c.setRequestProperty("Content-Type", contentType)
+                c.setRequestProperty("x-upsert", "true")
+                c.doOutput = true
+            },
+            writeBody = { c -> c.outputStream.use { it.write(bytes) } }
+        ) ?: return 0 to ""
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
@@ -1803,22 +1807,30 @@ object SupabaseSync {
         prefer: String? = null,
         body: String? = null
     ): Pair<Int, String> {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            useCaches = false
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            setRequestProperty("apikey", anonKey)
-            setRequestProperty("Authorization", "Bearer ${bearer ?: anonKey}")
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
-            setRequestProperty("Pragma", "no-cache")
-            if (prefer != null) setRequestProperty("Prefer", prefer)
-            if (body != null) {
-                doOutput = true
-                outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            }
+        // Fixed host (the app's own Supabase project URL from BuildConfig);
+        // the safe connection re-validates every redirect hop.
+        val writeBody: ((HttpURLConnection) -> Unit)? = if (body != null) {
+            { c -> c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) } }
+        } else {
+            null
         }
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+            url,
+            configure = { c ->
+                c.requestMethod = method
+                c.useCaches = false
+                c.connectTimeout = 10_000
+                c.readTimeout = 12_000
+                c.setRequestProperty("apikey", anonKey)
+                c.setRequestProperty("Authorization", "Bearer ${bearer ?: anonKey}")
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
+                c.setRequestProperty("Pragma", "no-cache")
+                if (prefer != null) c.setRequestProperty("Prefer", prefer)
+                if (body != null) c.doOutput = true
+            },
+            writeBody = writeBody
+        ) ?: return 0 to ""
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
         val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""

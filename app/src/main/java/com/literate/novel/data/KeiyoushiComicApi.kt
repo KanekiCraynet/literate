@@ -3,26 +3,25 @@ package com.literate.novel.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object KeiyoushiComicApi {
     private const val API_BASE = "https://api.komiku.org"
     private const val WEB_BASE = "https://komiku.org"
+    val ALLOWED_HOSTS = setOf("api.komiku.org", "komiku.org", "www.komiku.org")
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 9000
-            readTimeout = 14000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            setRequestProperty("Referer", "$WEB_BASE/")
-        }
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 9000
+            c.readTimeout = 14000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            c.setRequestProperty("Referer", "$WEB_BASE/")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -76,6 +75,9 @@ object KeiyoushiComicApi {
             val fullUrl = linkMatch.groupValues[1].ifBlank {
                 "$WEB_BASE${linkMatch.groupValues[2]}"
             }.trimEnd('/') + "/"
+            // The listing page may link a manga to any host; only komiku.org
+            // links are kept.
+            if (!isAllowedHost(fullUrl, ALLOWED_HOSTS)) continue
             val slug = fullUrl.trimEnd('/').substringAfterLast("/")
             if (slug.isBlank() || !seen.add(slug)) continue
 
@@ -174,7 +176,9 @@ object KeiyoushiComicApi {
             if (hrefEnd <= hrefIdx + 6) continue
             val rawPath = scoped.substring(hrefIdx + 6, hrefEnd).trim()
             val fullChUrl = if (rawPath.startsWith("http")) rawPath else "$WEB_BASE$rawPath"
-            if (!seenUrls.add(fullChUrl)) continue
+            // Chapter links come from the scraped page: only komiku.org
+            // links are kept.
+            if (!isAllowedHost(fullChUrl, ALLOWED_HOSTS) || !seenUrls.add(fullChUrl)) continue
 
             val spanStart = scoped.indexOf("<span", hrefEnd)
             val spanClose = if (spanStart >= 0) scoped.indexOf(">", spanStart) else -1
@@ -202,22 +206,25 @@ object KeiyoushiComicApi {
     }
 
     suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
-        if (chapterPath.contains("komikindo.ch")) {
-            return@withContext KomikIndoApi.fetchChapterPages(chapterPath)
-        }
-        if (chapterPath.contains("wurmz.net")) {
-            return@withContext WurmzApi.fetchChapterPages(chapterPath)
-        }
+        // Route by id prefix / exact host. The old substring dispatch
+        // ("evil.com/?x=komikindo.ch") could send an arbitrary URL to the
+        // wrong source's fetcher; unknown hosts are refused here.
         if (chapterPath.startsWith("sg_ch_")) {
             return@withContext ShinigamiApi.fetchChapterPages(chapterPath)
         }
         if (chapterPath.startsWith("md_ch_")) {
             return@withContext MangaDexApi.fetchChapterPages(chapterPath)
         }
-        if (chapterPath.contains("webtoons.com")) {
+        if (isAllowedHost(chapterPath, KomikIndoApi.ALLOWED_HOSTS)) {
+            return@withContext KomikIndoApi.fetchChapterPages(chapterPath)
+        }
+        if (isAllowedHost(chapterPath, WurmzApi.ALLOWED_HOSTS)) {
+            return@withContext WurmzApi.fetchChapterPages(chapterPath)
+        }
+        if (isAllowedHost(chapterPath, WebtoonsIdApi.ALLOWED_HOSTS)) {
             return@withContext WebtoonsIdApi.fetchChapterPages(chapterPath)
         }
-        if (!chapterPath.contains("komiku.org") && !chapterPath.startsWith("http")) {
+        if (!chapterPath.startsWith("/") && !isAllowedHost(chapterPath, ALLOWED_HOSTS)) {
             return@withContext emptyList()
         }
         val url = if (chapterPath.startsWith("http")) chapterPath else "$WEB_BASE$chapterPath"

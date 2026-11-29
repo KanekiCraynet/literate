@@ -1445,18 +1445,21 @@ object NovelRepository {
         DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)?.let { return it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
         if (!chapter.externalUrl.isNullOrBlank()) {
-            if (chapter.externalUrl.contains("zerokaito.blogspot.com")) {
+            val extUrl = chapter.externalUrl
+            // Route by exact host, never by substring: "evil.com/?x=novelfire.net"
+            // must not be dispatched as a NovelFire chapter.
+            if (isAllowedHost(extUrl, ZeroKaitoApi.ALLOWED_HOSTS)) {
                 val idBody = withTimeoutOrNull(18000L) {
-                    ZeroKaitoApi.fetchChapterContent(chapter.externalUrl)
+                    ZeroKaitoApi.fetchChapterContent(extUrl)
                 }
                 if (!idBody.isNullOrBlank()) return idBody
             }
-            if (chapter.externalUrl.startsWith("scribd://")) {
+            if (extUrl.startsWith("scribd://")) {
                 val body = withTimeoutOrNull(20000L) {
-                    ScribdApi.fetchChapterContent(chapter.externalUrl)
+                    ScribdApi.fetchChapterContent(extUrl)
                 }
                 if (!body.isNullOrBlank()) {
-                    if (chapter.externalUrl.startsWith("scribd://888585392/") && appSettings.autoTranslateId) {
+                    if (extUrl.startsWith("scribd://888585392/") && appSettings.autoTranslateId) {
                         return AutoTranslator.translateEnToId(
                             body,
                             cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
@@ -1465,19 +1468,27 @@ object NovelRepository {
                     return body
                 }
             }
-            if (chapter.externalUrl.contains("darktranslation.com")) {
+            if (isAllowedHost(extUrl, AkashicRecordsApi.DARKTRANSLATION_HOSTS)) {
                 val idBody = withTimeoutOrNull(18000L) {
-                    AkashicRecordsApi.fetchDarkTranslationChapterContent(chapter.externalUrl)
+                    AkashicRecordsApi.fetchDarkTranslationChapterContent(extUrl)
                 }
                 if (!idBody.isNullOrBlank()) return idBody
             }
             val rawEn = withTimeoutOrNull(18000L) {
                 when {
-                    chapter.externalUrl.contains("lparchive.org") -> UminekoApi.fetchChapterContent(chapter.externalUrl)
-                    chapter.externalUrl.contains("wordpress.com") || chapter.externalUrl.contains("crimsonmagic.me") ->
-                        AkashicRecordsApi.fetchChapterContent(chapter.externalUrl)
-                    chapter.externalUrl.contains("syosetu.com") -> SyosetsuApi.fetchChapterContent(chapter.externalUrl)
-                    else -> NovelFireApi.fetchChapterContent(chapter.externalUrl)
+                    isAllowedHost(extUrl, UminekoApi.ALLOWED_HOSTS) -> UminekoApi.fetchChapterContent(extUrl)
+                    isAllowedHost(extUrl, AkashicRecordsApi.WP_DISPATCH_HOSTS) ->
+                        AkashicRecordsApi.fetchChapterContent(extUrl)
+                    isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS) -> SyosetsuApi.fetchChapterContent(extUrl)
+                    extUrl.startsWith("wtrlab://") || extUrl.startsWith("fliphtml5://") ||
+                        isAllowedHost(extUrl, NovelFireApi.ALLOWED_HOSTS) ->
+                        NovelFireApi.fetchChapterContent(extUrl)
+                    // Any other host is NOT fetched: chapter content may only
+                    // come from the allowlisted novel sources above. The old
+                    // else-branch fetched arbitrary URLs as generic pages
+                    // (SSRF). Unknown hosts fall through to the Sakura /
+                    // local fallbacks below.
+                    else -> null
                 }
             }
             if (!rawEn.isNullOrBlank()) {

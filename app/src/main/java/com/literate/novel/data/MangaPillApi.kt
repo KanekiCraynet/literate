@@ -3,8 +3,6 @@ package com.literate.novel.data
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 enum class ComicType(val label: String) {
@@ -36,18 +34,19 @@ data class ComicItem(
 
 object MangaPillApi {
     private const val BASE_URL = "https://mangapill.com"
+    val ALLOWED_HOSTS = setOf("mangapill.com", "www.mangapill.com")
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 9000
-            readTimeout = 12000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "text/html,application/xhtml+xml")
-        }
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 9000
+            c.readTimeout = 12000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -119,6 +118,8 @@ object MangaPillApi {
     }
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
+        // comic.path must be a site path ("/manga/..."), never a full URL.
+        if (!comic.path.startsWith("/")) return@withContext comic
         val url = "$BASE_URL${comic.path}"
         val cacheKey = "mangapill_detail_${comic.id}"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
@@ -161,6 +162,8 @@ object MangaPillApi {
     }
 
     suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
+        // chapterPath must be a site path ("/chapters/..."), never a full URL.
+        if (!chapterPath.startsWith("/")) return@withContext emptyList()
         val url = "$BASE_URL$chapterPath"
         val cacheKey = "mangapill_pages_$chapterPath"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)

@@ -5,8 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 
 object SearchAliasHelper {
     private val curatedAliasGroups: List<List<String>> = listOf(
@@ -163,16 +161,20 @@ object SearchAliasHelper {
             put("query", gql)
             put("variables", JSONObject().put("search", trimmed))
         }.toString()
-        val conn = (URL("https://graphql.anilist.co").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 2000
-            readTimeout = 2500
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-        }
+        // Fixed host; the safe connection re-validates every redirect hop.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+            "https://graphql.anilist.co",
+            configure = { c ->
+                c.requestMethod = "POST"
+                c.connectTimeout = 2000
+                c.readTimeout = 2500
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Accept", "application/json")
+            },
+            writeBody = { c -> OutputStreamWriter(c.outputStream, Charsets.UTF_8).use { it.write(body) } }
+        ) ?: return@withContext null
         try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
             if (conn.responseCode in 200..299) {
                 val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val desc = JSONObject(raw)
@@ -219,16 +221,20 @@ object SearchAliasHelper {
             put("variables", JSONObject().put("search", query))
         }.toString()
 
-        val conn = (URL("https://graphql.anilist.co").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 1500
-            readTimeout = 1500
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-        }
+        // Fixed host; the safe connection re-validates every redirect hop.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+            "https://graphql.anilist.co",
+            configure = { c ->
+                c.requestMethod = "POST"
+                c.connectTimeout = 1500
+                c.readTimeout = 1500
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setRequestProperty("Accept", "application/json")
+            },
+            writeBody = { c -> OutputStreamWriter(c.outputStream, Charsets.UTF_8).use { it.write(body) } }
+        ) ?: return null
         return try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
             if (conn.responseCode in 200..299) {
                 conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } else null
