@@ -35,6 +35,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.literate.novel.data.LiterateCache
+import com.literate.novel.data.readCappedBytes
+import com.literate.novel.data.readCappedText
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -232,7 +234,7 @@ object ImageCache {
         ) ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = conn.inputStream.use { it.readCappedText() }
                 val results = JSONObject(text).optJSONArray("results") ?: return ""
                 val queryTokens = title.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
                 for (i in 0 until results.length()) {
@@ -294,7 +296,7 @@ object ImageCache {
         ) ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = conn.inputStream.use { it.readCappedText() }
                 JSONObject(text)
                     .optJSONObject("data")
                     ?.optJSONObject("Media")
@@ -323,7 +325,7 @@ object ImageCache {
         } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = conn.inputStream.use { it.readCappedText() }
                 val data = JSONObject(text).optJSONArray("data")?.optJSONObject(0) ?: return ""
                 val mangaId = data.optString("id", "")
                 val rels = data.optJSONArray("relationships") ?: return ""
@@ -359,7 +361,7 @@ object ImageCache {
         } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = conn.inputStream.use { it.readCappedText() }
                 val data = JSONObject(text).optJSONArray("data") ?: return ""
                 val queryTokens = title.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
                 for (i in 0 until data.length()) {
@@ -399,7 +401,7 @@ object ImageCache {
         } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = conn.inputStream.use { it.readCappedText() }
                 val items = JSONObject(text).optJSONArray("items") ?: return ""
                 for (i in 0 until items.length()) {
                     val thumb = items.optJSONObject(i)
@@ -430,7 +432,7 @@ object ImageCache {
         } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                val html = conn.inputStream.use { it.readCappedText() }
                 val matches = Regex("""(?:murl&quot;:&quot;|"murl":")(https?://[^&"]+?)["&]""").findAll(html)
                 for (m in matches) {
                     val candidate = m.groupValues[1].trim()
@@ -466,7 +468,7 @@ object ImageCache {
         } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                val html = conn.inputStream.use { it.readCappedText() }
                 val blocks = html.split("""<li class="novel-item">""")
                 val queryTokens = title.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
                 for (i in 1 until blocks.size.coerceAtMost(5)) {
@@ -505,7 +507,7 @@ object ImageCache {
         } ?: return ""
         return try {
             if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = conn.inputStream.use { it.readCappedText() }
                 val outer = org.json.JSONArray(text).optJSONArray(0) ?: return ""
                 val sb = StringBuilder()
                 for (i in 0 until outer.length()) {
@@ -719,7 +721,7 @@ fun NetworkImage(
                                 // a second connect() is a no-op.
                                 val code = conn.responseCode
                                 if (code in 200..299) {
-                                    downloaded = conn.inputStream.use { it.readBytes() }
+                                    downloaded = conn.inputStream.use { it.readCappedBytes() }
                                     break
                                 } else {
                                     android.util.Log.e("LITERATE_NET", "IMG HTTP $code: $targetUrl")

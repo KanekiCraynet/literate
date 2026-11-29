@@ -70,7 +70,7 @@ object YouTubeMusicApi {
                 writeBody = { c -> c.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) } }
             ) ?: return emptyList()
             if (conn.responseCode !in 200..299) return emptyList()
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val body = conn.inputStream.use { it.readCappedText() }
             parseSearchResponse(body, limit)
         } catch (_: Exception) {
             emptyList()
@@ -195,7 +195,7 @@ object YouTubeMusicApi {
             // A null connection only skips the player lookup; the iTunes
             // fallback below still runs.
             if (conn != null && conn.responseCode in 200..299) {
-                val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val root = JSONObject(conn.inputStream.use { it.readCappedText() })
                 if (root.optJSONObject("playabilityStatus")?.optString("status") == "OK") {
                     val adaptive = root.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats")
                     if (adaptive != null) {
@@ -222,7 +222,7 @@ object YouTubeMusicApi {
                 c.readTimeout = 8000
             } ?: return@withContext null
             if (conn.responseCode in 200..299) {
-                val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val root = JSONObject(conn.inputStream.use { it.readCappedText() })
                 val results = root.optJSONArray("results")
                 val preview = results?.optJSONObject(0)?.optString("previewUrl")
                 if (!preview.isNullOrBlank()) {

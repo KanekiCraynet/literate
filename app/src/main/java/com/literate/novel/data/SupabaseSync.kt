@@ -987,13 +987,20 @@ object SupabaseSync {
                         val ext = if (isPng) "png" else "jpg"
                         val contentType = if (isPng) "image/png" else "image/jpeg"
                         val objectPath = "$uid/${if (isAvatar) "avatar" else "banner"}.$ext"
-                        val bytes = file.readBytes()
-                        val (uCode, uBody) = uploadBinary(
-                            url = "$baseUrl/storage/v1/object/profile-media/$objectPath",
-                            bearer = token,
-                            contentType = contentType,
-                            bytes = bytes
-                        )
+                        // Bound the upload: an oversized local file skips the
+                        // raw upload (uCode 0) and falls through to the
+                        // compressed data-URL fallback below.
+                        val bytes = if (file.length() > MAX_RESPONSE_BYTES) null else file.readBytes()
+                        val (uCode, uBody) = if (bytes != null) {
+                            uploadBinary(
+                                url = "$baseUrl/storage/v1/object/profile-media/$objectPath",
+                                bearer = token,
+                                contentType = contentType,
+                                bytes = bytes
+                            )
+                        } else {
+                            0 to ""
+                        }
                         if (uCode in 200..299) {
                             finalUrl = "$baseUrl/storage/v1/object/public/profile-media/$objectPath?t=${System.currentTimeMillis()}"
                         } else {
@@ -1048,7 +1055,7 @@ object SupabaseSync {
         ) ?: return 0 to ""
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (_: Exception) { "" }
         conn.disconnect()
         return code to resp
     }
@@ -1084,7 +1091,11 @@ object SupabaseSync {
             if (url.startsWith("data:image/")) {
                 val b64 = url.substringAfter("base64,", "")
                 if (b64.isBlank()) return ""
+                // Bound the decode: base64 expands ~4/3, so reject anything
+                // that could decode past the 10 MB cap before allocating.
+                if (b64.length.toLong() > MAX_RESPONSE_BYTES * 4 / 3 + 4) return ""
                 val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                if (bytes.size.toLong() > MAX_RESPONSE_BYTES) return ""
                 outFile.writeBytes(bytes)
                 return outFile.absolutePath
             }
@@ -1833,7 +1844,7 @@ object SupabaseSync {
         ) ?: return 0 to ""
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (_: Exception) { "" }
         conn.disconnect()
         return code to resp
     }

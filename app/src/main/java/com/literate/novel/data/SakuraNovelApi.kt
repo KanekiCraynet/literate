@@ -68,7 +68,7 @@ object SakuraNovelApi {
 
             val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
             val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) {
                 return@withContext SakuraPageResult(emptyList(), false, total)
             }
@@ -196,7 +196,7 @@ object SakuraNovelApi {
             }
             val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
             val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) {
                 return@withContext SakuraChaptersPageResult(emptyList(), false, total)
             }
@@ -293,7 +293,7 @@ object SakuraNovelApi {
         } ?: return@withContext null
         try {
             if (conn.responseCode !in 200..299) return@withContext null
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) return@withContext null
             val arr = JSONArray(text)
             val postObj = arr.optJSONObject(0) ?: return@withContext null

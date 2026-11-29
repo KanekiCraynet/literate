@@ -25,7 +25,7 @@ object SyosetsuApi {
         } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else null
         } catch (ce: CancellationException) {
             throw ce

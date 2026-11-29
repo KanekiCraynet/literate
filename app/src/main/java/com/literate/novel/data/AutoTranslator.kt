@@ -273,7 +273,7 @@ object AutoTranslator {
         return try {
             val code = conn.responseCode
             if (code in 200..299) {
-                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+                val raw = conn.inputStream.use { it.readCappedText() }.trim()
                 if (!raw.startsWith("[")) {
                     clients5CooldownUntil.set(System.currentTimeMillis() + 15_000L)
                     return null
@@ -437,7 +437,7 @@ object AutoTranslator {
         return try {
             val code = conn.responseCode
             if (code in 200..299) {
-                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val raw = conn.inputStream.use { it.readCappedText() }
                 if (!raw.trimStart().startsWith("[")) {
                     gtxCooldownUntil.set(System.currentTimeMillis() + 5 * 60_000L)
                     return null
@@ -479,7 +479,7 @@ object AutoTranslator {
         } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val raw = conn.inputStream.use { it.readCappedText() }
                 val obj = JSONObject(raw)
                 if (obj.optInt("responseStatus", 200) != 200) return null
                 val tr = obj.optJSONObject("responseData")?.optString("translatedText", "").orEmpty().trim()

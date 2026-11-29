@@ -176,7 +176,7 @@ object SearchAliasHelper {
         ) ?: return@withContext null
         try {
             if (conn.responseCode in 200..299) {
-                val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val raw = conn.inputStream.use { it.readCappedText() }
                 val desc = JSONObject(raw)
                     .optJSONObject("data")
                     ?.optJSONObject("Media")
@@ -236,7 +236,7 @@ object SearchAliasHelper {
         ) ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else null
         } catch (ce: CancellationException) {
             throw ce

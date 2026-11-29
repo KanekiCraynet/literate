@@ -193,7 +193,7 @@ object LyricsApi {
         } ?: return null
         return try {
             if (conn.responseCode !in 200..299) return null
-            conn.inputStream.bufferedReader().use { it.readText() }
+            conn.inputStream.use { it.readCappedText() }
         } finally {
             conn.disconnect()
         }

@@ -1,6 +1,51 @@
 package com.literate.novel.data
 
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URL
+import java.nio.charset.Charset
+
+/**
+ * Maximum response body accepted from any network fetch: 10 MB, matching the
+ * streaming cap already used by SupabaseSync.downloadMediaToLocal (HIGH 2).
+ * Anything larger is rejected instead of being buffered into memory, so a
+ * malicious or broken server cannot OOM the app via an unbounded readText()
+ * / readBytes(). (AppUpdater keeps its own 150 MB cap for APK downloads and
+ * is intentionally untouched.)
+ */
+const val MAX_RESPONSE_BYTES: Long = 10L * 1024 * 1024
+
+/**
+ * Reads the stream fully, but throws [IOException] as soon as more than
+ * [maxBytes] have arrived. Callers treat that like any other fetch failure
+ * (their existing try/catch returns null / empty).
+ */
+@Throws(IOException::class)
+fun InputStream.readCappedBytes(maxBytes: Long = MAX_RESPONSE_BYTES): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0L
+    while (true) {
+        val n = read(buf)
+        if (n == -1) break
+        total += n
+        if (total > maxBytes) {
+            throw IOException("Response body exceeds $maxBytes bytes")
+        }
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
+/** [readCappedBytes] decoded as text. */
+@Throws(IOException::class)
+fun InputStream.readCappedText(
+    maxBytes: Long = MAX_RESPONSE_BYTES,
+    charset: Charset = Charsets.UTF_8
+): String {
+    return readCappedBytes(maxBytes).toString(charset)
+}
 
 /**
  * Shared network guards for the scraper / API layer (QA Ronde 2 HIGH 1).

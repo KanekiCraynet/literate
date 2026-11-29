@@ -32,7 +32,7 @@ object NovelFireApi {
         } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else null
         } catch (ce: CancellationException) {
             throw ce
@@ -385,7 +385,7 @@ object NovelFireApi {
                 reqConn.disconnect()
                 return null
             }
-            val metaJsonStr = reqConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val metaJsonStr = reqConn.inputStream.use { it.readCappedText() }
             reqConn.disconnect()
             val contentPath = org.json.JSONObject(metaJsonStr).optString("content_url", "")
             if (contentPath.isBlank()) return null

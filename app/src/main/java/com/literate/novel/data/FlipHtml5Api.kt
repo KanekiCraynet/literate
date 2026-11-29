@@ -29,7 +29,7 @@ object FlipHtml5Api {
         } ?: return null
         return try {
             if (conn.responseCode !in 200..299) return null
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.inputStream.use { it.readCappedText() }
         } catch (_: Exception) {
             null
         } finally {

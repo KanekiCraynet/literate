@@ -35,7 +35,7 @@ object AkashicRecordsApi {
         return try {
             val code = conn.responseCode
             if (code in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else {
                 android.util.Log.e("LITERATE_NET", "WP API HTTP $code for $url")
                 null
