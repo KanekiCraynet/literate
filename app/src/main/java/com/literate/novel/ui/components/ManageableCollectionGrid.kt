@@ -294,11 +294,12 @@ fun ManageableCollectionGrid(
                                             onDraggingChange(true)
                                         },
                                         onDragEnd = {
+                                            val finalOrder = orderKeys.toList()
+                                            onPersistOrder(finalOrder)
                                             draggingKey = null
                                             dragFingerOffsetX = 0f
                                             dragFingerOffsetY = 0f
                                             onDraggingChange(false)
-                                            onPersistOrder(orderKeys.toList())
                                         },
                                         onDragCancel = {
                                             draggingKey = null

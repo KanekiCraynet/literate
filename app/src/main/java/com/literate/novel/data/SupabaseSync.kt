@@ -7,6 +7,9 @@ import com.literate.novel.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -1180,37 +1183,45 @@ object SupabaseSync {
         }
     }
 
+    @Volatile
+    private var lastLocalOrderEditMs = 0L
+
     fun pushCollectionOrder(orderedKeys: List<String>) {
+        lastLocalOrderEditMs = System.currentTimeMillis()
         if (!hasSession || !isConfigured) return
-        syncPauseUntilMs = System.currentTimeMillis() + 3000L
+        syncPauseUntilMs = System.currentTimeMillis() + 8000L
         scope.launch {
             try {
-                syncPauseUntilMs = System.currentTimeMillis() + 3000L
+                syncPauseUntilMs = System.currentTimeMillis() + 8000L
                 val uid = currentUserId()
                 val token = currentAccessToken()
                 if (uid.isBlank() || token.isBlank()) return@launch
-                orderedKeys.forEachIndexed { idx, key ->
-                    val itemType = when {
-                        key.startsWith("c_") -> "comic"
-                        key.startsWith("n_") -> "novel"
-                        else -> return@forEachIndexed
-                    }
-                    val itemId = key.drop(2)
-                    if (itemId.isBlank()) return@forEachIndexed
-                    val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
-                    val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
-                    val body = JSONObject().apply { put("sort_order", idx) }.toString()
-                    requestJson(
-                        method = "PATCH",
-                        url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                        bearer = token,
-                        body = body
-                    )
+                coroutineScope {
+                    orderedKeys.mapIndexedNotNull { idx, key ->
+                        val itemType = when {
+                            key.startsWith("c_") -> "comic"
+                            key.startsWith("n_") -> "novel"
+                            else -> return@mapIndexedNotNull null
+                        }
+                        val itemId = key.drop(2)
+                        if (itemId.isBlank()) return@mapIndexedNotNull null
+                        async {
+                            val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
+                            val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
+                            val body = JSONObject().apply { put("sort_order", idx) }.toString()
+                            requestJson(
+                                method = "PATCH",
+                                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                                bearer = token,
+                                body = body
+                            )
+                        }
+                    }.awaitAll()
                 }
                 lastCollectionsSnapshot = ""
             } catch (_: Exception) {
             } finally {
-                syncPauseUntilMs = System.currentTimeMillis() + 800L
+                syncPauseUntilMs = System.currentTimeMillis() + 2000L
             }
         }
     }
@@ -1516,8 +1527,18 @@ object SupabaseSync {
             }
             lastCollectionsSnapshot = snapshot
 
-            GuestStorage.saveCollectionOrder(orderedKeys)
-            GuestStorage.saveSavedOrder(orderedKeys)
+            val now = System.currentTimeMillis()
+            val skipOrderOverwrite = !forceApply && (now - lastLocalOrderEditMs < 15_000L || now < syncPauseUntilMs)
+            if (!skipOrderOverwrite) {
+                val localOrder = GuestStorage.loadCollectionOrder()
+                val mergedOrder = if (localOrder.isNotEmpty() && orderedKeys.size < localOrder.size) {
+                    (orderedKeys + localOrder.filter { it !in orderedKeys }).distinct()
+                } else {
+                    orderedKeys
+                }
+                GuestStorage.saveCollectionOrder(mergedOrder)
+                GuestStorage.saveSavedOrder(mergedOrder)
+            }
 
             withContext(Dispatchers.Main) {
                 NovelRepository.applyCloudCollections(novelItems, novelShelves)

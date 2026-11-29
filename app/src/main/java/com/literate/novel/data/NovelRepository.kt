@@ -671,7 +671,7 @@ object NovelRepository {
         Novel(
             id = "scribd_karamazov_1",
             title = "Karamazov Bersaudara (Buku I Bagian 1)",
-            coverUrl = "https://imgv2-2-f.scribdassets.com/img/document/785805928/original/c88d4218fa/1?v=1",
+            coverUrl = "https://upload.wikimedia.org/wikipedia/commons/2/2d/Dostoevsky-Brothers_Karamazov.jpg",
             rating = 0.0,
             totalVotes = 0,
             status = "Completed",
