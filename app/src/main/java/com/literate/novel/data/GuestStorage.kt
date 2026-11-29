@@ -786,13 +786,31 @@ object GuestStorage {
         return result
     }
 
-    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String) {
-        val p = prefs ?: return
+    /**
+     * Persists the Supabase session. Returns false when the session could not
+     * be stored (e.g. local encryption failed): callers must treat that as a
+     * failed login, not a success — otherwise the app would report a login
+     * that is gone after restart (ghost session). Nothing is written when any
+     * non-blank value fails to encrypt, so a partial session is never left
+     * behind. Blank inputs encrypt to "" by design and are not failures.
+     */
+    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String): Boolean {
+        val p = prefs ?: return false
+        val encAccess = CryptoVault.encryptLocal(accessToken)
+        val encRefresh = CryptoVault.encryptLocal(refreshToken)
+        val encUserId = CryptoVault.encryptLocal(userId)
+        if ((accessToken.isNotBlank() && encAccess.isBlank()) ||
+            (refreshToken.isNotBlank() && encRefresh.isBlank()) ||
+            (userId.isNotBlank() && encUserId.isBlank())
+        ) {
+            return false
+        }
         p.edit()
-            .putString("sb_access_token", CryptoVault.encryptLocal(accessToken))
-            .putString("sb_refresh_token", CryptoVault.encryptLocal(refreshToken))
-            .putString("sb_user_id", CryptoVault.encryptLocal(userId))
+            .putString("sb_access_token", encAccess)
+            .putString("sb_refresh_token", encRefresh)
+            .putString("sb_user_id", encUserId)
             .apply()
+        return true
     }
 
     fun loadSupabaseAccessToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_access_token", "") ?: "")

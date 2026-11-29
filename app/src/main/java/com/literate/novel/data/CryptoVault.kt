@@ -20,7 +20,11 @@ object CryptoVault {
     private const val CLOUD_PREFIX = "enc:v1:"
     private const val GCM_IV_LEN = 12
     private const val GCM_TAG_BITS = 128
-    private const val PBKDF2_ITERATIONS = 120_000
+    // OWASP recommends 600_000 iterations for PBKDF2-HMAC-SHA256. This constant
+    // is shared by the new and the legacy derivation; the cloud-key wrapping
+    // subsystem has no callers yet (groundwork only), so no wrapped data
+    // exists that this change could invalidate.
+    private const val PBKDF2_ITERATIONS = 600_000
     private const val PBKDF2_KEY_BITS = 256
     private const val CLOUD_SALT_LEN = 16
 
@@ -57,6 +61,7 @@ object CryptoVault {
                 // Fail closed: never persist the secret in plaintext. "" is the
                 // same "absent" signal decryptLocal already returns on failure,
                 // and every caller treats "" as "no value stored".
+                android.util.Log.w("CryptoVault", "encryptLocal failed; value not stored")
                 ""
             }
         }
@@ -114,8 +119,7 @@ object CryptoVault {
      */
     @Deprecated(
         message = "Deterministic salt: same (password, identifier) always derives the same key. " +
-            "Use deriveCloudKey(password, salt) with a random salt from generateCloudSalt() for new wraps.",
-        replaceWith = ReplaceWith("deriveCloudKey(password, salt)")
+            "Use deriveCloudKey(password, salt) with a random salt from generateCloudSalt() for new wraps."
     )
     fun deriveCloudKey(password: String, saltIdentifier: String): ByteArray {
         return deriveCloudKeyWithSalt(password, legacySalt(saltIdentifier))
@@ -161,8 +165,7 @@ object CryptoVault {
 
     /** Legacy deterministic-salt wrap. Kept for compatibility only; new wraps must pass a random salt. */
     @Deprecated(
-        message = "Deterministic salt. Use wrapMasterKey(masterKey, wrappingSecret, salt) with a random salt from generateCloudSalt().",
-        replaceWith = ReplaceWith("wrapMasterKey(masterKey, wrappingSecret, salt)")
+        message = "Deterministic salt. Use wrapMasterKey(masterKey, wrappingSecret, salt) with a random salt from generateCloudSalt()."
     )
     fun wrapMasterKey(masterKey: ByteArray, wrappingSecret: String, saltIdentifier: String): String {
         val wrappingKey = deriveCloudKeyWithSalt(wrappingSecret.trim(), legacySalt(saltIdentifier))
@@ -184,8 +187,7 @@ object CryptoVault {
     /** Legacy deterministic-salt unwrap. Kept for compatibility only. */
     @Deprecated(
         message = "Deterministic salt. Prefer unwrapMasterKey(wrapped, wrappingSecret, salt), " +
-            "or unwrapMasterKeyWithLegacyFallback() to also open data wrapped before random salts.",
-        replaceWith = ReplaceWith("unwrapMasterKey(wrapped, wrappingSecret, salt)")
+            "or unwrapMasterKeyWithLegacyFallback() to also open data wrapped before random salts."
     )
     fun unwrapMasterKey(wrapped: String, wrappingSecret: String, saltIdentifier: String): ByteArray? {
         if (wrapped.isBlank()) return null
@@ -194,9 +196,10 @@ object CryptoVault {
     }
 
     /**
-     * Unwraps a wrapped master key, trying the stored random [salt] first and
-     * falling back to the legacy deterministic derivation ([saltIdentifier])
-     * so data wrapped before random salts can still be opened. New wraps
+     * Unwraps a wrapped master key. When a stored random [salt] exists the
+     * value was wrapped with that salt, so only that salt is tried. The legacy
+     * deterministic derivation ([saltIdentifier]) is tried only when no salt
+     * was stored, i.e. for data wrapped before random salts existed. New wraps
      * should be re-wrapped with a random salt after a successful legacy
      * fallback unwrap.
      */
@@ -208,8 +211,15 @@ object CryptoVault {
     ): ByteArray? {
         if (wrapped.isBlank()) return null
         if (salt != null) {
-            unwrapMasterKey(wrapped, wrappingSecret, salt)?.let { return it }
+            // A stored salt means the value was wrapped with a random salt, so
+            // it can only be opened with that salt. A failed unwrap here means
+            // the password is wrong or the data is corrupt — not legacy data —
+            // so trying the legacy derivation could never succeed and would
+            // only burn a second full PBKDF2 derivation.
+            return unwrapMasterKey(wrapped, wrappingSecret, salt)
         }
+        // No stored salt: the value predates random salts, so only the legacy
+        // deterministic derivation can open it.
         val legacyKey = deriveCloudKeyWithSalt(wrappingSecret.trim(), legacySalt(saltIdentifier))
         return unwrapMasterKeyWithKey(wrapped, legacyKey)
     }
