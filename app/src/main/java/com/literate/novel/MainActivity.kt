@@ -650,6 +650,13 @@ fun LiterateApp(
                 LaunchedEffect(isViewingProfil) {
                     com.literate.novel.data.ProfileMusicPlayer.setProfileActive(isViewingProfil)
                 }
+                val kickedMsg = SupabaseSync.sessionKickedMessage
+                LaunchedEffect(kickedMsg) {
+                    if (!kickedMsg.isNullOrBlank()) {
+                        showMessage(kickedMsg)
+                        SupabaseSync.clearSessionKickedMessage()
+                    }
+                }
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->

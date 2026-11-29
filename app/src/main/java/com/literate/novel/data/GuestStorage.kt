@@ -797,6 +797,13 @@ object GuestStorage {
     fun loadSupabaseRefreshToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_refresh_token", "") ?: "")
     fun loadSupabaseUserId(): String = CryptoVault.decryptLocal(prefs?.getString("sb_user_id", "") ?: "")
 
+    fun saveActiveDeviceSessionId(sessionId: String) {
+        prefs?.edit()?.putString("sb_active_device_session_id", sessionId)?.apply()
+    }
+
+    fun loadActiveDeviceSessionId(): String =
+        prefs?.getString("sb_active_device_session_id", "") ?: ""
+
     fun savePendingPkceVerifier(verifier: String) {
         prefs?.edit()?.putString("sb_pkce_verifier", CryptoVault.encryptLocal(verifier))?.apply()
     }

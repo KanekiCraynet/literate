@@ -29,8 +29,34 @@ object SupabaseSync {
         private set
     var linkedGoogleEmail by mutableStateOf("")
         private set
+    var sessionKickedMessage by mutableStateOf<String?>(null)
+        private set
     @Volatile
     private var googleIdentityId: String = ""
+
+    fun clearSessionKickedMessage() {
+        sessionKickedMessage = null
+    }
+
+    private fun claimActiveDeviceSession(token: String) {
+        if (token.isBlank()) return
+        val newSessionId = java.util.UUID.randomUUID().toString()
+        GuestStorage.saveActiveDeviceSessionId(newSessionId)
+        try {
+            val payload = JSONObject().apply {
+                put("data", JSONObject().apply {
+                    put("active_session_id", newSessionId)
+                })
+            }
+            requestJson(
+                method = "PUT",
+                url = "$baseUrl/auth/v1/user",
+                bearer = token,
+                body = payload.toString()
+            )
+        } catch (_: Exception) {
+        }
+    }
 
     @Volatile
     private var isForegroundActive: Boolean = true
@@ -207,6 +233,7 @@ object SupabaseSync {
             val userId = userObj.optString("id", "")
             if (accessToken.isNotBlank() && userId.isNotBlank()) {
                 GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+                claimActiveDeviceSession(accessToken)
                 pushProfileInternal(
                     NovelRepository.userProfile.copy(
                         name = fullName.trim(),
@@ -282,6 +309,7 @@ object SupabaseSync {
             }
 
             GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+            claimActiveDeviceSession(accessToken)
             pullFromCloud()
             Result.success(AuthOutcome.Success("Berhasil masuk dengan Supabase."))
         } catch (e: Exception) {
@@ -345,6 +373,7 @@ object SupabaseSync {
             val uid = json.optJSONObject("user")?.optString("id", "") ?: currentUserId()
             if (newAccess.isNotBlank() && uid.isNotBlank()) {
                 GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)
+                claimActiveDeviceSession(newAccess)
             }
             pullFromCloud()
             Result.success(AuthOutcome.Success("Berhasil masuk dengan verifikasi Email OTP."))
@@ -662,6 +691,7 @@ object SupabaseSync {
             ?: email.substringBefore("@").ifBlank { "Reader" }
 
         GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+        claimActiveDeviceSession(accessToken)
         val metaUsernameConfirmed = meta?.optBoolean("username_confirmed", false) == true ||
             !meta?.optString("username", "").isNullOrBlank()
         val hasCustomUsername = pullFromCloud() || metaUsernameConfirmed
@@ -707,6 +737,19 @@ object SupabaseSync {
             if (code !in 200..299) return
             val userObj = JSONObject(body)
             val authEmail = userObj.optString("email", "").trim()
+            val cloudSessionId = userObj.optJSONObject("user_metadata")
+                ?.optString("active_session_id", "").orEmpty().trim()
+            val localSessionId = GuestStorage.loadActiveDeviceSessionId().trim()
+            if (cloudSessionId.isNotBlank() && localSessionId.isNotBlank() && cloudSessionId != localSessionId) {
+                GuestStorage.saveActiveDeviceSessionId("")
+                withContext(Dispatchers.Main) {
+                    NovelRepository.signOut()
+                    sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+                }
+                return
+            } else if (localSessionId.isBlank()) {
+                claimActiveDeviceSession(token)
+            }
             val identities = userObj.optJSONArray("identities")
 
             var foundGoogleId = ""
