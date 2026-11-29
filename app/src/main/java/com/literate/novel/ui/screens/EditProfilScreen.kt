@@ -71,8 +71,12 @@ fun EditProfilScreen(
     val bannerImagePath = NovelRepository.bannerImagePath
 
     var editingField by remember { mutableStateOf<EditProfileField?>(null) }
-    var pendingEmailVerification by remember { mutableStateOf<String?>(null) }
+    var showUnbindGoogleDialog by remember { mutableStateOf(false) }
+    var isUnbindingGoogle by remember { mutableStateOf(false) }
     var showPhotoOptionsDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        SupabaseSync.refreshAuthIdentities()
+    }
     var showBannerOptionsDialog by remember { mutableStateOf(false) }
     var showMusicPicker by remember { mutableStateOf(false) }
     var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
@@ -359,6 +363,22 @@ fun EditProfilScreen(
                         value = profile.email.ifBlank { "Tambahkan email" },
                         isPlaceholder = profile.email.isBlank(),
                         onClick = { editingField = EditProfileField.EMAIL }
+                    )
+                    EditProfileRow(
+                        label = "Akun Google",
+                        value = if (SupabaseSync.isGoogleLinked) {
+                            SupabaseSync.linkedGoogleEmail.ifBlank { "Tertaut" }
+                        } else {
+                            "Tidak tertaut"
+                        },
+                        isPlaceholder = !SupabaseSync.isGoogleLinked,
+                        onClick = {
+                            if (SupabaseSync.isGoogleLinked) {
+                                showUnbindGoogleDialog = true
+                            } else {
+                                onShowMessage("Tidak ada akun Google yang tertaut.")
+                            }
+                        }
                     )
                 }
             }
@@ -700,6 +720,15 @@ fun EditProfilScreen(
                             value = if (field == EditProfileField.USERNAME) it.replace(" ", "").lowercase() else it
                             errorMsg = null
                         },
+                        placeholder = when (field) {
+                            EditProfileField.EMAIL -> {
+                                { Text("contoh@email.com", color = TextMuted) }
+                            }
+                            EditProfileField.BIO -> {
+                                { Text("Tulis bio singkat...", color = TextMuted) }
+                            }
+                            else -> null
+                        },
                         prefix = if (field == EditProfileField.USERNAME) {
                             { Text("@", color = TextSecondary) }
                         } else null,
@@ -730,6 +759,13 @@ fun EditProfilScreen(
                             "Username hanya dapat diganti setiap 7 hari sekali."
                         }
                         Text(hintText, color = TextMuted, fontSize = 11.sp)
+                    }
+                    if (field == EditProfileField.EMAIL) {
+                        Text(
+                            "Link konfirmasi akan dikirim ke email baru Anda.",
+                            color = TextMuted,
+                            fontSize = 11.sp
+                        )
                     }
                     if (errorMsg != null) {
                         Text(errorMsg!!, color = Color(0xFFF87171), fontSize = 12.sp)
@@ -808,7 +844,6 @@ fun EditProfilScreen(
                                     isSubmittingEmail = false
                                     reqRes.onSuccess { msg ->
                                         editingField = null
-                                        pendingEmailVerification = cleanNewEmail
                                         onShowMessage(msg)
                                     }.onFailure { err ->
                                         errorMsg = err.message ?: "Gagal mengirim verifikasi ke email baru."
@@ -844,101 +879,47 @@ fun EditProfilScreen(
         )
     }
 
-    pendingEmailVerification?.let { targetEmail ->
-        var otpCode by remember(targetEmail) { mutableStateOf("") }
-        var otpError by remember(targetEmail) { mutableStateOf<String?>(null) }
-        var isVerifyingOtp by remember(targetEmail) { mutableStateOf(false) }
-        var isResendingOtp by remember(targetEmail) { mutableStateOf(false) }
-        val otpScope = rememberCoroutineScope()
-
+    if (showUnbindGoogleDialog) {
+        val unbindScope = rememberCoroutineScope()
         AlertDialog(
-            onDismissRequest = { if (!isVerifyingOtp) pendingEmailVerification = null },
+            onDismissRequest = { if (!isUnbindingGoogle) showUnbindGoogleDialog = false },
             containerColor = CardDark,
             title = {
-                Text("Verifikasi Email Baru", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("Lepas Akun Google?", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Masukkan kode verifikasi 6 digit yang dikirim ke $targetEmail. Email di akun dan login akan diganti setelah verifikasi berhasil.",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    OutlinedTextField(
-                        value = otpCode,
-                        onValueChange = { raw ->
-                            otpCode = raw.filter { it.isDigit() }.take(6)
-                            otpError = null
-                        },
-                        label = { Text("Kode OTP (6 digit)", color = TextSecondary) },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = DividerDark,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            cursorColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (otpError != null) {
-                        Text(otpError!!, color = Color(0xFFF87171), fontSize = 12.sp)
-                    }
-                    TextButton(
-                        enabled = !isVerifyingOtp && !isResendingOtp,
-                        onClick = {
-                            isResendingOtp = true
-                            otpError = null
-                            otpScope.launch {
-                                val res = SupabaseSync.requestEmailChange(targetEmail)
-                                isResendingOtp = false
-                                res.onSuccess { msg -> onShowMessage(msg) }
-                                    .onFailure { err -> otpError = err.message ?: "Gagal mengirim ulang kode." }
-                            }
-                        },
-                        contentPadding = PaddingValues(0.dp)
-                    ) {
-                        Text(
-                            if (isResendingOtp) "Mengirim ulang..." else "Kirim ulang kode verifikasi",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
+                Text(
+                    "Akun Google (${SupabaseSync.linkedGoogleEmail.ifBlank { "Tertaut" }}) akan dilepas dari akun LITERATE ini.",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
             },
             confirmButton = {
                 Button(
-                    enabled = !isVerifyingOtp && otpCode.length == 6,
+                    enabled = !isUnbindingGoogle,
                     onClick = {
-                        isVerifyingOtp = true
-                        otpError = null
-                        otpScope.launch {
-                            val res = SupabaseSync.verifyEmailChangeOtp(targetEmail, otpCode)
-                            isVerifyingOtp = false
-                            res.onSuccess { verifiedEmail ->
-                                pendingEmailVerification = null
-                                onShowMessage("Email berhasil diverifikasi dan diubah ke $verifiedEmail!")
+                        isUnbindingGoogle = true
+                        unbindScope.launch {
+                            val res = SupabaseSync.unbindGoogleIdentity()
+                            isUnbindingGoogle = false
+                            res.onSuccess { msg ->
+                                showUnbindGoogleDialog = false
+                                onShowMessage(msg)
                             }.onFailure { err ->
-                                otpError = err.message ?: "Verifikasi gagal."
+                                showUnbindGoogleDialog = false
+                                onShowMessage(err.message ?: "Gagal melepas akun Google.")
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black
-                    )
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF87171), contentColor = Color.White)
                 ) {
-                    Text(if (isVerifyingOtp) "Memverifikasi..." else "Verifikasi", fontWeight = FontWeight.Bold)
+                    Text(if (isUnbindingGoogle) "Melepas..." else "Lepas", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(
-                    enabled = !isVerifyingOtp,
-                    onClick = { pendingEmailVerification = null }
+                    enabled = !isUnbindingGoogle,
+                    onClick = { showUnbindGoogleDialog = false }
                 ) {
                     Text("Batal", color = TextSecondary)
                 }

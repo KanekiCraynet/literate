@@ -16,18 +16,21 @@ import java.net.URL
 
 sealed class AuthOutcome {
     data class Success(val message: String) : AuthOutcome()
-    data class EmailMfaRequired(val email: String) : AuthOutcome()
 }
 
 object SupabaseSync {
-    var isEmailMfaEnabled by mutableStateOf(false)
-        private set
     var needsUsernameSetup by mutableStateOf(false)
         private set
     var isSyncingAuthProfile by mutableStateOf(false)
         private set
     var collectionOrderVersion by mutableStateOf(0L)
         private set
+    var isGoogleLinked by mutableStateOf(false)
+        private set
+    var linkedGoogleEmail by mutableStateOf("")
+        private set
+    @Volatile
+    private var googleIdentityId: String = ""
 
     @Volatile
     private var isForegroundActive: Boolean = true
@@ -277,15 +280,6 @@ object SupabaseSync {
             if (accessToken.isBlank() || userId.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Sesi login tidak valid"))
             }
-            val mfaOn = fetchEmailMfaEnabled(userId, accessToken)
-            isEmailMfaEnabled = mfaOn
-            if (mfaOn) {
-                val otpRes = sendEmailOtp(usedAuthEmail, useAlias = false)
-                if (otpRes.isFailure) {
-                    return@withContext Result.failure(otpRes.exceptionOrNull() ?: IllegalStateException("Gagal mengirim kode OTP ke email"))
-                }
-                return@withContext Result.success(AuthOutcome.EmailMfaRequired(usedAuthEmail))
-            }
 
             GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
             pullFromCloud()
@@ -406,7 +400,7 @@ object SupabaseSync {
                     IllegalStateException(parseErrorMessage(body) ?: "Gagal mengirim verifikasi ke email baru ($code)")
                 )
             }
-            Result.success("Kode verifikasi 6 digit telah dikirim ke $cleanNewEmail.")
+            Result.success("Link konfirmasi telah dikirim ke $cleanNewEmail. Klik link di email untuk mengganti email secara otomatis.")
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -497,44 +491,47 @@ object SupabaseSync {
         }
     }
 
-    suspend fun setEmailMfaEnabled(enabled: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
-        if (!hasSession) return@withContext Result.failure(IllegalStateException("Masuk dengan akun Supabase terlebih dahulu."))
+    suspend fun checkEmailChangeConfirmed(newEmail: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured || !hasSession) {
+            return@withContext Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
+        }
+        val cleanNewEmail = newEmail.trim().lowercase()
         try {
-            val uid = currentUserId()
             val token = currentAccessToken()
-            val payload = JSONObject().apply {
-                put("mfa_email_enabled", enabled)
+            val uid = currentUserId()
+            val targetAuthEmail = resolveTargetAuthEmailForChange(cleanNewEmail, token).getOrElse {
+                return@withContext Result.failure(it)
             }
-            val (code, body) = requestJson(
+            val (checkCode, checkBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/auth/v1/user",
+                bearer = token
+            )
+            if (checkCode !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("Gagal memeriksa status konfirmasi email."))
+            }
+            val checkJson = JSONObject(checkBody)
+            val confirmedEmail = checkJson.optString("email", "").trim()
+            if (!confirmedEmail.equals(targetAuthEmail, ignoreCase = true)) {
+                return@withContext Result.failure(
+                    IllegalStateException("Email baru belum terkonfirmasi. Klik link konfirmasi atau masukkan kode OTP 6 digit.")
+                )
+            }
+            val profilePatch = JSONObject().apply { put("email", targetAuthEmail) }
+            requestJson(
                 method = "PATCH",
                 url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
                 bearer = token,
                 prefer = "return=representation",
-                body = payload.toString()
+                body = profilePatch.toString()
             )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal memperbarui MFA ($code)"))
+            withContext(Dispatchers.Main) {
+                val p = NovelRepository.userProfile
+                NovelRepository.updateUserProfile(p.name, p.username, cleanNewEmail, p.bio)
             }
-            withContext(Dispatchers.Main) { isEmailMfaEnabled = enabled }
-            Result.success(enabled)
+            Result.success(cleanNewEmail)
         } catch (e: Exception) {
             Result.failure(e)
-        }
-    }
-
-    private fun fetchEmailMfaEnabled(uid: String, token: String): Boolean {
-        return try {
-            val (code, body) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=mfa_email_enabled",
-                bearer = token
-            )
-            if (code in 200..299) {
-                val arr = JSONArray(body)
-                if (arr.length() > 0) arr.getJSONObject(0).optBoolean("mfa_email_enabled", false) else false
-            } else false
-        } catch (_: Exception) {
-            false
         }
     }
 
@@ -610,7 +607,7 @@ object SupabaseSync {
                 return@withContext Result.failure(IllegalStateException("Gagal mengambil profil OAuth ($uCode)"))
             }
             val uJson = JSONObject(uBody)
-            completeAuthenticatedSession(accessToken, refreshToken, uJson)
+            completeAuthenticatedSession(accessToken, refreshToken, uJson, isGoogleLogin = true)
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -644,7 +641,7 @@ object SupabaseSync {
             if (accessToken.isBlank()) {
                 return@withContext Result.failure(IllegalStateException("Token sesi Supabase tidak diterima."))
             }
-            completeAuthenticatedSession(accessToken, refreshToken, uJson)
+            completeAuthenticatedSession(accessToken, refreshToken, uJson, isGoogleLogin = true)
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -655,7 +652,8 @@ object SupabaseSync {
     private suspend fun completeAuthenticatedSession(
         accessToken: String,
         refreshToken: String,
-        uJson: JSONObject
+        uJson: JSONObject,
+        isGoogleLogin: Boolean = false
     ): Result<Boolean> {
         val userId = uJson.optString("id", "")
         val email = uJson.optString("email", "")
@@ -667,6 +665,7 @@ object SupabaseSync {
         val metaUsernameConfirmed = meta?.optBoolean("username_confirmed", false) == true ||
             !meta?.optString("username", "").isNullOrBlank()
         val hasCustomUsername = pullFromCloud() || metaUsernameConfirmed
+        refreshAuthIdentitiesInternal(accessToken)
 
         val currentUsername = NovelRepository.userProfile.username.trim()
         val shouldAskUsername = !hasCustomUsername && (
@@ -681,10 +680,130 @@ object SupabaseSync {
             "completeAuthenticatedSession uid=$userId metaConfirmed=$metaUsernameConfirmed hasCustom=$hasCustomUsername currentUsername=$currentUsername shouldAsk=$shouldAskUsername"
         )
         withContext(Dispatchers.Main) {
-            NovelRepository.signIn(email.ifBlank { fullName })
+            val signInIdentifier = if (isGoogleLogin) {
+                fullName.ifBlank { "Reader" }
+            } else {
+                email.ifBlank { fullName }
+            }
+            NovelRepository.signIn(signInIdentifier)
             needsUsernameSetup = shouldAskUsername
         }
         return Result.success(shouldAskUsername)
+    }
+
+    suspend fun refreshAuthIdentities() = withContext(Dispatchers.IO) {
+        if (!isConfigured || !hasSession) return@withContext
+        refreshAuthIdentitiesInternal(currentAccessToken())
+    }
+
+    private suspend fun refreshAuthIdentitiesInternal(token: String) {
+        if (token.isBlank()) return
+        try {
+            val (code, body) = requestJson(
+                method = "GET",
+                url = "$baseUrl/auth/v1/user",
+                bearer = token
+            )
+            if (code !in 200..299) return
+            val userObj = JSONObject(body)
+            val authEmail = userObj.optString("email", "").trim()
+            val identities = userObj.optJSONArray("identities")
+
+            var foundGoogleId = ""
+            var foundGoogleEmail = ""
+            var hasEmailProvider = false
+            if (identities != null) {
+                for (i in 0 until identities.length()) {
+                    val idObj = identities.optJSONObject(i) ?: continue
+                    val provider = idObj.optString("provider", "")
+                    if (provider == "google") {
+                        foundGoogleId = idObj.optString("id", "")
+                        foundGoogleEmail = idObj.optJSONObject("identity_data")?.optString("email", "").orEmpty().trim()
+                    } else if (provider == "email") {
+                        hasEmailProvider = true
+                    }
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                isGoogleLinked = foundGoogleId.isNotBlank()
+                linkedGoogleEmail = foundGoogleEmail
+                googleIdentityId = foundGoogleId
+
+                val cur = NovelRepository.userProfile
+                if (hasEmailProvider && authEmail.isNotBlank() && !authEmail.contains("+literate@", ignoreCase = true)) {
+                    if (!cur.email.equals(authEmail, ignoreCase = true)) {
+                        NovelRepository.updateUserProfile(cur.name, cur.username, authEmail, cur.bio)
+                    }
+                } else if (!hasEmailProvider && foundGoogleEmail.isNotBlank() &&
+                    cur.email.equals(foundGoogleEmail, ignoreCase = true)
+                ) {
+                    NovelRepository.updateUserProfile(cur.name, cur.username, "", cur.bio)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun unbindGoogleIdentity(): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured || !hasSession) {
+            return@withContext Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
+        }
+        try {
+            val token = currentAccessToken()
+            val (uCode, uBody) = requestJson(
+                method = "GET",
+                url = "$baseUrl/auth/v1/user",
+                bearer = token
+            )
+            if (uCode !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("Gagal memeriksa tautan akun Google."))
+            }
+            val userObj = JSONObject(uBody)
+            val identities = userObj.optJSONArray("identities")
+            var gId = ""
+            val count = identities?.length() ?: 0
+            if (identities != null) {
+                for (i in 0 until count) {
+                    val idObj = identities.optJSONObject(i) ?: continue
+                    if (idObj.optString("provider") == "google") {
+                        gId = idObj.optString("id", "")
+                        break
+                    }
+                }
+            }
+            if (gId.isBlank()) {
+                withContext(Dispatchers.Main) {
+                    isGoogleLinked = false
+                    linkedGoogleEmail = ""
+                    googleIdentityId = ""
+                }
+                return@withContext Result.failure(IllegalStateException("Akun Google tidak tertaut."))
+            }
+            if (count <= 1) {
+                return@withContext Result.failure(
+                    IllegalStateException("Tambahkan email terlebih dahulu sebelum melepas akun Google agar akun tetap bisa diakses.")
+                )
+            }
+            val (dCode, dBody) = requestJson(
+                method = "DELETE",
+                url = "$baseUrl/auth/v1/user/identities/$gId",
+                bearer = token
+            )
+            if (dCode !in 200..299) {
+                return@withContext Result.failure(
+                    IllegalStateException(parseErrorMessage(dBody) ?: "Gagal melepas akun Google ($dCode)")
+                )
+            }
+            withContext(Dispatchers.Main) {
+                isGoogleLinked = false
+                linkedGoogleEmail = ""
+                googleIdentityId = ""
+            }
+            Result.success("Akun Google berhasil dilepas (unbind).")
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun completeUsernameSetup(newUsername: String, displayName: String): Result<Unit> = withContext(Dispatchers.IO) {
@@ -942,8 +1061,10 @@ object SupabaseSync {
     fun refreshCollectionsNow() {
         if (!hasSession || !isConfigured) return
         scope.launch {
+            val token = currentAccessToken()
+            refreshAuthIdentitiesInternal(token)
             if (System.currentTimeMillis() >= syncPauseUntilMs) {
-                pullCloudCollectionsAndProgress(currentUserId(), currentAccessToken(), forceApplyCollections = false)
+                pullCloudCollectionsAndProgress(currentUserId(), token, forceApplyCollections = false)
             }
         }
     }
@@ -1192,7 +1313,6 @@ object SupabaseSync {
                         )
                     }
                     withContext(Dispatchers.Main) {
-                        isEmailMfaEnabled = obj.optBoolean("mfa_email_enabled", false)
                         NovelRepository.applyCloudProfile(
                             name = obj.optString("name", ""),
                             username = cloudUsername,

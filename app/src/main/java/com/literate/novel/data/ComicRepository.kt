@@ -113,8 +113,9 @@ object ComicRepository {
     }
 
     fun applyCloudCollections(items: List<ComicItem>, shelves: Map<String, BookshelfType>) {
-        for (c in items) {
-            comicLookup.putIfAbsent(c.id, c)
+        for (raw in items) {
+            val c = raw.copy(title = cleanComicTitle(raw.title).ifBlank { raw.title })
+            comicLookup[c.id] = c
             if (shelves.containsKey(c.id)) {
                 GuestStorage.saveBookmarkedComicMeta(c)
             }

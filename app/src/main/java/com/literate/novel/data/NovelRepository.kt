@@ -1529,13 +1529,44 @@ object NovelRepository {
         savedProgress.putAll(progressMap)
         GuestStorage.saveReadingProgress(savedProgress)
 
-        novels = novels.map { n ->
-            val prog = progressMap[n.id]
-            if (prog != null) n.copy(readingProgress = prog) else n
+        val existingIds = novels.map { it.id }.toSet()
+        val missingFromLocal = progressMap.entries.mapNotNull { (id, prog) ->
+            if (id in existingIds) return@mapNotNull null
+            val fromRemote = remoteNovels.find { it.id == id }
+            if (fromRemote != null) {
+                fromRemote.copy(readingProgress = prog, bookshelf = savedBookshelves[id] ?: fromRemote.bookshelf)
+            } else {
+                val cleanTitle = id
+                    .removePrefix("sn_").removePrefix("zk_").removePrefix("nf_").removePrefix("sy_")
+                    .replace('-', ' ').replace('_', ' ').trim()
+                    .split(Regex("\\s+"))
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercase() } }
+                    .ifBlank { id }
+                Novel(
+                    id = id,
+                    title = cleanTitle,
+                    coverUrl = "",
+                    rating = 0.0,
+                    totalVotes = 0,
+                    status = "Ongoing",
+                    chapters = prog.totalChapters.coerceAtLeast(1),
+                    genres = emptyList(),
+                    author = "",
+                    originalLanguage = "",
+                    releaseYear = 0,
+                    synopsis = "",
+                    bookshelf = savedBookshelves[id],
+                    readingProgress = prog
+                )
+            }
+        }
+
+        novels = (novels + missingFromLocal).map { n ->
+            n.copy(readingProgress = progressMap[n.id])
         }
         remoteNovels = remoteNovels.map { n ->
-            val prog = progressMap[n.id]
-            if (prog != null) n.copy(readingProgress = prog) else n
+            n.copy(readingProgress = progressMap[n.id])
         }
         refreshFavoriteGenres()
     }

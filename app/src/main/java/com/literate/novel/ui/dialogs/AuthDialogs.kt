@@ -59,8 +59,6 @@ fun AuthDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
-    var mfaChallenge by remember { mutableStateOf<AuthOutcome.EmailMfaRequired?>(null) }
-    var securityCodeInput by remember { mutableStateOf("") }
     var isCheckingUsername by remember { mutableStateOf(false) }
     var isUsernameAvailable by remember { mutableStateOf<Boolean?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -483,12 +481,6 @@ fun AuthDialog(
                                                 onDismiss()
                                             }
                                         }
-                                        is AuthOutcome.EmailMfaRequired -> {
-                                            mfaChallenge = outcome
-                                            securityCodeInput = ""
-                                            errorMsg = null
-                                            infoMsg = "Kode OTP 6 digit telah dikirim ke ${outcome.email}"
-                                        }
                                     }
                                 }.onFailure { err ->
                                     errorMsg = err.message ?: "Autentikasi gagal."
@@ -620,81 +612,6 @@ fun AuthDialog(
                 }
             }
         }
-    }
-
-    if (mfaChallenge != null) {
-        val challenge = mfaChallenge!!
-        AlertDialog(
-            onDismissRequest = { if (!isSubmitting) mfaChallenge = null },
-            containerColor = CardDark,
-            title = { Text("Verifikasi OTP Email", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Masukkan 6 digit kode OTP yang dikirim ke ${challenge.email}.",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    AuthInputField(
-                        value = securityCodeInput,
-                        onValueChange = { securityCodeInput = it.filter { ch -> ch.isDigit() }.take(6); errorMsg = null },
-                        placeholder = "000000",
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    TextButton(
-                        enabled = !isSubmitting,
-                        onClick = {
-                            isSubmitting = true
-                            scope.launch {
-                                val res = SupabaseSync.sendEmailOtp(challenge.email)
-                                isSubmitting = false
-                                res.onSuccess { msg -> infoMsg = msg; errorMsg = null }
-                                    .onFailure { err -> errorMsg = err.message }
-                            }
-                        }
-                    ) {
-                        Text("Kirim Ulang Kode OTP", color = MintSecondary, fontSize = 12.sp)
-                    }
-                    if (infoMsg != null) {
-                        Text(infoMsg!!, color = MintPrimary, fontSize = 12.sp)
-                    }
-                    if (errorMsg != null) {
-                        Text(errorMsg!!, color = Color(0xFFF87171), fontSize = 12.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isSubmitting && securityCodeInput.length == 6,
-                    onClick = {
-                        isSubmitting = true
-                        scope.launch {
-                            val res = SupabaseSync.verifyEmailOtpAndCompleteLogin(
-                                email = challenge.email,
-                                otpCode = securityCodeInput
-                            )
-                            isSubmitting = false
-                            res.onSuccess { outcome ->
-                                mfaChallenge = null
-                                if (outcome is AuthOutcome.Success) {
-                                    NovelRepository.signIn(challenge.email)
-                                    onSuccess(outcome.message)
-                                    onDismiss()
-                                }
-                            }.onFailure { err ->
-                                errorMsg = err.message ?: "Kode OTP salah."
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                ) {
-                    Text(if (isSubmitting) "Memeriksa..." else "Verifikasi", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { mfaChallenge = null }) { Text("Batal", color = TextSecondary) }
-            }
-        )
     }
 }
 
