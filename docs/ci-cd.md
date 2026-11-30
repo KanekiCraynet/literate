@@ -331,8 +331,10 @@ and `v*` tags by a tag ruleset:
   second maintainer joins.
 - Required status checks (exact CI job names): `Action pinning check`,
   `Android Lint (debug)`, `Unit tests (debug)`, `Build debug APK`,
-  `Dependency Review`. Branches must be up to date with `main` before
-  merging.
+  `Dependency Review`. Branches are not required to be up to date
+  with `main` before merging (strict status checks are off —
+  re-requiring a rebase on every `main` push adds friction for a
+  single maintainer; the checks must still pass on the PR head).
 - Stale approvals are dismissed on push; conversations must be
   resolved. Approval of the most recent push is deliberately **not**
   required: with a single maintainer it blocks every merge, because
