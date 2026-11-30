@@ -15,6 +15,7 @@ and does not duplicate their logic.
 | Dependency Review | `.github/workflows/dependency-review.yml` | Pull request to `main` | Blocks PRs introducing high-severity CVEs |
 | Dependency Submission | `.github/workflows/dependency-submission.yml` | Push to `main` | Submits the resolved Gradle graph to GitHub |
 | Scorecard | `.github/workflows/scorecard.yml` | Push to `main`, weekly, branch-protection changes | OpenSSF Scorecard, SARIF to the Security tab |
+| CodeQL | `.github/workflows/codeql.yml` | Push and pull request to `main`, weekly | Advanced setup, manual build; scans Java/Kotlin + Actions |
 | Dependabot | `.github/dependabot.yml` | Weekly, Monday 03:00 WIB | Dependency updates for Gradle and GitHub Actions |
 
 Design principles:
@@ -355,15 +356,14 @@ and `v*` tags by a tag ruleset:
 
 These are repository settings, not workflow files:
 
-- **CodeQL default setup** — enabled 30 Nov 2026 via Settings → Code
-  security → Code scanning → Default (the API could not enable it: the
-  token lacks the `security_events` scope). It currently scans
-  **Actions only**. The first run's `Analyze (java-kotlin)` job failed
-  because autobuild cannot build this Gradle project ("unable to
-  automatically build your code"), and the setup auto-adjusted to
-  Actions-only. To scan Java/Kotlin, switch to advanced setup — a
-  `.github/workflows/codeql.yml` with manual build steps (JDK 21 +
-  `./gradlew assembleDebug`) — not yet done.
+- **CodeQL** — advanced setup via `.github/workflows/codeql.yml`
+  (manual build: JDK 21 + `./gradlew assembleDebug --no-daemon`).
+  Scans **Java/Kotlin and Actions** on push/PR to `main` and weekly.
+  History: default setup was enabled 30 Nov 2026 but could only scan
+  Actions — its autobuild cannot build this Gradle project, so the
+  setup auto-adjusted to Actions-only. Adding this workflow switches
+  the repository to advanced setup automatically; the old "CodeQL
+  Setup" workflow stops.
 - **Secret scanning + push protection** — enabled (verified via the
   API); pushes containing a known secret format are blocked before
   the secret lands. Validity checks have no toggle in Settings for
@@ -416,7 +416,7 @@ These are repository settings, not workflow files:
 | Token | PAT (`GH_TOKEN` secret) for the GitHub API | Built-in `GITHUB_TOKEN` |
 | CI | Only `assembleDebug`, one job | 4 parallel jobs: pin-check + lint + unit tests + debug build, concurrency cancel-in-progress, per-job timeouts, no secrets, Gradle wrapper validation |
 | Dependabot | None | Weekly (Monday 03:00 WIB), Gradle + GitHub Actions, max 5 open PRs |
-| Security automation | None | CodeQL default setup (Actions only; Java/Kotlin needs advanced setup — see above), Dependency Review, Dependency Submission, Scorecard, secret scanning + push protection, private vulnerability reporting (enabled) |
+| Security automation | None | CodeQL advanced setup (codeql.yml, manual build, Java/Kotlin + Actions), Dependency Review, Dependency Submission, Scorecard, secret scanning + push protection, private vulnerability reporting (enabled) |
 | Branch protection | None | Rulesets for `main` (PR required, 0 approvals, required checks) and `v*` tags |
 
 ## Checklist before the first release with the new CI
