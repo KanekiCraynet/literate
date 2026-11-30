@@ -192,3 +192,13 @@ jobs:
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
+
+      # So the maintainer can grab a CI-built debug APK from any PR
+      # without building locally. Short-lived: the APK is a build
+      # artifact, not a distribution channel (releases do that).
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: literate-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
