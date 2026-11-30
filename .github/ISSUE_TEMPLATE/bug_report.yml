@@ -1,0 +1,56 @@
+name: Bug report
+description: Report something that is broken
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please fill in every field — a report without
+        reproduction steps usually cannot be fixed. **Never paste secrets,
+        passwords, tokens or `local.properties` content here.**
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Version from Settings → About, or the release tag (e.g. v1.0.3). If you built from source, give the commit.
+      placeholder: v1.0.3
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Android version and device
+      description: e.g. Android 14 on Pixel 7.
+      placeholder: Android 14, Pixel 7
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps that reliably trigger the bug, starting from a fresh launch.
+      placeholder: |
+        1. Open the app
+        2. Tap …
+        3. See the error
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs actual behaviour
+      description: What should have happened, and what happened instead.
+      placeholder: |
+        Expected: …
+        Actual: …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant logcat output or a crash stack trace, with secrets redacted.
+      render: shell
+    validations:
+      required: false

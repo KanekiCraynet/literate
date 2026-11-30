@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and discussion
+    url: https://github.com/KanekiCraynet/literate/discussions
+    about: Please ask questions and discuss ideas in Discussions, not in Issues.
+  - name: Report a security vulnerability
+    url: https://github.com/KanekiCraynet/literate/security/advisories/new
+    about: Vulnerabilities must be reported privately, never in a public issue. See SECURITY.md.

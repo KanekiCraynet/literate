@@ -1,0 +1,44 @@
+name: Feature request
+description: Suggest an idea for LITERATE
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A good feature request describes a problem first. If you are unsure
+        whether it fits the project, open a Discussion instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What problem would this solve, and for whom?
+      placeholder: |
+        When I …, I have to …
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should it work?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve the same problem, and why they are worse.
+    validations:
+      required: false
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you contribute this?
+      description: Are you willing to implement it yourself (with guidance)?
+      options:
+        - "Yes, I would like to implement it"
+        - "I can help test it"
+        - "No, just suggesting"
+    validations:
+      required: false

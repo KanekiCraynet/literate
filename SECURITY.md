@@ -116,7 +116,7 @@ detail.
   few minutes.
 - **Dependencies are not pinned by a lockfile.** The project has no Gradle
   lockfile. GitHub Actions, however, are now pinned to full commit SHAs
-  and enforced by the `pin-check` job — see [CI-CD.md](CI-CD.md).
+  and enforced by the `pin-check` job — see [docs/ci-cd.md](docs/ci-cd.md).
 
 ## Good practice for users
 

@@ -1,0 +1,6 @@
+# Code owners — every change needs the maintainer's review.
+# (Single maintainer: this is documentation of ownership as much as
+# enforcement. See docs/ci-cd.md for why the ruleset requires 0 approvals.)
+
+* @KanekiCraynet
+/.github/workflows/ @KanekiCraynet

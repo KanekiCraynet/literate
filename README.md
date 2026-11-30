@@ -2,8 +2,9 @@
 
 # LITERATE
 
-[![PR Check](https://github.com/KanekiCraynet/literate/actions/workflows/pr-check.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/pr-check.yml)
-[![Release](https://github.com/KanekiCraynet/literate/actions/workflows/release.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/release.yml)
+[![CI](https://github.com/KanekiCraynet/literate/actions/workflows/ci.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/KanekiCraynet/literate)](https://github.com/KanekiCraynet/literate/releases/latest)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/KanekiCraynet/literate/badge)](https://securityscorecards.dev/viewer/?uri=github.com/KanekiCraynet/literate)
 
 **LITERATE** is an Android reader for novels, light novels, manga, manhwa, manhua and
 webtoons, built with Kotlin and Jetpack Compose. It aggregates catalogues from many
@@ -13,7 +14,7 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 > **Status:** this project is under active development by a single maintainer.
 > The documentation describes the code on `main` as it is today — including its
 > known limitations. See [SECURITY.md](SECURITY.md) for the current security
-> position and [CI-CD.md](CI-CD.md) for the build pipeline.
+> position and [docs/ci-cd.md](docs/ci-cd.md) for the build pipeline.
 
 ## Features
 
@@ -89,7 +90,7 @@ flowchart TD
 
 ### Requirements
 
-- JDK 21
+- JDK 17
 - Android SDK with API level 34
 - A Supabase project and a Google OAuth client (for cloud features only; the
   app also works in guest mode without them)
@@ -166,6 +167,14 @@ app/src/main/java/com/literate/novel/
     └── theme/                       # Material 3 colour tokens and themes
 ```
 
+## Documentation
+
+- [docs/](docs/) — maintainer manual: [architecture](docs/architecture.md),
+  [development](docs/development.md), [CI/CD](docs/ci-cd.md),
+  [security](docs/security.md) and [ADRs](docs/adr/).
+- [CHANGELOG.md](CHANGELOG.md) — user-facing change history.
+- [SUPPORT.md](SUPPORT.md) — where to ask questions.
+
 ## Security
 
 LITERATE handles account credentials, cloud tokens and downloaded content, so
@@ -188,11 +197,11 @@ issues and how to report a vulnerability.
 
 ## Continuous Integration
 
-Every pull request must pass the **PR Check** workflow (pin-check, Android
-Lint, unit tests and a debug build, all in parallel, no secrets required).
-Releases are created only from version tags (`vX.Y.Z`) or a manual dispatch
-— pushing to `main` never creates a release. The full pipeline is documented
-in [CI-CD.md](CI-CD.md).
+Every pull request must pass CI (pin-check, Android Lint, unit tests and a
+debug build, all in parallel, no secrets required). Releases are created
+only from version tags (`vX.Y.Z`) or a manual dispatch — pushing to `main`
+never creates a release. See [docs/ci-cd.md](docs/ci-cd.md) for the full
+pipeline.
 
 ## Contributing
 
