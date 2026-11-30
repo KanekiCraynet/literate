@@ -22,8 +22,8 @@ source of truth for `versionName` and `versionCode` (see `docs/ci-cd.md`).
 
 ### Security
 
-- Dependency vulnerabilities: 64 open Dependabot alerts addressed.
-  Kotlin Gradle plugin bumped 2.0.20 -> 2.4.21 (GHSA-r937-wjx7-w2jp).
+- Dependency vulnerabilities: 64 open Dependabot alerts addressed
+  (except the Kotlin Gradle plugin alert, see below).
   OkHttp forced 3.0.0 -> 4.12.0 and Okio 1.6.0 -> 3.6.0 (ML Kit
   Translate 17.0.3, the latest release, still depends on the old
   versions). AGP 8.5.2 buildscript transitives forced to patched
@@ -32,6 +32,12 @@ source of truth for `versionName` and `versionCode` (see `docs/ci-cd.md`).
   Commons IO 2.13.0 -> 2.14.0, Commons Compress 1.21 -> 1.26.0,
   JDOM 2.0.6 -> 2.0.6.1, jose4j 0.9.5 -> 0.9.6. AGP itself stays
   8.5.2; the next AGP upgrade should drop the buildscript forces.
+  Not fixed: Kotlin Gradle plugin 2.0.20 (GHSA-r937-wjx7-w2jp) —
+  the fix needs Kotlin >= 2.4.20, but Kotlin 2.4 turns the
+  deprecated `kotlinOptions { jvmTarget }` and Compose
+  `enableStrongSkippingMode` build-script APIs into hard errors,
+  so the bump first requires migrating app/build.gradle.kts to the
+  `compilerOptions` DSL and Compose `featureFlags`.
 
 ## [1.0.3] - 2026-11-30
 
