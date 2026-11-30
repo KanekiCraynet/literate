@@ -348,8 +348,13 @@ and `v*` tags by a tag ruleset:
 
 These are repository settings, not workflow files:
 
-- **CodeQL default setup** — enabled; scans Java/Kotlin on push to
-  `main`, on PRs, and weekly. No workflow file to maintain.
+- **CodeQL default setup** — **manual step, not yet enabled**: the
+  `PUT /code-scanning/default-setup` API call returns 404 for this
+  repository (the token lacks the `security_events` scope). Enable it
+  in Settings → Code security → Code scanning → Set up → Default
+  (languages: Java/Kotlin and Actions, query suite: default). Once on,
+  it scans Java/Kotlin on push to `main`, on PRs, and weekly. No
+  workflow file to maintain.
 - **Secret scanning + push protection** — enabled; pushes containing a
   known secret format are blocked before the secret lands.
 - **Dependency graph + Dependabot alerts + security updates** —
