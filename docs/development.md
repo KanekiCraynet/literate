@@ -1,0 +1,97 @@
+# Development
+
+How to build, test and lint LITERATE locally. CI runs the same commands
+(see `docs/ci-cd.md`); if a command fails in CI, run it here first.
+
+## Prerequisites
+
+- **JDK 17** (Temurin). CI uses Temurin 17 — use the same major
+  locally so behaviour matches.
+- **Android SDK** with API level 34. Set `ANDROID_HOME` (or
+  `ANDROID_SDK_ROOT`), or let Android Studio manage it.
+- **Android Studio** (Ladybug or newer) is the easiest way to work on
+  the app; the command line below works without it.
+- A Supabase project and a Google OAuth client — only for cloud
+  features. The app also works in guest mode without them.
+
+## Setup
+
+```bash
+git clone https://github.com/KanekiCraynet/literate.git
+cd literate
+```
+
+Create `local.properties` in the project root (it is excluded from
+version control by `.gitignore`):
+
+```properties
+SUPABASE_URL=https://<your-project-ref>.supabase.co
+SUPABASE_ANON_KEY=<your-supabase-publishable-anon-key>
+GOOGLE_WEB_CLIENT_ID=<your-google-web-client-id>.apps.googleusercontent.com
+```
+
+The same three values can also be supplied as environment variables,
+which take precedence over `local.properties`. Without them the app
+still builds and runs, but cloud features are unavailable.
+
+## Build variants
+
+```bash
+# Debug build — needs no secrets
+./gradlew :app:assembleDebug
+
+# Release build — needs the release keystore and its passwords
+./gradlew :app:assembleRelease
+```
+
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+Install it with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+A release build is signed with `literate-release.jks`. Locally it
+reads `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` from the environment
+and **falls back to a built-in default password when they are absent**
+— that fallback is insecure (the password is in git history) and is
+being removed. Never run `assembleRelease` locally without the
+environment variables set. CI never uses the fallback: it fails fast
+when the secrets are missing.
+
+## Tests
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+The repository currently has **no tests** (`src/test` does not exist),
+so this passes vacuously. Contributions that add tests for the code
+they touch are particularly welcome — put them under
+`app/src/test/java/com/literate/novel/` as plain JUnit tests.
+
+## Lint
+
+```bash
+./gradlew :app:lintDebug
+```
+
+Android Lint is built into the Android Gradle Plugin and needs no
+extra configuration. The report is at
+`app/build/reports/lint-results-debug.html`. CI uploads it as an
+artifact when the job fails. There is deliberately no ktlint/detekt in
+CI (neither plugin is configured in `build.gradle.kts`); if you add
+one, add it as a non-blocking CI job first — see `docs/ci-cd.md`.
+
+## Running the CI checks locally
+
+Before pushing a pull request, run exactly what CI runs:
+
+```bash
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
+```
+
+## Common problems
+
+| Symptom | Fix |
+| --- | --- |
+| `SDK location not found` | Set `ANDROID_HOME`, or create `local.properties` with `sdk.dir=/path/to/Android/Sdk` |
+| `JAVA_HOME is not set` / wrong JDK | Install Temurin 17 and set `JAVA_HOME` to it |
+| Build fails on `local.properties` | The file is optional; if present, check the three values are well-formed URLs/keys |
+| Release build signs with the wrong key | Check `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` are set in the environment, not the fallback |
