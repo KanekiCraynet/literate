@@ -333,10 +333,15 @@ and `v*` tags by a tag ruleset:
   `Android Lint (debug)`, `Unit tests (debug)`, `Build debug APK`,
   `Dependency Review`. Branches must be up to date with `main` before
   merging.
-- Stale approvals are dismissed on push; approval of the most recent
-  push is required; conversations must be resolved. Bypass list is
-  empty — there is no break-glass account; disable the ruleset
-  deliberately (leaving an audit trail) if truly stuck.
+- Stale approvals are dismissed on push; conversations must be
+  resolved. Approval of the most recent push is deliberately **not**
+  required: with a single maintainer it blocks every merge, because
+  GitHub demands the approver be someone other than the last pusher
+  (proven when this PR's first merge attempt was rejected with HTTP
+  405). Turn it on together with 1 required approval when a second
+  maintainer exists. Bypass list is empty — there is no break-glass
+  account; disable the ruleset deliberately (leaving an audit trail)
+  if truly stuck.
 - **Tags `v*`:** no deletion, no force-push. A moved tag is how
   supply-chain compromises spread.
 - Signed commits are **not** enforced in the ruleset. Sign your own
