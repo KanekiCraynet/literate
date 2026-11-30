@@ -835,13 +835,19 @@ object GuestStorage {
     }
 
     fun savePendingOAuthState(state: String) {
-        prefs?.edit()?.putString("sb_oauth_state", CryptoVault.encryptLocal(state))?.apply()
+        prefs?.edit()
+            ?.putString("sb_oauth_state", CryptoVault.encryptLocal(state))
+            ?.putLong("sb_oauth_state_ts", System.currentTimeMillis())
+            ?.apply()
     }
 
     fun loadPendingOAuthState(): String = CryptoVault.decryptLocal(prefs?.getString("sb_oauth_state", "") ?: "")
 
+    /** Epoch millis when the pending OAuth state was saved; 0 if none was recorded. */
+    fun loadPendingOAuthStateTimestamp(): Long = prefs?.getLong("sb_oauth_state_ts", 0L) ?: 0L
+
     fun clearPendingOAuthState() {
-        prefs?.edit()?.remove("sb_oauth_state")?.apply()
+        prefs?.edit()?.remove("sb_oauth_state")?.remove("sb_oauth_state_ts")?.apply()
     }
 
     private const val EMAIL_SEND_COOLDOWN_MS = 3_600_000L

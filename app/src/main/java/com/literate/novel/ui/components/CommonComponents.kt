@@ -84,19 +84,20 @@ object ImageCache {
         return try {
             val u = URL(rawUrl)
             if (!u.protocol.equals("https", ignoreCase = true)) return false
-            val h = u.host?.lowercase() ?: return false
-            val is172Private = h.startsWith("172.") && run {
-                val second = h.substringAfter("172.").substringBefore(".").toIntOrNull()
-                second != null && second in 16..31
-            }
-            h != "localhost" &&
-                !h.startsWith("127.") &&
-                !h.startsWith("10.") &&
-                !is172Private &&
-                !h.startsWith("192.168.") &&
-                !h.startsWith("169.254.") &&
-                h != "0.0.0.0" &&
-                h != "::1"
+            val rawHost = u.host?.takeIf { it.isNotBlank() } ?: return false
+            // URL.getHost() returns IPv6 literals wrapped in brackets ("[::1]");
+            // InetAddress.getByName expects the bare literal.
+            val host = rawHost.removePrefix("[").removeSuffix("]")
+            // Canonicalize before deciding: getByName resolves non-canonical
+            // IPv4 forms (0x7f.0.0.1, 2130706433, 0177.0.0.1, 127.1, 10.1,
+            // "0") and IPv6-mapped forms ([::ffff:127.0.0.1]) to their real
+            // address, so string comparisons can no longer be bypassed.
+            val addr = java.net.InetAddress.getByName(host)
+            !addr.isLoopbackAddress &&
+                !addr.isLinkLocalAddress &&
+                !addr.isSiteLocalAddress &&
+                !addr.isAnyLocalAddress &&
+                !addr.isMulticastAddress
         } catch (_: Exception) {
             false
         }
@@ -676,7 +677,8 @@ fun NetworkImage(
                                 c.doInput = true
                             } ?: continue
                             try {
-                                conn.connect()
+                                // Already connected by openSafeHttpsConnection;
+                                // a second connect() is a no-op.
                                 val code = conn.responseCode
                                 if (code in 200..299) {
                                     downloaded = conn.inputStream.use { it.readBytes() }
