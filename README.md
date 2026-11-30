@@ -18,60 +18,21 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 
 ## Features
 
-| Feature | Description |
+| Area | What you get |
 | --- | --- |
-| Multi-source catalogue | Novel and comic catalogues from many sources (SakuraNovel, NovelFire, Syosetsu, AkashicRecords, ZeroKaito, Umineko, KomikIndo, KeiyoushiComic, MangaDex, MangaPill, WebtoonsId, WeebCentral, Wurmz, Shinigami, Scribd, FlipHtml5, and more) |
-| Novel and comic readers | Continuous chapter bridging, scroll restoration, and custom fonts |
-| Smart bookshelf | A series is marked as read automatically when its final chapter is finished; reading progress is tracked per chapter |
+| Readers | Novel and comic readers with continuous chapter bridging, scroll restoration and custom fonts |
+| Bookshelf | A series is marked as read automatically when its final chapter is finished; reading progress is tracked per chapter |
 | Cloud account and guest mode | Collections, reading progress, profile, avatar, banner, bio and settings synchronise through Supabase; signing out returns the app cleanly to guest mode |
-| Email and Google sign-in | Email/password sign-in, email OTP verification (one-hour resend cooldown), and native Google Sign-In via Credential Manager with a PKCE fallback |
-| Indonesian translation | On-device ML Kit translation with a cloud fallback for instant Indonesian chapters |
-| Profile customisation | Cropped avatar and banner images, bio, and profile background music with synchronised lyrics |
-| Offline downloads | Novel and comic chapters stored locally for offline reading |
-| Verified auto-update | The app checks GitHub Releases and installs only APKs whose package name and signing certificate match the installed app |
+| Sign-in | Email/password sign-in, email OTP verification (one-hour resend cooldown), and native Google Sign-In via Credential Manager with a PKCE fallback |
+| Translation | On-device ML Kit translation with a cloud fallback for instant Indonesian chapters |
+| Profile | Cropped avatar and banner images, bio, and profile background music with synchronised lyrics |
+| Offline | Novel and comic chapters stored locally for offline reading |
+| Updates | The app checks GitHub Releases and installs only APKs whose package name and signing certificate match the installed app |
 
-## Architecture
+### Sources
 
-```mermaid
-flowchart TD
-    UI["Jetpack Compose UI<br/>Screens, dialogs and components"]
-    REPO["Repositories<br/>NovelRepository and ComicRepository"]
-    SYNC["SupabaseSync<br/>Authentication and cloud sync"]
-    STORE["GuestStorage<br/>Encrypted SharedPreferences"]
-    VAULT["CryptoVault<br/>Android Keystore AES-256-GCM and PBKDF2"]
-    CACHE["LiterateCache<br/>Adaptive RAM and disk cache"]
-    DLM["DownloadManager<br/>Offline chapter storage"]
-    UPD["AppUpdater<br/>Verified release downloads"]
-    SRC["Catalogue sources<br/>Novel and comic scrapers"]
-    SB["Supabase<br/>Auth, database and storage"]
-    GH["GitHub Releases<br/>Signed APK distribution"]
-    YT["YouTube and lyrics services<br/>Profile music"]
-    TR["AutoTranslator<br/>ML Kit and cloud fallback"]
-
-    UI --> REPO
-    UI --> SYNC
-    UI --> UPD
-    UI --> YT
-    REPO --> SRC
-    REPO --> CACHE
-    REPO --> DLM
-    REPO --> TR
-    SYNC --> SB
-    SYNC --> STORE
-    STORE --> VAULT
-    UPD --> GH
-```
-
-| Component | Description |
-| --- | --- |
-| UI layer (Jetpack Compose) | Material 3 screens with AMOLED and multi-theme support |
-| Repositories | `NovelRepository` and `ComicRepository` manage catalogues, bookshelves, reading progress, and genre scoring |
-| Cloud sync and auth | `SupabaseSync` provides email/password auth, email OTP, native Google Sign-In, and profile, collection and settings synchronisation by short-interval polling |
-| Security and encryption | `CryptoVault` (Android Keystore AES-256-GCM with PBKDF2-HMAC-SHA256), PKCE with OAuth `state` validation, SSRF and path-traversal guards, a hardened WebView, and APK signature verification |
-| Multi-source APIs | Scrapers and cover resolvers for novel and comic sources |
-| Translation and music | `AutoTranslator` (ML Kit with a multi-engine fallback) and `YouTubeMusicApi`, `LyricsApi` and `ProfileMusicPlayer` |
-| Cache and offline | `LiterateCache` (adaptive RAM and disk cache) and `DownloadManager` for offline chapters |
-| Auto-updater | `AppUpdater` checks GitHub Releases over HTTPS with a host allowlist, follows at most six redirects, and verifies the APK signature before installation |
+- **Novels:** SakuraNovel, NovelFire, Syosetsu, AkashicRecords, ZeroKaito, Umineko, Scribd, FlipHtml5
+- **Comics:** KomikIndo, KeiyoushiComic, MangaDex, MangaPill, WebtoonsId, WeebCentral, Wurmz, Shinigami
 
 ## Tech Stack
 
@@ -86,14 +47,14 @@ flowchart TD
 | Sign-in | AndroidX Credentials 1.3.0, Google ID 1.1.1, Play Services Auth 21.2.0 |
 | Minimum / target SDK | 24 / 34 (`compileSdk` 34, `applicationId` `com.literate.novel`) |
 
-## Getting Started
+## Quick Start
 
 ### Requirements
 
-- JDK 17
+- JDK 21 (Temurin — the same major CI uses; JDK 17 does not compile this project)
 - Android SDK with API level 34
-- A Supabase project and a Google OAuth client (for cloud features only; the
-  app also works in guest mode without them)
+- A Supabase project and a Google OAuth client — only for cloud features; the
+  app also works in guest mode without them
 
 ### 1. Clone the repository
 
@@ -130,75 +91,70 @@ but cloud features are unavailable.
 Or download the latest pre-built `LITERATE.apk` from the
 [GitHub Releases](https://github.com/KanekiCraynet/literate/releases/latest) page.
 
-### Release signing
+> Release signing uses `literate-release.jks` with passwords from the
+> environment (`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS`). A local build
+> still falls back to a built-in default password when they are absent —
+> that fallback is insecure and is being removed (see
+> [upstream PR #6](https://github.com/Malfurra/literate/pull/6), not yet
+> ported to this fork). Never run `assembleRelease` locally without the
+> environment variables set. See [docs/ci-cd.md](docs/ci-cd.md) and
+> [SECURITY.md](SECURITY.md).
 
-A release build is signed with `literate-release.jks`. In CI the keystore and
-its passwords come from the repository secrets `RELEASE_KEYSTORE_BASE64`,
-`LITERATE_STORE_PASS` and `LITERATE_KEY_PASS`. Note that on `main` a local
-release build still falls back to a built-in default password when the
-environment variables are absent; that fallback is insecure and is being
-removed (see [upstream PR #6](https://github.com/Malfurra/literate/pull/6),
-not yet ported to this fork). Set the secrets and rotate the keystore — see
-[SECURITY.md](SECURITY.md).
+The full local guide — tests, lint, common problems — is in
+[docs/development.md](docs/development.md).
 
-## Project Structure
+## Architecture
 
-```text
-app/src/main/java/com/literate/novel/
-├── MainActivity.kt                  # App entry point, OAuth deep-link handler and navigation
-├── data/
-│   ├── AppUpdater.kt                # Verified GitHub Releases update checker and APK downloader
-│   ├── AutoTranslator.kt            # On-device ML Kit and cloud fallback Indonesian translator
-│   ├── ComicRepository.kt           # Comic catalogue, chapters, progress and cloud sync
-│   ├── CryptoVault.kt               # Android Keystore AES-256-GCM and PBKDF2 encryption vault
-│   ├── DownloadManager.kt           # Offline novel and comic chapter storage
-│   ├── GuestStorage.kt              # Encrypted SharedPreferences persistence
-│   ├── LiterateCache.kt             # Adaptive RAM and disk cache
-│   ├── NovelModel.kt                # Domain models
-│   ├── NovelRepository.kt           # Novel catalogue, bookshelf logic and genre normalisation
-│   ├── ProfileMusicPlayer.kt        # Profile background music player
-│   ├── SupabaseSync.kt              # Supabase Auth, REST and Storage synchronisation
-│   └── *Api.kt                      # Novel, comic, music and lyrics source clients
-├── notifications/                   # Local notification helpers
-└── ui/
-    ├── components/                  # Reusable UI widgets
-    ├── dialogs/                     # Auth, rating and related dialogs
-    ├── screens/                     # App screens (home, explore, comics, library, profile, readers)
-    └── theme/                       # Material 3 colour tokens and themes
-```
+Single-module app (`:app`, `com.literate.novel`): Jetpack Compose UI on top of
+`NovelRepository` / `ComicRepository`, `SupabaseSync` for auth and cloud sync,
+`CryptoVault` (Android Keystore) for token storage, `LiterateCache` and
+`DownloadManager` for offline reading, and `AppUpdater` for verified
+self-updates. There is no ViewModel / DI / MVVM layer — state lives in
+singleton objects and repositories. See
+[docs/architecture.md](docs/architecture.md) for the package map, the data-flow
+diagram, the build configuration and the known limitations.
 
 ## Documentation
 
-- [docs/](docs/) — maintainer manual: [architecture](docs/architecture.md),
-  [development](docs/development.md), [CI/CD](docs/ci-cd.md),
-  [security](docs/security.md) and [ADRs](docs/adr/).
-- [CHANGELOG.md](CHANGELOG.md) — user-facing change history.
-- [SUPPORT.md](SUPPORT.md) — where to ask questions.
+| Document | What it answers |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | How is the app structured — packages, components, data flow? |
+| [docs/development.md](docs/development.md) | How do I build, test and lint the app locally? |
+| [docs/ci-cd.md](docs/ci-cd.md) | What runs in CI, how do I cut a release, what if it fails? |
+| [docs/security.md](docs/security.md) | What is the threat model — signing, provenance, secrets, what CI checks? |
+| [docs/adr/](docs/adr/) | Architecture Decision Records — why things are the way they are |
+| [CHANGELOG.md](CHANGELOG.md) | User-facing change history |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+| [SECURITY.md](SECURITY.md) | Supported versions, how to report a vulnerability |
+| [SUPPORT.md](SUPPORT.md) | Where to ask questions |
+
+One rule: each topic lives in exactly one place. This README is the overview
+and quick start — the `docs/` folder is the manual. If a doc and a workflow
+disagree, the workflow is right and the doc is a bug.
 
 ## Security
 
-LITERATE handles account credentials, cloud tokens and downloaded content, so
-security is treated as a first-class concern. Highlights of the current
-position:
-
-- OAuth sign-in uses PKCE with a random `state` value that is validated and
-  consumed exactly once; implicit access tokens from the redirect are never
-  accepted (fixed in [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
+- OAuth sign-in uses PKCE with a random `state` value, validated and consumed
+  exactly once; implicit access tokens from the redirect are never accepted
+  (merged, [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
 - Image and media downloads re-validate every redirect hop against a
-  private-address guard (fixed in [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
-- Secrets are encrypted with Android Keystore AES-256-GCM before being stored
-  (see [upstream PR #5](https://github.com/Malfurra/literate/pull/5), open —
-  note that PR numbers here refer to `Malfurra/literate`, not this fork).
-- The release keystore password fallback is being removed so that CI fails
-  rather than signing with a known password (see [upstream PR #6](https://github.com/Malfurra/literate/pull/6), open).
+  private-address guard (merged, [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
+- Tokens are encrypted with Android Keystore AES-256-GCM before storage —
+  but `CryptoVault` still stores them **unencrypted if encryption fails**
+  (fail-open), a known open issue tracked in
+  [upstream PR #5](https://github.com/Malfurra/literate/pull/5).
+- The release keystore password fallback is being removed so the build fails
+  rather than signing with a known password (open,
+  [upstream PR #6](https://github.com/Malfurra/literate/pull/6)).
 
-Read [SECURITY.md](SECURITY.md) for the full picture, including known open
-issues and how to report a vulnerability.
+PR numbers here refer to `Malfurra/literate` (upstream), not this fork. Read
+[SECURITY.md](SECURITY.md) for the full picture, including known open issues
+and how to report a vulnerability.
 
 ## Continuous Integration
 
-Every pull request must pass CI (pin-check, Android Lint, unit tests and a
-debug build, all in parallel, no secrets required). Releases are created
+Every pull request must pass CI (action pin-check, Android Lint, unit tests
+and a debug build, all in parallel, no secrets required). Releases are created
 only from version tags (`vX.Y.Z`) or a manual dispatch — pushing to `main`
 never creates a release. See [docs/ci-cd.md](docs/ci-cd.md) for the full
 pipeline.

@@ -25,3 +25,7 @@ One rule for this folder: the workflow files under `.github/workflows/`
 are the executable truth. Docs explain them; they never duplicate their
 logic. If a doc and a workflow disagree, the workflow is right and the
 doc is a bug — fix the doc.
+
+One more rule, for the whole repo: each topic lives in exactly one
+place. The root README is the overview and quick start; this folder is
+the manual. The README links to a doc, it does not repeat it.

@@ -5,56 +5,59 @@ All notable user-facing changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses tag-derived versions: the release tag `vX.Y.Z` is the
 source of truth for `versionName` and `versionCode` (see `docs/ci-cd.md`).
+Only versions with a GitHub Release are listed below. Tags `v1.2.1` and
+`v1.2.2` point at the same commit as `v1.1.0` and have no releases, so they
+are not listed separately.
 
 ## [Unreleased]
 
 ### Added
 
-- Industry-standard CI/CD: `ci.yml` (pin-check, lint, unit tests, debug
-  build), Dependency Review, Dependency Submission, OpenSSF Scorecard,
-  CodeQL default setup, secret scanning with push protection, private
-  vulnerability reporting, and branch/tag rulesets.
-- Release provenance: Sigstore/SLSA attestations and `SHA256SUMS.txt`
-  on every release.
+- Industry-standard CI/CD: `ci.yml` (action pin-check, Android Lint, unit
+  tests, debug build), Dependency Review, Dependency Submission, OpenSSF
+  Scorecard (published, score 5.2), CodeQL advanced setup (Java/Kotlin +
+  Actions), secret scanning with push protection, private vulnerability
+  reporting, and branch/tag rulesets.
+- Release provenance: Sigstore/SLSA attestations and `SHA256SUMS.txt` on
+  every release.
 - Documentation restructure: `docs/` guide (architecture, development,
-  CI/CD, security, ADRs), issue forms, pull request template,
-  code of conduct, changelog and support guide.
+  CI/CD, security, ADRs), issue forms, pull request template, code of
+  conduct, changelog and support guide.
 
 ### Security
 
-- Dependency vulnerabilities: 64 open Dependabot alerts addressed
-  (except the Kotlin Gradle plugin alert, see below).
-  OkHttp forced 3.0.0 -> 4.12.0 and Okio 1.6.0 -> 3.6.0 (ML Kit
-  Translate 17.0.3, the latest release, still depends on the old
-  versions). AGP 8.5.2 buildscript transitives forced to patched
-  versions: Netty 4.1.93 -> 4.1.137.Final, BouncyCastle 1.77 -> 1.85,
-  Guava 32.0.1-jre -> 33.7.2-jre, Protobuf 3.22.3 -> 3.25.5,
-  Commons IO 2.13.0 -> 2.14.0, Commons Compress 1.21 -> 1.26.0,
-  JDOM 2.0.6 -> 2.0.6.1, jose4j 0.9.5 -> 0.9.6. AGP itself stays
-  8.5.2; the next AGP upgrade should drop the buildscript forces.
-  Not fixed: Kotlin Gradle plugin 2.0.20 (GHSA-r937-wjx7-w2jp) —
-  the fix needs Kotlin >= 2.4.20, but Kotlin 2.4 turns the
-  deprecated `kotlinOptions { jvmTarget }` and Compose
-  `enableStrongSkippingMode` build-script APIs into hard errors,
-  so the bump first requires migrating app/build.gradle.kts to the
+- 64 Dependabot alerts fixed (3 critical, 25 high, 34 moderate, 2 low);
+  1 remains open, see below.
+- OkHttp forced 3.0.0 -> 4.12.0 and Okio 1.6.0 -> 3.6.0. ML Kit Translate
+  17.0.3 (the latest release) still depends on the old versions, so the
+  constraints are needed until it updates.
+- Buildscript transitives forced to patched versions: Netty 4.1.93 ->
+  4.1.137.Final, BouncyCastle 1.77 -> 1.85, Guava 32.0.1-jre ->
+  33.7.2-jre, Protobuf 3.22.3 -> 3.25.5, Commons IO 2.13.0 -> 2.14.0,
+  Commons Compress 1.21 -> 1.26.0, JDOM2 2.0.6 -> 2.0.6.1, jose4j
+  0.9.5 -> 0.9.6, Commons Lang3 3.14.0 -> 3.18.0.
+- The forces are applied in three layers because each covers a different
+  resolution scope: the root buildscript, the app buildscript (it
+  resolves separately from the root's), and the app's project
+  configurations (`configurations.all`). The last layer was needed
+  because the old versions also lived in the UTP test-platform tree
+  (grpc -> Netty/Guava/Protobuf, Commons IO), which is a project
+  configuration, not a buildscript classpath.
+- Commons Lang3 3.18.0 is forced because Commons Compress 1.26.0 newly
+  depends on Lang3 3.14.0 (1.21 did not), which has CVE-2025-48924.
+- AGP stays 8.5.2: no newer AGP release bundles all patched versions.
+  The next AGP upgrade should let the buildscript forces be dropped.
+- Not fixed: Kotlin Gradle plugin 2.0.20 (GHSA-r937-wjx7-w2jp,
+  CVE-2026-53914). The fix needs Kotlin >= 2.4.20, but Kotlin 2.4 turns
+  the deprecated `kotlinOptions { jvmTarget }` and Compose
+  `enableStrongSkippingMode` build-script APIs into hard errors, so the
+  bump first requires migrating `app/build.gradle.kts` to the
   `compilerOptions` DSL and Compose `featureFlags`.
-- Buildscript forces mirrored into the app project's buildscript
-  classpath (it resolves separately from the root's; without the
-  mirror the old versions stayed in the dependency graph and the
-  alerts stayed open). Commons Lang3 forced to 3.18.0: Commons
-  Compress 1.26.0 newly depends on Lang3 3.14.0 (1.21 did not),
-  which introduced CVE-2025-48924.
-- Same versions also forced in the app project's configurations
-  (`configurations.all`): the UTP test-platform tree (grpc ->
-  Netty/Guava/Protobuf, Commons IO) lives in a project
-  configuration (androidTest runtime), not in any buildscript
-  classpath, so the buildscript forces alone could not remove the
-  old versions from the graph.
 
-## [1.0.3] - 2026-11-30
+## [1.1.0] - 2026-11-29
 
-Baseline version of this fork (the current default `versionName` in
-`app/build.gradle.kts`). The app as it stands:
+First release of this fork (baseline: upstream `main` at the merge of
+[upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
 
 ### Added
 
@@ -75,4 +78,8 @@ Baseline version of this fork (the current default `versionName` in
 - OAuth sign-in now validates a random `state` value exactly once and
   never accepts implicit access tokens from the redirect.
 - Image and media downloads re-validate every redirect hop against a
-  private-address guard.
+  private-address guard, and the guard now also blocks `172.16.0.0/12`
+  and `::1`.
+
+[Unreleased]: https://github.com/KanekiCraynet/literate/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/KanekiCraynet/literate/releases/tag/v1.1.0

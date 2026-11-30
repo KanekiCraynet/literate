@@ -18,7 +18,7 @@ who obtains a release keystore or its password.
 | Threat | Control | Where |
 | --- | --- | --- |
 | Stolen account / session | OAuth with PKCE + random `state`, validated and consumed once; implicit tokens from the redirect are never accepted | `SupabaseSync.kt`, `MainActivity.kt` |
-| Token theft from storage | Tokens encrypted with Android Keystore AES-256-GCM (PBKDF2) before storage; fail-closed on encryption failure | `CryptoVault.kt`, `GuestStorage.kt` |
+| Token theft from storage | Tokens encrypted with Android Keystore AES-256-GCM (PBKDF2) before storage — **but `CryptoVault.encryptLocal` still returns the plaintext if encryption fails (fail-open)**; fail-closed is an open fix, upstream PR #5 | `CryptoVault.kt`, `GuestStorage.kt` |
 | Malicious redirect / SSRF | Private-address guard re-applied at every redirect hop (max 5 hops for images, 6 for the updater) | `AppUpdater.kt`, image download paths |
 | Malicious update | Updater checks GitHub Releases over HTTPS with a host allowlist and verifies the APK package name + signing certificate before install | `AppUpdater.kt` |
 | Malicious release | Releases are built only from `v*` tags or reviewed dispatch, signed with a keystore from secrets (fail-fast, no fallback in CI), attested with Sigstore/SLSA provenance, checksummed (`SHA256SUMS.txt`); tags cannot be force-pushed or deleted | `.github/workflows/release.yml`, rulesets |
