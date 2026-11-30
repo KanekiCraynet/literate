@@ -26,7 +26,7 @@ who obtains a release keystore or its password.
 | Compromised GitHub Action | Every action pinned to a full commit SHA, enforced by the `pin-check` CI job; Dependabot re-pins on update | `.github/workflows/ci.yml` |
 | Tampered Gradle wrapper | `wrapper-validation` runs first in the CI build job | `.github/workflows/ci.yml` |
 | Leaked secret in a push | Secret scanning + push protection block the push before the secret lands | Repository settings |
-| Vulnerable code | CodeQL default setup (Java/Kotlin) on push, PRs and weekly | Repository settings |
+| Vulnerable code | CodeQL advanced setup (`.github/workflows/codeql.yml`, manual build) scans Java/Kotlin + Actions on push, PRs and weekly | `.github/workflows/codeql.yml` |
 | Secret committed to the repo | Never commit keys, passwords, tokens, keystores (`.jks`, `.keystore`) or `local.properties` — they are in `.gitignore`. If one ever lands, treat it as compromised and rotate it. | `.gitignore`, `CONTRIBUTING.md` |
 
 ## What CI checks, and why
