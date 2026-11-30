@@ -1,0 +1,41 @@
+# Dependency Submission — submit the resolved Gradle dependency graph to
+# GitHub on every push to main.
+#
+# The dependency graph is what powers Dependabot alerts, the dependency
+# review check on PRs, and the exportable SPDX SBOM (Insights →
+# Dependency graph → Export SBOM). Without this submission GitHub only
+# sees the version catalog, not the actually resolved dependencies.
+# Runs on push to main only (never on PRs — a PR submission would
+# overwrite the graph with unmerged code).
+#
+# See docs/ci-cd.md for the full pipeline guide.
+
+name: Dependency Submission
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  dependency-submission:
+    name: Dependency Submission
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Submit dependency graph
+        uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
