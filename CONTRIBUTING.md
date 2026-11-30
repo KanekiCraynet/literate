@@ -34,7 +34,7 @@ security fixes, and modest improvements. Large changes are best discussed first.
 
 ## Verifying your change
 
-The repository has no automated test suite yet. The PR Check workflow runs
+The repository has no automated test suite yet. The CI workflow runs
 four parallel jobs — action pin-check, `./gradlew :app:lintDebug`,
 `./gradlew :app:testDebugUnitTest` and `./gradlew :app:assembleDebug` — and
 all four must pass. Run the same commands locally before pushing:
