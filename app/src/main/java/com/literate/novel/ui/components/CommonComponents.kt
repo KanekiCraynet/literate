@@ -115,6 +115,10 @@ object ImageCache {
      * connect() reads the status line — this is how POST/PUT bodies are sent.
      * Redirect hops are followed without a body, matching the standard
      * 301/302/303 behaviour. A body failure fails the whole fetch (null).
+     *
+     * A failed connect / status read (ConnectException, SocketTimeoutException,
+     * UnknownHostException, ...) also fails the fetch (null) — it must never
+     * escape to the caller as a fatal exception.
      */
     fun openSafeHttpsConnection(
         startUrl: String,
@@ -140,8 +144,19 @@ object ImageCache {
                     return null
                 }
             }
-            conn.connect()
-            val code = conn.responseCode
+            // connect() / responseCode are I/O: a failed connect (e.g. host
+            // unreachable) must fail this fetch (null), never throw to the
+            // caller. IOException covers ConnectException,
+            // SocketTimeoutException, UnknownHostException, SSLException.
+            // CancellationException is not an IOException, so coroutine
+            // cancellation still propagates.
+            val code = try {
+                conn.connect()
+                conn.responseCode
+            } catch (_: java.io.IOException) {
+                conn.disconnect()
+                return null
+            }
             if (code in 300..399) {
                 val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() }
                 conn.disconnect()
