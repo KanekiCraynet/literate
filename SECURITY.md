@@ -6,10 +6,12 @@ be credited in the release notes if they wish.
 
 ## Reporting a vulnerability
 
-**Do not open a public issue for a vulnerability.** Instead, open a GitHub
-issue with a minimal, non-sensitive description — what area is affected and
-how severe it seems — and state that full details will follow privately. The
-maintainer will arrange a private channel for the details.
+**Do not open a public issue for a vulnerability.** Use GitHub's private
+vulnerability reporting instead: go to the repository's **Security** tab →
+**Report a vulnerability** and describe the issue there. Only the
+maintainer can see the report, and discussion stays private until a fix
+is released. If private reporting is unavailable, contact the maintainer
+directly and ask for a private channel — do not post details publicly.
 
 Please include, where you can:
 
@@ -79,10 +81,13 @@ Security properties of this flow:
 
 | Issue | Fix | Status |
 | --- | --- | --- |
-| OAuth callback had no `state` validation, and implicit access tokens from the redirect were accepted | PKCE `state` is generated, stored encrypted, validated before any token is processed, and consumed once; implicit tokens are rejected | Merged (PR #2) |
-| SSRF guard could be bypassed through redirects, and did not block `172.16.0.0/12` or `::1` | Redirects are followed manually (at most five hops) with the guard re-applied at every hop; the private-address block was extended | Merged (PR #2) |
-| `CryptoVault.encryptLocal` returned plaintext when encryption failed, so tokens could be stored unencrypted | Fail closed (return empty) and use a random per-account PBKDF2 salt | Open (PR #5) |
-| Release keystore password had a hard-coded fallback in the Gradle build and in CI | Remove the fallback and fail the build when the secrets are missing | Open (PR #6) |
+| OAuth callback had no `state` validation, and implicit access tokens from the redirect were accepted | PKCE `state` is generated, stored encrypted, validated before any token is processed, and consumed once; implicit tokens are rejected | Merged ([upstream PR #2](https://github.com/Malfurra/literate/pull/2)) |
+| SSRF guard could be bypassed through redirects, and did not block `172.16.0.0/12` or `::1` | Redirects are followed manually (at most five hops) with the guard re-applied at every hop; the private-address block was extended | Merged ([upstream PR #2](https://github.com/Malfurra/literate/pull/2)) |
+| `CryptoVault.encryptLocal` returned plaintext when encryption failed, so tokens could be stored unencrypted | Fail closed (return empty) and use a random per-account PBKDF2 salt | Open ([upstream PR #5](https://github.com/Malfurra/literate/pull/5)) |
+| Release keystore password had a hard-coded fallback in the Gradle build and in CI | Remove the fallback and fail the build when the secrets are missing | Open ([upstream PR #6](https://github.com/Malfurra/literate/pull/6)) |
+
+> PR numbers in this file refer to `Malfurra/literate` (upstream), not to
+> this fork — this fork has its own PR numbering.
 
 ## Known open issues
 
@@ -95,24 +100,23 @@ detail.
   owner before any release is made from a keystore using it. Until that is
   done, do not treat any release signed with the affected keystore as trusted
   on the basis of its signature alone.
-- **SSRF guard is lexical, not canonical.** The guard added in PR #2 compares
+- **SSRF guard is lexical, not canonical.** The guard added in upstream PR #2 compares
   the host string, so non-canonical forms of private addresses need a
   follow-up fix based on canonical IP resolution.
 - **Catalogue fetch validation.** Chapter and cover URLs taken from scraped
   content are fetched without an allowlist, and response bodies are read
   without a size cap in several paths.
-- **Deterministic PBKDF2 salt and fail-open storage.** PR #5 makes
+- **Deterministic PBKDF2 salt and fail-open storage.** Upstream PR #5 makes
   `encryptLocal` fail closed and adds a random-salt API, but that API
   currently has no callers in the app, so the deterministic salt used by the
   existing cloud-key code is unchanged until a call-site is wired up. The
-  underlying issue therefore remains open even after PR #5.
+  underlying issue therefore remains open even after upstream PR #5 merges.
 - **OAuth state has no expiry.** The stored `state` and verifier have no
   timestamp, so they remain valid until consumed rather than expiring after a
   few minutes.
 - **Dependencies are not pinned by a lockfile.** The project has no Gradle
-  lockfile, and the GitHub Actions are pinned to major tags rather than commit
-  SHAs. A CI/CD redesign addressing this has been prepared on a separate
-  branch and is awaiting review.
+  lockfile. GitHub Actions, however, are now pinned to full commit SHAs
+  and enforced by the `pin-check` job — see [CI-CD.md](CI-CD.md).
 
 ## Good practice for users
 
