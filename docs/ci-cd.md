@@ -355,8 +355,11 @@ These are repository settings, not workflow files:
   (languages: Java/Kotlin and Actions, query suite: default). Once on,
   it scans Java/Kotlin on push to `main`, on PRs, and weekly. No
   workflow file to maintain.
-- **Secret scanning + push protection** — enabled; pushes containing a
-  known secret format are blocked before the secret lands.
+- **Secret scanning + push protection** — enabled (verified via the
+  API); pushes containing a known secret format are blocked before
+  the secret lands. Validity checks could not be turned on via the
+  API either — enable them in Settings → Code security → Secret
+  scanning if wanted.
 - **Dependency graph** — enabled (verified via the SPDX SBOM
   export); **Dependabot security updates** — enabled (verified via
   the API). Alerts come from the submitted Gradle graph once
