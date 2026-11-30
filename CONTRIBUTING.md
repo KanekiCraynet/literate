@@ -6,8 +6,8 @@ security fixes, and modest improvements. Large changes are best discussed first.
 
 ## Before you start
 
-- Check the [open issues](https://github.com/Malfurra/literate/issues) and
-  [open pull requests](https://github.com/Malfurra/literate/pulls) to avoid
+- Check the [open issues](https://github.com/KanekiCraynet/literate/issues) and
+  [open pull requests](https://github.com/KanekiCraynet/literate/pulls) to avoid
   duplicating work that is already under way.
 - For anything larger than a small fix, open an issue first and describe what
   you plan to change and why. This is especially important for changes to
@@ -29,7 +29,7 @@ security fixes, and modest improvements. Large changes are best discussed first.
 3. Make your change. Keep each pull request to one logical change, and keep
    it as small as the change allows.
 4. Verify your change locally (see below) and make sure the PR Check passes.
-5. Open a pull request against `main` in `Malfurra/literate`. Describe what
+5. Open a pull request against `main` in `KanekiCraynet/literate`. Describe what
    changed, why, and how you verified it. Link any related issue.
 
 ## Verifying your change

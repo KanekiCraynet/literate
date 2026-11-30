@@ -2,8 +2,8 @@
 
 # LITERATE
 
-[![PR Check](https://github.com/Malfurra/literate/actions/workflows/pr-check.yml/badge.svg)](https://github.com/Malfurra/literate/actions/workflows/pr-check.yml)
-[![Build LITERATE APK](https://github.com/Malfurra/literate/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Malfurra/literate/actions/workflows/build-apk.yml)
+[![PR Check](https://github.com/KanekiCraynet/literate/actions/workflows/pr-check.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/pr-check.yml)
+[![Release](https://github.com/KanekiCraynet/literate/actions/workflows/release.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/release.yml)
 
 **LITERATE** is an Android reader for novels, light novels, manga, manhwa, manhua and
 webtoons, built with Kotlin and Jetpack Compose. It aggregates catalogues from many
@@ -13,7 +13,7 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 > **Status:** this project is under active development by a single maintainer.
 > The documentation describes the code on `main` as it is today — including its
 > known limitations. See [SECURITY.md](SECURITY.md) for the current security
-> position and [docs/CI-CD.md](docs/CI-CD.md) for the build pipeline.
+> position and [CI-CD.md](CI-CD.md) for the build pipeline.
 
 ## Features
 
@@ -97,7 +97,7 @@ flowchart TD
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/Malfurra/literate.git
+git clone https://github.com/KanekiCraynet/literate.git
 cd literate
 ```
 
@@ -127,7 +127,7 @@ but cloud features are unavailable.
 ```
 
 Or download the latest pre-built `LITERATE.apk` from the
-[GitHub Releases](https://github.com/Malfurra/literate/releases/latest) page.
+[GitHub Releases](https://github.com/KanekiCraynet/literate/releases/latest) page.
 
 ### Release signing
 
@@ -189,7 +189,7 @@ issues and how to report a vulnerability.
 Every pull request must pass the **PR Check** workflow
 (`./gradlew :app:assembleDebug`, no secrets required). Pushing to `main`
 builds the signed release APK and publishes it as a GitHub Release. The full
-pipeline is documented in [docs/CI-CD.md](docs/CI-CD.md).
+pipeline is documented in [CI-CD.md](CI-CD.md).
 
 ## Contributing
 

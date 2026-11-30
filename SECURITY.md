@@ -25,7 +25,7 @@ a fix has been released.
 ## Supported versions
 
 Only the latest release published on the
-[Releases page](https://github.com/Malfurra/literate/releases) receives
+[Releases page](https://github.com/KanekiCraynet/literate/releases) receives
 security fixes. Older releases are not patched.
 
 ## How sign-in works (OAuth with PKCE and state)
@@ -117,7 +117,7 @@ detail.
 ## Good practice for users
 
 - Download LITERATE only from the
-  [GitHub Releases page](https://github.com/Malfurra/literate/releases) of
+  [GitHub Releases page](https://github.com/KanekiCraynet/literate/releases) of
   this repository.
 - Do not share your Supabase credentials or your `local.properties` file.
 - If the app asks you to sign in through an unexpected browser page, stop
