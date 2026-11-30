@@ -54,9 +54,12 @@ jobs:
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-          # Manual build (see the build step below); autobuild cannot
-          # build this Gradle project.
-          build-mode: manual
+          # Manual build for Java/Kotlin (see the build step below);
+          # autobuild cannot build this Gradle project. The Actions
+          # language has no build at all, so it uses build-mode none
+          # (manual is rejected for it: "GitHub Actions does not
+          # support the manual build mode").
+          build-mode: ${{ matrix.language == 'java-kotlin' && 'manual' || 'none' }}
 
       - name: Set up JDK 21
         if: matrix.language == 'java-kotlin'
