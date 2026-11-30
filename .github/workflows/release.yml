@@ -15,11 +15,15 @@
 #
 # Dispatch safety: the tag name and the ref are never interpolated into
 # a shell script (script injection via a crafted tag). Both arrive via
-# environment variables and are validated before use. When dispatching,
-# `ref` defaults to the tag itself; any other value must be main/master
-# or a vX.Y.Z tag — an unreviewed branch can never be built and signed.
+# environment variables and are validated before use. When dispatching
+# with an empty ref, the workflow builds from the tag itself if that tag
+# already exists on the remote, and from main otherwise — checking out a
+# tag that does not exist yet used to fail the run. Any other ref value
+# must be main or a vX.Y.Z tag — an unreviewed branch can never be built
+# and signed.
 #
-# Signing fail-fast (kept from PR #6 / fix/keystore-secrets): if ANY of
+# Signing fail-fast (the fix prepared in upstream PR #6 /
+# fix/keystore-secrets, not yet ported to this fork): if ANY of
 # RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS or LITERATE_KEY_PASS is
 # empty, the workflow stops before any build work, with a clear error.
 # There is no keystore generation and no fallback password anywhere.
@@ -49,7 +53,7 @@ on:
         required: true
         type: string
       ref:
-        description: "Branch, tag, or commit to build from. Leave empty to build from the tag itself (recommended). Only main/master or a vX.Y.Z tag is allowed."
+        description: "Branch, tag, or commit to build from. Leave empty to build from the tag itself when it already exists, otherwise from main (recommended). Only main or a vX.Y.Z tag is allowed."
         required: false
         type: string
 
@@ -59,7 +63,7 @@ permissions:
 # Never cancel a release mid-flight; two releases for the same tag wait
 # in line instead of one killing the other.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -104,19 +108,26 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
           GIT_REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$INPUT_TAG"
-            # ref defaults to the tag itself. Anything else must be
-            # main/master or a vX.Y.Z tag — never an unreviewed branch.
+            # Empty ref: build from the tag itself when it already exists
+            # on the remote; otherwise build from main. Checking out a
+            # tag that does not exist yet fails, so the existence check
+            # must happen before checkout.
             if [ -z "$INPUT_REF" ]; then
-              REF="$INPUT_TAG"
-            elif [ "$INPUT_REF" = "main" ] || [ "$INPUT_REF" = "master" ]; then
+              if git ls-remote --tags "https://github.com/${REPO}.git" "refs/tags/${TAG}" | grep -q .; then
+                REF="$INPUT_TAG"
+              else
+                REF="main"
+              fi
+            elif [ "$INPUT_REF" = "main" ]; then
               REF="$INPUT_REF"
             elif [[ "$INPUT_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               REF="$INPUT_REF"
             else
-              echo "::error::workflow_dispatch ref '$INPUT_REF' is not allowed. Leave ref empty (builds from the tag) or use main, master, or a vX.Y.Z tag."
+              echo "::error::workflow_dispatch ref '$INPUT_REF' is not allowed. Leave ref empty (builds from the tag when it exists, otherwise from main) or use main or a vX.Y.Z tag."
               exit 1
             fi
           else
