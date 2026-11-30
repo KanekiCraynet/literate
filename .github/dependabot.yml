@@ -1,0 +1,33 @@
+# Dependabot — weekly dependency and action updates, gated by PR CI.
+#
+# NOTE ON SHA PINNING: every `uses:` line in .github/workflows is pinned
+# to a full commit SHA (see the "# v4" / "# v6.4.1" comments next to them).
+# Dependabot opens action updates as version tags (e.g. v4 -> v5); a
+# Dependabot PR for a GitHub Action MUST be re-pinned to the new version's
+# full commit SHA before merging — never merge the tag reference as-is.
+# Gradle dependency updates need no special handling beyond the usual
+# PR review and a green PR Check run.
+#
+# Scope is deliberately narrow: gradle (app dependencies) and
+# github-actions only. No grouping — the repo has few dependencies, so
+# individual PRs stay reviewable, and the 5-open-PR cap prevents noise.
+
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Asia/Jakarta
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Asia/Jakarta
+    open-pull-requests-limit: 5

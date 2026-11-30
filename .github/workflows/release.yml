@@ -1,0 +1,319 @@
+# Release — build a signed release APK (+ AAB) and publish a GitHub Release.
+#
+# Trigger: ONLY a version tag (vMAJOR.MINOR.PATCH) or a manual dispatch.
+# Pushing to main no longer creates a release: a release is a deliberate
+# act (push a tag), not a side effect of merging. This also stops the old
+# behaviour where every push minted a new release and deleted all previous
+# ones.
+#
+# Versioning: derived from the tag itself, never from the GitHub API or
+# from run_number (the old MAJ*100+MIN*10+PAT+1 arithmetic wrapped at 10
+# and collided across branches). v1.2.3 -> versionName "1.2.3",
+# versionCode 1*10000 + 2*100 + 3 = 10203. A malformed tag fails loudly,
+# and so does any tag whose MINOR or PATCH component is >= 100 (the
+# scheme only stays collision-free below 100).
+#
+# Dispatch safety: the tag name and the ref are never interpolated into
+# a shell script (script injection via a crafted tag). Both arrive via
+# environment variables and are validated before use. When dispatching,
+# `ref` defaults to the tag itself; any other value must be main/master
+# or a vX.Y.Z tag — an unreviewed branch can never be built and signed.
+#
+# Signing fail-fast (kept from PR #6 / fix/keystore-secrets): if ANY of
+# RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS or LITERATE_KEY_PASS is
+# empty, the workflow stops before any build work, with a clear error.
+# There is no keystore generation and no fallback password anywhere.
+# The keystore file is written with mode 600 and removed after the build.
+#
+# Retention: the last 5 releases (and their v* tags) are kept; older ones
+# are deleted by the cleanup job. Draft releases do not count toward the
+# window. Only tags matching ^v\d+\.\d+\.\d+$ are ever deleted — any
+# other tag is left alone. The release assets themselves live on the
+# GitHub Release permanently; the workflow artifact is only a short-lived
+# handoff between jobs (14 days).
+#
+# Least privilege: top-level default is contents:read. Only the `release`
+# and `cleanup` jobs get contents:write, and only `build` touches secrets.
+# The built-in GITHUB_TOKEN is used throughout — no separate PAT secret.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create (must match vMAJOR.MINOR.PATCH, e.g. v1.2.3)"
+        required: true
+        type: string
+      ref:
+        description: "Branch, tag, or commit to build from. Leave empty to build from the tag itself (recommended). Only main/master or a vX.Y.Z tag is allowed."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Never cancel a release mid-flight; two releases for the same tag wait
+# in line instead of one killing the other.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed APK + AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      version-code: ${{ steps.version.outputs.version-code }}
+      ref: ${{ steps.version.outputs.ref }}
+
+    steps:
+      # 1. Fail fast on missing signing secrets — before any expensive work.
+      - name: Check signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          LITERATE_STORE_PASS: ${{ secrets.LITERATE_STORE_PASS }}
+          LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS }}
+        run: |
+          MISSING=""
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING="$MISSING RELEASE_KEYSTORE_BASE64"
+          [ -z "$LITERATE_STORE_PASS" ] && MISSING="$MISSING LITERATE_STORE_PASS"
+          [ -z "$LITERATE_KEY_PASS" ] && MISSING="$MISSING LITERATE_KEY_PASS"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required repository secret(s):$MISSING. Set RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS and LITERATE_KEY_PASS (see issue #3) and re-run. The workflow never generates a keystore or falls back to a default password."
+            exit 1
+          fi
+          echo "All three signing secrets are set."
+
+      # 2. Resolve + validate the version from the tag.
+      # Tag/ref arrive via env, never interpolated into the script: a
+      # crafted tag name must not be able to break out of the shell.
+      - name: Resolve version from tag
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_REF: ${{ inputs.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            # ref defaults to the tag itself. Anything else must be
+            # main/master or a vX.Y.Z tag — never an unreviewed branch.
+            if [ -z "$INPUT_REF" ]; then
+              REF="$INPUT_TAG"
+            elif [ "$INPUT_REF" = "main" ] || [ "$INPUT_REF" = "master" ]; then
+              REF="$INPUT_REF"
+            elif [[ "$INPUT_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              REF="$INPUT_REF"
+            else
+              echo "::error::workflow_dispatch ref '$INPUT_REF' is not allowed. Leave ref empty (builds from the tag) or use main, master, or a vX.Y.Z tag."
+              exit 1
+            fi
+          else
+            TAG="$REF_NAME"
+            REF="$GIT_REF"
+          fi
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag '$TAG' must match vMAJOR.MINOR.PATCH (e.g. v1.2.3). Push a correctly formatted tag or pass one via workflow_dispatch."
+            exit 1
+          fi
+          MAJ=$((10#${BASH_REMATCH[1]}))
+          MIN=$((10#${BASH_REMATCH[2]}))
+          PAT=$((10#${BASH_REMATCH[3]}))
+          if [ "$MIN" -ge 100 ] || [ "$PAT" -ge 100 ]; then
+            echo "::error::Tag '$TAG' has MINOR ($MIN) or PATCH ($PAT) >= 100: versionCode MAJOR*10000+MINOR*100+PATCH would collide (e.g. v1.2.100 == v1.3.0). Use components below 100."
+            exit 1
+          fi
+          VERSION="${MAJ}.${MIN}.${PAT}"
+          VERSION_CODE=$((MAJ * 10000 + MIN * 100 + PAT))
+          if [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "::error::Computed versionCode $VERSION_CODE exceeds Android's maximum (2100000000)."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version-code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Release $TAG -> versionName $VERSION, versionCode $VERSION_CODE (from $REF)"
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ steps.version.outputs.ref }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Caches the Gradle distribution, dependency cache and build cache
+      # across runs; a cache miss only costs time, never correctness.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Restore release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/literate-release.jks
+          chmod 600 app/literate-release.jks
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      # bundleRelease is built in the same invocation (one extra task, same
+      # compilation): the AAB is the Play Store upload format, while the APK
+      # stays the primary artifact for direct install from GitHub.
+      # SUPABASE_* / GOOGLE_WEB_CLIENT_ID are optional: empty values build
+      # fine (build.gradle.kts defaults them to "").
+      - name: Build signed release APK + AAB
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          LITERATE_STORE_PASS: ${{ secrets.LITERATE_STORE_PASS }}
+          LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS }}
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version-code }}
+        run: ./gradlew assembleRelease bundleRelease -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" --stacktrace
+
+      - name: Stage release files
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/LITERATE-${{ steps.version.outputs.tag }}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "app/build/outputs/bundle/release/LITERATE-${{ steps.version.outputs.tag }}.aab"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: literate-${{ steps.version.outputs.tag }}
+          path: |
+            app/build/outputs/apk/release/LITERATE-${{ steps.version.outputs.tag }}.apk
+            app/build/outputs/bundle/release/LITERATE-${{ steps.version.outputs.tag }}.aab
+          # The release assets live on the GitHub Release permanently;
+          # this artifact is only a handoff between jobs and a short-term
+          # backup while a release is being debugged.
+          retention-days: 14
+
+      # The keystore must not linger on the runner after the build,
+      # even though ubuntu-latest runners are ephemeral.
+      - name: Remove release keystore
+        if: always()
+        run: rm -f app/literate-release.jks
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: literate-${{ needs.build.outputs.tag }}
+          path: dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          name: LITERATE ${{ needs.build.outputs.tag }}
+          body: |
+            Release **${{ needs.build.outputs.tag }}** (versionCode ${{ needs.build.outputs.version-code }}).
+
+            - **LITERATE-${{ needs.build.outputs.tag }}.apk** — install langsung di HP Android.
+            - **LITERATE-${{ needs.build.outputs.tag }}.aab** — Android App Bundle untuk upload ke Google Play.
+          files: |
+            dist/LITERATE-${{ needs.build.outputs.tag }}.apk
+            dist/LITERATE-${{ needs.build.outputs.tag }}.aab
+          generate_release_notes: true
+          make_latest: true
+
+  cleanup:
+    name: Prune old releases (keep 5)
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      KEEP_RELEASES: "5"
+      KEEP_TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - name: Delete releases and tags older than the newest 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, re, urllib.error, urllib.parse, urllib.request
+
+          token = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["REPO"]
+          keep = int(os.environ.get("KEEP_RELEASES", "5"))
+          keep_tag = os.environ.get("KEEP_TAG", "")
+          # Only version tags are ever deleted. Anything else (e.g. a
+          # hand-made tag, a pre-release marker) is left alone.
+          semver_tag = re.compile(r"^v\d+\.\d+\.\d+$")
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def api(method, path):
+              req = urllib.request.Request(f"https://api.github.com{path}", headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      body = resp.read().decode("utf-8")
+                      # True on success with an empty body (e.g. DELETE);
+                      # None means the call failed.
+                      return json.loads(body) if body else True
+              except urllib.error.HTTPError as e:
+                  print(f"{method} {path} -> HTTP {e.code}")
+                  return None
+              except Exception as e:
+                  print(f"{method} {path} -> {e}")
+                  return None
+
+          releases = []
+          for page in range(1, 20):
+              batch = api("GET", f"/repos/{repo}/releases?per_page=100&page={page}") or []
+              releases.extend(batch)
+              if len(batch) < 100:
+                  break
+
+          # Draft releases never count toward the keep window.
+          releases = [rel for rel in releases if not rel.get("draft")]
+
+          # The API returns releases newest-first, so the first `keep`
+          # entries are the ones we retain.
+          for rel in releases[keep:]:
+              tag = rel.get("tag_name", "")
+              if tag == keep_tag:
+                  continue
+              if not semver_tag.match(tag):
+                  print(f"Skipping non-semver release/tag: {tag}")
+                  continue
+              print(f"Deleting old release: {tag} (id={rel['id']})")
+              if api("DELETE", f"/repos/{repo}/releases/{rel['id']}") is None:
+                  print(f"Release delete failed for {tag}; keeping its tag.")
+                  continue
+              enc = urllib.parse.quote(tag, safe="")
+              print(f"Deleting old tag: {tag}")
+              api("DELETE", f"/repos/{repo}/git/refs/tags/{enc}")
+          print(f"Cleanup done: kept the newest {keep} release(s).")
+          EOF
