@@ -1,10 +1,12 @@
 # OpenSSF Scorecard — weekly supply-chain health score, published to the
 # Security tab as SARIF and to the public Scorecard API (badge in README).
 #
-# Runs on push to main, weekly, and whenever the branch protection rules
-# change (branch_protection_rule). It scores branch protection, pinned
-# dependencies, token permissions, dependency tooling and more. The score
-# is drift detection, not a target — do not chase a perfect 10.
+# Runs on push to main, weekly, whenever the branch protection rules
+# change (branch_protection_rule), and manually (workflow_dispatch —
+# used to verify publishing after permission changes). It scores branch
+# protection, pinned dependencies, token permissions, dependency
+# tooling and more. The score is drift detection, not a target — do
+# not chase a perfect 10.
 #
 # See docs/ci-cd.md for the full pipeline guide.
 
@@ -18,11 +20,13 @@ on:
     # Weekly, Monday 03:00 UTC.
     - cron: "0 3 * * 1"
   branch_protection_rule:
+  workflow_dispatch:
 
-permissions:
-  contents: read
-  security-events: write
-  id-token: write
+# Top-level permissions MUST stay read-only: scorecard-action refuses
+# to publish results when the workflow grants security-events: write
+# at the top level ("workflow verification failed: global perm is set
+# to write"). The job below still gets the write permissions it needs.
+permissions: read-all
 
 jobs:
   analysis:
@@ -45,6 +49,11 @@ jobs:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
+          # Fail loudly if publishing is rejected again — the previous
+          # silent failure (fail_on_publish_error: false) hid a 400
+          # from the Scorecard API for weeks while the README badge
+          # showed "unknown".
+          fail_on_publish_error: true
 
       - name: Upload SARIF results
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
