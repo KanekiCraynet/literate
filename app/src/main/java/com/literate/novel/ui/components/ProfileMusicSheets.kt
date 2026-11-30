@@ -178,13 +178,6 @@ fun ProfileMusicPickerSheet(
 
             val displayList = tracks
 
-            LaunchedEffect(displayList.firstOrNull()?.videoId) {
-                val first = displayList.firstOrNull()
-                if (first != null && !ProfileMusicPlayer.isPlaying && !ProfileMusicPlayer.isLoading) {
-                    ProfileMusicPlayer.preload(first)
-                }
-            }
-
             when {
                 isLoading -> {
                     Box(
