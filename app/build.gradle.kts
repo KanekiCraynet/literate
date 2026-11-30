@@ -35,6 +35,8 @@ buildscript {
     }
 }
 
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -98,14 +100,11 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-    }
-    kotlinOptions {
-        jvmTarget = "21"
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     configurations.all {
-        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-reflect:2.0.20")
+        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-reflect:2.4.21")
         // Dependabot: the same versions as the buildscript forces.
         // The UTP test-platform tree (grpc -> Netty/Guava/Protobuf,
         // Commons IO) lives in a project configuration (androidTest
@@ -141,9 +140,10 @@ android {
         compose = true
         buildConfig = true
     }
-    composeCompiler {
-        enableStrongSkippingMode = true
-    }
+    // No composeCompiler block: enableStrongSkippingMode was removed
+    // in Kotlin 2.4, and its featureFlags replacement
+    // (OptimizeNonSkippingGroups) is deprecated as an error in the
+    // 2.4 compiler because strong skipping is now the default.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -156,6 +156,28 @@ android {
                 "DebugProbesKt.bin"
             )
         }
+    }
+}
+
+// kotlinOptions inside android {} was removed in Kotlin 2.4 (hard
+// error) — jvmTarget now lives in the top-level compilerOptions DSL.
+//
+// Bytecode target is 17, NOT 21, even though the JDK is 21: Kotlin
+// 2.4 compiles type-checking `when` to a
+// `java.lang.runtime.SwitchBootstraps.typeSwitch` invokedynamic when
+// the JVM target is 21+ (KT-78079, default since 2.4.20), and the D8
+// version bundled with AGP 8.5.2 cannot desugar that bootstrap below
+// min-api 26 (this app's minSdk is 24) — the debug build fails at
+// dexing with "Invoke-customs are only supported starting with
+// Android O". Targeting 17 stops the lowering at the source (the
+// bootstrap is a JDK 21 API). The JDK stays 21 everywhere.
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        // Belt and braces for the same min-api 26 line: keep string
+        // concatenation on StringBuilder instead of invokedynamic
+        // (Kotlin's indy-with-constants default for JVM targets 9+).
+        freeCompilerArgs.add("-Xstring-concat=inline")
     }
 }
 

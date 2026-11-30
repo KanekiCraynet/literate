@@ -538,7 +538,7 @@ fun ProfileMusicTrimmerSheet(
             val windowFraction = (30f / totalSec.toFloat()).coerceIn(0.10f, 1f)
             val barHeights = remember(track.videoId) {
                 val seed = (track.videoId.hashCode() and 0x7FFFFFFF).toFloat()
-                List(48) { idx ->
+                val heights = List(48) { idx ->
                     val t = idx / 47f
 
                     val envelope = when {
@@ -555,6 +555,7 @@ fun ProfileMusicTrimmerSheet(
                     )
                     (envelope * (0.55f + 0.45f * detail)).coerceIn(0.18f, 0.98f)
                 }
+                heights
             }
             val pulseTransition = rememberInfiniteTransition(label = "SpectrumPulse")
             val pulsePhase by pulseTransition.animateFloat(

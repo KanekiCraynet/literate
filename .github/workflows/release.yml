@@ -174,11 +174,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-        # JDK 21, like the rest of the pipeline: the project compiles
-        # Java 21 bytecode (sourceCompatibility/jvmTarget 21, no
-        # toolchain configured), so JDK 17 fails the release build.
-        # This workflow had never run before this fix, so the bug was
-        # latent — the first release with the new CI would have failed.
+        # JDK 21, like the rest of the pipeline: the JDK is 21 (the
+        # bytecode target is 17 — see app/build.gradle.kts — so JDK 17
+        # still fails the build). This workflow had never run before
+        # the JDK 21 fix, so that bug was latent — the first release
+        # with the new CI would have failed.
 
       # Caches the Gradle distribution, dependency cache and build cache
       # across runs; a cache miss only costs time, never correctness.

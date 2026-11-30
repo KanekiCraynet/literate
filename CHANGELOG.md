@@ -27,7 +27,8 @@ are not listed separately.
 ### Security
 
 - 64 Dependabot alerts fixed (3 critical, 25 high, 34 moderate, 2 low);
-  1 remains open, see below.
+  none remain open (the last one, the Kotlin Gradle plugin, is fixed
+  below).
 - OkHttp forced 3.0.0 -> 4.12.0 and Okio 1.6.0 -> 3.6.0. ML Kit Translate
   17.0.3 (the latest release) still depends on the old versions, so the
   constraints are needed until it updates.
@@ -47,12 +48,29 @@ are not listed separately.
   depends on Lang3 3.14.0 (1.21 did not), which has CVE-2025-48924.
 - AGP stays 8.5.2: no newer AGP release bundles all patched versions.
   The next AGP upgrade should let the buildscript forces be dropped.
-- Not fixed: Kotlin Gradle plugin 2.0.20 (GHSA-r937-wjx7-w2jp,
-  CVE-2026-53914). The fix needs Kotlin >= 2.4.20, but Kotlin 2.4 turns
-  the deprecated `kotlinOptions { jvmTarget }` and Compose
-  `enableStrongSkippingMode` build-script APIs into hard errors, so the
-  bump first requires migrating `app/build.gradle.kts` to the
-  `compilerOptions` DSL and Compose `featureFlags`.
+- Kotlin Gradle plugin 2.0.20 -> 2.4.21 (GHSA-r937-wjx7-w2jp,
+  CVE-2026-53914). The bump required migrating `app/build.gradle.kts`
+  first: `kotlinOptions { jvmTarget }` -> `compilerOptions` DSL
+  (`jvmTarget.set(JvmTarget.JVM_17)`) and removing Compose
+  `enableStrongSkippingMode` (strong skipping is now the default in
+  the 2.4 compiler; the flag is a hard error, and there is no
+  replacement).
+
+### Changed
+
+- Bytecode target 21 -> 17 (`sourceCompatibility`/`jvmTarget` 17;
+  the JDK stays 21). Kotlin 2.4 compiles type-checking `when` to a
+  `SwitchBootstraps.typeSwitch` invokedynamic at JVM target 21+
+  (KT-78079), which the D8 bundled with AGP 8.5.2 cannot desugar
+  below min-api 26, so the debug build failed at dexing. Targeting
+  17 stops the lowering at the source.
+- Four `remember { ... }` call sites rewritten (same values, same
+  semantics) so the remembered value is an explicit local: the
+  Compose lint bundled with Kotlin 2.4.21 newly flags them
+  (`RememberReturnType`) when the lambda ends in a chained call
+  (`.apply {}`, `.ifEmpty {}`, `List(48) {}`) — `PerpustakaanScreen`
+  (saved order), `ProfilScreen` (collection order, favorite genres),
+  `ProfileMusicSheets` (spectrum bar heights).
 
 ## [1.1.0] - 2026-11-29
 
