@@ -28,7 +28,7 @@ security fixes, and modest improvements. Large changes are best discussed first.
 
 3. Make your change. Keep each pull request to one logical change, and keep
    it as small as the change allows.
-4. Verify your change locally (see below) and make sure the PR Check passes.
+4. Verify your change locally (see below) and make sure CI passes.
 5. Open a pull request against `main` in `KanekiCraynet/literate`. Describe what
    changed, why, and how you verified it. Link any related issue.
 
