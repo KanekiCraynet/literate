@@ -38,6 +38,12 @@ source of truth for `versionName` and `versionCode` (see `docs/ci-cd.md`).
   `enableStrongSkippingMode` build-script APIs into hard errors,
   so the bump first requires migrating app/build.gradle.kts to the
   `compilerOptions` DSL and Compose `featureFlags`.
+- Buildscript forces mirrored into the app project's buildscript
+  classpath (it resolves separately from the root's; without the
+  mirror the old versions stayed in the dependency graph and the
+  alerts stayed open). Commons Lang3 forced to 3.18.0: Commons
+  Compress 1.26.0 newly depends on Lang3 3.14.0 (1.21 did not),
+  which introduced CVE-2025-48924.
 
 ## [1.0.3] - 2026-11-30
 
