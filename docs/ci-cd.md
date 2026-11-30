@@ -355,32 +355,31 @@ and `v*` tags by a tag ruleset:
 
 These are repository settings, not workflow files:
 
-- **CodeQL default setup** — **manual step, not yet enabled**: the
-  `PUT /code-scanning/default-setup` API call returns 404 for this
-  repository (the token lacks the `security_events` scope). Enable it
-  in Settings → Code security → Code scanning → Set up → Default
-  (languages: Java/Kotlin and Actions, query suite: default). Once on,
-  it scans Java/Kotlin on push to `main`, on PRs, and weekly. No
-  workflow file to maintain.
+- **CodeQL default setup** — enabled 30 Nov 2026 via Settings → Code
+  security → Code scanning → Default (the API could not enable it: the
+  token lacks the `security_events` scope). It currently scans
+  **Actions only**. The first run's `Analyze (java-kotlin)` job failed
+  because autobuild cannot build this Gradle project ("unable to
+  automatically build your code"), and the setup auto-adjusted to
+  Actions-only. To scan Java/Kotlin, switch to advanced setup — a
+  `.github/workflows/codeql.yml` with manual build steps (JDK 21 +
+  `./gradlew assembleDebug`) — not yet done.
 - **Secret scanning + push protection** — enabled (verified via the
   API); pushes containing a known secret format are blocked before
-  the secret lands. Validity checks could not be turned on via the
-  API either — enable them in Settings → Code security → Secret
-  scanning if wanted.
+  the secret lands. Validity checks have no toggle in Settings for
+  this repository (checked 30 Nov 2026), so they are not available
+  here.
 - **Dependency graph** — enabled (verified via the SPDX SBOM
   export); **Dependabot security updates** — enabled (verified via
   the API). Alerts come from the submitted Gradle graph once
   `dependency-submission.yml` runs on `main`.
-- **Private vulnerability reporting** — **manual step, not yet
-  enabled**: the API did not accept the setting for this repository.
-  Enable it in Settings → Code security → Private vulnerability
-  reporting. See `SECURITY.md` for the reporting flow once it is on.
+- **Private vulnerability reporting** — enabled 30 Nov 2026 via
+  Settings → Code security. See `SECURITY.md` for the reporting flow.
 - **Default workflow permissions** — read-only; jobs raise their own
   permissions only where needed.
-- **Immutable releases** — enable manually: Settings → General →
-  Releases → *Enable release immutability*. (Not exposed via the GitHub
-  API at the time of writing, so it could not be turned on
-  programmatically.) Once on, new releases lock their assets and tag.
+- **Immutable releases** — enabled 30 Nov 2026 via Settings → General →
+  Releases → *Enable release immutability*. New releases lock their
+  assets and tag.
 
 ## Troubleshooting
 
@@ -417,7 +416,7 @@ These are repository settings, not workflow files:
 | Token | PAT (`GH_TOKEN` secret) for the GitHub API | Built-in `GITHUB_TOKEN` |
 | CI | Only `assembleDebug`, one job | 4 parallel jobs: pin-check + lint + unit tests + debug build, concurrency cancel-in-progress, per-job timeouts, no secrets, Gradle wrapper validation |
 | Dependabot | None | Weekly (Monday 03:00 WIB), Gradle + GitHub Actions, max 5 open PRs |
-| Security automation | None | CodeQL default setup (manual step — see above), Dependency Review, Dependency Submission, Scorecard, secret scanning + push protection, private vulnerability reporting (manual step — see above) |
+| Security automation | None | CodeQL default setup (Actions only; Java/Kotlin needs advanced setup — see above), Dependency Review, Dependency Submission, Scorecard, secret scanning + push protection, private vulnerability reporting (enabled) |
 | Branch protection | None | Rulesets for `main` (PR required, 0 approvals, required checks) and `v*` tags |
 
 ## Checklist before the first release with the new CI
@@ -425,6 +424,6 @@ These are repository settings, not workflow files:
 - [ ] All three secrets are set (and the password has been rotated — see above).
 - [ ] The keystore fallback in `build.gradle.kts` is removed (upstream PR #6, to be ported to this fork).
 - [ ] CI is green on `main`.
-- [ ] Release immutability is enabled (Settings → General → Releases).
+- [x] Release immutability is enabled (Settings → General → Releases) — done 30 Nov 2026.
 - [ ] The tag is created from a `main` commit that passed CI.
 - [ ] After release: download the APK from the Releases page, verify `SHA256SUMS.txt` and the attestation, install it on a device, verify the version (`versionName`/`versionCode`) and the main flows (sign-in, loading content).
