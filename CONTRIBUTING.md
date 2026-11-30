@@ -35,8 +35,9 @@ security fixes, and modest improvements. Large changes are best discussed first.
 ## Verifying your change
 
 The repository has no automated test suite yet. The PR Check workflow runs
-`./gradlew :app:assembleDebug`, and that is the gate every pull request must
-pass. Run the same command locally before pushing:
+four parallel jobs — action pin-check, `./gradlew :app:lintDebug`,
+`./gradlew :app:testDebugUnitTest` and `./gradlew :app:assembleDebug` — and
+all four must pass. Run the same commands locally before pushing:
 
 ```bash
 ./gradlew :app:assembleDebug

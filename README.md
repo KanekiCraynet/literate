@@ -136,7 +136,8 @@ its passwords come from the repository secrets `RELEASE_KEYSTORE_BASE64`,
 `LITERATE_STORE_PASS` and `LITERATE_KEY_PASS`. Note that on `main` a local
 release build still falls back to a built-in default password when the
 environment variables are absent; that fallback is insecure and is being
-removed (see PR #6). Set the secrets and rotate the keystore — see
+removed (see [upstream PR #6](https://github.com/Malfurra/literate/pull/6),
+not yet ported to this fork). Set the secrets and rotate the keystore — see
 [SECURITY.md](SECURITY.md).
 
 ## Project Structure
@@ -173,23 +174,25 @@ position:
 
 - OAuth sign-in uses PKCE with a random `state` value that is validated and
   consumed exactly once; implicit access tokens from the redirect are never
-  accepted (fixed in PR #2).
+  accepted (fixed in [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
 - Image and media downloads re-validate every redirect hop against a
-  private-address guard (fixed in PR #2).
+  private-address guard (fixed in [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
 - Secrets are encrypted with Android Keystore AES-256-GCM before being stored
-  (see PR #5, open).
+  (see [upstream PR #5](https://github.com/Malfurra/literate/pull/5), open —
+  note that PR numbers here refer to `Malfurra/literate`, not this fork).
 - The release keystore password fallback is being removed so that CI fails
-  rather than signing with a known password (see PR #6, open).
+  rather than signing with a known password (see [upstream PR #6](https://github.com/Malfurra/literate/pull/6), open).
 
 Read [SECURITY.md](SECURITY.md) for the full picture, including known open
 issues and how to report a vulnerability.
 
 ## Continuous Integration
 
-Every pull request must pass the **PR Check** workflow
-(`./gradlew :app:assembleDebug`, no secrets required). Pushing to `main`
-builds the signed release APK and publishes it as a GitHub Release. The full
-pipeline is documented in [CI-CD.md](CI-CD.md).
+Every pull request must pass the **PR Check** workflow (pin-check, Android
+Lint, unit tests and a debug build, all in parallel, no secrets required).
+Releases are created only from version tags (`vX.Y.Z`) or a manual dispatch
+— pushing to `main` never creates a release. The full pipeline is documented
+in [CI-CD.md](CI-CD.md).
 
 ## Contributing
 

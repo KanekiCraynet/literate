@@ -1,66 +1,74 @@
 # CI/CD — LITERATE
 
-Dokumen ini menjelaskan CI/CD hasil redesign (branch `redesign/ci-cd`).
-Workflow lama `build-apk.yml` sudah dihapus dan diganti `release.yml`.
+This document explains the CI/CD pipeline on `main`: what each workflow
+does, how to cut a release, which secrets are required, and how the current
+pipeline differs from the old one. The pipeline was redesigned and merged
+into this fork's `main` (see "What changed vs the old CI" at the end).
+The old release workflow (`.github/workflows/build-apk.yml`) was deleted
+and replaced by `release.yml`.
 
-## Ringkasan
+## Overview
 
-| Workflow | File | Pemicu | Tugas |
+| Workflow | File | Trigger | What it does |
 | --- | --- | --- | --- |
-| PR CI | `.github/workflows/pr-check.yml` | Pull request dan push ke `main`/`master` | Pin-check + lint + unit test + build debug (paralel) |
-| Release CI | `.github/workflows/release.yml` | Tag `v*` dan `workflow_dispatch` | Build release (signed) + publikasi GitHub Release + retensi |
-| Dependabot | `.github/dependabot.yml` | Mingguan, Senin 03:00 WIB | Update dependency Gradle + GitHub Actions |
+| PR CI | `.github/workflows/pr-check.yml` | Pull request and push to `main` | Pin-check + lint + unit tests + debug build, in parallel |
+| Release CI | `.github/workflows/release.yml` | Tag `v*` or manual dispatch | Signed release build + GitHub Release + retention |
+| Dependabot | `.github/dependabot.yml` | Weekly, Monday 03:00 WIB | Dependency updates for Gradle and GitHub Actions |
 
-Prinsip redesign:
+Design principles:
 
-- **Rilis hanya dari tag.** Push ke `main` tidak lagi membuat rilis.
-- **Tidak ada secret = gagal cepat (fail-fast).** Tidak ada keystore yang
-  dibuat otomatis, tidak ada password fallback di workflow.
-- **Least privilege.** Default `contents: read`; hanya job `release` dan
-  `cleanup` yang mendapat `contents: write`. Hanya job `build` yang menyentuh
-  secret. Token yang dipakai adalah `GITHUB_TOKEN` bawaan — tidak butuh PAT.
-- **Reproducible.** Semua action di-pin ke SHA commit penuh, bukan tag mayor.
-- **Retensi terbatas.** 5 rilis terakhir dipertahankan; yang lebih lama
-  dihapus otomatis.
+- **Releases only come from tags.** Pushing to `main` never creates a
+  release. A release is a deliberate act: push a tag.
+- **No secret means fail fast.** No keystore is generated automatically
+  and there is no fallback password in the workflows. If a required
+  secret is missing, the release build fails immediately with a clear
+  error.
+- **Least privilege.** Default permission is `contents: read`; only the
+  `release` and `cleanup` jobs get `contents: write`. Only the `build`
+  job touches secrets. The built-in `GITHUB_TOKEN` is used throughout —
+  no personal access token is needed.
+- **Reproducible.** Every action is pinned to a full commit SHA, not a
+  major tag. The `pin-check` job fails any PR that introduces an
+  unpinned action.
+- **Limited retention.** The 5 most recent releases are kept; older
+  ones are deleted automatically.
 
 ## PR CI (`pr-check.yml`)
 
-- Trigger: `pull_request` ke `main`/`master`, dan `push` ke `main`/`master`.
-- Permissions: `contents: read`. **Tidak memakai secret apa pun** — PR dari
-  fork menjalankan gate yang persis sama dengan PR dari branch.
-- Concurrency: push baru ke PR/branch yang sama membatalkan run lama
-  (`cancel-in-progress: true`).
-- Empat job berjalan **paralel**, semuanya blocking:
+- Triggers: `pull_request` to `main`, and `push` to `main`.
+- Permissions: `contents: read`. **It uses no secrets at all** — a PR
+  from a fork runs exactly the same gates as a PR from a branch.
+- Concurrency: a new push to the same PR or branch cancels the older
+  run (`cancel-in-progress: true`).
+- Four jobs run **in parallel** and all of them block the PR:
 
-| Job | Timeout | Perintah | Catatan |
+| Job | Timeout | Command | Notes |
 | --- | --- | --- | --- |
-| `pin-check` | 5 mnt | (script Python) | Menggagalkan PR bila ada action yang tidak ter-pin SHA penuh |
-| `lint` | 15 mnt | `./gradlew :app:lintDebug` | Laporan lint di-upload sebagai artifact bila gagal (retensi 7 hari) |
-| `test` | 20 mnt | `./gradlew :app:testDebugUnitTest` | Laporan test di-upload bila gagal (retensi 7 hari) |
-| `build` | 30 mnt | `./gradlew :app:assembleDebug` | Membuktikan PR bisa dikompilasi dan di-package |
+| `pin-check` | 5 min | (Python script) | Fails the PR if any action is not pinned to a full SHA |
+| `lint` | 15 min | `./gradlew :app:lintDebug` | Lint report uploaded as an artifact on failure (7 days) |
+| `test` | 20 min | `./gradlew :app:testDebugUnitTest` | Test reports uploaded on failure (7 days) |
+| `build` | 30 min | `./gradlew :app:assembleDebug` | Proves the PR compiles and packages |
 
-- **Repo saat ini nol test**, jadi job `test` lolos secara vakum hari ini.
-  Job ini harus tetap blocking — ia menjadi gate nyata begitu test pertama
-  mendarat. Jangan dihapus "karena tidak melakukan apa-apa".
-- **Sengaja tidak ada ktlint / detekt.** Kedua plugin itu tidak dikonfigurasi
-  di `build.gradle.kts`, jadi menambahkannya di sini butuh perubahan
-  build-script (di luar cakupan redesign workflow) dan akan menggagalkan
-  semua PR atas pelanggaran gaya yang tidak pernah dipenuhi codebase.
-  Bila diperkenalkan nanti: tambah sebagai job non-blocking dulu, perbaiki
-  backlog, baru jadikan blocking. Android Lint sudah mencakup pemeriksaan
-  statis bernilai tertinggi (pemakaian API, resource, manifest) tanpa
-  konfigurasi tambahan.
-- Cache Gradle bersifat read-only untuk event `pull_request` (PR, termasuk
-  fork, tidak menulis ke cache bersama).
-- Semua action di-pin SHA (checkout v4, setup-java v4, setup-gradle v6.4.1,
-  upload-artifact v4, download-artifact v4, softprops/action-gh-release v2).
-  Job `pin-check` di PR CI menggagalkan PR bila ada action yang tidak
-  ter-pin.
+- **The repo currently has zero tests**, so the `test` job passes
+  vacuously today. Keep it blocking — it becomes a real gate the moment
+  the first test lands. Do not remove it "because it does nothing".
+- **Deliberately no ktlint / detekt.** Neither plugin is configured in
+  `build.gradle.kts`, so adding them here would need build-script
+  changes (outside the scope of a workflow-only redesign) and would fail
+  every PR on style violations the codebase was never written to
+  satisfy. If they are introduced later: add them as a non-blocking
+  job first, fix the backlog, then make them blocking. Android Lint
+  already covers the highest-value static checks (API usage, resources,
+  manifest) with no extra configuration.
+- The Gradle cache is read-only for `pull_request` events, so fork PRs
+  never write to the shared cache.
+- Every action is pinned to a SHA (checkout v4, setup-java v4,
+  setup-gradle v6.4.1, upload-artifact v4, download-artifact v4,
+  softprops/action-gh-release v2). The `pin-check` job enforces this.
 
-## Cara merilis
+## How to release
 
-Rilis dibuat dengan membuat tag `vX.Y.Z` dari commit di `main` yang sudah
-lolos PR CI:
+Create a tag `vX.Y.Z` from a commit on `main` that has passed PR CI:
 
 ```bash
 git checkout main
@@ -69,243 +77,245 @@ git tag v1.2.0
 git push origin v1.2.0
 ```
 
-Tag `v*` memicu Release CI: build release yang ditandatangani (signed)
-dengan keystore rilis, lalu GitHub Release dibuat otomatis dengan APK dan
-AAB sebagai asset.
+Pushing the tag triggers Release CI: it builds the signed release, then
+creates a GitHub Release with the APK and AAB as assets.
 
-> **Jangan membuat tag dari commit yang belum di-review / belum lolos PR CI.**
-> Tag adalah pemicu rilis — sekali di-push, APK akan dibangun dan
-> dipublikasikan.
+> **Do not tag a commit that has not been reviewed or has not passed
+> PR CI.** A tag is a release trigger — once pushed, the APK is built
+> and published.
 
-Cara kedua: **manual dispatch** dari tab Actions → workflow "Release" →
-"Run workflow", isi `tag` (wajib, format `vX.Y.Z`) dan `ref` (branch/commit
-yang dibangun; default `main`). Dispatch membuat tag itu sendiri bila belum
-ada (GitHub Release dibuat dengan `tag_name` tersebut).
+Second option: **manual dispatch** from Actions → "Release" → "Run
+workflow", filling in `tag` (required, format `vX.Y.Z`) and `ref`
+(branch, tag or commit to build from; default `main`). Rules for `ref`:
 
-> **Keamanan dispatch:** `ref` menentukan kode apa yang dibangun,
-> sedangkan `tag` menentukan nama/versi rilis. Bila `ref` dikosongkan,
-> workflow membangun dari tag itu sendiri (disarankan). Nilai `ref` lain
-> hanya boleh `main`, `master`, atau tag `vX.Y.Z` — workflow menolak
-> branch lain yang belum direview. Bila ragu, rilis dengan push tag saja.
+- Leave it empty and the workflow builds from the tag itself **if that
+  tag already exists on the remote**, otherwise from `main`. (An empty
+  `ref` with a brand-new tag used to fail at checkout, because the tag
+  did not exist yet — this is fixed by resolving the ref before
+  checkout.)
+- Any other value must be `main` or a `vX.Y.Z` tag. An unreviewed
+  branch is never built and signed. When in doubt, release by pushing
+  a tag instead.
 
-### Skema versi
+### Version scheme
 
-Versi diturunkan dari tag itu sendiri — tidak pernah dari GitHub API atau
-dari `run_number`:
+The version comes from the tag itself — never from the GitHub API or
+from `run_number`:
 
-- Tag harus cocok dengan `^vMAJOR.MINOR.PATCH$` (contoh `v1.2.3`).
-  Tag yang tidak cocok membuat workflow gagal dengan pesan yang jelas.
+- The tag must match `^vMAJOR.MINOR.PATCH$` (e.g. `v1.2.3`). A tag that
+  does not match fails the workflow with a clear message.
 - `versionName` = `MAJOR.MINOR.PATCH` (tag `v1.2.3` → `"1.2.3"`).
 - `versionCode` = `MAJOR * 10000 + MINOR * 100 + PATCH`
   (tag `v1.2.3` → `10203`).
-- Bila `versionCode` hasil hitungan melebihi maksimum Android
-  (`2100000000`), workflow gagal.
+- If the computed `versionCode` exceeds Android's maximum
+  (`2100000000`), the workflow fails.
 
-**Batasan yang ditegakkan workflow:** skema ini monoton naik hanya selama
-`MINOR` dan `PATCH` masing-masing **di bawah 100**. `v1.2.100` dan `v1.3.0`
-sama-sama menghasilkan `versionCode` 10300, dan `v1.100.0` sama dengan
-`v2.0.0` (20000). Workflow menggagalkan run secara eksplisit bila komponen
-mana pun ≥ 100 — jangan pernah merilis versi dengan komponen ≥ 100.
+**Limitation the workflow enforces:** this scheme only increases
+monotonically while `MINOR` and `PATCH` are each **below 100**.
+`v1.2.100` and `v1.3.0` both produce versionCode `10300`, and `v1.100.0`
+equals `v2.0.0` (`20000`). The workflow fails explicitly if any
+component is ≥ 100 — never release a version with a component ≥ 100.
 
-Default lokal bila properti `-P` tidak diberikan (lihat
+Local defaults when no `-P` properties are given (see
 `app/build.gradle.kts`): `versionCode = 4`, `versionName = "1.0.3"`.
 
-## Secret yang wajib di-set
+## Secrets the release needs
 
-Release CI membutuhkan tiga secret di **Settings → Secrets and variables →
+Release CI needs three secrets in **Settings → Secrets and variables →
 Actions**:
 
-| Secret | Isi |
+| Secret | Contents |
 | --- | --- |
-| `RELEASE_KEYSTORE_BASE64` | File keystore rilis (`literate-release.jks`) dalam bentuk base64 |
-| `LITERATE_STORE_PASS` | Password keystore |
-| `LITERATE_KEY_PASS` | Password key |
+| `RELEASE_KEYSTORE_BASE64` | The release keystore file (`literate-release.jks`) as base64 |
+| `LITERATE_STORE_PASS` | Keystore password |
+| `LITERATE_KEY_PASS` | Key password |
 
-Cara membuat nilai base64 dari keystore yang sudah ada:
+To base64-encode an existing keystore:
 
 ```bash
 base64 -w0 app/literate-release.jks
 ```
 
-Secret opsional (boleh kosong, build tetap jalan — `build.gradle.kts`
-memberi default `""`): `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
-`GOOGLE_WEB_CLIENT_ID`.
+Optional secrets (may be empty; the build still works because
+`build.gradle.kts` defaults them to `""`): `SUPABASE_URL`,
+`SUPABASE_ANON_KEY`, `GOOGLE_WEB_CLIENT_ID`.
 
-### Bila secret kosong → build gagal cepat (fail-fast)
+### If a secret is empty, the build fails fast
 
-Job `build` memeriksa ketiga secret **sebelum** pekerjaan build apa pun.
-Bila salah satu kosong, run langsung gagal dengan pesan error yang
-menyebutkan secret mana yang hilang — **tidak ada** fallback password,
-**tidak ada** keystore baru yang dibuat otomatis.
+The `build` job checks all three secrets **before** any build work. If
+one is missing, the run fails immediately with an error naming the
+missing secret — **no** fallback password and **no** keystore is ever
+generated automatically.
 
-Konsekuensi yang harus dipahami owner:
+Consequences the owner must understand:
 
-- **Release CI tidak akan jalan** sampai ketiga secret di-set.
-- Jangan pernah mengisi secret dengan password yang sudah terekspos di git
-  history (lihat bagian Rotasi password di bawah).
-- PR CI tidak terpengaruh — PR CI tidak memakai secret sama sekali.
+- **Release CI will not run** until all three secrets are set.
+- Never fill a secret with a password that has already been exposed in
+  git history (see "Rotating the exposed keystore password" below).
+- PR CI is unaffected — it uses no secrets at all.
 
-## Rotasi password keystore yang terekspos
+## Rotating the exposed keystore password
 
-> **WAJIB sebelum rilis berikutnya.**
+> **Required before the next release.**
 
-Password keystore lama pernah tertulis sebagai fallback di `build.gradle.kts`
-dan di workflow lama pada commit-commit lama, sehingga sudah masuk git
-history dan bersifat publik. Menghapus fallback dari HEAD **tidak**
-menghapusnya dari history.
+The old keystore password was written as a fallback in
+`build.gradle.kts` and in the old workflow, in old commits, so it is in
+git history and effectively public. Removing the fallback from HEAD does
+**not** remove it from history.
 
-Langkah owner:
+Owner steps:
 
-1. Buat password keystore + password key yang **baru dan acak**.
-2. Ubah password pada keystore yang ada (`keytool -storepasswd` dan
-   `keytool -keypasswd`), atau buat keystore baru.
-3. Set ketiga secret di atas dengan nilai baru.
-4. Catatan: password lama tetap ada di history sampai history di-purge
-   (opsional, berisiko; koordinasikan bila ingin dilakukan).
-5. Bila keystore diganti total (bukan hanya password), perhatikan bahwa
-   Android menganggap itu aplikasi berbeda untuk update: pengguna harus
-   uninstall lalu install ulang.
+1. Create a **new random** keystore password and key password.
+2. Change the passwords on the existing keystore
+   (`keytool -storepasswd` and `keytool -keypasswd`), or create a new
+   keystore.
+3. Set the three secrets above to the new values.
+4. Note: the old password stays in history until history is purged
+   (optional, risky; coordinate if you want to do it).
+5. If the keystore itself is replaced (not just its password), Android
+   treats that as a different app for updates: users must uninstall and
+   reinstall.
 
-> Catatan: pada branch ini `app/build.gradle.kts` masih mengandung fallback
-> password lama di `signingConfigs` — penghapusannya sudah disiapkan di PR
-> #6 (belum merge saat dokumen ini ditulis). Workflow baru sudah bersih;
-> pipeline baru sepenuhnya bersih setelah PR #6 merge. Sementara itu,
-> jangan pernah menjalankan `assembleRelease` lokal tanpa env var
-> `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` — build lokal tanpa env var
-> akan memakai password lama yang terekspos secara diam-diam.
+> Note: on this fork's `main`, `app/build.gradle.kts` **still contains
+> the old fallback password** in `signingConfigs` — removing it is
+> prepared in [upstream PR #6](https://github.com/Malfurra/literate/pull/6)
+> (against `Malfurra/literate`, not merged there yet, and not ported to
+> this fork). The new workflows are already clean; the pipeline is fully
+> clean once that fix lands here. Until then, never run
+> `assembleRelease` locally without the `LITERATE_STORE_PASS` /
+> `LITERATE_KEY_PASS` environment variables — a local build without them
+> silently uses the exposed old password.
 
-## Kebijakan retensi rilis
+## Release retention policy
 
-- **5 rilis terbaru dipertahankan.** Job `cleanup` (jalan setelah job
-  `release` sukses) menghapus rilis dan tag yang lebih lama.
-- Hanya tag yang cocok `^v\d+\.\d+\.\d+$` yang **pernah** dihapus. Tag lain
-  (tag buatan tangan, penanda pra-rilis) dibiarkan apa adanya.
-- Rilis draf **tidak** terhitung dalam jendela 5 — job `cleanup`
-  mengabaikan draf, jadi draf manual tidak akan mendorong rilis terbit
-  keluar dari jendela.
-- Asset rilis (APK/AAB) hidup di GitHub Release secara permanen. Artifact
-  workflow (`upload-artifact`, nama `literate-<tag>`) hanya handoff antar
-  job dan backup jangka pendek — retensi **14 hari**.
-- Laporan lint/test PR CI yang gagal dipertahankan **7 hari**.
-- **Rilis yang dihapus dari GitHub tidak bisa diunduh lagi** dari halaman
-  Releases — backup APK rilis penting di luar GitHub bila diperlukan.
-- Bila dua tag di-push hampir bersamaan, dua job `cleanup` bisa berjalan
-  paralel; operasinya idempotent (penghapusan ganda menghasilkan 404 yang
-  ditoleransi, tag rilis yang sedang dibuat selalu dikecualikan).
+- **The 5 most recent releases are kept.** The `cleanup` job (runs
+  after a successful `release` job) deletes older releases and tags.
+- Only tags matching `^v\d+\.\d+\.\d+$` are **ever** deleted. Other tags
+  (hand-made tags, pre-release markers) are left alone.
+- Draft releases **do not** count toward the window of 5 — the
+  `cleanup` job ignores drafts, so a manual draft never pushes a
+  published release out of the window.
+- Release assets (APK/AAB) live on the GitHub Release permanently.
+  Workflow artifacts (`upload-artifact`, named `literate-<tag>`) are
+  only a handoff between jobs and a short-term backup — retention
+  **14 days**.
+- Failed PR CI lint/test reports are kept **7 days**.
+- **A release deleted from GitHub can no longer be downloaded** from
+  the Releases page — back up important release APKs outside GitHub if
+  needed.
+- If two tags are pushed almost simultaneously, two `cleanup` jobs can
+  run in parallel; the operation is idempotent (a double delete yields
+  a tolerated 404, and the release currently being created is always
+  excluded).
 
-## Cara rollback
+## How to roll back
 
-Ada dua jalur, tergantung situasinya:
+Two paths, depending on the situation:
 
-### 1. Rilis ulang dari tag lama (disarankan)
+### 1. Re-release from an old tag (recommended)
 
-Bila rilis `v1.2.0` bermasalah dan `v1.1.0` terakhir diketahui baik,
-buat ulang rilis dari tag lama lewat **workflow_dispatch**:
+If release `v1.2.0` is broken and `v1.1.0` was last known good,
+re-release from the old tag via **workflow_dispatch**:
 
-- Tab Actions → workflow "Release" → "Run workflow".
-- `tag`: `v1.1.0`, `ref`: `v1.1.0` (wajib sama dengan tag — lihat
-  peringatan dispatch di atas).
+- Actions → "Release" → "Run workflow".
+- `tag`: `v1.1.0`, `ref`: `v1.1.0` (must equal the tag).
 
-Ini membangun ulang kode dari tag lama dan memperbarui GitHub Release
-`v1.1.0` dengan APK/AAB yang baru dibangun.
+This rebuilds the code from the old tag and updates the `v1.1.0` GitHub
+Release with the freshly built APK/AAB.
 
-Alternatif bila tag lama masih ada: hapus tag lalu push ulang tag yang sama
-— push tag memicu Release CI lagi:
+Alternative if the old tag still exists: delete the tag and push the
+same tag again — pushing a tag triggers Release CI again:
 
 ```bash
 git push origin :refs/tags/v1.1.0
-git tag v1.1.0 <commit-yang-sama>
+git tag v1.1.0 <same-commit>
 git push origin v1.1.0
 ```
 
-> **Perhatian:** men-push ulang tag yang sudah ada di remote **tanpa
-> menghapusnya dulu adalah no-op** (`Everything up-to-date`) dan tidak
-> memicu workflow apa pun.
+> **Note:** pushing an already-existing tag without deleting it first
+> is a no-op (`Everything up-to-date`) and triggers no workflow.
 
-### 2. Rilis versi patch baru dari commit lama yang baik
+### 2. Release a new patch version from the old good commit
 
-Bila tag lama sudah terhapus oleh retensi (hanya 5 rilis dipertahankan),
-buat tag baru yang menunjuk ke commit lama yang baik — dengan nomor versi
-**baru**, agar `versionCode` tetap naik:
+If the old tag was already deleted by retention (only 5 releases are
+kept), tag the old good commit with a **new** version number, so that
+`versionCode` still increases:
 
 ```bash
-git tag v1.2.1 <commit-yang-baik>
+git tag v1.2.1 <good-commit>
 git push origin v1.2.1
 ```
 
-> **Peringatan:** jangan memakai ulang nomor versi yang sama untuk kode
-> yang berbeda. Pengguna Android tidak akan menerima update bila
-> `versionCode` tidak naik.
+> **Warning:** never reuse the same version number for different code.
+> Android users will not receive the update if `versionCode` does not
+> increase.
 
-### 3. Hapus tag / rilis yang rusak
+### 3. Delete a broken tag / release
 
-Bila sebuah tag rilis dibuat salah (misalnya dari commit yang salah) dan
-belum sempat diunduh banyak orang:
+If a release tag was created by mistake (e.g. from the wrong commit)
+and few people have downloaded it yet:
 
 ```bash
-# Hapus tag di remote (dan lokal)
+# Delete the tag on the remote (and locally)
 git push origin :refs/tags/v1.2.0
 git tag -d v1.2.0
-# Hapus GitHub Release-nya dari halaman Releases di github.com
-# (atau: gh release delete v1.2.0 --yes)
+# Delete its GitHub Release from the Releases page on github.com
+# (or: gh release delete v1.2.0 --yes)
 ```
 
-> **Peringatan:** menghapus tag yang sudah diunduh/dipasang pengguna tidak
-> membatalkan APK yang sudah terpasang. Rollback yang benar adalah merilis
-> versi baru yang baik (jalur 1 atau 2), bukan sekadar menghapus tag.
+> **Warning:** deleting a tag that users have already downloaded does
+> not un-install the APK on their devices. The correct rollback is to
+> release a new good version (path 1 or 2), not just to delete the tag.
 
 ## Dependabot
 
-- Jadwal: mingguan, Senin 03:00 WIB, untuk `gradle` (dependency aplikasi)
-  dan `github-actions`, masing-masing maksimal 5 PR terbuka.
-- PR Dependabot untuk GitHub Action **wajib di-pin ulang ke SHA commit
-  penuh** dari versi baru sebelum di-merge — jangan pernah merge referensi
-  tag (`@v4`) apa adanya, karena seluruh workflow di-pin SHA.
-- Update dependency Gradle cukup di-review biasa dan butuh PR Check hijau.
+- Schedule: weekly, Monday 03:00 WIB, for `gradle` (app dependencies)
+  and `github-actions`, each with at most 5 open PRs.
+- A Dependabot PR for a GitHub Action **must be re-pinned to the full
+  commit SHA** of the new version before merging — never merge a tag
+  reference (`@v4`) as-is, because every workflow is SHA-pinned.
+- Gradle dependency updates only need a normal review and a green PR
+  Check.
 
 ## Troubleshooting
 
-| Gejala | Penyebab umum | Perbaikan |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Release CI gagal di awal: secret kosong | Salah satu dari 3 secret belum di-set | Set ketiga secret di repo Settings → Secrets and variables → Actions, lalu buat ulang tag / jalankan ulang workflow |
-| Release CI gagal: keystore tidak valid | `RELEASE_KEYSTORE_BASE64` bukan base64 dari file `.jks` yang benar, atau password salah | Regenerasi base64 dari file keystore yang benar; pastikan `LITERATE_STORE_PASS` dan `LITERATE_KEY_PASS` cocok dengan keystore |
-| Release CI gagal: tag tidak cocok format | Tag bukan `vMAJOR.MINOR.PATCH` (mis. `1.2.0` tanpa `v`, atau `v1.2`) | Hapus tag, buat tag baru dengan format benar, push lagi |
-| Tag di-push tapi tidak ada rilis | Tag tidak cocok pola `v*`, atau build gagal | Cek tab Actions; bila build gagal, tag tetap ada tapi tanpa rilis — perbaiki penyebabnya, hapus tag (`git push origin :refs/tags/vX.Y.Z`), buat tag ulang |
-| Rilis berisi kode yang salah setelah dispatch | `ref` dispatch berisi branch yang belum direview | Workflow sekarang menolak `ref` selain `main`/`master`/tag `vX.Y.Z`; kosongkan `ref` agar membangun dari tag itu sendiri |
-| PR CI gagal: lint | Ada temuan lint baru | Jalankan `./gradlew :app:lintDebug` lokal, perbaiki temuan, push lagi |
-| PR CI gagal: unit test | Test gagal (repo saat ini nol test — berlaku bila test ditambahkan kemudian) | Jalankan `./gradlew :app:testDebugUnitTest` lokal, perbaiki, push lagi |
-| PR CI gagal: build debug | Error kompilasi | Jalankan `./gradlew :app:assembleDebug` lokal |
-| Rilis lama hilang | Retensi 5 rilis menghapus rilis/tag lama | Itu by design — backup APK penting di luar GitHub; rilis ulang dari tag/commit lama bila perlu (jalur rollback 1–2) |
-| PR Dependabot Action tidak bisa di-merge apa adanya | Dependabot membuka update sebagai tag (`@v5`), workflow di-pin SHA | Pin ulang ke SHA commit penuh versi baru sebelum merge |
+| Release CI fails early: empty secret | One of the 3 secrets is not set | Set all three secrets in repo Settings → Secrets and variables → Actions, then re-create the tag / re-run the workflow |
+| Release CI fails: invalid keystore | `RELEASE_KEYSTORE_BASE64` is not base64 of the correct `.jks` file, or a password is wrong | Re-generate the base64 from the correct keystore; check that `LITERATE_STORE_PASS` and `LITERATE_KEY_PASS` match it |
+| Release CI fails: tag does not match format | Tag is not `vMAJOR.MINOR.PATCH` (e.g. `1.2.0` without `v`, or `v1.2`) | Delete the tag, create a correctly formatted one, push again |
+| Tag pushed but no release appears | Tag does not match the `v*` pattern, or the build failed | Check the Actions tab; if the build failed, the tag stays but has no release — fix the cause, delete the tag (`git push origin :refs/tags/vX.Y.Z`), re-create it |
+| Release contains the wrong code after dispatch | `ref` pointed at an unreviewed branch | The workflow now only accepts `main` or a `vX.Y.Z` tag as `ref`; leave `ref` empty to build from the tag (if it exists) or from `main` |
+| PR CI fails: lint | New lint finding | Run `./gradlew :app:lintDebug` locally, fix the finding, push again |
+| PR CI fails: unit tests | A test fails (the repo currently has zero tests — applies once tests are added) | Run `./gradlew :app:testDebugUnitTest` locally, fix, push again |
+| PR CI fails: debug build | Compilation error | Run `./gradlew :app:assembleDebug` locally |
+| Old release disappeared | The 5-release retention deleted old releases/tags | By design — back up important APKs outside GitHub; re-release from an old tag/commit if needed (rollback paths 1–2) |
+| Dependabot Action PR cannot be merged as-is | Dependabot opens updates as a tag (`@v5`), workflows are SHA-pinned | Re-pin to the full commit SHA of the new version before merging |
 
-## Apa yang berubah vs CI lama
+## What changed vs the old CI
 
-| Aspek | CI lama (main) | CI baru (redesign) |
+| Aspect | Old CI | New CI (this `main`) |
 | --- | --- | --- |
-| Pemicu rilis | Setiap push ke `main`/`master` | Hanya tag `v*` + `workflow_dispatch` |
-| File workflow rilis | `build-apk.yml` | `release.yml` (menggantikan `build-apk.yml`) |
-| Penomoran versi | Dihitung dari tag rilis terakhir via aritmetika `MAJ*100 + MIN*10 + PAT + 1` (pecah bila komponen ≥ 10; mis. `1.9.9` → `1.10.0` tidak konsisten) | Dari tag: `versionName` = tag tanpa `v`, `versionCode` = `MAJ*10000 + MIN*100 + PAT` (workflow gagal jelas bila komponen ≥ 100) |
-| `versionCode` | `github.run_number` (naik per run, tidak terkait versi) | Dari tag (deterministik, bisa direproduksi dari tag yang sama) |
-| Output build | Hanya APK (`LITERATE.apk`) | APK + AAB (`LITERATE-<tag>.apk`, `LITERATE-<tag>.aab`) — AAB untuk upload ke Google Play |
-| Password fallback | Ada fallback password hardcoded di workflow + `build.gradle.kts` | Dihapus dari workflow; fail-fast bila secret kosong (fallback di `build.gradle.kts` dihapus lewat PR #6) |
-| Keystore | Dibuat otomatis bila tidak ada | Tidak pernah dibuat otomatis; harus dari secret `RELEASE_KEYSTORE_BASE64` |
-| Retensi | Hapus **semua** rilis/tag lama, hanya rilis terbaru yang tersisa | Pertahankan 5 rilis terbaru; hanya tag semver `vX.Y.Z` yang dihapus |
-| Upload artifact | 30 hari | 14 hari (handoff antar job saja) |
-| Pin action | Tag mayor (`@v4`) | SHA commit penuh |
-| Permissions | Release CI `contents: write` di semua job | Default `contents: read`; `write` hanya untuk job `release` dan `cleanup` |
-| Token | PAT (`GH_TOKEN` secret) untuk API GitHub | `GITHUB_TOKEN` bawaan |
-| PR CI | Hanya `assembleDebug`, satu job | 3 job paralel: lint + unit test + build debug, concurrency cancel-in-progress, timeout per job, tanpa secret |
-| Dependabot | Tidak ada | Mingguan (Senin 03:00 WIB), Gradle + GitHub Actions, maks 5 PR terbuka |
+| Release trigger | Every push to `main` | Only `v*` tags + `workflow_dispatch` |
+| Release workflow file | `build-apk.yml` | `release.yml` (replaces `build-apk.yml`) |
+| Version numbering | Computed from the last release tag via `MAJ*100 + MIN*10 + PAT + 1` (broke when a component reached 10; e.g. `1.9.9` → `1.10.0` was inconsistent) | From the tag: `versionName` = tag without `v`, `versionCode` = `MAJ*10000 + MIN*100 + PAT` (workflow fails clearly if a component is ≥ 100) |
+| `versionCode` | `github.run_number` (rose per run, unrelated to the version) | From the tag (deterministic, reproducible from the same tag) |
+| Build output | Only APK (`LITERATE.apk`) | APK + AAB (`LITERATE-<tag>.apk`, `LITERATE-<tag>.aab`) — the AAB is for Google Play upload |
+| Password fallback | Hardcoded fallback password in the workflow + `build.gradle.kts` | Removed from the workflows; fail-fast when a secret is empty (the fallback in `build.gradle.kts` is removed by upstream PR #6, not yet ported to this fork) |
+| Keystore | Generated automatically when missing | Never generated automatically; must come from the `RELEASE_KEYSTORE_BASE64` secret |
+| Retention | Deleted **all** old releases/tags, keeping only the newest release | Keeps the 5 most recent releases; only semver `vX.Y.Z` tags are deleted |
+| Artifact upload | 30 days | 14 days (job handoff only) |
+| Action pinning | Major tags (`@v4`) | Full commit SHAs |
+| Permissions | Release CI had `contents: write` on all jobs | Default `contents: read`; `write` only for the `release` and `cleanup` jobs |
+| Token | PAT (`GH_TOKEN` secret) for the GitHub API | Built-in `GITHUB_TOKEN` |
+| PR CI | Only `assembleDebug`, one job | 4 parallel jobs: pin-check + lint + unit tests + debug build, concurrency cancel-in-progress, per-job timeouts, no secrets |
+| Dependabot | None | Weekly (Monday 03:00 WIB), Gradle + GitHub Actions, max 5 open PRs |
 
-## Checklist sebelum rilis pertama dengan CI baru
+## Checklist before the first release with the new CI
 
-- [ ] Ketiga secret sudah di-set (dan password sudah dirotasi — lihat atas).
-- [ ] PR #6 sudah merge (menghapus fallback password di `build.gradle.kts`).
-- [ ] PR CI hijau di `main`.
-- [ ] Tag dibuat dari commit `main` yang sudah lolos PR CI.
-- [ ] Setelah rilis: unduh APK dari halaman Releases, install di perangkat,
-      verifikasi versi (`versionName`/`versionCode`) dan alur utama
-      (login, muat konten) berjalan.
-- [ ] (Disarankan) Aktifkan branch protection di `main`: wajibkan PR +
-      status check PR CI hijau sebelum merge. Tanpa ini, push langsung ke
-      `main` masih mungkin dan PR CI hanya berjalan setelah merge.
+- [ ] All three secrets are set (and the password has been rotated — see above).
+- [ ] The keystore fallback in `build.gradle.kts` is removed (upstream PR #6, to be ported to this fork).
+- [ ] PR CI is green on `main`.
+- [ ] The tag is created from a `main` commit that passed PR CI.
+- [ ] After release: download the APK from the Releases page, install it on a device, verify the version (`versionName`/`versionCode`) and the main flows (sign-in, loading content).
+- [ ] (Recommended) Enable branch protection on `main`: require a PR + green PR CI status check before merging. Without it, direct pushes to `main` are still possible and PR CI only runs after the merge.
