@@ -1,5 +1,40 @@
 import java.util.Properties
 
+// Dependabot: same buildscript forces as the root build.gradle.kts.
+// The app project's buildscript classpath resolves separately from
+// the root project's, so the root forces alone do not cover it — the
+// snapshot still contained the old versions (Netty 4.1.93, Guava
+// 32.0.1, Protobuf 3.22.3, Commons IO 2.13.0) until this block was
+// added. Keep the two lists in sync.
+buildscript {
+    configurations["classpath"].resolutionStrategy {
+        force(
+            "io.netty:netty-buffer:4.1.137.Final",
+            "io.netty:netty-codec:4.1.137.Final",
+            "io.netty:netty-codec-http:4.1.137.Final",
+            "io.netty:netty-codec-http2:4.1.137.Final",
+            "io.netty:netty-codec-socks:4.1.137.Final",
+            "io.netty:netty-common:4.1.137.Final",
+            "io.netty:netty-handler:4.1.137.Final",
+            "io.netty:netty-handler-proxy:4.1.137.Final",
+            "io.netty:netty-resolver:4.1.137.Final",
+            "io.netty:netty-transport:4.1.137.Final",
+            "io.netty:netty-transport-native-unix-common:4.1.137.Final",
+            "org.bouncycastle:bcprov-jdk18on:1.85",
+            "org.bouncycastle:bcpkix-jdk18on:1.85",
+            "org.bouncycastle:bcutil-jdk18on:1.85",
+            "com.google.guava:guava:33.7.2-jre",
+            "com.google.protobuf:protobuf-java:3.25.5",
+            "com.google.protobuf:protobuf-java-util:3.25.5",
+            "commons-io:commons-io:2.14.0",
+            "org.apache.commons:commons-compress:1.26.0",
+            "org.apache.commons:commons-lang3:3.18.0",
+            "org.jdom:jdom2:2.0.6.1",
+            "org.bitbucket.b_c:jose4j:0.9.6"
+        )
+    }
+}
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
