@@ -37,8 +37,9 @@ jobs:
           distribution: temurin
           java-version: "21"
         # JDK 21 like the rest of the pipeline. Graph resolution works
-        # on 17 today, but the build declares Java 21 — keep one JDK
-        # everywhere so a future buildscript change cannot break this.
+        # on 17 today, but the build needs the JDK 21 toolchain — keep
+        # one JDK everywhere so a future buildscript change cannot
+        # break this.
 
       - name: Submit dependency graph
         uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6

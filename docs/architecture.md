@@ -131,9 +131,13 @@ flowchart TD
 - `build.gradle.kts` (root) and `app/build.gradle.kts` — Gradle Kotlin
   DSL. No version catalog (`gradle/libs.versions.toml` does not exist);
   versions are declared inline in `app/build.gradle.kts`.
-- AGP 8.5.2, Gradle 9.5.0, Kotlin 2.0.20, Java 21 bytecode
-  (`sourceCompatibility`/`jvmTarget` 21), `compileSdk`/`targetSdk` 34,
-  `minSdk` 24, `applicationId` `com.literate.novel`.
+- AGP 8.5.2, Gradle 9.5.0, Kotlin 2.4.21, bytecode target 17
+  (`sourceCompatibility`/`jvmTarget` 17) on JDK 21, `compileSdk`/
+  `targetSdk` 34, `minSdk` 24, `applicationId` `com.literate.novel`.
+  The bytecode target is 17, not 21: Kotlin 2.4 compiles
+  type-checking `when` to a `SwitchBootstraps.typeSwitch`
+  invokedynamic at JVM target 21+ (KT-78079), which D8 cannot desugar
+  below min-api 26.
 - Release builds are minified (`isMinifyEnabled`), shrink resources,
   and are signed with `literate-release.jks` (see `docs/ci-cd.md`).
 - `gradle.properties`: `android.useAndroidX=true`,

@@ -20,10 +20,10 @@
 # covers the highest-value static checks (API usage, resources, manifest)
 # with zero configuration.
 #
-# Toolchain: Temurin JDK 21 (app/build.gradle.kts requires Java 21 —
-# sourceCompatibility and jvmTarget are 21, so JDK 17 fails the build) and
-# gradle/actions/setup-gradle v6 with the Basic Caching provider
-# (cache-provider: basic — the fully open-source caching path).
+# Toolchain: Temurin JDK 21 (the JDK is 21; the bytecode target is 17,
+# so JDK 17 still fails the build) and gradle/actions/setup-gradle v6
+# with the Basic Caching provider (cache-provider: basic — the fully
+# open-source caching path).
 # The build job validates the Gradle wrapper before doing anything else.
 #
 # No secrets are used anywhere in this workflow: a debug build signs with

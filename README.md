@@ -38,9 +38,9 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 
 | Area | Technology |
 | --- | --- |
-| Language | Kotlin 2.0.20 |
+| Language | Kotlin 2.4.21 |
 | UI | Jetpack Compose (BOM 2024.09.02), Material 3 |
-| Build | Android Gradle Plugin 8.5.2, Gradle 9.5.0, Java 21 |
+| Build | Android Gradle Plugin 8.5.2, Gradle 9.5.0, JDK 21, bytecode target 17 |
 | Concurrency | Kotlin Coroutines 1.8.1 |
 | Backend | Supabase (Auth, Postgres, Storage) over plain HTTPS — no Supabase SDK |
 | Translation | Google ML Kit Translate 17.0.3 |
