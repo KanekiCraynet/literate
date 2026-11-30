@@ -5,8 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 data class SakuraPageResult(
@@ -43,13 +41,19 @@ object SakuraNovelApi {
             parseCachedSeriPayload(cached, page)?.let { return@withContext it }
         }
 
-        val conn = (URL(requestUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 8000
-            readTimeout = 10000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
+        // Fixed host (sakuranovel.id); the safe connection re-validates
+        // every redirect hop instead of following blindly.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(requestUrl) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 8000
+            c.readTimeout = 10000
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("User-Agent", USER_AGENT)
+        } ?: run {
+            LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
+                parseCachedSeriPayload(stale, page)?.let { return@withContext it }
+            }
+            return@withContext SakuraPageResult(emptyList(), false, 0)
         }
 
         try {
@@ -64,7 +68,7 @@ object SakuraNovelApi {
 
             val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
             val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) {
                 return@withContext SakuraPageResult(emptyList(), false, total)
             }
@@ -169,13 +173,19 @@ object SakuraNovelApi {
             parseCachedChaptersPayload(cached, page, perPage)?.let { return@withContext it }
         }
 
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 10000
-            readTimeout = 14000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
+        // Fixed host (sakuranovel.id); the safe connection re-validates
+        // every redirect hop instead of following blindly.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 10000
+            c.readTimeout = 14000
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("User-Agent", USER_AGENT)
+        } ?: run {
+            LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
+                parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
+            }
+            return@withContext SakuraChaptersPageResult(emptyList(), false, 0)
         }
         try {
             if (conn.responseCode !in 200..299) {
@@ -186,7 +196,7 @@ object SakuraNovelApi {
             }
             val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
             val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) {
                 return@withContext SakuraChaptersPageResult(emptyList(), false, total)
             }
@@ -272,17 +282,18 @@ object SakuraNovelApi {
         }
 
         val url = "$POSTS_ENDPOINT?include=$postId&_fields=id,title,content"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 10000
-            readTimeout = 14000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
-        }
+        // Fixed host (sakuranovel.id); the safe connection re-validates
+        // every redirect hop instead of following blindly.
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 10000
+            c.readTimeout = 14000
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("User-Agent", USER_AGENT)
+        } ?: return@withContext null
         try {
             if (conn.responseCode !in 200..299) return@withContext null
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) return@withContext null
             val arr = JSONArray(text)
             val postObj = arr.optJSONObject(0) ?: return@withContext null

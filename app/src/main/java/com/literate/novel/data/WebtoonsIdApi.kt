@@ -4,31 +4,30 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object WebtoonsIdApi {
     private const val WEB_BASE = "https://www.webtoons.com"
     private const val MOBILE_BASE = "https://m.webtoons.com"
+    val ALLOWED_HOSTS = setOf("www.webtoons.com", "m.webtoons.com")
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     private const val MOBILE_UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private fun httpGet(url: String, mobile: Boolean = false): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 9000
-            readTimeout = 14000
-            setRequestProperty("User-Agent", if (mobile) MOBILE_UA else DESKTOP_UA)
-            setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml")
-            setRequestProperty("Referer", "$WEB_BASE/")
-        }
+    private fun httpGet(url: String, mobile: Boolean = false, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 9000
+            c.readTimeout = 14000
+            c.setRequestProperty("User-Agent", if (mobile) MOBILE_UA else DESKTOP_UA)
+            c.setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml")
+            c.setRequestProperty("Referer", "$WEB_BASE/")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else null
         } catch (ce: CancellationException) {
             throw ce
@@ -112,7 +111,16 @@ object WebtoonsIdApi {
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val titleNo = comic.id.removePrefix("wt_")
-        val mobileListUrl = comic.path.replace("https://www.webtoons.com", MOBILE_BASE)
+        // titleNo is interpolated into the mobile API path: it must be numeric.
+        if (titleNo.toLongOrNull() == null) return@withContext comic
+        // comic.path may be a full webtoons.com URL or a site path; any other
+        // host is refused instead of being fetched.
+        val mobileListUrl = when {
+            comic.path.startsWith("/") -> "$MOBILE_BASE${comic.path}"
+            isAllowedHost(comic.path, setOf("www.webtoons.com")) ->
+                comic.path.replace("https://www.webtoons.com", MOBILE_BASE)
+            else -> return@withContext comic
+        }
         val detailCacheKey = "keiyoushi_webtoons_detail_$titleNo"
         val detailHtml = LiterateCache.getCachedApiResponse(detailCacheKey, allowExpired = false)
             ?: httpGet(mobileListUrl, mobile = true)?.also { LiterateCache.putCachedApiResponse(detailCacheKey, it) }
@@ -151,13 +159,20 @@ object WebtoonsIdApi {
                         val epTitle = obj.optString("episodeTitle", "Episode $epNo")
                         val viewerLink = obj.optString("viewerLink", "")
                         if (viewerLink.isNotBlank()) {
-                            chapters.add(
-                                ComicChapter(
-                                    number = epNo,
-                                    title = epTitle,
-                                    path = "$WEB_BASE$viewerLink"
+                            // viewerLink comes from the API JSON: it must be a
+                            // site path or a webtoons.com URL, never another host.
+                            val chPath = if (viewerLink.startsWith("/")) "$WEB_BASE$viewerLink"
+                                else if (isAllowedHost(viewerLink, ALLOWED_HOSTS)) viewerLink
+                                else ""
+                            if (chPath.isNotBlank()) {
+                                chapters.add(
+                                    ComicChapter(
+                                        number = epNo,
+                                        title = epTitle,
+                                        path = chPath
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }

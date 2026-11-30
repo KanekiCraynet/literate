@@ -4,26 +4,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object MangaDexApi {
     private const val API_BASE = "https://api.mangadex.org"
+    val ALLOWED_HOSTS = setOf("api.mangadex.org")
     private const val USER_AGENT = "LITERATE-Android/1.0"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 9000
-            readTimeout = 14000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-        }
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 9000
+            c.readTimeout = 14000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "application/json")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else null
         } catch (ce: CancellationException) {
             throw ce
@@ -145,6 +144,9 @@ object MangaDexApi {
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val mangaId = comic.id.removePrefix("md_")
+        // mangaId is interpolated into the API path: only a safe id token
+        // (MangaDex ids are UUIDs) may be used.
+        if (!isPathSafeToken(mangaId)) return@withContext comic
         val allChapters = LinkedHashMap<String, Triple<Double, String, String>>()
 
         var offset = 0
@@ -210,7 +212,7 @@ object MangaDexApi {
             .removePrefix("md_ch_id_")
             .removePrefix("md_ch_en_")
             .removePrefix("md_ch_")
-        if (chId.isBlank()) return@withContext emptyList()
+        if (chId.isBlank() || !isPathSafeToken(chId)) return@withContext emptyList()
 
         val url = "$API_BASE/at-home/server/$chId"
         val json = httpGet(url) ?: return@withContext emptyList()

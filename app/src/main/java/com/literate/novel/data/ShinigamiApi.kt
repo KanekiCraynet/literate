@@ -4,30 +4,29 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 object ShinigamiApi {
     private const val API_BASE = "https://api.shinigami.io/v1"
     private const val ORIGIN = "https://s1.shinigami.mx"
+    val ALLOWED_HOSTS = setOf("api.shinigami.io")
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 8000
-            readTimeout = 14000
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Origin", ORIGIN)
-            setRequestProperty("Referer", "$ORIGIN/")
-        }
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 8000
+            c.readTimeout = 14000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("Origin", ORIGIN)
+            c.setRequestProperty("Referer", "$ORIGIN/")
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.inputStream.use { it.readCappedText() }
             } else null
         } catch (ce: CancellationException) {
             throw ce
@@ -133,7 +132,7 @@ object ShinigamiApi {
 
     suspend fun fetchMetaById(mangaId: String): Pair<String, String>? = withContext(Dispatchers.IO) {
         val cleanId = mangaId.removePrefix("sg_").trim()
-        if (cleanId.isBlank()) return@withContext null
+        if (cleanId.isBlank() || !isPathSafeToken(cleanId)) return@withContext null
         val detailUrl = "$API_BASE/manga/detail/$cleanId"
         val detailKey = "shinigami_detail_$cleanId"
         val detailJson = LiterateCache.getCachedApiResponse(detailKey, allowExpired = false)
@@ -154,6 +153,8 @@ object ShinigamiApi {
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val mangaId = comic.id.removePrefix("sg_")
+        // mangaId is interpolated into API paths: only a safe id token.
+        if (!isPathSafeToken(mangaId)) return@withContext comic
         var updatedComic = comic
 
         if (updatedComic.synopsis.isBlank() || updatedComic.genres.isEmpty()) {
@@ -239,7 +240,7 @@ object ShinigamiApi {
 
     suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
         val chId = chapterPath.removePrefix("sg_ch_")
-        if (chId.isBlank()) return@withContext emptyList()
+        if (chId.isBlank() || !isPathSafeToken(chId)) return@withContext emptyList()
 
         val url = "$API_BASE/chapter/detail/$chId"
         val cacheKey = "shinigami_pages_$chId"

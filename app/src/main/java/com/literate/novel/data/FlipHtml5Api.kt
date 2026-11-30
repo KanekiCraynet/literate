@@ -3,8 +3,6 @@ package com.literate.novel.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
 
 object FlipHtml5Api {
 
@@ -15,20 +13,23 @@ object FlipHtml5Api {
         12 to "raipm/tkgv"
     )
 
-    private fun httpGet(url: String): String? {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10000
-            readTimeout = 15000
-            setRequestProperty(
+    val ALLOWED_HOSTS = setOf("online.fliphtml5.com")
+
+    private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(url, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty(
                 "User-Agent",
                 "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
             )
-            setRequestProperty("Referer", "https://online.fliphtml5.com/")
-        }
+            c.setRequestProperty("Referer", "https://online.fliphtml5.com/")
+        } ?: return null
         return try {
             if (conn.responseCode !in 200..299) return null
-            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.inputStream.use { it.readCappedText() }
         } catch (_: Exception) {
             null
         } finally {
@@ -37,6 +38,11 @@ object FlipHtml5Api {
     }
 
     private fun fetchPagesArray(bookPath: String): List<String> {
+        // bookPath is interpolated into a fixed-host URL; it must be exactly
+        // two safe segments (e.g. "xgemm/jmtm") so a crafted fliphtml5://
+        // chapter URL cannot traverse to another path on the host.
+        val segments = bookPath.split("/")
+        if (segments.size != 2 || segments.any { !isPathSafeToken(it) }) return emptyList()
         val cacheKey = "fh5_pages_v1_${bookPath.replace("/", "_")}"
         val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
             ?: httpGet("https://online.fliphtml5.com/$bookPath/files/search/search_config.js")?.also {

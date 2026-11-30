@@ -195,7 +195,7 @@ object DownloadManager {
                         } ?: return@forEachIndexed
                         try {
                             if (conn.responseCode in 200..299) {
-                                val bytes = conn.inputStream.use { it.readBytes() }
+                                val bytes = conn.inputStream.use { it.readCappedBytes() }
                                 outFile.writeBytes(bytes)
                             }
                         } finally {

@@ -4,8 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 data class LyricLine(
@@ -14,6 +12,8 @@ data class LyricLine(
 )
 
 object LyricsApi {
+    // Both lyrics providers are fixed hosts; queries are URL-encoded.
+    val ALLOWED_HOSTS = setOf("api.deezer.com", "lrclib.net")
     private val cache = mutableMapOf<String, List<LyricLine>>()
     private val bpmCache = mutableMapOf<String, Float>()
     private val lrcRegex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
@@ -182,17 +182,18 @@ object LyricsApi {
         return result.sortedBy { it.timeSec }
     }
 
-    private fun httpGet(urlStr: String): String? {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 8000
-            setRequestProperty("User-Agent", "LiterateAndroid/1.0")
-            setRequestProperty("Accept", "application/json")
-        }
+    private fun httpGet(urlStr: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
+        if (!isAllowedHost(urlStr, allowedHosts)) return null
+        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(urlStr) { c ->
+            c.requestMethod = "GET"
+            c.connectTimeout = 8000
+            c.readTimeout = 8000
+            c.setRequestProperty("User-Agent", "LiterateAndroid/1.0")
+            c.setRequestProperty("Accept", "application/json")
+        } ?: return null
         return try {
             if (conn.responseCode !in 200..299) return null
-            conn.inputStream.bufferedReader().use { it.readText() }
+            conn.inputStream.use { it.readCappedText() }
         } finally {
             conn.disconnect()
         }
