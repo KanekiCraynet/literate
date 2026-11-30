@@ -357,8 +357,10 @@ These are repository settings, not workflow files:
   workflow file to maintain.
 - **Secret scanning + push protection** — enabled; pushes containing a
   known secret format are blocked before the secret lands.
-- **Dependency graph + Dependabot alerts + security updates** —
-  enabled; alerts come from the submitted Gradle graph.
+- **Dependency graph** — enabled (verified via the SPDX SBOM
+  export); **Dependabot security updates** — enabled (verified via
+  the API). Alerts come from the submitted Gradle graph once
+  `dependency-submission.yml` runs on `main`.
 - **Private vulnerability reporting** — enabled; see `SECURITY.md`.
 - **Default workflow permissions** — read-only; jobs raise their own
   permissions only where needed.
