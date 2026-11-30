@@ -104,9 +104,6 @@ fun ProfilScreen(
     var showMusicPicker by remember { mutableStateOf(false) }
     var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
 
-    LaunchedEffect(profileMusic?.videoId, profileMusic?.startSeconds) {
-        profileMusic?.let { ProfileMusicPlayer.preload(it) }
-    }
     LaunchedEffect(Unit) {
         com.literate.novel.data.YouTubeMusicApi.getForYouSongs()
     }
@@ -373,9 +370,6 @@ fun ProfilScreen(
                             ProfileMusicPlayer.isLoading
                         var lyrics by remember(profileMusic.videoId) { mutableStateOf<List<LyricLine>>(emptyList()) }
                         var trackBpm by remember(profileMusic.videoId) { mutableFloatStateOf(95f) }
-                        LaunchedEffect(profileMusic.videoId, profileMusic.startSeconds) {
-                            ProfileMusicPlayer.preload(profileMusic)
-                        }
                         LaunchedEffect(profileMusic.videoId, profileMusic.title, profileMusic.artist) {
                             val loadedLyrics = LyricsApi.getLyrics(
                                 title = profileMusic.title,

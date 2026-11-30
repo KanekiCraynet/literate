@@ -533,12 +533,10 @@ fun LiterateApp(
                     .background(BgDark)
             ) {
                 com.literate.novel.data.ProfileMusicPlayerHost()
-                val currentProfileMusic = NovelRepository.profileMusic
-                LaunchedEffect(NovelRepository.isLoggedIn, currentProfileMusic?.videoId, currentProfileMusic?.startSeconds) {
-                    if (NovelRepository.isLoggedIn && currentProfileMusic != null) {
-                        kotlinx.coroutines.delay(900)
-                        com.literate.novel.data.ProfileMusicPlayer.preload(currentProfileMusic)
-                    } else if (!NovelRepository.isLoggedIn) {
+                // No WebView preload: the profile music WebView is created
+                // lazily only when a track needs it (see ProfileMusicPlayer).
+                LaunchedEffect(NovelRepository.isLoggedIn) {
+                    if (!NovelRepository.isLoggedIn) {
                         com.literate.novel.data.ProfileMusicPlayer.stop()
                     }
                 }

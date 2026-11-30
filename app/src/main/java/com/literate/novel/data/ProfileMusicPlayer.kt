@@ -35,10 +35,55 @@ object ProfileMusicPlayer {
     private var currentSupportsFullSeek: Boolean = false
     private var currentTrack: ProfileMusicTrack? = null
     private var loadedWebVideoId: String? = null
-    private var isPreloadingWebView: Boolean = false
     private var currentErrorCallback: (String) -> Unit = {}
     private var usingWebView: Boolean = false
     private var pendingStartSec: Int = 0
+
+    /**
+     * True while a WebView should exist. The host composable ([ProfileMusicPlayerHost])
+     * only creates the WebView while this is true. The WebView is created lazily
+     * on demand (when the MediaPlayer path cannot play a track) and destroyed on
+     * stop — it must never be created eagerly: its native init
+     * (WebViewChromiumFactoryProvider.<init>) aborted the process once with
+     * SIGABRT 'Unknown descriptor: e' on Galaxy A10s, and a native abort
+     * cannot be caught in Kotlin.
+     */
+    var webViewRequested by mutableStateOf(false)
+        private set
+    private var pendingWebViewAction: ((WebView) -> Unit)? = null
+
+    /**
+     * Run [onReady] with a WebView, creating it on demand if needed.
+     * If no WebView exists yet, the host composable is asked to create one
+     * and [onReady] runs from [attachWebView] once it is ready.
+     */
+    fun requestWebView(onReady: (WebView) -> Unit) {
+        val wv = webView
+        if (wv != null) {
+            onReady(wv)
+            return
+        }
+        pendingWebViewAction = onReady
+        webViewRequested = true
+    }
+
+    /** Destroy the WebView (if any) and drop any pending creation request. */
+    private fun destroyWebView() {
+        pendingWebViewAction = null
+        webViewRequested = false
+        loadedWebVideoId = null
+        val wv = webView ?: return
+        webView = null
+        try {
+            wv.stopLoading()
+            wv.removeJavascriptInterface("AndroidBridge")
+            (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+            wv.loadUrl("about:blank")
+            wv.onPause()
+            wv.destroy()
+        } catch (_: Exception) {
+        }
+    }
     @Volatile
     private var isProfileActive: Boolean = false
     private val scope = CoroutineScope(Dispatchers.Main)
@@ -46,7 +91,7 @@ object ProfileMusicPlayer {
     fun setProfileActive(active: Boolean) {
         isProfileActive = active
         if (!active) {
-            stop(unloadWebView = true)
+            stop()
         } else {
             try { webView?.onResume() } catch (_: Exception) {}
         }
@@ -96,7 +141,7 @@ object ProfileMusicPlayer {
                     Log.d("ProfileMusic", "YT WebView onPlaying actualSec=$actualSec duration=$durationSec")
                     scope.launch {
                         if (!isProfileActive) {
-                            stop(unloadWebView = true)
+                            stop()
                             return@launch
                         }
                         if (usingWebView && currentVideoId != null) {
@@ -133,70 +178,16 @@ object ProfileMusicPlayer {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (url == null || url == "about:blank") return
-                if (isPreloadingWebView) {
-                    injectPreloadJs(view, pendingStartSec)
-                } else if (usingWebView) {
+                if (usingWebView) {
                     injectPlayAndSeekJs(view, pendingStartSec)
                 }
             }
         }
-    }
-
-    private fun injectPreloadJs(view: WebView?, targetSec: Int) {
-        val js = """
-            (function() {
-              if (window.__litPoll) clearInterval(window.__litPoll);
-              var target = $targetSec;
-              var tries = 0;
-              var seeked = false;
-              window.__litPoll = setInterval(function() {
-                tries++;
-                var v = document.querySelector('video');
-                if (v) {
-                  v.muted = true;
-                  v.volume = 0;
-                  var adShowing = document.querySelector('.ad-showing');
-                  if (adShowing) {
-                    var skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button');
-                    if (skip) skip.click();
-                    return;
-                  }
-                  if (v.readyState >= 1 && !seeked) {
-                    v.currentTime = target;
-                    v.play().catch(function(){});
-                    seeked = true;
-                  }
-                  if (seeked && v.readyState >= 3 && Math.abs(v.currentTime - target) <= 2.5) {
-                    v.pause();
-                    v.currentTime = target;
-                    v.muted = true;
-                    clearInterval(window.__litPoll);
-                  }
-                }
-                if (tries > 120) {
-                  var vEnd = document.querySelector('video');
-                  if (vEnd) {
-                    vEnd.muted = true;
-                    vEnd.pause();
-                  }
-                  clearInterval(window.__litPoll);
-                }
-              }, 80);
-            })();
-        """.trimIndent()
-        view?.evaluateJavascript(js, null)
-    }
-
-    fun preload(track: ProfileMusicTrack) {
-        if (!NovelRepository.isLoggedIn || !isProfileActive) return
-        if (isPlaying || isLoading) return
-        if (loadedWebVideoId == track.videoId) return
-        val wv = webView ?: return
-        try { wv.onResume() } catch (_: Exception) {}
-        isPreloadingWebView = true
-        loadedWebVideoId = track.videoId
-        pendingStartSec = track.startSeconds.coerceAtLeast(0)
-        wv.loadUrl("https://m.youtube.com/watch?v=${track.videoId}&t=${pendingStartSec}s")
+        // A play request may be waiting for this WebView (see requestWebView).
+        pendingWebViewAction?.let { action ->
+            pendingWebViewAction = null
+            action(wv)
+        }
     }
 
     private fun injectPlayAndSeekJs(view: WebView?, targetSec: Int) {
@@ -274,7 +265,7 @@ object ProfileMusicPlayer {
             val baseMediaPosMs = mediaPlayer?.let { runCatching { it.currentPosition }.getOrNull() } ?: 0
             while (isPlaying) {
                 if (!isProfileActive) {
-                    stop(unloadWebView = true)
+                    stop()
                     break
                 }
                 delay(80)
@@ -376,10 +367,29 @@ object ProfileMusicPlayer {
         isLoading = true
         progressFraction = 0f
 
-        val wv = webView
-        if (wv != null) {
-            isPreloadingWebView = false
-            usingWebView = true
+        // MediaPlayer first. The WebView is only created on demand when the
+        // MediaPlayer path cannot play the track (see playViaWebView).
+        playViaMediaPlayer(updatedTrack, safeSec, onError, onMediaPlayerFailed = {
+            playViaWebView(updatedTrack, safeSec, onError)
+        })
+    }
+
+    /**
+     * WebView playback path, used only when the MediaPlayer path cannot play
+     * the track. The WebView is created lazily here via [requestWebView] —
+     * never at startup — and destroyed again on [stop].
+     */
+    private fun playViaWebView(track: ProfileMusicTrack, startSeconds: Int, onError: (String) -> Unit) {
+        val safeSec = startSeconds.coerceAtLeast(0)
+        val updatedTrack = track.copy(startSeconds = safeSec)
+        currentTrack = updatedTrack
+        currentErrorCallback = onError
+        currentVideoId = track.videoId
+        pendingStartSec = safeSec
+        isLoading = true
+        progressFraction = 0f
+        usingWebView = true
+        requestWebView { wv ->
             if (loadedWebVideoId == track.videoId) {
                 Log.d("ProfileMusic", "Instant play cached YT WebView videoId=${track.videoId} at $safeSec")
                 injectPlayAndSeekJs(wv, safeSec)
@@ -395,25 +405,34 @@ object ProfileMusicPlayer {
                     Log.w("ProfileMusic", "YT WebView timeout, falling back to MediaPlayer")
                     usingWebView = false
                     loadedWebVideoId = null
-                    wv.loadUrl("about:blank")
-                    playViaMediaPlayer(updatedTrack, safeSec, onError)
+                    destroyWebView()
+                    // One last MediaPlayer attempt, without WebView fallback:
+                    // a second failure reports the error instead of looping.
+                    playViaMediaPlayer(updatedTrack, safeSec, onError, onMediaPlayerFailed = null)
                 }
             }
-            return
         }
-
-        usingWebView = false
-        playViaMediaPlayer(updatedTrack, safeSec, onError)
     }
 
-    private fun playViaMediaPlayer(track: ProfileMusicTrack, startSeconds: Int, onError: (String) -> Unit) {
+    private fun playViaMediaPlayer(
+        track: ProfileMusicTrack,
+        startSeconds: Int,
+        onError: (String) -> Unit,
+        onMediaPlayerFailed: (() -> Unit)? = null
+    ) {
         playbackJob?.cancel()
         playbackJob = scope.launch {
             val resolved = YouTubeMusicApi.resolvePlayableAudioUrl(track)
             if (resolved == null) {
-                isLoading = false
-                currentVideoId = null
-                onError("Audio pratinjau tidak tersedia untuk lagu ini.")
+                // No direct audio: fall back to the WebView player (if the
+                // caller allows it), otherwise report the error.
+                if (onMediaPlayerFailed != null) {
+                    onMediaPlayerFailed()
+                } else {
+                    isLoading = false
+                    currentVideoId = null
+                    onError("Audio pratinjau tidak tersedia untuk lagu ini.")
+                }
                 return@launch
             }
             val (audioUrl, supportsFullSeek) = resolved
@@ -452,7 +471,11 @@ object ProfileMusicPlayer {
                     }
                     setOnErrorListener { _, _, _ ->
                         stop()
-                        onError("Gagal memutar audio.")
+                        if (onMediaPlayerFailed != null) {
+                            onMediaPlayerFailed()
+                        } else {
+                            onError("Gagal memutar audio.")
+                        }
                         true
                     }
                     prepareAsync()
@@ -460,7 +483,11 @@ object ProfileMusicPlayer {
                 mediaPlayer = player
             } catch (_: Exception) {
                 stop()
-                onError("Gagal memutar audio.")
+                if (onMediaPlayerFailed != null) {
+                    onMediaPlayerFailed()
+                } else {
+                    onError("Gagal memutar audio.")
+                }
             }
         }
     }
@@ -474,25 +501,15 @@ object ProfileMusicPlayer {
         return (ratio * totalPreviewMs * 0.78f).toInt().coerceIn(0, (totalPreviewMs - 2000).coerceAtLeast(0))
     }
 
-    fun stop(unloadWebView: Boolean = false) {
+    fun stop() {
         playbackJob?.cancel()
         playbackJob = null
         timerJob?.cancel()
         timerJob = null
-        isPreloadingWebView = false
-        try {
-            val resetSec = pendingStartSec.coerceAtLeast(0)
-            webView?.evaluateJavascript(
-                "if(window.__litPoll)clearInterval(window.__litPoll);var v=document.querySelector('video');if(v){v.muted=true;v.pause();if(Math.abs(v.currentTime-$resetSec)>1.5)v.currentTime=$resetSec;}",
-                null
-            )
-            if (unloadWebView) {
-                loadedWebVideoId = null
-                webView?.loadUrl("about:blank")
-                webView?.onPause()
-            }
-        } catch (_: Exception) {
-        }
+        // The WebView is destroyed on every stop (never just parked on
+        // about:blank): it is recreated lazily only if a later track needs
+        // it, so it never sits in memory while nothing plays.
+        destroyWebView()
         usingWebView = false
         try {
             mediaPlayer?.stop()
@@ -516,12 +533,19 @@ object ProfileMusicPlayer {
 
 @Composable
 fun ProfileMusicPlayerHost() {
-    AndroidView(
-        factory = { ctx ->
-            WebView(ctx).also { ProfileMusicPlayer.attachWebView(it) }
-        },
-        modifier = Modifier
-            .size(2.dp)
-            .alpha(0.01f)
-    )
+    // The WebView is created only on demand: this host composes nothing
+    // until ProfileMusicPlayer requests one (see requestWebView). Creating
+    // it eagerly aborted the process once (native SIGABRT in
+    // WebViewChromiumFactoryProvider.<init> on Galaxy A10s), and a native
+    // abort cannot be caught in Kotlin — so it must not exist until needed.
+    if (ProfileMusicPlayer.webViewRequested) {
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).also { ProfileMusicPlayer.attachWebView(it) }
+            },
+            modifier = Modifier
+                .size(2.dp)
+                .alpha(0.01f)
+        )
+    }
 }
