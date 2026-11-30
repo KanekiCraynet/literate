@@ -44,6 +44,12 @@ source of truth for `versionName` and `versionCode` (see `docs/ci-cd.md`).
   alerts stayed open). Commons Lang3 forced to 3.18.0: Commons
   Compress 1.26.0 newly depends on Lang3 3.14.0 (1.21 did not),
   which introduced CVE-2025-48924.
+- Same versions also forced in the app project's configurations
+  (`configurations.all`): the UTP test-platform tree (grpc ->
+  Netty/Guava/Protobuf, Commons IO) lives in a project
+  configuration (androidTest runtime), not in any buildscript
+  classpath, so the buildscript forces alone could not remove the
+  old versions from the graph.
 
 ## [1.0.3] - 2026-11-30
 
