@@ -410,7 +410,7 @@ These are repository settings, not workflow files:
 | Token | PAT (`GH_TOKEN` secret) for the GitHub API | Built-in `GITHUB_TOKEN` |
 | CI | Only `assembleDebug`, one job | 4 parallel jobs: pin-check + lint + unit tests + debug build, concurrency cancel-in-progress, per-job timeouts, no secrets, Gradle wrapper validation |
 | Dependabot | None | Weekly (Monday 03:00 WIB), Gradle + GitHub Actions, max 5 open PRs |
-| Security automation | None | CodeQL default setup, Dependency Review, Dependency Submission, Scorecard, secret scanning + push protection, private vulnerability reporting |
+| Security automation | None | CodeQL default setup (manual step — see above), Dependency Review, Dependency Submission, Scorecard, secret scanning + push protection, private vulnerability reporting (manual step — see above) |
 | Branch protection | None | Rulesets for `main` (PR required, 0 approvals, required checks) and `v*` tags |
 
 ## Checklist before the first release with the new CI
