@@ -67,7 +67,7 @@ Design principles:
   job first, fix the backlog, then make them blocking. Android Lint
   already covers the highest-value static checks (API usage, resources,
   manifest) with no extra configuration.
-- Toolchain: Temurin JDK 17 and `gradle/actions/setup-gradle` v6 with
+- Toolchain: Temurin JDK 21 (required: the app targets Java 21) and `gradle/actions/setup-gradle` v6 with
   the Basic Caching provider (`cache-provider: basic` — the fully
   open-source caching path). The Gradle cache is read-only for
   `pull_request` events, so fork PRs never write to the shared cache.

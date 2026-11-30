@@ -5,7 +5,7 @@ How to build, test and lint LITERATE locally. CI runs the same commands
 
 ## Prerequisites
 
-- **JDK 17** (Temurin). CI uses Temurin 17 — use the same major
+- **JDK 21** (Temurin). CI uses Temurin 21 — use the same major
   locally so behaviour matches.
 - **Android SDK** with API level 34. Set `ANDROID_HOME` (or
   `ANDROID_SDK_ROOT`), or let Android Studio manage it.
@@ -92,6 +92,6 @@ Before pushing a pull request, run exactly what CI runs:
 | Symptom | Fix |
 | --- | --- |
 | `SDK location not found` | Set `ANDROID_HOME`, or create `local.properties` with `sdk.dir=/path/to/Android/Sdk` |
-| `JAVA_HOME is not set` / wrong JDK | Install Temurin 17 and set `JAVA_HOME` to it |
+| `JAVA_HOME is not set` / wrong JDK | Install Temurin 21 and set `JAVA_HOME` to it |
 | Build fails on `local.properties` | The file is optional; if present, check the three values are well-formed URLs/keys |
 | Release build signs with the wrong key | Check `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` are set in the environment, not the fallback |
