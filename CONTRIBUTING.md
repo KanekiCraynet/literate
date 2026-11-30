@@ -40,7 +40,7 @@ four parallel jobs — action pin-check, `./gradlew :app:lintDebug`,
 all four must pass. Run the same commands locally before pushing:
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
 ```
 
 JDK 21 is required. The debug build needs no secrets; if you have a

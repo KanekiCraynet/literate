@@ -14,7 +14,7 @@ and does not duplicate their logic.
 | Release | `.github/workflows/release.yml` | Tag `v*` or manual dispatch | Signed release build + provenance + SHA-256 + GitHub Release |
 | Dependency Review | `.github/workflows/dependency-review.yml` | Pull request to `main` | Blocks PRs introducing high-severity CVEs |
 | Dependency Submission | `.github/workflows/dependency-submission.yml` | Push to `main` | Submits the resolved Gradle graph to GitHub |
-| Scorecard | `.github/workflows/scorecard.yml` | Push to `main`, weekly, branch-protection changes | OpenSSF Scorecard, SARIF to the Security tab |
+| Scorecard | `.github/workflows/scorecard.yml` | Push to `main`, weekly, branch-protection changes, manual dispatch | OpenSSF Scorecard, SARIF to the Security tab, published score (badge in README) |
 | CodeQL | `.github/workflows/codeql.yml` | Push and pull request to `main`, weekly | Advanced setup, manual build; scans Java/Kotlin + Actions |
 | Dependabot | `.github/dependabot.yml` | Weekly, Monday 03:00 WIB | Dependency updates for Gradle and GitHub Actions |
 
@@ -96,11 +96,15 @@ would overwrite the graph with unmerged code.
 
 ### Scorecard (`scorecard.yml`)
 
-Runs on push to `main`, weekly (Monday 03:00 UTC), and whenever branch
-protection changes. It runs the OpenSSF Scorecard, uploads the SARIF
-results to the Security tab, and publishes the score to the public
-Scorecard API (badge in README). The score is drift detection, not a
-target — do not chase a perfect 10.
+Runs on push to `main`, weekly (Monday 03:00 UTC), whenever branch
+protection changes, and manually (`workflow_dispatch` — the only way to
+run it from a branch, since publishing only works from `main`). It runs
+the OpenSSF Scorecard, uploads the SARIF results to the Security tab,
+and publishes the score to the public Scorecard API (badge in README).
+The score is drift detection, not a target — do not chase a perfect 10.
+Top-level permissions are `read-all`; the job keeps the `security-events`
+and `id-token` writes it needs — a top-level write makes the Scorecard
+API reject the publish.
 
 ## How to release
 
@@ -396,7 +400,7 @@ These are repository settings, not workflow files:
 | CI fails: debug build | Compilation error | Run `./gradlew :app:assembleDebug` locally |
 | CI fails: pin-check | An action is not pinned to a full SHA | Re-pin the `uses:` line to the full commit SHA of the version (keep the `# vX.Y.Z` comment) |
 | Dependency Review fails | The PR introduces a dependency with a high-severity CVE | Upgrade or replace the dependency, or document why the CVE does not apply and ask the maintainer |
-| Scorecard run fails | Ruleset or permissions changed | Check the Actions log; Scorecard needs `security-events: write` and `id-token: write` |
+| Scorecard run fails | Ruleset or permissions changed | Check the Actions log; the job needs `security-events: write` and `id-token: write` at the job level (top-level permissions are `read-all` — a top-level write breaks publishing) |
 | Dependabot Action PR cannot be merged as-is | Dependabot opens updates as a tag (`@v5`), workflows are SHA-pinned | Re-pin to the full commit SHA of the new version before merging |
 
 ## What changed vs the old CI
