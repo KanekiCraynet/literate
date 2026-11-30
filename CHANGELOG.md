@@ -20,6 +20,25 @@ source of truth for `versionName` and `versionCode` (see `docs/ci-cd.md`).
   CI/CD, security, ADRs), issue forms, pull request template,
   code of conduct, changelog and support guide.
 
+### Security
+
+- Dependency vulnerabilities: 64 open Dependabot alerts addressed
+  (except the Kotlin Gradle plugin alert, see below).
+  OkHttp forced 3.0.0 -> 4.12.0 and Okio 1.6.0 -> 3.6.0 (ML Kit
+  Translate 17.0.3, the latest release, still depends on the old
+  versions). AGP 8.5.2 buildscript transitives forced to patched
+  versions: Netty 4.1.93 -> 4.1.137.Final, BouncyCastle 1.77 -> 1.85,
+  Guava 32.0.1-jre -> 33.7.2-jre, Protobuf 3.22.3 -> 3.25.5,
+  Commons IO 2.13.0 -> 2.14.0, Commons Compress 1.21 -> 1.26.0,
+  JDOM 2.0.6 -> 2.0.6.1, jose4j 0.9.5 -> 0.9.6. AGP itself stays
+  8.5.2; the next AGP upgrade should drop the buildscript forces.
+  Not fixed: Kotlin Gradle plugin 2.0.20 (GHSA-r937-wjx7-w2jp) —
+  the fix needs Kotlin >= 2.4.20, but Kotlin 2.4 turns the
+  deprecated `kotlinOptions { jvmTarget }` and Compose
+  `enableStrongSkippingMode` build-script APIs into hard errors,
+  so the bump first requires migrating app/build.gradle.kts to the
+  `compilerOptions` DSL and Compose `featureFlags`.
+
 ## [1.0.3] - 2026-11-30
 
 Baseline version of this fork (the current default `versionName` in

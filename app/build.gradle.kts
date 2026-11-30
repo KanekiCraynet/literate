@@ -95,6 +95,15 @@ android {
 }
 
 dependencies {
+    // ML Kit Translate 17.0.3 (latest) still depends on OkHttp 3.0.0 /
+    // Okio 1.6.0, both with known CVEs (GHSA-3cqm-mf7h-prrj,
+    // GHSA-4hc2-jh7r-wrc3, GHSA-w33c-445m-f8w7). Force the patched
+    // versions; OkHttp 4.12.0 was built against Okio 3.6.0.
+    constraints {
+        implementation("com.squareup.okhttp3:okhttp:4.12.0")
+        implementation("com.squareup.okio:okio:3.6.0")
+    }
+
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
