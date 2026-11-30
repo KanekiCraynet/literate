@@ -361,7 +361,10 @@ These are repository settings, not workflow files:
   export); **Dependabot security updates** — enabled (verified via
   the API). Alerts come from the submitted Gradle graph once
   `dependency-submission.yml` runs on `main`.
-- **Private vulnerability reporting** — enabled; see `SECURITY.md`.
+- **Private vulnerability reporting** — **manual step, not yet
+  enabled**: the API did not accept the setting for this repository.
+  Enable it in Settings → Code security → Private vulnerability
+  reporting. See `SECURITY.md` for the reporting flow once it is on.
 - **Default workflow permissions** — read-only; jobs raise their own
   permissions only where needed.
 - **Immutable releases** — enable manually: Settings → General →
