@@ -361,9 +361,10 @@ These are repository settings, not workflow files:
   Scans **Java/Kotlin and Actions** on push/PR to `main` and weekly.
   History: default setup was enabled 30 Nov 2026 but could only scan
   Actions — its autobuild cannot build this Gradle project, so the
-  setup auto-adjusted to Actions-only. Adding this workflow switches
-  the repository to advanced setup automatically; the old "CodeQL
-  Setup" workflow stops.
+  setup auto-adjusted to Actions-only. This workflow replaces it, but
+  default setup must be disabled first (Settings → Code security →
+  Code scanning → Switch to advanced setup); until then the advanced
+  workflow's SARIF upload is rejected.
 - **Secret scanning + push protection** — enabled (verified via the
   API); pushes containing a known secret format are blocked before
   the secret lands. Validity checks have no toggle in Settings for

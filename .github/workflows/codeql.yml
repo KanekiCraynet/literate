@@ -10,8 +10,13 @@
 # When Dependabot proposes a pin update, update the `# vX.Y.Z` comment
 # to match the new tag.
 #
-# Adding this workflow switches the repository from default setup to
-# advanced setup automatically; the old "CodeQL Setup" workflow stops.
+# Adding this workflow does NOT switch the repository automatically:
+# default setup must be disabled first (Settings → Code security →
+# Code scanning → Switch to advanced setup), otherwise the advanced
+# workflow's SARIF upload is rejected with "CodeQL analyses from
+# advanced configurations cannot be processed when the default setup
+# is enabled". Once default setup is off, this workflow takes over
+# and the old "CodeQL Setup" workflow stops.
 name: CodeQL
 
 on:
