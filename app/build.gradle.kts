@@ -51,6 +51,15 @@ val supabaseUrl = (System.getenv("SUPABASE_URL") ?: localProps.getProperty("SUPA
 val supabaseAnonKey = (System.getenv("SUPABASE_ANON_KEY") ?: localProps.getProperty("SUPABASE_ANON_KEY") ?: "").trim()
 val googleWebClientId = (System.getenv("GOOGLE_WEB_CLIENT_ID") ?: localProps.getProperty("GOOGLE_WEB_CLIENT_ID") ?: "").trim()
 
+// Release signing credentials come ONLY from environment variables.
+// There is intentionally no fallback password: a release build without
+// LITERATE_STORE_PASS / LITERATE_KEY_PASS must fail loudly instead of
+// silently signing with a public default (see docs/ci-cd.md,
+// "Secrets the release needs").
+val releaseStorePassword = (System.getenv("LITERATE_STORE_PASS") ?: "").trim()
+val releaseKeyPassword = (System.getenv("LITERATE_KEY_PASS") ?: "").trim()
+val releaseKeystoreFile = rootProject.file("app/literate-release.jks")
+
 android {
     namespace = "com.literate.novel"
     compileSdk = 34
@@ -78,9 +87,9 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("literate-release.jks")
-            storePassword = System.getenv("LITERATE_STORE_PASS") ?: "Literate2026!"
+            storePassword = releaseStorePassword
             keyAlias = "literate_release"
-            keyPassword = System.getenv("LITERATE_KEY_PASS") ?: "Literate2026!"
+            keyPassword = releaseKeyPassword
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
@@ -178,6 +187,39 @@ kotlin {
         // concatenation on StringBuilder instead of invokedynamic
         // (Kotlin's indy-with-constants default for JVM targets 9+).
         freeCompilerArgs.add("-Xstring-concat=inline")
+    }
+}
+
+// Fail fast when a release build is actually requested without signing
+// secrets — but ONLY then. This hook runs after the task graph is known,
+// so plain `./gradlew assembleDebug` (and the PR Check workflow) never
+// touches it and keeps working with no secrets set. Checking here, rather
+// than at configuration time, is what keeps debug builds working: Gradle
+// configures every build type on every invocation, while this guard only
+// fires when a release signing/packaging task is in the execution plan.
+gradle.taskGraph.whenReady {
+    val needsReleaseSigning = allTasks.any {
+        it.name == "assembleRelease" ||
+            it.name == "bundleRelease" ||
+            it.name.startsWith("validateSigningRelease") ||
+            it.name.startsWith("packageRelease")
+    }
+    if (needsReleaseSigning) {
+        val missing = mutableListOf<String>()
+        if (releaseStorePassword.isBlank()) missing += "LITERATE_STORE_PASS"
+        if (releaseKeyPassword.isBlank()) missing += "LITERATE_KEY_PASS"
+        if (!releaseKeystoreFile.exists()) {
+            missing += "RELEASE_KEYSTORE_BASE64 (keystore file app/literate-release.jks not found)"
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Release signing secrets are not set: ${missing.joinToString(", ")}. " +
+                    "Set the LITERATE_STORE_PASS and LITERATE_KEY_PASS environment variables " +
+                    "and provide the release keystore (app/literate-release.jks, in CI via the " +
+                    "RELEASE_KEYSTORE_BASE64 secret). There is no default password — " +
+                    "see docs/ci-cd.md, \"Secrets the release needs\". Debug builds are unaffected."
+            )
+        }
     }
 }
 

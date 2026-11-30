@@ -20,12 +20,13 @@
 # must be main or a vX.Y.Z tag — an unreviewed branch can never be built
 # and signed.
 #
-# Signing fail-fast (the fix prepared in upstream PR #6 /
-# fix/keystore-secrets, not yet ported to this fork): if ANY of
-# RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS or LITERATE_KEY_PASS is
-# empty, the workflow stops before any build work, with a clear error.
-# There is no keystore generation and no fallback password anywhere.
-# The keystore file is written with mode 600 and removed after the build.
+# Signing fail-fast (ported from upstream PR #6 / fix/keystore-secrets):
+# if ANY of RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS or
+# LITERATE_KEY_PASS is empty, the workflow stops before any build work,
+# with a clear error. There is no keystore generation and no fallback
+# password anywhere. The keystore file is written with mode 600 and
+# removed after the build. The build script carries the same guard for
+# local release builds (see app/build.gradle.kts).
 #
 # Provenance: every release asset is attested with
 # actions/attest-build-provenance (Sigstore/SLSA provenance, verifiable

@@ -55,6 +55,13 @@ are not listed separately.
   `enableStrongSkippingMode` (strong skipping is now the default in
   the 2.4 compiler; the flag is a hard error, and there is no
   replacement).
+- Hardcoded release keystore fallback password removed (ported from
+  upstream PR #6, now merged upstream): `app/build.gradle.kts` no
+  longer signs with a public default when `LITERATE_STORE_PASS` /
+  `LITERATE_KEY_PASS` are unset — a release build without the secrets
+  now fails fast with a clear error, for local builds as well as CI
+  (the release workflow already failed fast; the build script is the
+  part that was missing). Debug builds are unaffected.
 
 ### Changed
 
