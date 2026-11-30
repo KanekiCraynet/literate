@@ -240,7 +240,11 @@ object SupabaseSync {
             val refreshToken = json.optString("refresh_token", "")
             val userId = userObj.optString("id", "")
             if (accessToken.isNotBlank() && userId.isNotBlank()) {
-                GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+                if (!GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Akun berhasil dibuat, tetapi sesi gagal disimpan di perangkat. Silakan masuk dengan akun Anda.")
+                    )
+                }
                 claimActiveDeviceSession(accessToken)
                 pushProfileInternal(
                     NovelRepository.userProfile.copy(
@@ -316,7 +320,9 @@ object SupabaseSync {
                 return@withContext Result.failure(IllegalStateException("Sesi login tidak valid"))
             }
 
-            GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+            if (!GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)) {
+                return@withContext Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
+            }
             claimActiveDeviceSession(accessToken)
             pullFromCloud()
             Result.success(AuthOutcome.Success("Berhasil masuk dengan Supabase."))
@@ -380,7 +386,9 @@ object SupabaseSync {
             val newRefresh = json.optString("refresh_token", "")
             val uid = json.optJSONObject("user")?.optString("id", "") ?: currentUserId()
             if (newAccess.isNotBlank() && uid.isNotBlank()) {
-                GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)
+                if (!GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)) {
+                    return@withContext Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
+                }
                 claimActiveDeviceSession(newAccess)
             }
             pullFromCloud()
@@ -479,6 +487,12 @@ object SupabaseSync {
             val newRefresh = json.optString("refresh_token", "")
             val newUid = json.optJSONObject("user")?.optString("id", "")?.ifBlank { currentUserId() } ?: currentUserId()
             if (newAccess.isNotBlank() && newUid.isNotBlank()) {
+                // Deliberately unchecked: the email change is already committed
+                // server-side here, so a failed local save must not misreport
+                // the change as failed. The previous token stays usable for the
+                // remaining steps of this call; a rotated refresh token that
+                // was not stored fails closed on the next refresh instead of
+                // creating a ghost session.
                 GuestStorage.saveSupabaseSession(newAccess, newRefresh, newUid)
             }
 
@@ -709,7 +723,9 @@ object SupabaseSync {
         val fullName = meta?.optString("full_name")?.ifBlank { meta.optString("name") }
             ?: email.substringBefore("@").ifBlank { "Reader" }
 
-        GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+        if (!GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)) {
+            return Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
+        }
         claimActiveDeviceSession(accessToken)
         val metaUsernameConfirmed = meta?.optBoolean("username_confirmed", false) == true ||
             !meta?.optString("username", "").isNullOrBlank()
@@ -1740,8 +1756,10 @@ object SupabaseSync {
                 val uid = json.optJSONObject("user")?.optString("id", "")?.trim()
                     ?.ifBlank { currentUserId() } ?: currentUserId()
                 if (newAccess.isNotBlank() && uid.isNotBlank()) {
-                    GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)
-                    newAccess
+                    // Only hand the fresh token to the caller when it was
+                    // actually persisted; otherwise the caller would keep
+                    // using a token that is gone after restart (ghost session).
+                    if (GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)) newAccess else null
                 } else {
                     null
                 }

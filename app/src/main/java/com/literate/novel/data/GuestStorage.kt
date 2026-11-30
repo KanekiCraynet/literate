@@ -786,13 +786,31 @@ object GuestStorage {
         return result
     }
 
-    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String) {
-        val p = prefs ?: return
+    /**
+     * Persists the Supabase session. Returns false when the session could not
+     * be stored (e.g. local encryption failed): callers must treat that as a
+     * failed login, not a success — otherwise the app would report a login
+     * that is gone after restart (ghost session). Nothing is written when any
+     * non-blank value fails to encrypt, so a partial session is never left
+     * behind. Blank inputs encrypt to "" by design and are not failures.
+     */
+    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String): Boolean {
+        val p = prefs ?: return false
+        val encAccess = CryptoVault.encryptLocal(accessToken)
+        val encRefresh = CryptoVault.encryptLocal(refreshToken)
+        val encUserId = CryptoVault.encryptLocal(userId)
+        if ((accessToken.isNotBlank() && encAccess.isBlank()) ||
+            (refreshToken.isNotBlank() && encRefresh.isBlank()) ||
+            (userId.isNotBlank() && encUserId.isBlank())
+        ) {
+            return false
+        }
         p.edit()
-            .putString("sb_access_token", CryptoVault.encryptLocal(accessToken))
-            .putString("sb_refresh_token", CryptoVault.encryptLocal(refreshToken))
-            .putString("sb_user_id", CryptoVault.encryptLocal(userId))
+            .putString("sb_access_token", encAccess)
+            .putString("sb_refresh_token", encRefresh)
+            .putString("sb_user_id", encUserId)
             .apply()
+        return true
     }
 
     fun loadSupabaseAccessToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_access_token", "") ?: "")
@@ -851,6 +869,28 @@ object GuestStorage {
         p.edit().putString("sb_cloud_key", CryptoVault.encryptLocal(b64)).apply()
     }
 
+    /**
+     * Stores the random PBKDF2 salt (see CryptoVault.generateCloudSalt) that
+     * belongs to the wrapped cloud key, next to sb_cloud_key. The salt is not
+     * secret, but it is stored encrypted like the key itself. Returns null
+     * when no salt was stored (e.g. data wrapped before random salts).
+     */
+    fun saveCloudKeySalt(salt: ByteArray) {
+        val p = prefs ?: return
+        val b64 = android.util.Base64.encodeToString(salt, android.util.Base64.NO_WRAP)
+        p.edit().putString("sb_cloud_key_salt", CryptoVault.encryptLocal(b64)).apply()
+    }
+
+    fun loadCloudKeySalt(): ByteArray? {
+        val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key_salt", "") ?: "")
+        if (raw.isBlank()) return null
+        return try {
+            android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun loadCloudKey(): ByteArray? {
         val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key", "") ?: "")
         if (raw.isBlank()) return null
@@ -868,6 +908,7 @@ object GuestStorage {
             .remove("sb_refresh_token")
             .remove("sb_user_id")
             .remove("sb_cloud_key")
+            .remove("sb_cloud_key_salt")
             .apply()
     }
 
