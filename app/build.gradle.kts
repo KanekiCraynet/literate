@@ -70,7 +70,7 @@ android {
         jvmTarget = "21"
     }
     configurations.all {
-        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-reflect:2.0.20")
+        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-reflect:2.4.21")
     }
     buildFeatures {
         compose = true
