@@ -1,0 +1,93 @@
+# CodeQL advanced setup.
+#
+# Default setup could not scan Java/Kotlin for this repo: its autobuild
+# cannot build the Gradle project, so the setup auto-adjusted to
+# Actions-only (30 Nov 2026). This workflow replaces it with a manual
+# build: JDK 21 + Gradle, the same build CI uses, with --no-daemon so
+# the CodeQL tracer sees the compiler invocations.
+#
+# All actions are pinned to full commit SHAs (see pin-check in ci.yml).
+# When Dependabot proposes a pin update, update the `# vX.Y.Z` comment
+# to match the new tag.
+#
+# Adding this workflow does NOT switch the repository automatically:
+# default setup must be disabled first (Settings → Code security →
+# Code scanning → Switch to advanced setup), otherwise the advanced
+# workflow's SARIF upload is rejected with "CodeQL analyses from
+# advanced configurations cannot be processed when the default setup
+# is enabled". Once default setup is off, this workflow takes over
+# and the old "CodeQL Setup" workflow stops.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 04:00 UTC — clear of the Scorecard run (03:00 UTC).
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, java-kotlin]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          # Manual build for Java/Kotlin (see the build step below);
+          # autobuild cannot build this Gradle project. The Actions
+          # language has no build at all, so it uses build-mode none
+          # (manual is rejected for it: "GitHub Actions does not
+          # support the manual build mode").
+          build-mode: ${{ matrix.language == 'java-kotlin' && 'manual' || 'none' }}
+
+      - name: Set up JDK 21
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          # PRs (including forks) must not write to the shared Gradle cache.
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Build debug APK
+        if: matrix.language == 'java-kotlin'
+        # --no-daemon: the CodeQL tracer must see the compiler
+        # invocations, which a background daemon would hide.
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:${{matrix.language}}"
