@@ -110,7 +110,22 @@ fun ReaderScreen(
         if (isFullscreen) isFullscreen = false else onBackClick()
     }
 
-    val novel = NovelRepository.getNovelById(novelId) ?: NovelRepository.novels.first()
+    val novel = NovelRepository.getNovelById(novelId) ?: NovelRepository.novels.firstOrNull()
+    if (novel == null) {
+        // Unknown id and an empty catalog: show an empty state instead of
+        // crashing on novels.first().
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Novel tidak ditemukan")
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = onBackClick) { Text("Kembali") }
+            }
+        }
+        return
+    }
     val chapters = novel.chaptersList
 
     var currentChapterNumber by remember(novelId, initialChapterNumber) {
