@@ -257,56 +257,46 @@ object GuestStorage {
         }
     }
 
-    fun saveBookshelves(map: Map<String, BookshelfType>) {
+    private fun saveShelfMap(key: String, map: Map<String, BookshelfType>) {
         val p = prefs ?: return
         val obj = JSONObject()
         for ((id, shelf) in map) {
             obj.put(id, shelf.name)
         }
-        p.edit().putString("bookshelves_json", obj.toString()).apply()
+        p.edit().putString(key, obj.toString()).apply()
+    }
+
+    private fun loadShelfMap(key: String): Map<String, BookshelfType> {
+        val raw = prefs?.getString(key, null) ?: return emptyMap()
+        val result = mutableMapOf<String, BookshelfType>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val shelfName = obj.optString(id, "")
+                val shelf = BookshelfType.entries.find { it.name == shelfName }
+                if (shelf != null) result[id] = shelf
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    fun saveBookshelves(map: Map<String, BookshelfType>) {
+        saveShelfMap("bookshelves_json", map)
     }
 
     fun loadBookshelves(): Map<String, BookshelfType> {
-        val raw = prefs?.getString("bookshelves_json", null) ?: return emptyMap()
-        val result = mutableMapOf<String, BookshelfType>()
-        try {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val id = keys.next()
-                val shelfName = obj.optString(id, "")
-                val shelf = BookshelfType.entries.find { it.name == shelfName }
-                if (shelf != null) result[id] = shelf
-            }
-        } catch (_: Exception) {
-        }
-        return result
+        return loadShelfMap("bookshelves_json")
     }
 
     fun saveComicBookshelves(map: Map<String, BookshelfType>) {
-        val p = prefs ?: return
-        val obj = JSONObject()
-        for ((id, shelf) in map) {
-            obj.put(id, shelf.name)
-        }
-        p.edit().putString("comic_bookshelves_json", obj.toString()).apply()
+        saveShelfMap("comic_bookshelves_json", map)
     }
 
     fun loadComicBookshelves(): Map<String, BookshelfType> {
-        val raw = prefs?.getString("comic_bookshelves_json", null) ?: return emptyMap()
-        val result = mutableMapOf<String, BookshelfType>()
-        try {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val id = keys.next()
-                val shelfName = obj.optString(id, "")
-                val shelf = BookshelfType.entries.find { it.name == shelfName }
-                if (shelf != null) result[id] = shelf
-            }
-        } catch (_: Exception) {
-        }
-        return result
+        return loadShelfMap("comic_bookshelves_json")
     }
 
     fun saveBookmarkedComicMeta(comic: ComicItem) {
@@ -926,18 +916,18 @@ object GuestStorage {
             .remove("comic_bookshelves_json")
             .remove("comic_bookmarked_meta_json")
             .remove("comic_library_progress_json")
-            .remove("profile_avatar_img")
-            .remove("profile_banner_img")
+            .remove("profile_avatar_image_path")
+            .remove("profile_banner_image_path")
             .remove("profile_banner_color")
             .remove("profile_music_json")
             .remove("saved_music_tracks_json")
             .remove("user_reviews_json")
+        // Only per-account reading positions are swept here. App settings
+        // (app_*, notif_*, priv_*) are NOT account data and must survive a
+        // logout — the old loop reset theme, font and notification settings.
         for (key in p.all.keys) {
             if (key.startsWith("reader_scroll_") ||
-                key.startsWith("comic_scroll_") ||
-                key.startsWith("app_") ||
-                key.startsWith("notif_") ||
-                key.startsWith("priv_")
+                key.startsWith("comic_scroll_")
             ) {
                 editor.remove(key)
             }
