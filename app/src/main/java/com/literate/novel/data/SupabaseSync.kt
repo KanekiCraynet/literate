@@ -1004,7 +1004,7 @@ object SupabaseSync {
                         if (uCode in 200..299) {
                             finalUrl = "$baseUrl/storage/v1/object/public/profile-media/$objectPath?t=${System.currentTimeMillis()}"
                         } else {
-                            android.util.Log.e("SupabaseSync", "uploadBinary failed ($uCode): $uBody; falling back to inline data URL")
+                            android.util.Log.e("SupabaseSync", "uploadBinary failed ($uCode); falling back to inline data URL")
                             val compressed = compressImageForCloud(file, if (isAvatar) 320 else 720)
                             if (compressed != null) {
                                 val b64 = android.util.Base64.encodeToString(compressed, android.util.Base64.NO_WRAP)
@@ -1023,7 +1023,7 @@ object SupabaseSync {
                     body = patchBody
                 )
                 if (pCode !in 200..299) {
-                    android.util.Log.e("SupabaseSync", "patch $column failed ($pCode): $pBody")
+                    android.util.Log.e("SupabaseSync", "patch $column failed ($pCode)")
                 }
             } catch (e: Exception) {
                 android.util.Log.e("SupabaseSync", "pushProfileMedia exception", e)
@@ -1742,7 +1742,7 @@ object SupabaseSync {
                 )
             }
             if (code !in 200..299) {
-                android.util.Log.e("SupabaseSync", "pushProfileInternal failed ($code): $body")
+                android.util.Log.e("SupabaseSync", "pushProfileInternal failed ($code)")
                 Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal menyimpan profil ($code)"))
             } else {
                 android.util.Log.d("SupabaseSync", "pushProfileInternal ok ($code) username=${profile.username}")

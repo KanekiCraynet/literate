@@ -37,6 +37,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.readCappedBytes
 import com.literate.novel.data.readCappedText
+import com.literate.novel.data.sanitizeUrlForLog
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -739,10 +740,10 @@ fun NetworkImage(
                                     downloaded = conn.inputStream.use { it.readCappedBytes() }
                                     break
                                 } else {
-                                    android.util.Log.e("LITERATE_NET", "IMG HTTP $code: $targetUrl")
+                                    android.util.Log.d("LITERATE_NET", "IMG HTTP $code: ${sanitizeUrlForLog(targetUrl)}")
                                 }
                             } catch (e: Exception) {
-                                android.util.Log.e("LITERATE_NET", "IMG ERR ${e.javaClass.simpleName}: ${e.message} | $targetUrl")
+                                android.util.Log.d("LITERATE_NET", "IMG ERR ${e.javaClass.simpleName}: ${e.message} | ${sanitizeUrlForLog(targetUrl)}")
                             } finally {
                                 conn.disconnect()
                             }
