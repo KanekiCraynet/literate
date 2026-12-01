@@ -37,6 +37,7 @@ import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ReaderPrefs
 import com.literate.novel.data.ReaderScrollPosition
 import com.literate.novel.data.SakuraNovelApi
+import com.literate.novel.data.sanitizeUrlForLog
 import com.literate.novel.data.WordReplaceRule
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -233,7 +234,7 @@ fun ReaderScreen(
                     }
                 }
             } else {
-                android.util.Log.e("LITERATE_NET", "Reader load failed novelId=$novelId ch=${resolvedCh.number} url=${resolvedCh.externalUrl} listSize=${latestChapters.size}")
+                android.util.Log.d("LITERATE_NET", "Reader load failed novelId=$novelId ch=${resolvedCh.number} url=${sanitizeUrlForLog(resolvedCh.externalUrl.orEmpty())} listSize=${latestChapters.size}")
                 chapterText = null
                 loadError = true
             }
