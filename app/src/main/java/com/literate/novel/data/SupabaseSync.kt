@@ -43,28 +43,43 @@ object SupabaseSync {
         sessionKickedMessage = null
     }
 
+    @Volatile
+    private var isClaimingSession: Boolean = false
+    @Volatile
+    private var lastClaimedSessionMs: Long = 0L
+    @Volatile
+    private var sessionMismatchCount: Int = 0
+
     private fun claimActiveDeviceSession(token: String) {
         if (token.isBlank()) return
+        isClaimingSession = true
+        lastClaimedSessionMs = System.currentTimeMillis()
+        sessionMismatchCount = 0
         val newSessionId = java.util.UUID.randomUUID().toString()
-        GuestStorage.saveActiveDeviceSessionId(newSessionId)
         try {
             val payload = JSONObject().apply {
                 put("data", JSONObject().apply {
                     put("active_session_id", newSessionId)
                 })
             }
-            requestJson(
+            val (code, _) = requestJson(
                 method = "PUT",
                 url = "$baseUrl/auth/v1/user",
                 bearer = token,
                 body = payload.toString()
             )
-            requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/logout?scope=others",
-                bearer = token
-            )
+            if (code in 200..299) {
+                GuestStorage.saveActiveDeviceSessionId(newSessionId)
+                lastClaimedSessionMs = System.currentTimeMillis()
+                requestJson(
+                    method = "POST",
+                    url = "$baseUrl/auth/v1/logout?scope=others",
+                    bearer = token
+                )
+            }
         } catch (_: Exception) {
+        } finally {
+            isClaimingSession = false
         }
     }
 
@@ -792,15 +807,24 @@ object SupabaseSync {
             val cloudSessionId = userObj.optJSONObject("user_metadata")
                 ?.optString("active_session_id", "").orEmpty().trim()
             val localSessionId = GuestStorage.loadActiveDeviceSessionId().trim()
-            if (cloudSessionId.isNotBlank() && localSessionId.isNotBlank() && cloudSessionId != localSessionId) {
-                GuestStorage.saveActiveDeviceSessionId("")
-                withContext(Dispatchers.Main) {
-                    NovelRepository.signOut()
-                    sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+            if (isClaimingSession) return
+            val inClaimGrace = (System.currentTimeMillis() - lastClaimedSessionMs) < 15_000L
+            if (!inClaimGrace && cloudSessionId.isNotBlank() && localSessionId.isNotBlank() && cloudSessionId != localSessionId) {
+                sessionMismatchCount++
+                if (sessionMismatchCount >= 2) {
+                    sessionMismatchCount = 0
+                    GuestStorage.saveActiveDeviceSessionId("")
+                    withContext(Dispatchers.Main) {
+                        NovelRepository.signOut()
+                        sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+                    }
+                    return
                 }
-                return
-            } else if (localSessionId.isBlank()) {
-                claimActiveDeviceSession(token)
+            } else {
+                sessionMismatchCount = 0
+                if (localSessionId.isBlank()) {
+                    claimActiveDeviceSession(token)
+                }
             }
             val identities = userObj.optJSONArray("identities")
 
@@ -1435,15 +1459,22 @@ object SupabaseSync {
                     val cloudMusic = musicObj?.let { m ->
                         val vid = m.optString("videoId", "")
                         if (vid.isBlank()) null
-                        else ProfileMusicTrack(
-                            videoId = vid,
-                            title = m.optString("title", ""),
-                            artist = m.optString("artist", ""),
-                            thumbnailUrl = m.optString("thumbnailUrl", ""),
-                            durationText = m.optString("durationText", "3:00"),
-                            durationSeconds = m.optInt("durationSeconds", 180),
-                            startSeconds = m.optInt("startSeconds", 0)
-                        )
+                        else {
+                            val startSec = m.optInt("startSeconds", 0)
+                            ProfileMusicTrack(
+                                videoId = vid,
+                                title = m.optString("title", ""),
+                                artist = m.optString("artist", ""),
+                                thumbnailUrl = m.optString("thumbnailUrl", ""),
+                                durationText = m.optString("durationText", "3:00"),
+                                durationSeconds = m.optInt("durationSeconds", 180),
+                                startSeconds = startSec,
+                                provider = m.optString("provider", ""),
+                                trackId = m.optString("trackId", ""),
+                                previewUrl = m.optString("previewUrl", ""),
+                                lyricOffsetMs = m.optLong("lyricOffsetMs", startSec * 1000L)
+                            )
+                        }
                     }
                     withContext(Dispatchers.Main) {
                         NovelRepository.applyCloudProfile(
@@ -1708,6 +1739,10 @@ object SupabaseSync {
                         put("durationText", music.durationText)
                         put("durationSeconds", music.durationSeconds)
                         put("startSeconds", music.startSeconds)
+                        put("provider", music.provider)
+                        put("trackId", music.trackId)
+                        put("previewUrl", music.previewUrl)
+                        put("lyricOffsetMs", music.lyricOffsetMs)
                     })
                 } else {
                     put("profile_music_json", JSONObject.NULL)

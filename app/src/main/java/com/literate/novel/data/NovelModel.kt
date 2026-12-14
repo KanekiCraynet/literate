@@ -125,6 +125,10 @@ data class ProfileMusicTrack(
     val thumbnailUrl: String,
     val durationText: String,
     val durationSeconds: Int,
-    val startSeconds: Int = 0
+    val startSeconds: Int = 0,
+    val provider: String = "",
+    val trackId: String = "",
+    val previewUrl: String = "",
+    val lyricOffsetMs: Long = 0L
 )
 

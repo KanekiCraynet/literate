@@ -105,7 +105,7 @@ fun ProfilScreen(
     var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
 
     LaunchedEffect(Unit) {
-        com.literate.novel.data.YouTubeMusicApi.getForYouSongs()
+        com.literate.novel.data.MusicCatalogApi.getForYouSongs()
     }
 
     DisposableEffect(Unit) {
@@ -384,9 +384,9 @@ fun ProfilScreen(
                             )
                         }
                         val targetLyricPos = if (isPlayingThis) {
-                            ProfileMusicPlayer.currentPositionSeconds
+                            ProfileMusicPlayer.effectiveLyricPositionMs / 1000f
                         } else {
-                            profileMusic.startSeconds.toFloat()
+                            (profileMusic.lyricOffsetMs.takeIf { it > 0L } ?: (profileMusic.startSeconds * 1000L)) / 1000f
                         }
                         val activeLyric = remember(lyrics, targetLyricPos) {
                             if (lyrics.isEmpty()) {
