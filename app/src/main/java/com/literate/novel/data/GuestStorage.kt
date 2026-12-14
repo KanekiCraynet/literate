@@ -187,6 +187,10 @@ object GuestStorage {
             put("durationText", track.durationText)
             put("durationSeconds", track.durationSeconds)
             put("startSeconds", track.startSeconds)
+            put("provider", track.provider)
+            put("trackId", track.trackId)
+            put("previewUrl", track.previewUrl)
+            put("lyricOffsetMs", track.lyricOffsetMs)
         }
         p.edit().putString("profile_music_json", obj.toString()).apply()
     }
@@ -198,6 +202,7 @@ object GuestStorage {
             val obj = JSONObject(raw)
             val vid = obj.optString("videoId")
             if (vid.isBlank()) return null
+            val startSec = obj.optInt("startSeconds", 0)
             ProfileMusicTrack(
                 videoId = vid,
                 title = obj.optString("title"),
@@ -205,7 +210,11 @@ object GuestStorage {
                 thumbnailUrl = obj.optString("thumbnailUrl"),
                 durationText = obj.optString("durationText", "3:00"),
                 durationSeconds = obj.optInt("durationSeconds", 180),
-                startSeconds = obj.optInt("startSeconds", 0)
+                startSeconds = startSec,
+                provider = obj.optString("provider", ""),
+                trackId = obj.optString("trackId", ""),
+                previewUrl = obj.optString("previewUrl", ""),
+                lyricOffsetMs = obj.optLong("lyricOffsetMs", startSec * 1000L)
             )
         } catch (_: Exception) {
             null
@@ -224,6 +233,10 @@ object GuestStorage {
                 put("durationText", t.durationText)
                 put("durationSeconds", t.durationSeconds)
                 put("startSeconds", t.startSeconds)
+                put("provider", t.provider)
+                put("trackId", t.trackId)
+                put("previewUrl", t.previewUrl)
+                put("lyricOffsetMs", t.lyricOffsetMs)
             })
         }
         p.edit().putString("saved_music_tracks_json", arr.toString()).apply()
@@ -239,6 +252,7 @@ object GuestStorage {
                 val obj = arr.optJSONObject(i) ?: continue
                 val vid = obj.optString("videoId")
                 if (vid.isBlank()) continue
+                val startSec = obj.optInt("startSeconds", 0)
                 list.add(
                     ProfileMusicTrack(
                         videoId = vid,
@@ -247,7 +261,11 @@ object GuestStorage {
                         thumbnailUrl = obj.optString("thumbnailUrl"),
                         durationText = obj.optString("durationText", "3:00"),
                         durationSeconds = obj.optInt("durationSeconds", 180),
-                        startSeconds = obj.optInt("startSeconds", 0)
+                        startSeconds = startSec,
+                        provider = obj.optString("provider", ""),
+                        trackId = obj.optString("trackId", ""),
+                        previewUrl = obj.optString("previewUrl", ""),
+                        lyricOffsetMs = obj.optLong("lyricOffsetMs", startSec * 1000L)
                     )
                 )
             }

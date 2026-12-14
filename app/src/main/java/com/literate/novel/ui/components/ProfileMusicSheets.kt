@@ -43,10 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.MusicCatalogApi
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ProfileMusicPlayer
 import com.literate.novel.data.ProfileMusicTrack
-import com.literate.novel.data.YouTubeMusicApi
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 
@@ -69,18 +69,18 @@ fun ProfileMusicPickerSheet(
         if (searchQuery.isNotBlank()) {
             isLoading = true
             delay(350)
-            tracks = YouTubeMusicApi.searchSongs(searchQuery)
+            tracks = MusicCatalogApi.searchSongs(searchQuery)
             isLoading = false
         } else {
             when (selectedTab) {
                 0 -> {
                     isLoading = true
-                    tracks = YouTubeMusicApi.getForYouSongs()
+                    tracks = MusicCatalogApi.getForYouSongs()
                     isLoading = false
                 }
                 1 -> {
                     isLoading = true
-                    tracks = YouTubeMusicApi.getTrendingSongs()
+                    tracks = MusicCatalogApi.getTrendingSongs()
                     isLoading = false
                 }
                 else -> {
@@ -395,7 +395,12 @@ fun ProfileMusicTrimmerSheet(
                 Button(
                     onClick = {
                         ProfileMusicPlayer.stop()
-                        onConfirm(track.copy(startSeconds = startSeconds))
+                        onConfirm(
+                            track.copy(
+                                startSeconds = startSeconds,
+                                lyricOffsetMs = startSeconds * 1000L
+                            )
+                        )
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
