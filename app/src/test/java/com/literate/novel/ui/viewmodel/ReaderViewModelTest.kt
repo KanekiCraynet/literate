@@ -987,6 +987,49 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun zeroSaveBeforeRestoreDoesNotOverwriteSavedScroll() {
+        val fake = Fake()
+        fake.exactNovel = novel()
+        fake.scroll = ReaderScrollPosition(1, 40, 0)
+        val gate = CompletableDeferred<String?>()
+        fake.contentHandler = { _, onPartial ->
+            onPartial?.invoke("Sebagian terjemahan")
+            gate.await()
+        }
+        val vm = entered(fake)
+        // Short partial on screen, restore still waiting for
+        // the final text: the debounced initial (0, 0) save
+        // emission (and a dispose save in the same state)
+        // must not overwrite the restore target.
+        assertFalse(vm.uiState.value.loadFinished)
+        vm.onScrollPositionChanged(1, 0, 0)
+        assertTrue(fake.savedScrolls.isEmpty())
+        assertEquals(
+            ReaderScrollPosition(1, 40, 0),
+            vm.savedScrollPosition()
+        )
+        gate.complete(
+            (1..50).joinToString("\n\n") { "Paragraf $it" }
+        )
+        assertTrue(vm.uiState.value.loadFinished)
+        assertTrue(
+            shouldRestoreScroll(
+                false, vm.savedScrollPosition(), 1,
+                paragraphCount = 50,
+                loadFinished = vm.uiState.value.loadFinished
+            )
+        )
+        // Once the restore lands, scrolling back to the top
+        // saves normally again.
+        vm.onScrollRestored()
+        vm.onScrollPositionChanged(1, 0, 0)
+        assertEquals(
+            listOf(ReaderScrollPosition(1, 0, 0)),
+            fake.savedScrolls
+        )
+    }
+
+    @Test
     fun fullscreenBackAndDialogState() {
         val fake = Fake()
         fake.exactNovel = novel()

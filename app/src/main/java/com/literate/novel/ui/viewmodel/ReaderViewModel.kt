@@ -337,6 +337,13 @@ class ReaderViewModel(
     // cannot read the current chapter text.
     private var paragraphsChapter: Int? = null
     private var savedScroll: ReaderScrollPosition? = null
+    // True while the composable still owes this chapter a
+    // scroll restore: decided when the chapter becomes
+    // current (init/entry/select), cleared by
+    // [onScrollRestored]. While pending, a zero save must not
+    // overwrite the restore target (see
+    // [onScrollPositionChanged]).
+    private var scrollRestorePending = false
     private var customFontKey: String? = null
 
     init {
@@ -372,6 +379,15 @@ class ReaderViewModel(
         )
         uiState = _uiState.asStateFlow()
         savedScroll = loadScrollPosition(novelId)
+        scrollRestorePending = restorePendingFor(
+            initialChapterNumber.coerceAtLeast(1)
+        )
+    }
+
+    private fun restorePendingFor(chapterNumber: Int): Boolean {
+        val saved = savedScroll ?: return false
+        return saved.chapterNumber == chapterNumber &&
+            (saved.itemIndex > 0 || saved.scrollOffset > 0)
     }
 
     private fun fontKey(settings: AppSettings): String =
@@ -390,6 +406,9 @@ class ReaderViewModel(
         val prefs = loadReaderPrefs()
         customFontKey = fontKey(data.appSettings)
         savedScroll = loadScrollPosition(novelId)
+        scrollRestorePending = restorePendingFor(
+            initialChapterNumber.coerceAtLeast(1)
+        )
         loadStarted = false
         paragraphsChapter = null
         _uiState.update { state ->
@@ -724,6 +743,7 @@ class ReaderViewModel(
         goNextJob?.cancel()
         goNextJob = null
         cancelAppend()
+        scrollRestorePending = restorePendingFor(chapterNumber)
         loadStarted = false
         _uiState.update {
             it.copy(
@@ -1006,6 +1026,11 @@ class ReaderViewModel(
      */
     fun savedScrollPosition(): ReaderScrollPosition? = savedScroll
 
+    /** The composable landed the once-per-chapter restore. */
+    fun onScrollRestored() {
+        scrollRestorePending = false
+    }
+
     /**
      * Debounced scroll save and dispose save from the composable.
      * Accepted even after [onLeave] because the two dispose
@@ -1020,6 +1045,22 @@ class ReaderViewModel(
         scrollOffset: Int
     ) {
         if (paragraphsChapter != chapterNumber) return
+        // The save effect emits the initial (0, 0) position,
+        // debounced; a short progressive partial arriving
+        // first passes the guard above while restore still
+        // waits for the final text, so that emission (and a
+        // dispose save before restore) would overwrite the
+        // saved position in memory and on disk, and restore
+        // would then refuse the zero target forever. Reject
+        // zero saves for the pending chapter until the
+        // composable reports the restore landed; after that
+        // scrolling back to the top saves normally.
+        if (scrollRestorePending && itemIndex == 0 &&
+            scrollOffset == 0 &&
+            savedScroll?.chapterNumber == chapterNumber
+        ) {
+            return
+        }
         val pos = ReaderScrollPosition(
             chapterNumber, itemIndex, scrollOffset
         )

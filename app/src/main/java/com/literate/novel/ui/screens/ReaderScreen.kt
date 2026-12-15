@@ -249,6 +249,7 @@ fun ReaderScreen(
             // growing the list cancels this effect mid-scroll,
             // and the retry must still be allowed.
             scrollRestored = true
+            viewModel.onScrollRestored()
         }
     }
 
