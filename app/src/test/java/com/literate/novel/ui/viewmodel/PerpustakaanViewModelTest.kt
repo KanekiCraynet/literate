@@ -122,8 +122,9 @@ class PerpustakaanViewModelTest {
         val data = sampleData()
         // Reading: currently-reading shelf plus progress without shelf.
         assertEquals(listOf("a", "d"), data.readingNovels.map { it.id })
-        // Collection: shelved/progress novels (a,b,c,d) + comics (x,y,z).
-        assertEquals(7, data.collectionCount)
+        // Collection: shelved/progress novels (a,b,c,d, remote f)
+        // + comics (x,y,z).
+        assertEquals(8, data.collectionCount)
         assertEquals(2, data.savedCount)
         // Finished reads the local catalog only, never remote "f" first.
         assertEquals("c", data.finishedNovel?.id)
