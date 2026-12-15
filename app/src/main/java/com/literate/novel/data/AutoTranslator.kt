@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -111,6 +112,7 @@ object AutoTranslator {
             val gtxOut = translateGtxProgressive(trimmed, onPartial)
             if (gtxOut != null) {
                 if (!cacheKey.isNullOrBlank() && gtxOut != text) {
+                    ensureActive()
                     LiterateCache.putCachedApiResponse("tr_id_v5_$cacheKey", gtxOut)
                 }
                 return@withContext gtxOut
@@ -119,6 +121,7 @@ object AutoTranslator {
             val mlKitOut = translateViaMlKit(trimmed, srcLang, onPartial)
             if (mlKitOut != null) {
                 if (!cacheKey.isNullOrBlank() && mlKitOut != text) {
+                    ensureActive()
                     LiterateCache.putCachedApiResponse("tr_id_v5_$cacheKey", mlKitOut)
                 }
                 return@withContext mlKitOut
@@ -175,6 +178,7 @@ object AutoTranslator {
 
             val result = translatedBatches.joinToString("\n\n").ifBlank { text }
             if (!cacheKey.isNullOrBlank() && result != text) {
+                ensureActive()
                 LiterateCache.putCachedApiResponse("tr_id_v4_$cacheKey", result)
             }
             result

@@ -26,16 +26,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.literate.novel.data.AutoTranslator
-import com.literate.novel.data.DownloadManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.literate.novel.data.Novel
-import com.literate.novel.data.NovelRepository
+import com.literate.novel.ui.viewmodel.DetailNovelViewModel
+import com.literate.novel.ui.viewmodel.displayedChapters
+import com.literate.novel.ui.viewmodel.filterChapters
+import com.literate.novel.ui.viewmodel.resumeChapterNumber
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.components.StarDisplay
 import com.literate.novel.ui.theme.*
-import kotlinx.coroutines.launch
 
 @Composable
 fun DetailNovelScreen(
@@ -49,8 +53,30 @@ fun DetailNovelScreen(
 ) {
     BackHandler(onBack = onBackClick)
 
-    val novel = NovelRepository.getNovelById(novelId) ?: NovelRepository.novels.firstOrNull()
-    if (novel == null) {
+    // Keyed per novel: AnimatedContent composes the outgoing and
+    // incoming Detail screens together during the transition, so a
+    // shared ViewModel reset per novel would make the outgoing
+    // screen render the incoming novel. See DetailNovelViewModel.
+    val viewModel: DetailNovelViewModel = viewModel(
+        key = "detail_$novelId",
+        factory = viewModelFactory {
+            initializer { DetailNovelViewModel(novelId) }
+        }
+    )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(novelId) { viewModel.onEntry() }
+    DisposableEffect(novelId) {
+        onDispose { viewModel.onLeave() }
+    }
+    LaunchedEffect(uiState.message?.id) {
+        uiState.message?.let {
+            onShowMessage(it.text)
+            viewModel.onMessageShown(it.id)
+        }
+    }
+
+    val data = uiState.data
+    if (data == null) {
         // Unknown id and an empty catalog: show an empty state instead of
         // crashing on novels.first().
         Box(
@@ -65,32 +91,26 @@ fun DetailNovelScreen(
         }
         return
     }
-    var isSynopsisExpanded by remember(novelId) { mutableStateOf(false) }
-    var showAllChaptersDialog by remember { mutableStateOf(false) }
-    var showAllReviewsDialog by remember { mutableStateOf(false) }
-    var revealedSpoilers by remember { mutableStateOf(setOf<String>()) }
+    val novel = data.novel
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    var inlineChapterQuery by remember(novelId) { mutableStateOf("") }
-    var inlineChapterLimit by remember(novelId) { mutableIntStateOf(20) }
-    val inlineFilteredChapters = remember(novel.chaptersList, inlineChapterQuery) {
-        val q = inlineChapterQuery.trim()
-        if (q.isBlank()) novel.chaptersList
-        else novel.chaptersList.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.number.toString().contains(q)
-        }
+    LaunchedEffect(novelId) { listState.scrollToItem(0) }
+    val inlineFilteredChapters = remember(
+        novel.chaptersList, uiState.inlineChapterQuery
+    ) {
+        filterChapters(novel.chaptersList, uiState.inlineChapterQuery)
     }
-    val inlineDisplayedChapters = remember(inlineFilteredChapters, inlineChapterQuery, inlineChapterLimit) {
-        if (inlineChapterQuery.isBlank()) inlineFilteredChapters.take(inlineChapterLimit)
-        else inlineFilteredChapters.take(40)
+    val inlineDisplayedChapters = remember(
+        inlineFilteredChapters,
+        uiState.inlineChapterQuery,
+        uiState.inlineChapterLimit
+    ) {
+        displayedChapters(
+            inlineFilteredChapters,
+            uiState.inlineChapterQuery,
+            uiState.inlineChapterLimit
+        )
     }
-    val isLoadingCh = NovelRepository.isLoadingChaptersFor(novel.id)
-
-    LaunchedEffect(novelId) {
-        listState.scrollToItem(0)
-        NovelRepository.loadSakuraChaptersIfNeeded(novelId)
-    }
+    val isLoadingCh = data.isLoadingChapters
 
     LazyColumn(
         state = listState,
@@ -193,7 +213,7 @@ fun DetailNovelScreen(
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
-                            text = novel.genres.map { NovelRepository.normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct().take(4).joinToString(" · "),
+                            text = data.genreLabel,
                             color = TextSecondary,
                             fontSize = 11.sp,
                             lineHeight = 15.sp
@@ -217,14 +237,7 @@ fun DetailNovelScreen(
         }
 
         item {
-            val resumeChapterNum = remember(novel.readingProgress, novel.chaptersList) {
-                val savedCh = novel.readingProgress?.currentChapter
-                if (savedCh != null && novel.chaptersList.any { it.number == savedCh }) {
-                    savedCh
-                } else {
-                    novel.chaptersList.firstOrNull()?.number ?: 1
-                }
-            }
+            val resumeChapterNum = resumeChapterNumber(novel)
             val readButtonLabel = if (novel.readingProgress != null) {
                 "Lanjut Baca · Ch. $resumeChapterNum"
             } else {
@@ -326,56 +339,36 @@ fun DetailNovelScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
+                // Translation starts only once the synopsis item
+                // composes, matching the pre-ViewModel effect.
+                LaunchedEffect(novel.id, novel.synopsis) {
+                    viewModel.onSynopsisVisible()
+                }
                 SectionHeader(title = "Sinopsis")
                 Spacer(modifier = Modifier.height(8.dp))
-                val needsSynopsisTranslation = remember(novel.id, novel.synopsis) {
-                    val raw = novel.synopsis.trim()
-                    val hasForeign = raw.contains(Regex("""[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"""))
-                    val looksEn = !hasForeign &&
-                        (novel.originalLanguage.contains("EN", ignoreCase = true) ||
-                            Regex("""\b(the|and|with|his|her|into|world|after|that|from)\b""", RegexOption.IGNORE_CASE)
-                                .findAll(raw).count() >= 3)
-                    raw.isNotBlank() && (hasForeign || looksEn)
-                }
-                var displaySynopsis by remember(novel.id, novel.synopsis) {
-                    val cached = com.literate.novel.data.LiterateCache.getCachedApiResponse("tr_id_v5_syn_${novel.id}", allowExpired = true)
-                    mutableStateOf(
-                        when {
-                            !cached.isNullOrBlank() -> cached
-                            novel.synopsis.isBlank() || novel.synopsis.startsWith("Light Novel lengkap") -> "Memuat sinopsis..."
-                            needsSynopsisTranslation -> "Memuat sinopsis..."
-                            else -> novel.synopsis
-                        }
-                    )
-                }
-                LaunchedEffect(novel.id, novel.synopsis, needsSynopsisTranslation) {
-                    if (needsSynopsisTranslation) {
-                        val tr = AutoTranslator.translateEnToId(novel.synopsis.trim(), cacheKey = "syn_${novel.id}").trim()
-                        displaySynopsis = tr.ifBlank { novel.synopsis }
-                    }
-                }
-                var isSynopsisOverflowing by remember(novel.id) { mutableStateOf(false) }
+                val displaySynopsis = uiState.displaySynopsis
                 Text(
                     text = displaySynopsis,
                     color = Color(0xFFD4D4D8),
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
-                    maxLines = if (isSynopsisExpanded) Int.MAX_VALUE else 4,
+                    maxLines = if (uiState.isSynopsisExpanded) Int.MAX_VALUE else 4,
                     overflow = TextOverflow.Ellipsis,
                     onTextLayout = { result ->
-                        if (!isSynopsisExpanded) {
-                            isSynopsisOverflowing = result.hasVisualOverflow || result.didOverflowHeight
-                        }
+                        viewModel.onSynopsisOverflowChange(
+                            result.hasVisualOverflow ||
+                                result.didOverflowHeight
+                        )
                     }
                 )
-                if (isSynopsisOverflowing || isSynopsisExpanded) {
+                if (uiState.isSynopsisOverflowing || uiState.isSynopsisExpanded) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (isSynopsisExpanded) "Tampilkan lebih sedikit" else "Selengkapnya",
+                        text = if (uiState.isSynopsisExpanded) "Tampilkan lebih sedikit" else "Selengkapnya",
                         color = MintSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { isSynopsisExpanded = !isSynopsisExpanded }
+                        modifier = Modifier.clickable { viewModel.onSynopsisExpandedToggle() }
                     )
                 }
             }
@@ -412,13 +405,13 @@ fun DetailNovelScreen(
                 SectionHeader(
                     title = "Daftar Chapter (${novel.chaptersList.size})",
                     trailingText = if (novel.chaptersList.size > 20) "Semua" else null,
-                    onTrailingClick = { showAllChaptersDialog = true }
+                    onTrailingClick = { viewModel.onAllChaptersDialogShown() }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 if (novel.chaptersList.size > 15) {
                     OutlinedTextField(
-                        value = inlineChapterQuery,
-                        onValueChange = { inlineChapterQuery = it },
+                        value = uiState.inlineChapterQuery,
+                        onValueChange = { viewModel.onInlineChapterQueryChange(it) },
                         placeholder = {
                             Text(
                                 text = "Cari nomor chapter...",
@@ -435,8 +428,8 @@ fun DetailNovelScreen(
                             )
                         },
                         trailingIcon = {
-                            if (inlineChapterQuery.isNotEmpty()) {
-                                IconButton(onClick = { inlineChapterQuery = "" }) {
+                            if (uiState.inlineChapterQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.onInlineChapterQueryChange("") }) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Hapus",
@@ -495,8 +488,8 @@ fun DetailNovelScreen(
             }
         } else {
             items(inlineDisplayedChapters, key = { "inline_${it.number}" }) { chapter ->
-                val isDl = DownloadManager.isNovelChapterDownloaded(novel.id, chapter.number)
-                val isDlNow = DownloadManager.isNovelChapterDownloading(novel.id, chapter.number)
+                val isDl = chapter.number in data.downloadedChapters
+                val isDlNow = chapter.number in data.downloadingChapters
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -532,17 +525,7 @@ fun DetailNovelScreen(
                         Surface(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clickable {
-                                    if (!isDl && !isDlNow) {
-                                        scope.launch {
-                                            val ok = DownloadManager.downloadNovelChapter(novel.id, chapter)
-                                            onShowMessage(
-                                                if (ok) "${chapter.title} berhasil diunduh!"
-                                                else "Gagal mengunduh ${chapter.title}"
-                                            )
-                                        }
-                                    }
-                                },
+                                .clickable { viewModel.onDownloadChapter(chapter) },
                             color = if (isDl) MintPrimary.copy(alpha = 0.16f) else InputBg,
                             shape = RoundedCornerShape(6.dp)
                         ) {
@@ -571,14 +554,14 @@ fun DetailNovelScreen(
                     }
                 }
             }
-            if (inlineChapterQuery.isBlank() && novel.chaptersList.size > inlineChapterLimit) {
+            if (uiState.inlineChapterQuery.isBlank() && novel.chaptersList.size > uiState.inlineChapterLimit) {
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clickable { inlineChapterLimit += 20 },
+                            .clickable { viewModel.onInlineChapterLimitIncrease() },
                         color = CardDark,
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -589,7 +572,7 @@ fun DetailNovelScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Muat Lebih Banyak Chapter (${novel.chaptersList.size - inlineChapterLimit} lagi)",
+                                text = "Muat Lebih Banyak Chapter (${novel.chaptersList.size - uiState.inlineChapterLimit} lagi)",
                                 color = MintSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -598,18 +581,14 @@ fun DetailNovelScreen(
                     }
                 }
             }
-            if (inlineChapterQuery.isBlank() && NovelRepository.hasMoreChapters(novel.id)) {
+            if (uiState.inlineChapterQuery.isBlank() && data.hasMoreChapters) {
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .clickable {
-                                scope.launch {
-                                    NovelRepository.loadSakuraChaptersIfNeeded(novel.id, loadNextPage = true)
-                                }
-                            },
+                            .clickable { viewModel.onLoadNextChapterPage() },
                         color = CardDark,
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -640,9 +619,7 @@ fun DetailNovelScreen(
                 SectionHeader(title = "Novel Terkait")
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val relatedNovels = remember(novel.id, NovelRepository.novels) {
-                    NovelRepository.novels.filter { it.id != novel.id }.take(6)
-                }
+                val relatedNovels = data.relatedNovels
 
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     relatedNovels.chunked(3).forEach { rowItems ->
@@ -700,23 +677,19 @@ fun DetailNovelScreen(
         }
     }
 
-    if (showAllChaptersDialog) {
-        var chapterQuery by remember { mutableStateOf("") }
-        var chapterLimit by remember { mutableIntStateOf(20) }
+    if (uiState.showAllChaptersDialog) {
+        val chapterQuery = uiState.dialogChapterQuery
+        val chapterLimit = uiState.dialogChapterLimit
         val filteredChapters = remember(novel.chaptersList, chapterQuery) {
-            val q = chapterQuery.trim()
-            if (q.isBlank()) novel.chaptersList
-            else novel.chaptersList.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    it.number.toString().contains(q)
-            }
+            filterChapters(novel.chaptersList, chapterQuery)
         }
-        val displayedChapters = remember(filteredChapters, chapterQuery, chapterLimit) {
-            if (chapterQuery.isBlank()) filteredChapters.take(chapterLimit)
-            else filteredChapters.take(40)
+        val displayedChapters = remember(
+            filteredChapters, chapterQuery, chapterLimit
+        ) {
+            displayedChapters(filteredChapters, chapterQuery, chapterLimit)
         }
         AlertDialog(
-            onDismissRequest = { showAllChaptersDialog = false },
+            onDismissRequest = { viewModel.onAllChaptersDialogDismissed() },
             containerColor = CardDark,
             title = {
                 Text(
@@ -730,7 +703,7 @@ fun DetailNovelScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = chapterQuery,
-                        onValueChange = { chapterQuery = it },
+                        onValueChange = { viewModel.onDialogChapterQueryChange(it) },
                         placeholder = {
                             Text(
                                 text = "Cari nomor/judul chapter...",
@@ -748,7 +721,7 @@ fun DetailNovelScreen(
                         },
                         trailingIcon = {
                             if (chapterQuery.isNotEmpty()) {
-                                IconButton(onClick = { chapterQuery = "" }) {
+                                IconButton(onClick = { viewModel.onDialogChapterQueryChange("") }) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Hapus",
@@ -792,7 +765,7 @@ fun DetailNovelScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            showAllChaptersDialog = false
+                                            viewModel.onAllChaptersDialogDismissed()
                                             onReadChapter(novel.id, ch.number)
                                         },
                                     color = InputBg,
@@ -834,7 +807,7 @@ fun DetailNovelScreen(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { chapterLimit += 20 },
+                                        .clickable { viewModel.onDialogChapterLimitIncrease() },
                                     color = ButtonDarkBg,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
@@ -854,16 +827,12 @@ fun DetailNovelScreen(
                                 }
                             }
                         }
-                        if (chapterQuery.isBlank() && NovelRepository.hasMoreChapters(novel.id)) {
+                        if (chapterQuery.isBlank() && data.hasMoreChapters) {
                             item {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            scope.launch {
-                                                NovelRepository.loadSakuraChaptersIfNeeded(novel.id, loadNextPage = true)
-                                            }
-                                        },
+                                        .clickable { viewModel.onLoadNextChapterPage() },
                                     color = ButtonDarkBg,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
@@ -874,7 +843,7 @@ fun DetailNovelScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (NovelRepository.isLoadingChaptersFor(novel.id)) "Memuat..." else "Muat Chapter Berikutnya",
+                                            text = if (data.isLoadingChapters) "Memuat..." else "Muat Chapter Berikutnya",
                                             color = MintSecondary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -887,16 +856,16 @@ fun DetailNovelScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAllChaptersDialog = false }) {
+                TextButton(onClick = { viewModel.onAllChaptersDialogDismissed() }) {
                     Text("Tutup", color = MintSecondary)
                 }
             }
         )
     }
 
-    if (showAllReviewsDialog) {
+    if (uiState.showAllReviewsDialog) {
         AlertDialog(
-            onDismissRequest = { showAllReviewsDialog = false },
+            onDismissRequest = { viewModel.onAllReviewsDialogDismissed() },
             containerColor = CardDark,
             title = {
                 Text(
@@ -909,16 +878,12 @@ fun DetailNovelScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     novel.reviews.forEach { rev ->
-                        val hidden = rev.isSpoiler && rev.id !in revealedSpoilers
+                        val hidden = rev.isSpoiler && rev.id !in uiState.revealedSpoilers
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    if (hidden) revealedSpoilers = revealedSpoilers + rev.id
-                                    else {
-                                        NovelRepository.toggleReviewHelpful(novel.id, rev.id)
-                                        onShowMessage("Ditandai membantu")
-                                    }
+                                    viewModel.onReviewClick(rev.id, rev.isSpoiler)
                                 },
                             color = InputBg,
                             shape = RoundedCornerShape(10.dp)
@@ -948,14 +913,14 @@ fun DetailNovelScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    showAllReviewsDialog = false
+                    viewModel.onAllReviewsDialogDismissed()
                     onRateNowClick(novel)
                 }) {
                     Text("Tulis Ulasan", color = MintPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAllReviewsDialog = false }) {
+                TextButton(onClick = { viewModel.onAllReviewsDialogDismissed() }) {
                     Text("Tutup", color = TextSecondary)
                 }
             }

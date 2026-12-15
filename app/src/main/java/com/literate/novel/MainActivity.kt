@@ -782,10 +782,14 @@ fun LiterateApp(
                                 )
                             }
                         }
-                        viewKey.startsWith("novel_") && detailNovelId != null -> {
+                        viewKey.startsWith("novel_") -> {
+                            // Id from the view key, not current state:
+                            // during the AnimatedContent transition the
+                            // outgoing composition must keep rendering
+                            // its own novel, not the incoming one.
                             Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
                                 DetailNovelScreen(
-                                    novelId = detailNovelId!!,
+                                    novelId = viewKey.removePrefix("novel_"),
                                     onBackClick = { detailNovelId = null },
                                     onNovelClick = { id -> detailNovelId = id },
                                     onReadChapter = { id, chapterNum ->
