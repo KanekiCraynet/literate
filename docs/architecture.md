@@ -156,10 +156,33 @@ copy its shape, not the singleton access in unmigrated screens.
   review edits) uses the same snapshotFlow bridge as Perpustakaan,
   gated to entry/dispose with the initial emission as entry reload.
 
+- Reader variant: Reader is swapped in directly for a
+  (novel, initial chapter) target, not an AnimatedContent
+  overlay, but its ViewModel is still keyed per target
+  (`viewModel(key = "reader_<novelId>_<initialChapter>")`) so a
+  different target gets its own instance and the outgoing one is
+  cancelled on dispose instead of being reset under the new
+  target; chapter changes inside one visit stay in the same
+  instance, and entry resets to the entry target. Scroll state,
+  keep-screen-on, and system bars stay in the composable; only
+  their results (scroll position, near-end-of-stream) are
+  forwarded as events. Every asynchronous writer (chapter load
+  with progressive partial text, title translation, auto-append,
+  next-page navigation) carries a generation guard bumped on
+  chapter change, retry, and leave, so a superseded attempt that
+  ignores cancellation cannot overwrite the current chapter.
+  Reader has no one-shot message surface, so there is no message
+  state; the active gate drops late async results after leave.
+  The saved scroll position is kept out of UiState so debounced
+  scroll saves do not recompose the reader while scrolling.
+
 Migration order (strangler, one screen per PR, no visible behaviour
 change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail (done) →
-Reader last. The singleton behind a migrated screen is replaced only
-after the screen no longer reads it directly.
+Reader (done, last). That sequence is complete; the remaining
+screens still read singletons directly and migrate only when
+touched, following the same pattern. The singleton behind a
+migrated screen is replaced only after the screen no longer
+reads it directly.
 
 ## Data flow
 
@@ -222,7 +245,9 @@ flowchart TD
 
 ## Known limitations
 
-- **Singleton state, migrating.** Most screens still read singleton
+- **Singleton state, migrating.** The five-screen migration
+  sequence (Notifikasi, Privasi, Perpustakaan, Detail, Reader) is
+  complete, but the remaining screens still read singleton
   objects directly; only migrated screens (see "UI state pattern")
   have ViewModels. Do not copy singleton access into new code.
 - **Thin tests.** Unit tests cover the updater policy/asset selection

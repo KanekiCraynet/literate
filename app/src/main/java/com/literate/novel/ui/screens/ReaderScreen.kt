@@ -8,9 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,32 +20,29 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.literate.novel.data.AutoTranslator
-import com.literate.novel.data.ChapterItem
-import com.literate.novel.data.DownloadManager
-import com.literate.novel.data.GuestStorage
-import com.literate.novel.data.NovelRepository
-import com.literate.novel.data.ReaderPrefs
-import com.literate.novel.data.ReaderScrollPosition
-import com.literate.novel.data.SakuraNovelApi
-import com.literate.novel.data.sanitizeUrlForLog
-import com.literate.novel.data.WordReplaceRule
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SystemBarsFullscreenEffect
 import com.literate.novel.ui.theme.*
+import com.literate.novel.ui.viewmodel.ReaderViewModel
+import com.literate.novel.ui.viewmodel.applyWordReplacements
+import com.literate.novel.ui.viewmodel.filterReaderChapters
+import com.literate.novel.ui.viewmodel.readerChapterIndex
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 enum class ReaderThemeMode(
@@ -88,38 +83,57 @@ enum class ReaderThemeMode(
     )
 }
 
-private sealed class NovelStreamEntry(
-    val chapterNumber: Int,
-    val chapterTitle: String
-) {
-    class Header(chapterNumber: Int, chapterTitle: String) :
-        NovelStreamEntry(chapterNumber, chapterTitle)
-    class Paragraph(chapterNumber: Int, chapterTitle: String, val text: String, val pIdx: Int) :
-        NovelStreamEntry(chapterNumber, chapterTitle)
-}
-
 @Composable
 fun ReaderScreen(
     novelId: String,
     initialChapterNumber: Int,
     onBackClick: () -> Unit
 ) {
-    var isFullscreen by remember { mutableStateOf(NovelRepository.appSettings.fullscreenReader) }
-    SystemBarsFullscreenEffect(isFullscreen && NovelRepository.appSettings.fullscreenReader)
-
-    BackHandler {
-        if (isFullscreen) isFullscreen = false else onBackClick()
+    // Keyed per (novel, initial chapter) target: a different
+    // target gets its own ViewModel and the outgoing one is
+    // cancelled on dispose instead of being reset under the new
+    // target. Chapter changes inside one visit stay in this
+    // instance. See ReaderViewModel.
+    val viewModel: ReaderViewModel = viewModel(
+        key = "reader_${novelId}_$initialChapterNumber",
+        factory = viewModelFactory {
+            initializer {
+                ReaderViewModel(novelId, initialChapterNumber)
+            }
+        }
+    )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(novelId, initialChapterNumber) {
+        viewModel.onEntry()
+    }
+    DisposableEffect(novelId, initialChapterNumber) {
+        onDispose { viewModel.onLeave() }
     }
 
-    val novel = NovelRepository.getNovelById(novelId) ?: NovelRepository.novels.firstOrNull()
+    val data = uiState.data
+    val appSettings = data.appSettings
+    val isFullscreen = uiState.isFullscreen
+    SystemBarsFullscreenEffect(
+        isFullscreen && appSettings.fullscreenReader
+    )
+
+    BackHandler {
+        if (!viewModel.onBackPressed()) onBackClick()
+    }
+
+    val novel = data.novel
     if (novel == null) {
-        // Unknown id and an empty catalog: show an empty state instead of
-        // crashing on novels.first().
+        // Unknown id and an empty catalog: show an empty state
+        // instead of crashing on novels.first(). Entry
+        // collection above still runs, so the reader appears
+        // when the catalogue arrives.
         Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text("Novel tidak ditemukan")
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(onClick = onBackClick) { Text("Kembali") }
@@ -128,172 +142,54 @@ fun ReaderScreen(
         return
     }
     val chapters = novel.chaptersList
+    val currentChapterNumber = uiState.currentChapterNumber
+    val isLoadingContent = uiState.isLoadingContent
+    val loadError = uiState.loadError
+    val appendedChapters = uiState.appendedChapters
+    val isAppendingNext = uiState.isAppendingNext
+    val wordRules = uiState.wordRules
 
-    var currentChapterNumber by remember(novelId, initialChapterNumber) {
-        mutableStateOf(initialChapterNumber.coerceAtLeast(1))
+    val themeMode = remember(uiState.themeName) {
+        ReaderThemeMode.entries.find { it.name == uiState.themeName }
+            ?: ReaderThemeMode.DARK
     }
-    var chapterText by remember { mutableStateOf<String?>(null) }
-    var appendedChapters by remember(novelId, currentChapterNumber) {
-        mutableStateOf<List<Pair<ChapterItem, List<String>>>>(emptyList())
+    val fontSizeSp = uiState.fontSizeSp
+    val lineHeightMultiplier = uiState.lineHeightMultiplier
+    val useSerifFont = uiState.useSerifFont
+
+    // Scroll state is platform state and stays in the composable,
+    // reset per chapter as before.
+    val listState = remember(novelId, currentChapterNumber) {
+        LazyListState()
     }
-    var isAppendingNext by remember(novelId, currentChapterNumber) { mutableStateOf(false) }
-    var isLoadingContent by remember { mutableStateOf(true) }
-    var loadError by remember { mutableStateOf(false) }
-    var retryKey by remember { mutableStateOf(0) }
-
-    val initialPrefs = remember { GuestStorage.loadReaderPrefs() }
-    var themeMode by remember {
-        mutableStateOf(
-            ReaderThemeMode.entries.find { it.name == initialPrefs.themeName } ?: ReaderThemeMode.DARK
-        )
-    }
-    var fontSizeSp by remember { mutableStateOf(initialPrefs.fontSizeSp) }
-    var lineHeightMultiplier by remember { mutableStateOf(initialPrefs.lineHeightMultiplier) }
-    var useSerifFont by remember { mutableStateOf(initialPrefs.useSerifFont) }
-
-    LaunchedEffect(themeMode, fontSizeSp, lineHeightMultiplier, useSerifFont) {
-        GuestStorage.saveReaderPrefs(
-            ReaderPrefs(
-                themeName = themeMode.name,
-                fontSizeSp = fontSizeSp,
-                lineHeightMultiplier = lineHeightMultiplier,
-                useSerifFont = useSerifFont
-            )
-        )
-    }
-
-    var showSettingsDialog by remember { mutableStateOf(false) }
-    var showChapterListDialog by remember { mutableStateOf(false) }
-    var showWordReplaceDialog by remember { mutableStateOf(false) }
-
-    var wordRules by remember(novelId) {
-        mutableStateOf(GuestStorage.loadWordReplacements(novelId))
-    }
-
-    val listState = remember(novelId, currentChapterNumber) { LazyListState() }
-    val scope = rememberCoroutineScope()
 
     val currentIndex = remember(chapters, currentChapterNumber) {
-        val exact = chapters.indexOfFirst { it.number == currentChapterNumber }
-        if (exact >= 0) exact else 0
+        readerChapterIndex(chapters, currentChapterNumber)
     }
-    val currentChapter: ChapterItem? = chapters.getOrNull(currentIndex)
-    val isLoadingChaptersForThis = NovelRepository.isLoadingChaptersFor(novelId)
+    val currentChapter = chapters.getOrNull(currentIndex)
+    val isLoadingChaptersForThis = data.isLoadingChapters
 
-    LaunchedEffect(novelId, currentChapterNumber, retryKey) {
-        isLoadingContent = true
-        loadError = false
-        chapterText = null
-
-        try {
-            var latestNovel = NovelRepository.getNovelById(novelId)
-            val wpSeriId = latestNovel?.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull()
-            val isDirectSyo = novelId.startsWith("syo_")
-            val needsChapterList = latestNovel?.chaptersList.isNullOrEmpty() ||
-                (wpSeriId != null && latestNovel?.chaptersList.orEmpty().none { it.postId != null })
-
-            if (needsChapterList) {
-                if (isDirectSyo) {
-
-                    scope.launch { NovelRepository.loadSakuraChaptersIfNeeded(novelId) }
-                } else {
-                    NovelRepository.loadSakuraChaptersIfNeeded(novelId)
-                    latestNovel = NovelRepository.getNovelById(novelId)
-                }
-            }
-
-            val latestChapters = latestNovel?.chaptersList.orEmpty()
-            var targetCh = latestChapters.find { it.number == currentChapterNumber }
-                ?: if (currentChapterNumber == 1) latestChapters.firstOrNull() else null
-            if (targetCh == null && isDirectSyo) {
-                val ncode = novelId.removePrefix("syo_")
-                targetCh = ChapterItem(
-                    currentChapterNumber,
-                    "Chapter $currentChapterNumber",
-                    "—",
-                    "8 min read",
-                    externalUrl = "https://ncode.syosetu.com/$ncode/$currentChapterNumber/"
-                )
-            }
-
-            if ((targetCh == null || targetCh.postId == null) && wpSeriId != null) {
-                val targetPage = ((currentChapterNumber - 1) / 25) + 1
-                val indexInPage = (currentChapterNumber - 1) % 25
-                val pageResult = SakuraNovelApi.fetchChaptersForSeri(wpSeriId, page = targetPage, perPage = 25)
-                targetCh = pageResult.chapters.getOrNull(indexInPage)
-                    ?: pageResult.chapters.firstOrNull()
-                    ?: targetCh
-            }
-
-            val resolvedCh = targetCh
-                ?: ChapterItem(currentChapterNumber, "Chapter $currentChapterNumber", "—", "8 min read")
-
-            val loaded = NovelRepository.loadChapterContent(novelId, resolvedCh) { partialText ->
-                chapterText = partialText
-                isLoadingContent = false
-                loadError = false
-            }
-            if (!loaded.isNullOrBlank()) {
-                chapterText = loaded
-                loadError = false
-                NovelRepository.updateReadingProgress(novelId, resolvedCh.number)
-
-                val idx = latestChapters.indexOfFirst { it.number == resolvedCh.number }
-                val nextCh = if (idx >= 0) latestChapters.getOrNull(idx + 1) else null
-                if (NovelRepository.appSettings.autoPreloadNext && nextCh?.postId != null) {
-                    scope.launch {
-                        try {
-                            SakuraNovelApi.fetchChapterContent(nextCh.postId)
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-            } else {
-                android.util.Log.d("LITERATE_NET", "Reader load failed novelId=$novelId ch=${resolvedCh.number} url=${sanitizeUrlForLog(resolvedCh.externalUrl.orEmpty())} listSize=${latestChapters.size}")
-                chapterText = null
-                loadError = true
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("LITERATE_NET", "Reader exception novelId=$novelId: ${e.javaClass.simpleName}: ${e.message}")
-            chapterText = null
-            loadError = true
-        } finally {
-            isLoadingContent = false
-        }
-    }
-
-    val rawParagraphs = remember(chapterText) {
-        chapterText
+    val paragraphs = remember(uiState.chapterText, wordRules) {
+        val raw = uiState.chapterText
             ?.split(Regex("""\n+"""))
             ?.map { it.trim() }
             ?.filter { it.isNotBlank() }
             ?: emptyList()
+        if (wordRules.isEmpty()) raw
+        else raw.map { applyWordReplacements(it, wordRules) }
     }
 
-    val paragraphs = remember(rawParagraphs, wordRules) {
-        if (wordRules.isEmpty()) rawParagraphs
-        else rawParagraphs.map { applyWordReplacements(it, wordRules) }
-    }
-
-    val rawChapterTitle = currentChapter?.title ?: "Chapter $currentChapterNumber"
-    var translatedChapterTitle by remember(novelId, currentChapterNumber, rawChapterTitle) {
-        mutableStateOf(rawChapterTitle)
-    }
-    LaunchedEffect(novelId, currentChapterNumber, rawChapterTitle) {
-        if (rawChapterTitle.contains(Regex("""[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"""))) {
-            val tr = AutoTranslator.translateEnToId(
-                rawChapterTitle,
-                cacheKey = "title_${novelId}_$currentChapterNumber"
-            ).trim()
-            if (tr.isNotBlank()) translatedChapterTitle = tr
+    val displayChapterTitle = remember(
+        uiState.translatedChapterTitle, wordRules
+    ) {
+        if (wordRules.isEmpty()) {
+            uiState.translatedChapterTitle
         } else {
-            translatedChapterTitle = rawChapterTitle
+            applyWordReplacements(
+                uiState.translatedChapterTitle, wordRules
+            )
         }
     }
-    val displayChapterTitle = remember(translatedChapterTitle, wordRules) {
-        if (wordRules.isEmpty()) translatedChapterTitle else applyWordReplacements(translatedChapterTitle, wordRules)
-    }
-    val appSettings = NovelRepository.appSettings
     val view = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(view, appSettings.keepScreenOn) {
         view.keepScreenOn = appSettings.keepScreenOn
@@ -302,17 +198,24 @@ fun ReaderScreen(
     val activeFontFamily = remember(
         useSerifFont,
         appSettings.readerFontStyle,
-        appSettings.customFontPath
+        appSettings.customFontPath,
+        uiState.customFontFamily
     ) {
         when {
             appSettings.readerFontStyle == "CUSTOM" ->
-                NovelRepository.loadCustomFontFamily() ?: if (useSerifFont) FontFamily.Serif else FontFamily.SansSerif
-            appSettings.readerFontStyle == "SERIF" || useSerifFont -> FontFamily.Serif
-            appSettings.readerFontStyle == "MONO" -> FontFamily.Monospace
+                uiState.customFontFamily
+                    ?: if (useSerifFont) FontFamily.Serif
+                    else FontFamily.SansSerif
+            appSettings.readerFontStyle == "SERIF" || useSerifFont ->
+                FontFamily.Serif
+            appSettings.readerFontStyle == "MONO" ->
+                FontFamily.Monospace
             else -> FontFamily.SansSerif
         }
     }
-    val bodyTextStyle = remember(fontSizeSp, lineHeightMultiplier, activeFontFamily, themeMode) {
+    val bodyTextStyle = remember(
+        fontSizeSp, lineHeightMultiplier, activeFontFamily, themeMode
+    ) {
         androidx.compose.ui.text.TextStyle(
             color = themeMode.text,
             fontSize = fontSizeSp.sp,
@@ -323,43 +226,49 @@ fun ReaderScreen(
 
     LaunchedEffect(novelId, currentChapterNumber, paragraphs.size) {
         if (paragraphs.isNotEmpty()) {
-            val saved = GuestStorage.loadReaderScrollPosition(novelId)
-            if (saved != null && saved.chapterNumber == currentChapterNumber && (saved.itemIndex > 0 || saved.scrollOffset > 0)) {
-                val safeIdx = saved.itemIndex.coerceIn(0, paragraphs.size)
+            val saved = viewModel.savedScrollPosition()
+            if (saved != null &&
+                saved.chapterNumber == currentChapterNumber &&
+                (saved.itemIndex > 0 || saved.scrollOffset > 0)
+            ) {
+                val safeIdx = saved.itemIndex
+                    .coerceIn(0, paragraphs.size)
                 listState.scrollToItem(safeIdx, saved.scrollOffset)
             }
         }
     }
 
     LaunchedEffect(novelId, currentChapterNumber, listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+        snapshotFlow {
+            listState.firstVisibleItemIndex to
+                listState.firstVisibleItemScrollOffset
+        }
             .debounce(350L)
             .collectLatest { (idx, offset) ->
-                if (paragraphs.isNotEmpty()) {
-                    GuestStorage.saveReaderScrollPosition(
-                        novelId,
-                        ReaderScrollPosition(currentChapterNumber, idx, offset)
-                    )
-                }
+                viewModel.onScrollPositionChanged(
+                    currentChapterNumber, idx, offset
+                )
             }
     }
 
     DisposableEffect(novelId, currentChapterNumber, listState) {
         onDispose {
-            if (paragraphs.isNotEmpty()) {
-                GuestStorage.saveReaderScrollPosition(
-                    novelId,
-                    ReaderScrollPosition(
-                        chapterNumber = currentChapterNumber,
-                        itemIndex = listState.firstVisibleItemIndex,
-                        scrollOffset = listState.firstVisibleItemScrollOffset
-                    )
-                )
-            }
+            viewModel.onScrollPositionChanged(
+                currentChapterNumber,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset
+            )
         }
     }
 
-    val visibleChapterState by remember(novelId, currentChapterNumber, isLoadingContent, paragraphs.size, appendedChapters, listState) {
+    val visibleChapterState by remember(
+        novelId,
+        currentChapterNumber,
+        isLoadingContent,
+        paragraphs.size,
+        appendedChapters,
+        listState
+    ) {
         derivedStateOf {
             val baseNum = currentChapter?.number ?: currentChapterNumber
             val baseTitle = displayChapterTitle
@@ -368,33 +277,61 @@ fun ReaderScreen(
             if (paragraphs.isEmpty() || info.totalItemsCount <= 0) {
                 Triple(baseNum, baseTitle, 0f)
             } else {
-                data class ChRange(val num: Int, val title: String, val startIdx: Int, val endIdx: Int)
-                val ranges = ArrayList<ChRange>(1 + appendedChapters.size)
+                data class ChRange(
+                    val num: Int,
+                    val title: String,
+                    val startIdx: Int,
+                    val endIdx: Int
+                )
+                val ranges = ArrayList<ChRange>(
+                    1 + appendedChapters.size
+                )
                 var cursor = 0
-                ranges.add(ChRange(baseNum, baseTitle, 0, paragraphs.size))
+                ranges.add(
+                    ChRange(baseNum, baseTitle, 0, paragraphs.size)
+                )
                 cursor = paragraphs.size + 1
                 for ((nextCh, nextParas) in appendedChapters) {
                     val s = cursor
                     val e = s + nextParas.size
-                    val t = if (wordRules.isEmpty()) nextCh.title else applyWordReplacements(nextCh.title, wordRules)
+                    val t = if (wordRules.isEmpty()) {
+                        nextCh.title
+                    } else {
+                        applyWordReplacements(nextCh.title, wordRules)
+                    }
                     ranges.add(ChRange(nextCh.number, t, s, e))
                     cursor = e + 1
                 }
                 val firstIdx = listState.firstVisibleItemIndex
-                val firstOffset = listState.firstVisibleItemScrollOffset
+                val firstOffset =
+                    listState.firstVisibleItemScrollOffset
                 val lastVisible = visible.lastOrNull()?.index ?: 0
-                val active = ranges.firstOrNull { firstIdx in it.startIdx..it.endIdx } ?: ranges.last()
+                val active = ranges.firstOrNull {
+                    firstIdx in it.startIdx..it.endIdx
+                } ?: ranges.last()
                 val localTotal = active.endIdx - active.startIdx + 1
-                val localFirst = (firstIdx - active.startIdx).coerceAtLeast(0)
+                val localFirst = (firstIdx - active.startIdx)
+                    .coerceAtLeast(0)
                 val raw = when {
-                    firstIdx == active.startIdx && firstOffset == 0 -> 0f
-                    lastVisible >= active.endIdx && (active == ranges.last() || firstIdx >= active.startIdx) -> 1f
+                    firstIdx == active.startIdx && firstOffset == 0 ->
+                        0f
+                    lastVisible >= active.endIdx &&
+                        (active == ranges.last() ||
+                            firstIdx >= active.startIdx) -> 1f
                     else -> {
-                        val maxFirst = (localTotal - visible.size).coerceAtLeast(1)
-                        (localFirst.toFloat() / maxFirst.toFloat()).coerceIn(0f, 0.99f)
+                        val maxFirst = (localTotal - visible.size)
+                            .coerceAtLeast(1)
+                        (localFirst.toFloat() / maxFirst.toFloat())
+                            .coerceIn(0f, 0.99f)
                     }
                 }
-                val frac = if (isLoadingContent && active.num == baseNum) raw.coerceAtMost(0.95f) else raw
+                val frac = if (isLoadingContent &&
+                    active.num == baseNum
+                ) {
+                    raw.coerceAtMost(0.95f)
+                } else {
+                    raw
+                }
                 Triple(active.num, active.title, frac)
             }
         }
@@ -402,44 +339,27 @@ fun ReaderScreen(
     val visibleChapterNumber = visibleChapterState.first
     val visibleChapterTitle = visibleChapterState.second
     val chapterProgressFraction = visibleChapterState.third
-    val chapterProgressPercent = (chapterProgressFraction * 100f).roundToInt().coerceIn(0, 100)
+    val chapterProgressPercent =
+        (chapterProgressFraction * 100f).roundToInt().coerceIn(0, 100)
 
     LaunchedEffect(novelId, visibleChapterNumber) {
-        if (visibleChapterNumber != currentChapterNumber) {
-            NovelRepository.updateReadingProgress(novelId, visibleChapterNumber, isChapterFinished = false)
-        }
+        viewModel.onVisibleChapterChanged(visibleChapterNumber)
     }
 
     val hasPrev = currentIndex > 0
-    val hasNext = currentIndex < chapters.lastIndex || NovelRepository.hasMoreChapters(novelId)
+    val hasNext = currentIndex < chapters.lastIndex ||
+        data.hasMoreChapters
 
-    LaunchedEffect(novelId, visibleChapterNumber, chapterProgressPercent, isLoadingContent, chapters.size) {
-        val totalCh = (novel?.chapters ?: chapters.size).coerceAtLeast(1)
-        val lastChNum = chapters.lastOrNull()?.number ?: totalCh
-        val atFinalChapter = visibleChapterNumber >= totalCh || visibleChapterNumber >= lastChNum
-        if (!isLoadingContent && !NovelRepository.hasMoreChapters(novelId) && chapterProgressPercent >= 100 && atFinalChapter) {
-            NovelRepository.updateReadingProgress(novelId, visibleChapterNumber, isChapterFinished = true)
-        }
-    }
-
-    val goToNextChapter: () -> Unit = {
-        scope.launch {
-            if (currentIndex < chapters.lastIndex) {
-                currentChapterNumber = chapters[currentIndex + 1].number
-            } else if (NovelRepository.hasMoreChapters(novelId)) {
-                NovelRepository.loadSakuraChaptersIfNeeded(novelId, loadNextPage = true)
-                val updated = NovelRepository.getNovelById(novelId)?.chaptersList.orEmpty()
-                if (currentIndex + 1 < updated.size) {
-                    currentChapterNumber = updated[currentIndex + 1].number
-                }
-            }
-        }
-    }
-
-    val goToPrevChapter: () -> Unit = {
-        if (currentIndex > 0) {
-            currentChapterNumber = chapters[currentIndex - 1].number
-        }
+    LaunchedEffect(
+        novelId,
+        visibleChapterNumber,
+        chapterProgressPercent,
+        isLoadingContent,
+        chapters.size
+    ) {
+        viewModel.onChapterProgressChanged(
+            visibleChapterNumber, chapterProgressPercent
+        )
     }
 
     Column(
@@ -487,7 +407,7 @@ fun ReaderScreen(
                     )
                 }
 
-                IconButton(onClick = { showChapterListDialog = true }) {
+                IconButton(onClick = { viewModel.onChapterListDialogShown() }) {
                     Icon(
                         imageVector = Icons.Default.Menu,
                         contentDescription = "Daftar Chapter",
@@ -496,18 +416,14 @@ fun ReaderScreen(
                 }
 
                 if (currentChapter != null) {
-                    val isDl = DownloadManager.isNovelChapterDownloaded(novelId, currentChapter.number)
-                    val isDlNow = DownloadManager.isNovelChapterDownloading(novelId, currentChapter.number)
+                    val isDl = currentChapter.number in uiState.data.downloadedChapters
+                    val isDlNow = currentChapter.number in uiState.data.downloadingChapters
                     Surface(
                         modifier = Modifier
                             .padding(end = 5.dp)
                             .size(32.dp)
                             .clickable {
-                                if (!isDl && !isDlNow) {
-                                    scope.launch {
-                                        DownloadManager.downloadNovelChapter(novelId, currentChapter)
-                                    }
-                                }
+                                viewModel.onDownloadCurrentChapterClick()
                             },
                         color = themeMode.bg,
                         shape = RoundedCornerShape(8.dp)
@@ -540,7 +456,7 @@ fun ReaderScreen(
                     modifier = Modifier
                         .padding(end = 5.dp)
                         .size(32.dp)
-                        .clickable { showWordReplaceDialog = true },
+                        .clickable { viewModel.onWordReplaceDialogShown() },
                     color = themeMode.bg,
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -558,7 +474,7 @@ fun ReaderScreen(
                     modifier = Modifier
                         .padding(end = 5.dp)
                         .size(32.dp)
-                        .clickable { isFullscreen = true },
+                        .clickable { viewModel.onFullscreenChange(true) },
                     color = themeMode.bg,
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -575,7 +491,7 @@ fun ReaderScreen(
                 Surface(
                     modifier = Modifier
                         .padding(end = 6.dp)
-                        .clickable { showSettingsDialog = true },
+                        .clickable { viewModel.onSettingsDialogShown() },
                     color = themeMode.bg,
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -591,45 +507,30 @@ fun ReaderScreen(
         }
         }
 
-        LaunchedEffect(novelId, currentChapterNumber, isLoadingContent, paragraphs.size, appSettings.autoNextChapterScroll) {
-            if (isLoadingContent || paragraphs.isEmpty() || !appSettings.autoNextChapterScroll) return@LaunchedEffect
-
-            suspend fun appendNextChapterIfNeeded() {
-                if (isAppendingNext) return
-                val lastChNum = appendedChapters.lastOrNull()?.first?.number ?: currentChapterNumber
-                val latestChList = NovelRepository.getNovelById(novelId)?.chaptersList ?: chapters
-                val lastIdx = latestChList.indexOfFirst { it.number == lastChNum }
-                val nextCh = if (lastIdx >= 0) latestChList.getOrNull(lastIdx + 1) else null
-                if (nextCh != null && appendedChapters.none { it.first.number == nextCh.number }) {
-                    isAppendingNext = true
-                    try {
-                        val nextText = NovelRepository.loadChapterContent(novelId, nextCh)
-                        if (!nextText.isNullOrBlank()) {
-                            val nextParas = nextText.split(Regex("""\n+"""))
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .map { if (wordRules.isEmpty()) it else applyWordReplacements(it, wordRules) }
-                            if (nextParas.isNotEmpty()) {
-                                appendedChapters = appendedChapters + (nextCh to nextParas)
-                            }
-                        }
-                    } finally {
-                        isAppendingNext = false
-                    }
+        // Stream triggers stay here (scroll is platform state);
+        // the append decision and load live in the ViewModel.
+        LaunchedEffect(
+            novelId,
+            currentChapterNumber,
+            isLoadingContent,
+            paragraphs.size,
+            appSettings.autoNextChapterScroll
+        ) {
+            if (isLoadingContent || paragraphs.isEmpty() ||
+                !appSettings.autoNextChapterScroll
+            ) {
+                return@LaunchedEffect
+            }
+            viewModel.onStreamReady()
+            snapshotFlow {
+                listState.layoutInfo.visibleItemsInfo
+                    .lastOrNull()?.index ?: 0
+            }.collectLatest { lastVis ->
+                val total = listState.layoutInfo.totalItemsCount
+                if (total > 0 && lastVis >= total - 8) {
+                    viewModel.onNearEndOfStream()
                 }
             }
-
-            if (appendedChapters.isEmpty()) {
-                appendNextChapterIfNeeded()
-            }
-
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-                .collectLatest { lastVis ->
-                    val total = listState.layoutInfo.totalItemsCount
-                    if (!isAppendingNext && total > 0 && lastVis >= total - 8) {
-                        appendNextChapterIfNeeded()
-                    }
-                }
         }
 
         Box(
@@ -637,7 +538,7 @@ fun ReaderScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    detectTapGestures(onTap = { isFullscreen = !isFullscreen })
+                    detectTapGestures(onTap = { viewModel.onToggleFullscreen() })
                 }
         ) {
             when {
@@ -680,7 +581,7 @@ fun ReaderScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
-                            onClick = { retryKey++ },
+                            onClick = { viewModel.onRetryClick() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
                                 contentColor = Color.Black
@@ -821,7 +722,7 @@ fun ReaderScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
-                        onClick = goToPrevChapter,
+                        onClick = viewModel::onPrevChapterClick,
                         enabled = hasPrev
                     ) {
                         Text(
@@ -833,7 +734,7 @@ fun ReaderScreen(
                     }
 
                     Surface(
-                        modifier = Modifier.clickable { showChapterListDialog = true },
+                        modifier = Modifier.clickable { viewModel.onChapterListDialogShown() },
                         color = themeMode.bg,
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -847,7 +748,7 @@ fun ReaderScreen(
                     }
 
                     TextButton(
-                        onClick = goToNextChapter,
+                        onClick = viewModel::onNextChapterClick,
                         enabled = hasNext && !isLoadingChaptersForThis
                     ) {
                         Text(
@@ -863,9 +764,9 @@ fun ReaderScreen(
         }
     }
 
-    if (showSettingsDialog) {
+    if (uiState.showSettingsDialog) {
         AlertDialog(
-            onDismissRequest = { showSettingsDialog = false },
+            onDismissRequest = { viewModel.onSettingsDialogDismissed() },
             containerColor = CardDark,
             title = {
                 Text(
@@ -890,7 +791,7 @@ fun ReaderScreen(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { themeMode = mode },
+                                        .clickable { viewModel.onThemeSelected(mode.name) },
                                     color = mode.bg,
                                     shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(
@@ -931,7 +832,7 @@ fun ReaderScreen(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { if (fontSizeSp > 13) fontSizeSp-- },
+                                    .clickable { viewModel.onFontSizeDecrease() },
                                 color = InputBg,
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, CardBorder)
@@ -946,7 +847,7 @@ fun ReaderScreen(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable { if (fontSizeSp < 24) fontSizeSp++ },
+                                    .clickable { viewModel.onFontSizeIncrease() },
                                 color = InputBg,
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, CardBorder)
@@ -973,7 +874,7 @@ fun ReaderScreen(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { useSerifFont = isSerif },
+                                        .clickable { viewModel.onSerifFontSelected(isSerif) },
                                     color = if (selected) MintPrimary else InputBg,
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
@@ -1006,7 +907,7 @@ fun ReaderScreen(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { lineHeightMultiplier = mult },
+                                        .clickable { viewModel.onLineHeightSelected(mult) },
                                     color = if (selected) MintPrimary else InputBg,
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
@@ -1028,25 +929,20 @@ fun ReaderScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showSettingsDialog = false }) {
+                TextButton(onClick = { viewModel.onSettingsDialogDismissed() }) {
                     Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
 
-    if (showChapterListDialog) {
-        var chapterQuery by remember { mutableStateOf("") }
+    if (uiState.showChapterListDialog) {
+        val chapterQuery = uiState.chapterQuery
         val filteredChapters = remember(chapters, chapterQuery) {
-            val q = chapterQuery.trim()
-            if (q.isBlank()) chapters
-            else chapters.filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    it.number.toString().contains(q)
-            }
+            filterReaderChapters(chapters, chapterQuery)
         }
         AlertDialog(
-            onDismissRequest = { showChapterListDialog = false },
+            onDismissRequest = { viewModel.onChapterListDialogDismissed() },
             containerColor = CardDark,
             title = {
                 Text(
@@ -1060,7 +956,7 @@ fun ReaderScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
                         value = chapterQuery,
-                        onValueChange = { chapterQuery = it },
+                        onValueChange = viewModel::onChapterQueryChange,
                         placeholder = {
                             Text(
                                 text = "Cari nomor/judul chapter...",
@@ -1103,8 +999,7 @@ fun ReaderScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            currentChapterNumber = ch.number
-                                            showChapterListDialog = false
+                                            viewModel.onChapterSelected(ch.number)
                                         },
                                     color = if (isCurrent) MintPrimary.copy(alpha = 0.16f) else InputBg,
                                     shape = RoundedCornerShape(8.dp),
@@ -1122,15 +1017,13 @@ fun ReaderScreen(
                                 }
                             }
                         }
-                        if (chapterQuery.isBlank() && NovelRepository.hasMoreChapters(novelId)) {
+                        if (chapterQuery.isBlank() && uiState.data.hasMoreChapters) {
                             item {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            scope.launch {
-                                                NovelRepository.loadSakuraChaptersIfNeeded(novelId, loadNextPage = true)
-                                            }
+                                            viewModel.onLoadMoreChaptersClick()
                                         },
                                     color = ButtonDarkBg,
                                     shape = RoundedCornerShape(8.dp)
@@ -1153,20 +1046,20 @@ fun ReaderScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showChapterListDialog = false }) {
+                TextButton(onClick = { viewModel.onChapterListDialogDismissed() }) {
                     Text("Tutup", color = CyanAccent)
                 }
             }
         )
     }
 
-    if (showWordReplaceDialog) {
-        var fromWord by remember { mutableStateOf("") }
-        var toWord by remember { mutableStateOf("") }
-        var wholeWordOnly by remember { mutableStateOf(true) }
+    if (uiState.showWordReplaceDialog) {
+        val fromWord = uiState.wordFrom
+        val toWord = uiState.wordTo
+        val wholeWordOnly = uiState.wordWholeWordOnly
 
         AlertDialog(
-            onDismissRequest = { showWordReplaceDialog = false },
+            onDismissRequest = { viewModel.onWordReplaceDialogDismissed() },
             containerColor = CardDark,
             title = {
                 Column {
@@ -1188,7 +1081,7 @@ fun ReaderScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = fromWord,
-                        onValueChange = { fromWord = it },
+                        onValueChange = viewModel::onWordFromChange,
                         placeholder = { Text("Kata asli", color = TextMuted, fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1205,7 +1098,7 @@ fun ReaderScreen(
 
                     OutlinedTextField(
                         value = toWord,
-                        onValueChange = { toWord = it },
+                        onValueChange = viewModel::onWordToChange,
                         placeholder = { Text("Ganti menjadi", color = TextMuted, fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1223,7 +1116,7 @@ fun ReaderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { wholeWordOnly = !wholeWordOnly },
+                            .clickable { viewModel.onWordWholeWordChange(!wholeWordOnly) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -1234,7 +1127,7 @@ fun ReaderScreen(
                         )
                         Switch(
                             checked = wholeWordOnly,
-                            onCheckedChange = { wholeWordOnly = it },
+                            onCheckedChange = viewModel::onWordWholeWordChange,
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.Black,
                                 checkedTrackColor = MintPrimary
@@ -1243,18 +1136,7 @@ fun ReaderScreen(
                     }
 
                     Button(
-                        onClick = {
-                            val cleanFrom = fromWord.trim()
-                            val cleanTo = toWord.trim()
-                            if (cleanFrom.isNotEmpty() && cleanTo.isNotEmpty()) {
-                                val updated = wordRules.filterNot { it.from.equals(cleanFrom, ignoreCase = true) } +
-                                    WordReplaceRule(from = cleanFrom, to = cleanTo, wholeWord = wholeWordOnly)
-                                wordRules = updated
-                                GuestStorage.saveWordReplacements(novelId, updated)
-                                fromWord = ""
-                                toWord = ""
-                            }
-                        },
+                        onClick = { viewModel.onAddWordRuleClick() },
                         enabled = fromWord.isNotBlank() && toWord.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(
@@ -1306,9 +1188,7 @@ fun ReaderScreen(
                                         )
                                         IconButton(
                                             onClick = {
-                                                val updated = wordRules.filterIndexed { i, _ -> i != index }
-                                                wordRules = updated
-                                                GuestStorage.saveWordReplacements(novelId, updated)
+                                                viewModel.onRemoveWordRuleClick(index)
                                             },
                                             modifier = Modifier.size(24.dp)
                                         ) {
@@ -1327,36 +1207,12 @@ fun ReaderScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showWordReplaceDialog = false }) {
+                TextButton(onClick = { viewModel.onWordReplaceDialogDismissed() }) {
                     Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
-}
-
-private fun applyWordReplacements(text: String, rules: List<WordReplaceRule>): String {
-    var result = text
-    for (rule in rules) {
-        if (rule.from.isBlank()) continue
-        val escaped = Regex.escape(rule.from)
-        val pattern = if (rule.wholeWord) {
-            Regex("\\b$escaped\\b", RegexOption.IGNORE_CASE)
-        } else {
-            Regex(escaped, RegexOption.IGNORE_CASE)
-        }
-        result = pattern.replace(result) { match ->
-            val matched = match.value
-            when {
-                matched.all { !it.isLetter() || it.isUpperCase() } && matched.any { it.isLetter() } ->
-                    rule.to.uppercase()
-                matched.firstOrNull()?.isUpperCase() == true ->
-                    rule.to.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                else -> rule.to
-            }
-        }
-    }
-    return result
 }
 
 @Composable
