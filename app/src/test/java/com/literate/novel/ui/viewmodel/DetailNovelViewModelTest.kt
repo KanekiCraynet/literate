@@ -6,6 +6,8 @@ import com.literate.novel.data.ReadingProgress
 import com.literate.novel.data.ReviewItem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -467,6 +469,103 @@ class DetailNovelViewModelTest {
                 throw IllegalStateException("offline")
             }
             "dunia"
+        }
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
+        changes.tryEmit(Unit)
+        assertEquals(1, translateCalls)
+        vm.onLeave()
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+    }
+
+    @Test
+    fun `in-flight translation cancelled on leave retries next visit`() {
+        // Leave while translating, return before it would have
+        // finished: the next visibility must start a new attempt,
+        // not wait on the abandoned one.
+        var translateCalls = 0
+        val gate = CompletableDeferred<String>()
+        val english = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = englishViewModel(english, changes) { _, _ ->
+            translateCalls++
+            if (translateCalls == 1) gate.await() else "dunia"
+        }
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(1, translateCalls)
+        vm.onLeave()
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+        // The abandoned attempt completing late changes nothing.
+        gate.complete(english.synopsis)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+    }
+
+    @Test
+    fun `non-cooperative late failure does not overwrite retry`() {
+        // A translator that ignores cancellation returns raw
+        // after the retry already succeeded: generation guard
+        // drops it instead of marking failure over the success.
+        var translateCalls = 0
+        val gate = CompletableDeferred<String>()
+        val english = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = englishViewModel(english, changes) { raw, _ ->
+            translateCalls++
+            if (translateCalls == 1) {
+                withContext(NonCancellable) { gate.await() }
+            } else {
+                "dunia"
+            }
+        }
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        vm.onLeave()
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+        gate.complete(english.synopsis)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+    }
+
+    @Test
+    fun `multi-paragraph raw result is failure and retries`() {
+        // Production total failure rejoins raw chunks: CRLF and
+        // blank-line runs come back normalised, inner spacing
+        // collapsed. Still the raw text, still a failure.
+        var translateCalls = 0
+        val english = novel(
+            "a",
+            synopsis = "the world and his sword\r\n\r\n\r\n" +
+                "after   that from here"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = englishViewModel(english, changes) { _, _ ->
+            translateCalls++
+            if (translateCalls == 1) {
+                "the world and his sword\n\nafter that from here"
+            } else {
+                "dunia"
+            }
         }
         vm.onEntry()
         vm.onSynopsisVisible()

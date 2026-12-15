@@ -156,6 +156,12 @@ internal fun initialDisplaySynopsis(
     else -> novel.synopsis
 }
 
+private val whitespaceRun = Regex("""\s+""")
+
+/** Collapse every whitespace run to one space, for comparison. */
+internal fun normalizeWhitespace(text: String): String =
+    text.replace(whitespaceRun, " ").trim()
+
 /** One-shot message for the composable to show and clear. */
 data class DetailMessage(val id: Long, val text: String)
 
@@ -264,6 +270,11 @@ class DetailNovelViewModel(
     private var synopsisTranslatedKey: String? = null
     private var synopsisFailedKey: String? = null
     private var synopsisTranslatingKey: String? = null
+    private var synopsisJob: Job? = null
+    // Bumped on leave and on each launch: a cancelled attempt
+    // that ignores cancellation must not clear the next
+    // attempt's guard or overwrite its result.
+    private var synopsisGeneration = 0
     private var synopsisVisible = false
     private var isActive = false
     private var messageCounter = 0L
@@ -290,6 +301,16 @@ class DetailNovelViewModel(
     fun onLeave() {
         isActive = false
         synopsisVisible = false
+        // Cancel an in-flight translation: this keyed ViewModel
+        // outlives the visit, so an attempt left running would
+        // block the next visit's visibility from retrying, and
+        // its late failure would land with no retry until the
+        // item recomposed. The pre-ViewModel effect died with
+        // the composition and retried on the next visit.
+        synopsisGeneration++
+        synopsisJob?.cancel()
+        synopsisJob = null
+        synopsisTranslatingKey = null
         changesJob?.cancel()
         changesJob = null
         chaptersRequested = false
@@ -493,25 +514,37 @@ class DetailNovelViewModel(
             return
         }
         synopsisTranslatingKey = key
+        val generation = ++synopsisGeneration
         val raw = novel.synopsis.trim()
-        viewModelScope.launch {
+        synopsisJob = viewModelScope.launch {
             val translated = try {
                 translateSynopsis(raw, "syn_${novel.id}").trim()
             } catch (e: CancellationException) {
-                if (synopsisTranslatingKey == key) {
+                if (generation == synopsisGeneration &&
+                    synopsisTranslatingKey == key
+                ) {
                     synopsisTranslatingKey = null
                 }
                 throw e
             } catch (e: Exception) {
                 null
             }
+            // A superseded attempt (cancelled on leave but the
+            // translator ignored cancellation) must not clear
+            // the next attempt's guard or overwrite its result.
+            if (generation != synopsisGeneration) return@launch
             if (synopsisTranslatingKey == key) {
                 synopsisTranslatingKey = null
             }
             // Drop the result if the novel moved on meanwhile.
             if (synopsisKey != key) return@launch
+            // Whitespace-normalised: total failure on a
+            // multi-paragraph synopsis returns the raw chunks
+            // rejoined, which differs from the raw text only in
+            // whitespace (CRLF, blank-line runs, inner spacing).
             val failed = translated.isNullOrBlank() ||
-                translated == raw
+                normalizeWhitespace(translated) ==
+                normalizeWhitespace(raw)
             if (failed) {
                 synopsisFailedKey = key
             } else {
