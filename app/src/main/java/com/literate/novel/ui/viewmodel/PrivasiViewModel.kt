@@ -2,9 +2,12 @@ package com.literate.novel.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.PrivacySettings
+import com.literate.novel.data.UserProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +37,30 @@ data class PrivasiExportData(
     val comicTitles: List<String> = emptyList()
 )
 
+/**
+ * Pure builder for the download-dialog snapshot. The comic count sums
+ * every shelf while export titles are de-duplicated by id; that
+ * pre-ViewModel distinction is intentional and locked by unit tests.
+ */
+internal fun buildPrivasiExportData(
+    profile: UserProfile,
+    novels: List<Novel>,
+    comicShelves: List<List<ComicItem>>
+): PrivasiExportData {
+    val shelvedNovels = novels.filter { it.bookshelf != null }
+    return PrivasiExportData(
+        name = profile.name,
+        username = profile.username,
+        email = profile.email,
+        bio = profile.bio,
+        novelCount = shelvedNovels.size,
+        novelTitles = shelvedNovels.map { it.title },
+        comicCount = comicShelves.sumOf { it.size },
+        comicTitles = comicShelves.flatten()
+            .distinctBy { it.id }.map { it.title }
+    )
+}
+
 data class PrivasiUiState(
     val settings: PrivacySettings = PrivacySettings(),
     val isSaved: Boolean = false,
@@ -47,26 +74,19 @@ class PrivasiViewModel(
     private val saveSettings: (PrivacySettings) -> Unit =
         { NovelRepository.updatePrivacySettings(it) },
     private val loadExportData: () -> PrivasiExportData = {
-        val profile = NovelRepository.userProfile
-        PrivasiExportData(
-            name = profile.name,
-            username = profile.username,
-            email = profile.email,
-            bio = profile.bio,
-            novelCount = NovelRepository.collectionCount,
-            novelTitles = NovelRepository.novels
-                .filter { it.bookshelf != null }.map { it.title },
-            comicCount = BookshelfType.entries
-                .sumOf { ComicRepository.getBookmarkedComics(it).size },
-            comicTitles = BookshelfType.entries
-                .flatMap { ComicRepository.getBookmarkedComics(it) }
-                .distinctBy { it.id }.map { it.title }
+        buildPrivasiExportData(
+            profile = NovelRepository.userProfile,
+            novels = NovelRepository.novels,
+            comicShelves = BookshelfType.entries
+                .map { ComicRepository.getBookmarkedComics(it) }
         )
     }
 ) : ViewModel() {
 
+    // Export data (email, bio, collection titles) is loaded lazily
+    // only when the download dialog opens, never on entry.
     private val _uiState = MutableStateFlow(
-        PrivasiUiState(settings = loadSettings(), exportData = loadExportData())
+        PrivasiUiState(settings = loadSettings())
     )
     val uiState: StateFlow<PrivasiUiState> = _uiState.asStateFlow()
 
@@ -78,10 +98,9 @@ class PrivasiViewModel(
      * transient flags reset like they did pre-ViewModel.
      */
     fun onRefresh() {
-        _uiState.value = PrivasiUiState(
-            settings = loadSettings(),
-            exportData = loadExportData()
-        )
+        // Fresh state also clears any export snapshot from the
+        // previous visit, so email/bio do not linger in UiState.
+        _uiState.value = PrivasiUiState(settings = loadSettings())
     }
 
     fun onVisibilityChange(visibility: String) =

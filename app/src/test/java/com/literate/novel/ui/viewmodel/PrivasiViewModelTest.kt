@@ -1,6 +1,11 @@
 package com.literate.novel.ui.viewmodel
 
+import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicItem
+import com.literate.novel.data.ComicType
+import com.literate.novel.data.Novel
 import com.literate.novel.data.PrivacySettings
+import com.literate.novel.data.UserProfile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -20,11 +25,16 @@ class PrivasiViewModelTest {
     )
 
     @Test
-    fun `initial state comes from loaded settings and export data`() {
+    fun `initial state loads settings but not export data`() {
         val initial = PrivacySettings(profileVisibility = "Privat", showLibrary = true)
-        val vm = viewModel(initial, export = { PrivasiExportData(name = "A", novelCount = 3) })
+        var exportLoads = 0
+        val vm = viewModel(initial, export = {
+            exportLoads++
+            PrivasiExportData(name = "A", email = "a@example.com", novelCount = 3)
+        })
         assertEquals(initial, vm.uiState.value.settings)
-        assertEquals("A", vm.uiState.value.exportData.name)
+        assertEquals(0, exportLoads)
+        assertEquals(PrivasiExportData(), vm.uiState.value.exportData)
         assertFalse(vm.uiState.value.isSaved)
         assertNull(vm.uiState.value.activeInfoDialog)
     }
@@ -77,29 +87,88 @@ class PrivasiViewModelTest {
     }
 
     @Test
-    fun `download dialog reloads export data`() {
+    fun `only download dialog loads export data, fresh on each open`() {
         var name = "Old"
-        val vm = viewModel(export = { PrivasiExportData(name = name) })
-        name = "New"
+        var exportLoads = 0
+        val vm = viewModel(export = {
+            exportLoads++
+            PrivasiExportData(name = name)
+        })
+        vm.onInfoDialogShown("policy")
+        assertEquals(0, exportLoads)
+        assertEquals(PrivasiExportData(), vm.uiState.value.exportData)
         vm.onInfoDialogShown("download")
+        assertEquals(1, exportLoads)
+        assertEquals("Old", vm.uiState.value.exportData.name)
+        name = "New"
+        vm.onInfoDialogDismissed()
+        vm.onInfoDialogShown("download")
+        assertEquals(2, exportLoads)
         assertEquals("New", vm.uiState.value.exportData.name)
     }
 
     @Test
-    fun `refresh overwrites stale state and resets flags`() {
+    fun `refresh overwrites stale state, resets flags, clears export data`() {
         var current = PrivacySettings(profileVisibility = "Publik")
+        var exportLoads = 0
         val vm = PrivasiViewModel(
             loadSettings = { current },
             saveSettings = {},
-            loadExportData = { PrivasiExportData() }
+            loadExportData = {
+                exportLoads++
+                PrivasiExportData(email = "a@example.com", bio = "bio")
+            }
         )
         vm.onSaveClick()
-        vm.onInfoDialogShown("blocked")
+        vm.onInfoDialogShown("download")
+        assertEquals("a@example.com", vm.uiState.value.exportData.email)
         current = PrivacySettings(profileVisibility = "Privat", showLibrary = true)
         vm.onRefresh()
         assertEquals("Privat", vm.uiState.value.settings.profileVisibility)
         assertTrue(vm.uiState.value.settings.showLibrary)
         assertFalse(vm.uiState.value.isSaved)
         assertNull(vm.uiState.value.activeInfoDialog)
+        // Refresh clears the snapshot without loading a new one.
+        assertEquals(PrivasiExportData(), vm.uiState.value.exportData)
+        assertEquals(1, exportLoads)
+    }
+
+    @Test
+    fun `export builder sums comic shelves but de-duplicates titles`() {
+        val profile = UserProfile(
+            name = "A", username = "@a", email = "a@example.com", bio = "bio",
+            totalCollections = 0, totalReading = 0, totalFinished = 0,
+            favoriteGenres = emptyList()
+        )
+        fun novel(id: String, shelf: BookshelfType?) = Novel(
+            id = id, title = "Novel $id", coverUrl = "", rating = 0.0,
+            totalVotes = 0, status = "", chapters = 0, genres = emptyList(),
+            author = "", originalLanguage = "", releaseYear = 0, synopsis = "",
+            bookshelf = shelf
+        )
+        fun comic(id: String) = ComicItem(
+            id = id, title = "Comic $id", type = ComicType.MANGA, path = "",
+            coverUrl = "", status = "", genres = emptyList()
+        )
+        val data = buildPrivasiExportData(
+            profile = profile,
+            novels = listOf(
+                novel("1", BookshelfType.WANT_TO_READ),
+                novel("2", null),
+                novel("3", BookshelfType.READ)
+            ),
+            // Comic "a" sits on two shelves: count sums both (4),
+            // export titles list it once (3).
+            comicShelves = listOf(
+                listOf(comic("a"), comic("b")),
+                listOf(comic("a"), comic("c"))
+            )
+        )
+        assertEquals("A", data.name)
+        assertEquals("a@example.com", data.email)
+        assertEquals(2, data.novelCount)
+        assertEquals(listOf("Novel 1", "Novel 3"), data.novelTitles)
+        assertEquals(4, data.comicCount)
+        assertEquals(listOf("Comic a", "Comic b", "Comic c"), data.comicTitles)
     }
 }
