@@ -41,6 +41,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    jacoco
 }
 
 val localProps = Properties().apply {
@@ -122,6 +123,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            enableUnitTestCoverage = true
+        }
         release {
             isDebuggable = false
             isMinifyEnabled = true
@@ -301,4 +305,42 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+}
+
+// Coverage gate (ratchet): loose floor over unit-tested logic; raise the
+// minimum as coverage grows, never lower it to make a PR pass.
+val coverageExcludes = listOf(
+    "**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/Manifest*.*",
+    "**/*Test*.*", "android/**/*.*"
+)
+tasks.register<JacocoReport>("jacocoDebugCoverageReport") {
+    dependsOn("testDebugUnitTest")
+    reports { xml.required.set(true); html.required.set(true) }
+    classDirectories.setFrom(files(
+        fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) { exclude(coverageExcludes) },
+        fileTree(layout.buildDirectory.dir("intermediates/javac/debug/classes")) { exclude(coverageExcludes) }
+    ))
+    sourceDirectories.setFrom(files("src/main/java", "src/main/kotlin"))
+    executionData.setFrom(fileTree(layout.buildDirectory) {
+        include("outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec")
+    })
+}
+tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
+    dependsOn("jacocoDebugCoverageReport")
+    classDirectories.setFrom(files(
+        fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) { exclude(coverageExcludes) },
+        fileTree(layout.buildDirectory.dir("intermediates/javac/debug/classes")) { exclude(coverageExcludes) }
+    ))
+    executionData.setFrom(fileTree(layout.buildDirectory) {
+        include("outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec")
+    })
+    violationRules {
+        rule {
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = "0.03".toBigDecimal()
+            }
+        }
+    }
 }

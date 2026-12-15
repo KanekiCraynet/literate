@@ -148,8 +148,17 @@ jobs:
 
       # Passes vacuously while the repo has no tests; becomes a real gate
       # as soon as the first unit test is added. Keep it blocking.
-      - name: Run debug unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Run debug unit tests + coverage gate
+        run: ./gradlew :app:testDebugUnitTest :app:jacocoDebugCoverageVerification --stacktrace
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-test-coverage-report
+          path: app/build/reports/jacoco/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload test reports
         if: failure()
