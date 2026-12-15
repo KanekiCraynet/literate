@@ -37,6 +37,7 @@ import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ReaderPrefs
 import com.literate.novel.data.ReaderScrollPosition
 import com.literate.novel.data.SakuraNovelApi
+import com.literate.novel.data.sanitizeUrlForLog
 import com.literate.novel.data.WordReplaceRule
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -110,7 +111,22 @@ fun ReaderScreen(
         if (isFullscreen) isFullscreen = false else onBackClick()
     }
 
-    val novel = NovelRepository.getNovelById(novelId) ?: NovelRepository.novels.first()
+    val novel = NovelRepository.getNovelById(novelId) ?: NovelRepository.novels.firstOrNull()
+    if (novel == null) {
+        // Unknown id and an empty catalog: show an empty state instead of
+        // crashing on novels.first().
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Novel tidak ditemukan")
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = onBackClick) { Text("Kembali") }
+            }
+        }
+        return
+    }
     val chapters = novel.chaptersList
 
     var currentChapterNumber by remember(novelId, initialChapterNumber) {
@@ -233,7 +249,7 @@ fun ReaderScreen(
                     }
                 }
             } else {
-                android.util.Log.e("LITERATE_NET", "Reader load failed novelId=$novelId ch=${resolvedCh.number} url=${resolvedCh.externalUrl} listSize=${latestChapters.size}")
+                android.util.Log.d("LITERATE_NET", "Reader load failed novelId=$novelId ch=${resolvedCh.number} url=${sanitizeUrlForLog(resolvedCh.externalUrl.orEmpty())} listSize=${latestChapters.size}")
                 chapterText = null
                 loadError = true
             }

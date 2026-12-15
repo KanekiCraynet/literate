@@ -1,79 +1,72 @@
-# LITERATE — Novel & Comic Reader App
+![LITERATE — Novel and Comic Reader for Android](docs/assets/literate-banner.svg)
 
-An Android novel, light novel, manga, manhwa, manhua and webtoon reader built with Kotlin and Jetpack Compose, featuring multi-source catalogs, automatic Indonesian translation, cloud account sync, offline downloads, and signed GitHub Releases auto-updates.
+# LITERATE
 
-```
-     /\_/\     ♡     read every chapter,
-    ( ˶• ༝ •˶)づ━☆  escape into new worlds
-    /つ  ♡  \        with stories & coffee ☕
-   (  づ   づ )      for every late-night reader!
-```
+[![CI](https://github.com/Malfurra/literate/actions/workflows/ci.yml/badge.svg)](https://github.com/Malfurra/literate/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Malfurra/literate)](https://github.com/Malfurra/literate/releases/latest)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/Malfurra/literate/badge)](https://securityscorecards.dev/viewer/?uri=github.com/Malfurra/literate)
 
-## Architecture
+**LITERATE** is an Android reader for novels, light novels, manga, manhwa, manhua and
+webtoons, built with Kotlin and Jetpack Compose. It aggregates catalogues from many
+sources, translates chapters into Indonesian, synchronises collections and reading
+progress to the cloud, works offline, and updates itself from signed GitHub Releases.
 
-| Component | Description |
-|-----------|-------------|
-| UI Layer (Jetpack Compose) | Material 3 AMOLED & multi-theme screens with `@Immutable` models and Strong Skipping for zero-jank scrolling |
-| Repositories | `NovelRepository` and `ComicRepository` managing catalogs, smart bookshelves, reading progress, and normalized genre scoring |
-| Cloud Sync & Auth | `SupabaseSync` providing Email/Password auth, 2-step Email OTP (MFA), Native Google Sign-In (`CredentialManager` + PKCE fallback), and real-time profile/collection/settings sync |
-| Security & Encryption | `CryptoVault` (Android Keystore AES-256-GCM + PBKDF2-HMAC-SHA256), PKCE deep-link verification, SSRF/path-traversal guards, hardened WebView, and APK signature verification |
-| Multi-Source APIs | Scrapers & cover resolvers for novel and comic sources (`SakuraNovelApi`, `NovelFireApi`, `SyosetsuApi`, `AkashicRecordsApi`, `KomikIndoApi`, `KeiyoushiComicApi`, `MangaPillApi`, `WebtoonsIdApi`, `WurmzApi`, `WeebCentralApi`) |
-| Translation & Music | `AutoTranslator` (ML Kit + multi-engine fallback) for instant Indonesian chapters, plus `YouTubeMusicApi`, `LyricsApi`, and `ProfileMusicPlayer` |
-| Adaptive Cache & Offline | `LiterateCache` (hardware-adaptive RAM LRU `10–96 MB` + `150 MB` disk cache + `onTrimMemory` eviction), `GuestStorage`, and `DownloadManager` |
-| Auto-Updater | `AppUpdater` checking GitHub Releases (`Malfurra/literate`) with HTTPS host pinning, size caps, and v2/v3 APK signature verification |
+> **Status:** this project is under active development by a single maintainer.
+> The documentation describes the code on `main` as it is today — including its
+> known limitations. See [SECURITY.md](SECURITY.md) for the current security
+> position and [docs/ci-cd.md](docs/ci-cd.md) for the build pipeline.
 
-## Key Features
+## Features
 
-| Feature | Description |
-|---------|-------------|
-| Unified Novel & Comic Reader | Dedicated `ReaderScreen` and `ComicReaderScreen` with continuous chapter bridging, per-novel word replacement, custom `.ttf`/`.otf` fonts, fullscreen, and exact scroll restoration |
-| Smart Reading Lifecycle | Automatically marks series as **Finished** when the final chapter reaches `100%`, and automatically reverts **Ongoing** series back to **Currently Reading** when new chapters release |
-| Cloud Account & Clean Guest Mode | Seamless sync of collections, reading progress, avatar, banner, bio, profile music, and app/privacy/notification settings; logging out cleanly resets local state to Guest mode |
-| Native Google & Secure Email Auth | In-app Google account picker via Android Credential Manager (with Chrome Custom Tabs PKCE fallback), real-time username availability check, 2FA Email OTP, and 1-hour email cooldown protection |
-| Hardware-Adaptive Smoothness | Dynamically scales memory cache, bitmap color config (`RGB_565` / `ARGB_8888`), and download concurrency to run smoothly on 2 GB RAM devices while maximizing speed on 8–16 GB+ RAM devices |
-| Profile Customization | Sequential UIDs, custom cropped avatar & banner images/colors, bio, and 30-second profile background music trimmer with synced lyrics |
-| In-App Verified Auto-Update | Live download speed & progress bar, cancelable background download, and cryptographic certificate check before installation |
+| Area | What you get |
+| --- | --- |
+| Readers | Novel and comic readers with continuous chapter bridging, scroll restoration and custom fonts |
+| Bookshelf | A series is marked as read automatically when its final chapter is finished; reading progress is tracked per chapter |
+| Cloud account and guest mode | Collections, reading progress, profile, avatar, banner, bio and settings synchronise through Supabase; signing out returns the app cleanly to guest mode |
+| Sign-in | Email/password sign-in, email OTP verification (one-hour resend cooldown), and native Google Sign-In via Credential Manager with a PKCE fallback |
+| Translation | On-device ML Kit translation with a cloud fallback for instant Indonesian chapters |
+| Profile | Cropped avatar and banner images, bio, and profile background music with synchronised lyrics |
+| Offline | Novel and comic chapters stored locally for offline reading |
+| Updates | The app checks GitHub Releases and installs only APKs whose package name and signing certificate match the installed app |
 
-## Project Structure
+### Sources
 
-```
-app/src/main/java/com/literate/novel/
-├── MainActivity.kt                  # App entry point, OAuth deep-link handler, memory trim hook & navigation
-├── data/
-│   ├── AppUpdater.kt                # Verified GitHub Releases update checker & APK downloader
-│   ├── AutoTranslator.kt            # On-device ML Kit & cloud fallback Indonesian translator
-│   ├── ComicRepository.kt           # Comic catalog, chapters, progress & cloud sync integration
-│   ├── CryptoVault.kt               # Android Keystore AES-256-GCM & PBKDF2 encryption vault
-│   ├── DownloadManager.kt           # Sanitized offline novel & comic chapter storage
-│   ├── GuestStorage.kt              # Encrypted SharedPreferences persistence & cooldown tracking
-│   ├── LiterateCache.kt             # Hardware-adaptive 2-layer RAM + Disk cache
-│   ├── NovelModel.kt                # @Immutable domain models for Compose skippability
-│   ├── NovelRepository.kt           # Novel catalog, smart completion logic & genre normalization
-│   ├── ProfileMusicPlayer.kt        # Hardened 30s profile audio player
-│   ├── SupabaseSync.kt              # Supabase Auth, REST & Storage cloud synchronization
-│   └── *Api.kt                      # Novel, comic, music & lyrics source clients
-└── ui/
-    ├── components/                  # Reusable UI widgets (CommonComponents, ProfileMusicSheets, ImageCropDialog, etc.)
-    ├── dialogs/                     # AuthDialogs (Login, Sign Up, Native Google, OTP, Post-Login Username), RatingDialog
-    ├── screens/                     # App screens (Beranda, Jelajah, Komik, Perpustakaan, Profil, EditProfil, Reader, ComicReader)
-    └── theme/                       # Material 3 AMOLED & multi-theme color tokens
-```
+- **Novels:** SakuraNovel, NovelFire, Syosetsu, AkashicRecords, ZeroKaito, Umineko, Scribd, FlipHtml5
+- **Comics:** KomikIndo, KeiyoushiComic, MangaDex, MangaPill, WebtoonsId, WeebCentral, Wurmz, Shinigami
 
-## Build & CI/CD
+## Tech Stack
 
-### Android Configuration
+| Area | Technology |
+| --- | --- |
+| Language | Kotlin 2.4.21 |
+| UI | Jetpack Compose (BOM 2024.09.02), Material 3 |
+| Build | Android Gradle Plugin 8.5.2, Gradle 9.5.0, JDK 21, bytecode target 17 |
+| Concurrency | Kotlin Coroutines 1.8.1 |
+| Backend | Supabase (Auth, Postgres, Storage) over plain HTTPS — no Supabase SDK |
+| Translation | Google ML Kit Translate 17.0.3 |
+| Sign-in | AndroidX Credentials 1.3.0, Google ID 1.1.1, Play Services Auth 21.2.0 |
+| Minimum / target SDK | 24 / 34 (`compileSdk` 34, `applicationId` `com.literate.novel`) |
 
-```
-applicationId = com.literate.novel
-minSdk        = 24
-targetSdk     = 34
-compileSdk    = 34
-javaVersion   = 21
+## Quick Start
+
+### Requirements
+
+- JDK 21 (Temurin — the same major CI uses; JDK 17 does not compile this project)
+- Android SDK with API level 34
+- A Supabase project and a Google OAuth client — only for cloud features; the
+  app also works in guest mode without them
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/Malfurra/literate.git
+cd literate
 ```
 
-### Local Environment (`local.properties`)
+### 2. Configure local credentials
 
-Create `local.properties` in the project root (excluded via `.gitignore`):
+Create `local.properties` in the project root (it is excluded from version
+control by `.gitignore`):
 
 ```properties
 SUPABASE_URL=https://<your-project-ref>.supabase.co
@@ -81,31 +74,96 @@ SUPABASE_ANON_KEY=<your-supabase-publishable-anon-key>
 GOOGLE_WEB_CLIENT_ID=<your-google-web-client-id>.apps.googleusercontent.com
 ```
 
-### GitHub Actions (`build-apk.yml`)
+The same three values can also be supplied as environment variables, which take
+precedence over `local.properties`. Without them the app still builds and runs,
+but cloud features are unavailable.
 
-- **Workflow:** `.github/workflows/build-apk.yml`
-- **Trigger:** Push to `main` / `master`, or manual `workflow_dispatch`
-- **Output:** Signed & R8-minified `LITERATE.apk` published directly to GitHub Releases
-- **Repository Secrets (`Settings → Secrets and variables → Actions`):**
-  - `SUPABASE_URL`
-  - `SUPABASE_ANON_KEY`
-  - `GOOGLE_WEB_CLIENT_ID`
-  - `RELEASE_KEYSTORE_BASE64` *(Base64-encoded `literate-release.jks` to preserve APK signature across updates)*
-  - `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` *(optional if using custom keystore passwords)*
-
-## Getting Started
-
-1. Clone the repository:
+### 3. Build and run
 
 ```bash
-git clone https://github.com/Malfurra/literate.git
-cd literate
+# Debug build — needs no secrets
+./gradlew :app:assembleDebug
+
+# Release build — needs the release keystore and its passwords
+./gradlew :app:assembleRelease
 ```
 
-2. Add your `local.properties` configuration, then build the release APK using Gradle Wrapper (JDK 21 required):
+Or download the latest pre-built `LITERATE.apk` from the
+[GitHub Releases](https://github.com/Malfurra/literate/releases/latest) page.
 
-```bash
-./gradlew assembleRelease
-```
+> Release signing uses `literate-release.jks` with passwords from the
+> environment (`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS`). There is no
+> fallback password: a release build without them fails fast (see
+> [PR #6](https://github.com/Malfurra/literate/pull/6)). See
+> [docs/ci-cd.md](docs/ci-cd.md) and [SECURITY.md](SECURITY.md).
 
-3. Or download the latest pre-built `LITERATE.apk` directly from the [GitHub Releases](https://github.com/Malfurra/literate/releases/latest) page.
+The full local guide — tests, lint, common problems — is in
+[docs/development.md](docs/development.md).
+
+## Architecture
+
+Single-module app (`:app`, `com.literate.novel`): Jetpack Compose UI on top of
+`NovelRepository` / `ComicRepository`, `SupabaseSync` for auth and cloud sync,
+`CryptoVault` (Android Keystore) for token storage, `LiterateCache` and
+`DownloadManager` for offline reading, and `AppUpdater` for verified
+self-updates. There is no ViewModel / DI / MVVM layer — state lives in
+singleton objects and repositories. See
+[docs/architecture.md](docs/architecture.md) for the package map, the data-flow
+diagram, the build configuration and the known limitations.
+
+## Documentation
+
+| Document | What it answers |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | How is the app structured — packages, components, data flow? |
+| [docs/development.md](docs/development.md) | How do I build, test and lint the app locally? |
+| [docs/ci-cd.md](docs/ci-cd.md) | What runs in CI, how do I cut a release, what if it fails? |
+| [docs/security.md](docs/security.md) | What is the threat model — signing, provenance, secrets, what CI checks? |
+| [docs/adr/](docs/adr/) | Architecture Decision Records — why things are the way they are |
+| [CHANGELOG.md](CHANGELOG.md) | User-facing change history |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+| [SECURITY.md](SECURITY.md) | Supported versions, how to report a vulnerability |
+| [SUPPORT.md](SUPPORT.md) | Where to ask questions |
+
+One rule: each topic lives in exactly one place. This README is the overview
+and quick start — the `docs/` folder is the manual. If a doc and a workflow
+disagree, the workflow is right and the doc is a bug.
+
+## Security
+
+- OAuth sign-in uses PKCE with a random `state` value, validated and consumed
+  exactly once; implicit access tokens from the redirect are never accepted
+  (merged, [PR #2](https://github.com/Malfurra/literate/pull/2)).
+- Image and media downloads re-validate every redirect hop against a
+  private-address guard (merged, [PR #2](https://github.com/Malfurra/literate/pull/2)).
+- Tokens are encrypted with Android Keystore AES-256-GCM before storage,
+  and `CryptoVault` fails closed if encryption fails
+  ([PR #5](https://github.com/Malfurra/literate/pull/5)).
+- The release keystore has no fallback password: the build fails rather
+  than signing with a known password
+  ([PR #6](https://github.com/Malfurra/literate/pull/6)).
+
+Read
+[SECURITY.md](SECURITY.md) for the full picture, including known open issues
+and how to report a vulnerability.
+
+## Continuous Integration
+
+Every pull request must pass CI (action pin-check, Android Lint, unit tests
+and a debug build, all in parallel, no secrets required). Releases are created
+only from version tags (`vX.Y.Z`) or a manual dispatch — pushing to `main`
+never creates a release. See [docs/ci-cd.md](docs/ci-cd.md) for the full
+pipeline.
+
+## Contributing
+
+Contributions are welcome — bug reports, security fixes and small improvements
+in particular. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a
+pull request.
+
+## Licence
+
+This repository has **no licence file**. That means the code is under the
+default copyright of its author — all rights reserved — and it must not be
+reused, redistributed or relicensed without the owner's permission. If you
+intend to use this code in your own project, ask the owner first.

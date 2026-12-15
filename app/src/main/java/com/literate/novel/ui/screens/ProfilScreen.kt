@@ -116,7 +116,9 @@ fun ProfilScreen(
     var isManagingCollection by remember { mutableStateOf(false) }
     var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val collectionOrderKeys = remember {
-        mutableStateListOf<String>().apply { addAll(GuestStorage.loadCollectionOrder()) }
+        val keys = mutableStateListOf<String>()
+        keys.addAll(GuestStorage.loadCollectionOrder())
+        keys
     }
     var isDraggingCollection by remember { mutableStateOf(false) }
 
@@ -561,7 +563,9 @@ fun ProfilScreen(
                 collectionComics,
                 profile.favoriteGenres
             ) {
-                NovelRepository.computeAccurateFavoriteGenres().ifEmpty { profile.favoriteGenres }
+                val genres = NovelRepository.computeAccurateFavoriteGenres()
+                    .ifEmpty { profile.favoriteGenres }
+                genres
             }
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SectionHeader(title = "Genre Favorit")

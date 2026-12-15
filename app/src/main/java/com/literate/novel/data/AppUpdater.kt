@@ -32,7 +32,8 @@ data class UpdateInfo(
 )
 
 object AppUpdater {
-    private const val LATEST_RELEASE_API = "https://api.github.com/repos/Malfurra/literate/releases/latest"
+    // Fork releases, not upstream: see UpdatePolicy.
+    private const val LATEST_RELEASE_API = UpdatePolicy.LATEST_RELEASE_API
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadJob: Job? = null
@@ -90,8 +91,8 @@ object AppUpdater {
                 }
 
                 val tagName = json.optString("tag_name", "").trim()
-                val cleanRemoteVersion = cleanVersion(tagName)
-                if (cleanRemoteVersion.isBlank() || !isNewerVersion(cleanRemoteVersion, currentVersion)) {
+                val cleanRemoteVersion = UpdatePolicy.cleanVersion(tagName)
+                if (cleanRemoteVersion.isBlank() || !UpdatePolicy.isNewerVersion(cleanRemoteVersion, currentVersion)) {
                     File(appContext.cacheDir, "updates").listFiles()?.forEach { it.delete() }
                     withContext(Dispatchers.Main) {
                         availableUpdate = null
@@ -105,14 +106,23 @@ object AppUpdater {
                 var apkUrl = ""
                 var apkSize = 0L
                 if (assets != null) {
+                    // Releases ship per-ABI split APKs plus a universal
+                    // fallback; pick the asset for this device instead of
+                    // the first .apk listed (see ApkAssetSelector).
+                    val byName = LinkedHashMap<String, JSONObject>()
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
                         val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", "")
-                            apkSize = asset.optLong("size", 0L)
-                            break
-                        }
+                        if (name.isNotBlank()) byName[name] = asset
+                    }
+                    val selectedName = ApkAssetSelector.selectApkAssetName(
+                        byName.keys.toList(),
+                        android.os.Build.SUPPORTED_ABIS.toList()
+                    )
+                    val selected = selectedName?.let { byName[it] }
+                    if (selected != null) {
+                        apkUrl = selected.optString("browser_download_url", "")
+                        apkSize = selected.optLong("size", 0L)
                     }
                 }
 
@@ -352,27 +362,10 @@ object AppUpdater {
         return try {
             @Suppress("DEPRECATION")
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            cleanVersion(info.versionName ?: "1.0.2")
+            UpdatePolicy.cleanVersion(info.versionName ?: "1.0.2")
         } catch (_: Exception) {
             "1.0.2"
         }
-    }
-
-    private fun cleanVersion(raw: String): String {
-        return raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()
-    }
-
-    private fun isNewerVersion(remote: String, current: String): Boolean {
-        val rParts = remote.split(".").map { it.toIntOrNull() ?: 0 }
-        val cParts = current.split(".").map { it.toIntOrNull() ?: 0 }
-        val maxLen = maxOf(rParts.size, cParts.size)
-        for (i in 0 until maxLen) {
-            val r = rParts.getOrElse(i) { 0 }
-            val c = cParts.getOrElse(i) { 0 }
-            if (r > c) return true
-            if (r < c) return false
-        }
-        return false
     }
 
     fun formatBytes(bytes: Long): String {

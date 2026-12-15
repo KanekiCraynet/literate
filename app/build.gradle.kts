@@ -1,5 +1,42 @@
 import java.util.Properties
 
+// Dependabot: same buildscript forces as the root build.gradle.kts.
+// The app project's buildscript classpath resolves separately from
+// the root project's, so the root forces alone do not cover it — the
+// snapshot still contained the old versions (Netty 4.1.93, Guava
+// 32.0.1, Protobuf 3.22.3, Commons IO 2.13.0) until this block was
+// added. Keep the two lists in sync.
+buildscript {
+    configurations["classpath"].resolutionStrategy {
+        force(
+            "io.netty:netty-buffer:4.1.137.Final",
+            "io.netty:netty-codec:4.1.137.Final",
+            "io.netty:netty-codec-http:4.1.137.Final",
+            "io.netty:netty-codec-http2:4.1.137.Final",
+            "io.netty:netty-codec-socks:4.1.137.Final",
+            "io.netty:netty-common:4.1.137.Final",
+            "io.netty:netty-handler:4.1.137.Final",
+            "io.netty:netty-handler-proxy:4.1.137.Final",
+            "io.netty:netty-resolver:4.1.137.Final",
+            "io.netty:netty-transport:4.1.137.Final",
+            "io.netty:netty-transport-native-unix-common:4.1.137.Final",
+            "org.bouncycastle:bcprov-jdk18on:1.85",
+            "org.bouncycastle:bcpkix-jdk18on:1.85",
+            "org.bouncycastle:bcutil-jdk18on:1.85",
+            "com.google.guava:guava:33.7.2-jre",
+            "com.google.protobuf:protobuf-java:3.25.5",
+            "com.google.protobuf:protobuf-java-util:3.25.5",
+            "commons-io:commons-io:2.14.0",
+            "org.apache.commons:commons-compress:1.26.0",
+            "org.apache.commons:commons-lang3:3.18.0",
+            "org.jdom:jdom2:2.0.6.1",
+            "org.bitbucket.b_c:jose4j:0.9.6"
+        )
+    }
+}
+
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,10 +54,20 @@ val googleWebClientId = (System.getenv("GOOGLE_WEB_CLIENT_ID") ?: localProps.get
 // Release signing credentials come ONLY from environment variables.
 // There is intentionally no fallback password: a release build without
 // LITERATE_STORE_PASS / LITERATE_KEY_PASS must fail loudly instead of
-// silently signing with a public default (see issue #3).
+// silently signing with a public default (see docs/ci-cd.md,
+// "Secrets the release needs").
 val releaseStorePassword = (System.getenv("LITERATE_STORE_PASS") ?: "").trim()
 val releaseKeyPassword = (System.getenv("LITERATE_KEY_PASS") ?: "").trim()
 val releaseKeystoreFile = rootProject.file("app/literate-release.jks")
+
+// Base versionCode from the release tag (workflow passes
+// MAJOR*10000 + MINOR*100 + PATCH, e.g. v1.4.0 -> 10400). The shipped
+// versionCode is base*10 + abiIndex (universal/AAB = 0, armeabi-v7a = 1,
+// arm64-v8a = 2) so every split APK has a unique, monotonically rising
+// code and no variant ever goes backwards across releases: the first
+// split release already exceeds the last universal-only release
+// (v1.3.0 = 10300) on every variant. See docs/ci-cd.md.
+val baseVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 4
 
 android {
     namespace = "com.literate.novel"
@@ -30,7 +77,7 @@ android {
         applicationId = "com.literate.novel"
         minSdk = 24
         targetSdk = 34
-        versionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 4
+        versionCode = baseVersionCode * 10
         versionName = project.findProperty("versionName")?.toString()?.takeIf { it.isNotBlank() } ?: "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -58,6 +105,22 @@ android {
         }
     }
 
+    // Per-ABI split APKs for GitHub Release sideload distribution: the
+    // ML Kit Translate native library is ~28 MB across both ABIs, and a
+    // universal APK forces every device to download, extract and scan
+    // the foreign architecture too. Splits are ignored for the AAB
+    // (Play splits it at delivery), and the universal APK is still
+    // built as a fallback. AppUpdater picks the asset matching
+    // Build.SUPPORTED_ABIS (see ApkAssetSelector).
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = true
+        }
+    }
+
     buildTypes {
         release {
             isDebuggable = false
@@ -71,22 +134,50 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_21
-        targetCompatibility = JavaVersion.VERSION_21
-    }
-    kotlinOptions {
-        jvmTarget = "21"
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     configurations.all {
-        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-reflect:2.0.20")
+        resolutionStrategy.force("org.jetbrains.kotlin:kotlin-reflect:2.4.21")
+        // Dependabot: the same versions as the buildscript forces.
+        // The UTP test-platform tree (grpc -> Netty/Guava/Protobuf,
+        // Commons IO) lives in a project configuration (androidTest
+        // runtime), not in any buildscript classpath, so the
+        // buildscript forces alone never removed the old versions
+        // from the dependency graph — force them here too.
+        resolutionStrategy.force(
+            "io.netty:netty-buffer:4.1.137.Final",
+            "io.netty:netty-codec:4.1.137.Final",
+            "io.netty:netty-codec-http:4.1.137.Final",
+            "io.netty:netty-codec-http2:4.1.137.Final",
+            "io.netty:netty-codec-socks:4.1.137.Final",
+            "io.netty:netty-common:4.1.137.Final",
+            "io.netty:netty-handler:4.1.137.Final",
+            "io.netty:netty-handler-proxy:4.1.137.Final",
+            "io.netty:netty-resolver:4.1.137.Final",
+            "io.netty:netty-transport:4.1.137.Final",
+            "io.netty:netty-transport-native-unix-common:4.1.137.Final",
+            "org.bouncycastle:bcprov-jdk18on:1.85",
+            "org.bouncycastle:bcpkix-jdk18on:1.85",
+            "org.bouncycastle:bcutil-jdk18on:1.85",
+            "com.google.guava:guava:33.7.2-jre",
+            "com.google.protobuf:protobuf-java:3.25.5",
+            "com.google.protobuf:protobuf-java-util:3.25.5",
+            "commons-io:commons-io:2.14.0",
+            "org.apache.commons:commons-compress:1.26.0",
+            "org.apache.commons:commons-lang3:3.18.0",
+            "org.jdom:jdom2:2.0.6.1",
+            "org.bitbucket.b_c:jose4j:0.9.6"
+        )
     }
     buildFeatures {
         compose = true
         buildConfig = true
     }
-    composeCompiler {
-        enableStrongSkippingMode = true
-    }
+    // No composeCompiler block: enableStrongSkippingMode was removed
+    // in Kotlin 2.4, and its featureFlags replacement
+    // (OptimizeNonSkippingGroups) is deprecated as an error in the
+    // 2.4 compiler because strong skipping is now the default.
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -99,6 +190,48 @@ android {
                 "DebugProbesKt.bin"
             )
         }
+    }
+}
+
+// Per-ABI versionCode (scheme documented at baseVersionCode above).
+// The universal output has no ABI filter and keeps base*10.
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.find {
+                it.filterType ==
+                    com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }?.identifier
+            output.versionCode.set(
+                baseVersionCode * 10 + when (abi) {
+                    "armeabi-v7a" -> 1
+                    "arm64-v8a" -> 2
+                    else -> 0
+                }
+            )
+        }
+    }
+}
+
+// kotlinOptions inside android {} was removed in Kotlin 2.4 (hard
+// error) — jvmTarget now lives in the top-level compilerOptions DSL.
+//
+// Bytecode target is 17, NOT 21, even though the JDK is 21: Kotlin
+// 2.4 compiles type-checking `when` to a
+// `java.lang.runtime.SwitchBootstraps.typeSwitch` invokedynamic when
+// the JVM target is 21+ (KT-78079, default since 2.4.20), and the D8
+// version bundled with AGP 8.5.2 cannot desugar that bootstrap below
+// min-api 26 (this app's minSdk is 24) — the debug build fails at
+// dexing with "Invoke-customs are only supported starting with
+// Android O". Targeting 17 stops the lowering at the source (the
+// bootstrap is a JDK 21 API). The JDK stays 21 everywhere.
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        // Belt and braces for the same min-api 26 line: keep string
+        // concatenation on StringBuilder instead of invokedynamic
+        // (Kotlin's indy-with-constants default for JVM targets 9+).
+        freeCompilerArgs.add("-Xstring-concat=inline")
     }
 }
 
@@ -129,13 +262,22 @@ gradle.taskGraph.whenReady {
                     "Set the LITERATE_STORE_PASS and LITERATE_KEY_PASS environment variables " +
                     "and provide the release keystore (app/literate-release.jks, in CI via the " +
                     "RELEASE_KEYSTORE_BASE64 secret). There is no default password — " +
-                    "see issue #3. Debug builds are unaffected."
+                    "see docs/ci-cd.md, \"Secrets the release needs\". Debug builds are unaffected."
             )
         }
     }
 }
 
 dependencies {
+    // ML Kit Translate 17.0.3 (latest) still depends on OkHttp 3.0.0 /
+    // Okio 1.6.0, both with known CVEs (GHSA-3cqm-mf7h-prrj,
+    // GHSA-4hc2-jh7r-wrc3, GHSA-w33c-445m-f8w7). Force the patched
+    // versions; OkHttp 4.12.0 was built against Okio 3.6.0.
+    constraints {
+        implementation("com.squareup.okhttp3:okhttp:4.12.0")
+        implementation("com.squareup.okio:okio:3.6.0")
+    }
+
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
@@ -154,4 +296,6 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

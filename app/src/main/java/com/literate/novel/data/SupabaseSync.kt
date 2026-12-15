@@ -1028,7 +1028,7 @@ object SupabaseSync {
                         if (uCode in 200..299) {
                             finalUrl = "$baseUrl/storage/v1/object/public/profile-media/$objectPath?t=${System.currentTimeMillis()}"
                         } else {
-                            android.util.Log.e("SupabaseSync", "uploadBinary failed ($uCode): $uBody; falling back to inline data URL")
+                            android.util.Log.e("SupabaseSync", "uploadBinary failed ($uCode); falling back to inline data URL")
                             val compressed = compressImageForCloud(file, if (isAvatar) 320 else 720)
                             if (compressed != null) {
                                 val b64 = android.util.Base64.encodeToString(compressed, android.util.Base64.NO_WRAP)
@@ -1047,7 +1047,7 @@ object SupabaseSync {
                     body = patchBody
                 )
                 if (pCode !in 200..299) {
-                    android.util.Log.e("SupabaseSync", "patch $column failed ($pCode): $pBody")
+                    android.util.Log.e("SupabaseSync", "patch $column failed ($pCode)")
                 }
             } catch (e: Exception) {
                 android.util.Log.e("SupabaseSync", "pushProfileMedia exception", e)
@@ -1086,7 +1086,23 @@ object SupabaseSync {
 
     private fun compressImageForCloud(file: java.io.File, maxDim: Int): ByteArray? {
         return try {
-            val raw = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            // Stage 1: read dimensions only — no pixel allocation. A 24 MP
+            // photo decodes to ~96 MB in ARGB_8888, enough to OOM a 2 GB
+            // device before the downscale below ever runs.
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+            // Stage 2: downsample so the longest side is ~maxDim, and decode
+            // in RGB_565 (JPEG has no alpha, so no quality loss for upload).
+            var sample = 1
+            while (maxOf(srcW, srcH) / sample > maxDim) sample *= 2
+            val opts = android.graphics.BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            }
+            val raw = android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
             val scale = minOf(1f, maxDim.toFloat() / maxOf(raw.width, raw.height).coerceAtLeast(1))
             val bmp = if (scale < 1f) {
                 android.graphics.Bitmap.createScaledBitmap(
@@ -1761,7 +1777,7 @@ object SupabaseSync {
                 )
             }
             if (code !in 200..299) {
-                android.util.Log.e("SupabaseSync", "pushProfileInternal failed ($code): $body")
+                android.util.Log.e("SupabaseSync", "pushProfileInternal failed ($code)")
                 Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal menyimpan profil ($code)"))
             } else {
                 android.util.Log.d("SupabaseSync", "pushProfileInternal ok ($code) username=${profile.username}")

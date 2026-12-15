@@ -37,13 +37,13 @@ object AkashicRecordsApi {
             if (code in 200..299) {
                 conn.inputStream.use { it.readCappedText() }
             } else {
-                android.util.Log.e("LITERATE_NET", "WP API HTTP $code for $url")
+                android.util.Log.d("LITERATE_NET", "WP API HTTP $code for ${sanitizeUrlForLog(url)}")
                 null
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            android.util.Log.e("LITERATE_NET", "WP API ERR for $url: ${e.javaClass.simpleName}: ${e.message}")
+            android.util.Log.d("LITERATE_NET", "WP API ERR for ${sanitizeUrlForLog(url)}: ${e.javaClass.simpleName}: ${e.message}")
             null
         } finally {
             conn.disconnect()

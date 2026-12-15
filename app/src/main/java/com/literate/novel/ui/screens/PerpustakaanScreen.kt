@@ -63,7 +63,9 @@ fun PerpustakaanScreen(
     var isManagingSaved by remember { mutableStateOf(false) }
     var selectedSavedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val savedOrderKeys = remember {
-        mutableStateListOf<String>().apply { addAll(GuestStorage.loadSavedOrder()) }
+        val keys = mutableStateListOf<String>()
+        keys.addAll(GuestStorage.loadSavedOrder())
+        keys
     }
     var isDraggingSaved by remember { mutableStateOf(false) }
 

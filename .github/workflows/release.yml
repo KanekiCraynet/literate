@@ -1,0 +1,399 @@
+# Release — build a signed release APK (+ AAB) and publish a GitHub Release.
+#
+# Trigger: ONLY a version tag (vMAJOR.MINOR.PATCH) or a manual dispatch.
+# Pushing to main never creates a release: a release is a deliberate
+# act (push a tag), not a side effect of merging.
+#
+# Dry-run: a manual dispatch may set publish=false. The build job still
+# builds, signs, verifies, attests and uploads the artifact, but the
+# release job is skipped, so no tag and no GitHub Release are created.
+# Use it to prove the release path green before publishing for real.
+# A pushed tag always publishes; there is no dry-run for tags.
+#
+# Versioning: derived from the tag itself, never from the GitHub API or
+# from run_number (the old MAJ*100+MIN*10+PAT+1 arithmetic wrapped at 10
+# and collided across branches). v1.2.3 -> versionName "1.2.3", base
+# versionCode 1*10000 + 2*100 + 3 = 10203. The shipped versionCode is
+# base*10 + abiIndex (universal/AAB = 0, armeabi-v7a = 1, arm64-v8a = 2,
+# applied in app/build.gradle.kts) because the release ships per-ABI
+# split APKs plus a universal fallback, and every variant needs a
+# unique, monotonically rising code. A malformed tag fails loudly, and
+# so does any tag whose MINOR or PATCH component is >= 100 (the scheme
+# only stays collision-free below 100).
+#
+# Dispatch safety: the tag name and the ref are never interpolated into
+# a shell script (script injection via a crafted tag). Both arrive via
+# environment variables and are validated before use. When dispatching
+# with an empty ref, the workflow builds from the tag itself if that tag
+# already exists on the remote, and from main otherwise — checking out a
+# tag that does not exist yet used to fail the run. Any other ref value
+# must be main or a vX.Y.Z tag — an unreviewed branch can never be built
+# and signed.
+#
+# Signing fail-fast (ported from upstream PR #6 / fix/keystore-secrets):
+# if ANY of RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS or
+# LITERATE_KEY_PASS is empty, the workflow stops before any build work,
+# with a clear error. There is no keystore generation and no fallback
+# password anywhere. The keystore file is written with mode 600 and
+# removed after the build. The build script carries the same guard for
+# local release builds (see app/build.gradle.kts).
+#
+# Verification: after the build, before anything is staged or
+# published, every APK's signature is checked with apksigner and its
+# versionCode/versionName (read back with aapt2) must match the tag
+# and its ABI variant. A mismatch fails the run; nothing is published.
+#
+# Split APKs: assembleRelease produces arm64-v8a and armeabi-v7a split
+# APKs plus a universal fallback (splits.abi in app/build.gradle.kts),
+# staged as LITERATE-<tag>-<abi>.apk and LITERATE-<tag>.apk. The AAB is
+# unaffected (Play splits it at delivery). AppUpdater selects the
+# asset matching the device ABI, falling back to universal.
+#
+# Provenance: every release asset is attested with
+# actions/attest-build-provenance (Sigstore/SLSA provenance, verifiable
+# with `gh attestation verify`), and a SHA256SUMS.txt is published
+# alongside the APK and AAB so anyone can verify the downloads. The
+# build job outputs the exact commit it checked out, and the release
+# job passes it as target_commitish, so a tag created by dispatch
+# points at the commit that was built even if main moves meanwhile.
+#
+# Retention: ALL releases are kept. Releases are the distribution
+# channel — users on old versions need old APKs — so nothing is ever
+# deleted automatically. The workflow artifact is only a short-lived
+# handoff between jobs (14 days); the GitHub Release is the durable store.
+#
+# Least privilege: top-level default is contents:read. Only the `release`
+# job gets contents:write, and only `build` touches secrets. The build job
+# additionally gets id-token:write + attestations:write for provenance.
+# The built-in GITHUB_TOKEN is used throughout — no separate PAT secret.
+#
+# See docs/ci-cd.md for the release runbook.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create (must match vMAJOR.MINOR.PATCH, e.g. v1.2.3)"
+        required: true
+        type: string
+      ref:
+        description: "Branch, tag, or commit to build from. Leave empty to build from the tag itself when it already exists, otherwise from main (recommended). Only main or a vX.Y.Z tag is allowed."
+        required: false
+        type: string
+      publish:
+        description: "Publish the GitHub Release. Set false for a dry-run: build, sign, verify and attest only; no tag or release is created."
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Never cancel a release mid-flight; two releases for the same tag wait
+# in line instead of one killing the other.
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed APK + AAB
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      version-code: ${{ steps.version.outputs.version-code }}
+      ref: ${{ steps.version.outputs.ref }}
+      sha: ${{ steps.built.outputs.sha }}
+
+    steps:
+      # 1. Fail fast on missing signing secrets — before any expensive work.
+      - name: Check signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          LITERATE_STORE_PASS: ${{ secrets.LITERATE_STORE_PASS }}
+          LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS }}
+        run: |
+          MISSING=""
+          [ -z "$RELEASE_KEYSTORE_BASE64" ] && MISSING="$MISSING RELEASE_KEYSTORE_BASE64"
+          [ -z "$LITERATE_STORE_PASS" ] && MISSING="$MISSING LITERATE_STORE_PASS"
+          [ -z "$LITERATE_KEY_PASS" ] && MISSING="$MISSING LITERATE_KEY_PASS"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required repository secret(s):$MISSING. Set RELEASE_KEYSTORE_BASE64, LITERATE_STORE_PASS and LITERATE_KEY_PASS (see docs/ci-cd.md, 'Secrets the release needs') and re-run. The workflow never generates a keystore or falls back to a default password."
+            exit 1
+          fi
+          echo "All three signing secrets are set."
+
+      # 2. Resolve + validate the version from the tag.
+      # Tag/ref arrive via env, never interpolated into the script: a
+      # crafted tag name must not be able to break out of the shell.
+      - name: Resolve version from tag
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_REF: ${{ inputs.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            # Empty ref: build from the tag itself when it already exists
+            # on the remote; otherwise build from main. Checking out a
+            # tag that does not exist yet fails, so the existence check
+            # must happen before checkout.
+            if [ -z "$INPUT_REF" ]; then
+              if git ls-remote --tags "https://github.com/${REPO}.git" "refs/tags/${TAG}" | grep -q .; then
+                REF="$INPUT_TAG"
+              else
+                REF="main"
+              fi
+            elif [ "$INPUT_REF" = "main" ]; then
+              REF="$INPUT_REF"
+            elif [[ "$INPUT_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              REF="$INPUT_REF"
+            else
+              echo "::error::workflow_dispatch ref '$INPUT_REF' is not allowed. Leave ref empty (builds from the tag when it exists, otherwise from main) or use main or a vX.Y.Z tag."
+              exit 1
+            fi
+          else
+            TAG="$REF_NAME"
+            REF="$GIT_REF"
+          fi
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Tag '$TAG' must match vMAJOR.MINOR.PATCH (e.g. v1.2.3). Push a correctly formatted tag or pass one via workflow_dispatch."
+            exit 1
+          fi
+          MAJ=$((10#${BASH_REMATCH[1]}))
+          MIN=$((10#${BASH_REMATCH[2]}))
+          PAT=$((10#${BASH_REMATCH[3]}))
+          if [ "$MIN" -ge 100 ] || [ "$PAT" -ge 100 ]; then
+            echo "::error::Tag '$TAG' has MINOR ($MIN) or PATCH ($PAT) >= 100: versionCode MAJOR*10000+MINOR*100+PATCH would collide (e.g. v1.2.100 == v1.3.0). Use components below 100."
+            exit 1
+          fi
+          VERSION="${MAJ}.${MIN}.${PAT}"
+          VERSION_CODE=$((MAJ * 10000 + MIN * 100 + PAT))
+          if [ "$VERSION_CODE" -gt 2100000000 ]; then
+            echo "::error::Computed versionCode $VERSION_CODE exceeds Android's maximum (2100000000)."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version-code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Release $TAG -> versionName $VERSION, versionCode $VERSION_CODE (from $REF)"
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ steps.version.outputs.ref }}
+
+      # Record the exact commit being built. github.sha is the commit
+      # that triggered the run, which for a dispatch is not necessarily
+      # the checked-out ref. The release job uses this SHA as
+      # target_commitish so a tag created by dispatch points at the
+      # built commit even if main moves before publish.
+      - name: Record built commit
+        id: built
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Building commit $SHA"
+
+      # State the dry-run in the run summary up front, so even a failed
+      # dry-run is unambiguous about nothing being published.
+      - name: Note dry-run in summary
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PUBLISH" = "false" ]; then
+            {
+              echo "## Dry-run (publish=false)"
+              echo ""
+              echo "Build, sign, verify, attest and artifact upload only."
+              echo "The release job is skipped: no tag and no GitHub Release are created."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Dry-run: publish=false, the release job will be skipped."
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+        # JDK 21, like the rest of the pipeline: the JDK is 21 (the
+        # bytecode target is 17 — see app/build.gradle.kts — so JDK 17
+        # still fails the build). This workflow had never run before
+        # the JDK 21 fix, so that bug was latent — the first release
+        # with the new CI would have failed.
+
+      # Caches the Gradle distribution, dependency cache and build cache
+      # across runs; a cache miss only costs time, never correctness.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          cache-provider: basic
+
+      - name: Restore release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/literate-release.jks
+          chmod 600 app/literate-release.jks
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      # bundleRelease is built in the same invocation (one extra task, same
+      # compilation): the AAB is the Play Store upload format, while the APK
+      # stays the primary artifact for direct install from GitHub.
+      # SUPABASE_* / GOOGLE_WEB_CLIENT_ID are optional: empty values build
+      # fine (build.gradle.kts defaults them to "").
+      - name: Build signed release APK + AAB
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          LITERATE_STORE_PASS: ${{ secrets.LITERATE_STORE_PASS }}
+          LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS }}
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version-code }}
+        run: ./gradlew assembleRelease bundleRelease -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" --stacktrace
+
+      # Verify the signed APK before anything is staged or published:
+      # the signature must validate (apksigner) and the version baked
+      # into the APK (read back with aapt2) must match the tag. The
+      # runner image ships the Android SDK; use its newest build-tools.
+      # Only the certificate fingerprint is printed, never a secret.
+      - name: Verify signed APKs
+        env:
+          EXPECTED_VERSION_NAME: ${{ steps.version.outputs.version }}
+          BASE_VERSION_CODE: ${{ steps.version.outputs.version-code }}
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK/build-tools" ]; then
+            echo "::error::Android SDK build-tools not found (ANDROID_HOME='$SDK'); cannot verify the APKs."
+            exit 1
+          fi
+          BUILD_TOOLS="$(ls -d "$SDK"/build-tools/*/ | sort -V | tail -n 1)"
+          echo "Using build-tools: $BUILD_TOOLS"
+          # file:abiIndex pairs; shipped versionCode = base*10 + abiIndex
+          # (universal = 0, armeabi-v7a = 1, arm64-v8a = 2).
+          for PAIR in "app-universal-release.apk:0" "app-armeabi-v7a-release.apk:1" "app-arm64-v8a-release.apk:2"; do
+            APK="app/build/outputs/apk/release/${PAIR%%:*}"
+            EXPECTED_VERSION_CODE=$((BASE_VERSION_CODE * 10 + ${PAIR##*:}))
+            if [ ! -f "$APK" ]; then
+              echo "::error::Expected APK $APK not found; split build output changed. Nothing is published."
+              exit 1
+            fi
+            "${BUILD_TOOLS}apksigner" verify --print-certs "$APK"
+            BADGING="$("${BUILD_TOOLS}aapt2" dump badging "$APK" | head -n 1)"
+            echo "$APK: $BADGING"
+            APK_VERSION_CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+            APK_VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+            if [ "$APK_VERSION_CODE" != "$EXPECTED_VERSION_CODE" ] || [ "$APK_VERSION_NAME" != "$EXPECTED_VERSION_NAME" ]; then
+              echo "::error::APK version mismatch in $APK: APK has versionName='$APK_VERSION_NAME' versionCode='$APK_VERSION_CODE', expected versionName='$EXPECTED_VERSION_NAME' versionCode='$EXPECTED_VERSION_CODE'. Nothing is published."
+              exit 1
+            fi
+            echo "Verified $APK: signature valid, versionName $APK_VERSION_NAME, versionCode $APK_VERSION_CODE."
+          done
+
+      # Stage all artifacts plus a checksum file in dist/ so the artifact
+      # upload, the attestation and the GitHub Release all use the same files.
+      # Asset names are the contract AppUpdater selects by ABI:
+      # LITERATE-<tag>-<abi>.apk splits, LITERATE-<tag>.apk universal.
+      - name: Stage release files + checksums
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/LITERATE-${TAG}-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "dist/LITERATE-${TAG}-armeabi-v7a.apk"
+          cp app/build/outputs/apk/release/app-universal-release.apk "dist/LITERATE-${TAG}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/LITERATE-${TAG}.aab"
+          (cd dist && sha256sum "LITERATE-${TAG}-arm64-v8a.apk" "LITERATE-${TAG}-armeabi-v7a.apk" "LITERATE-${TAG}.apk" "LITERATE-${TAG}.aab" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+          ls -la dist
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: literate-${{ steps.version.outputs.tag }}
+          path: dist/
+          # The release assets live on the GitHub Release permanently;
+          # this artifact is only a handoff between jobs and a short-term
+          # backup while a release is being debugged.
+          retention-days: 14
+
+      # Attest the APK and AAB (not the checksum file) with Sigstore/SLSA
+      # provenance, binding each file's SHA-256 to this exact workflow run.
+      # Verify with: gh attestation verify dist/LITERATE-<tag>.apk --repo <owner>/<repo>
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: "dist/LITERATE-*"
+
+      # The keystore must not linger on the runner after the build,
+      # even though ubuntu-latest runners are ephemeral.
+      - name: Remove release keystore
+        if: always()
+        run: rm -f app/literate-release.jks
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    # Dry-run: a dispatch with publish=false skips publishing entirely.
+    # A pushed tag always publishes (inputs.publish is unset there).
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: literate-${{ needs.build.outputs.tag }}
+          path: dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          # If dispatch creates the tag, it must point at the commit
+          # that was built, not at wherever main is by publish time.
+          # Ignored when the tag already exists (pushed-tag releases).
+          target_commitish: ${{ needs.build.outputs.sha }}
+          name: LITERATE ${{ needs.build.outputs.tag }}
+          body: |
+            Release **${{ needs.build.outputs.tag }}** (base versionCode ${{ needs.build.outputs.version-code }}; shipped versionCode is base*10 + ABI index), built from commit ${{ needs.build.outputs.sha }}.
+
+            - **LITERATE-${{ needs.build.outputs.tag }}-arm64-v8a.apk** — most modern phones (64-bit ARM). Smallest download.
+            - **LITERATE-${{ needs.build.outputs.tag }}-armeabi-v7a.apk** — older 32-bit ARM phones.
+            - **LITERATE-${{ needs.build.outputs.tag }}.apk** — universal APK for any architecture, if unsure.
+            - **LITERATE-${{ needs.build.outputs.tag }}.aab** — Android App Bundle for Google Play upload.
+            - **SHA256SUMS.txt** — SHA-256 checksums for the APKs and AAB. Verify with `sha256sum -c SHA256SUMS.txt`.
+
+            Build provenance (Sigstore/SLSA) is attached to the APKs and AAB — verify with `gh attestation verify <file> --repo <owner>/<repo>`.
+          files: |
+            dist/LITERATE-${{ needs.build.outputs.tag }}-arm64-v8a.apk
+            dist/LITERATE-${{ needs.build.outputs.tag }}-armeabi-v7a.apk
+            dist/LITERATE-${{ needs.build.outputs.tag }}.apk
+            dist/LITERATE-${{ needs.build.outputs.tag }}.aab
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          make_latest: true

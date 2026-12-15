@@ -92,3 +92,18 @@ fun isPathSafeToken(value: String): Boolean {
     if (value.isBlank()) return false
     return value.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 }
+
+/**
+ * URL safe to put in a log line: scheme + host + path only. Query strings
+ * and fragments are dropped, so tokens / session ids in URLs never reach
+ * logcat. Never throws; unparseable input falls back to the pre-'?' part.
+ */
+fun sanitizeUrlForLog(rawUrl: String): String {
+    return try {
+        val u = URL(rawUrl)
+        val port = if (u.port != -1) ":${u.port}" else ""
+        "${u.protocol}://${u.host}$port${u.path}"
+    } catch (_: Exception) {
+        rawUrl.substringBefore('?').substringBefore('#')
+    }
+}

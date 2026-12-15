@@ -1341,7 +1341,7 @@ object NovelRepository {
             inflightChapterJobs[novelId] = deferred
             return deferred.await()
         }
-        val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return true
+        val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return false
 
         inflightChapterJobs[novelId]?.let { activeJob ->
             if (activeJob.isActive) {
@@ -1512,9 +1512,11 @@ object NovelRepository {
             val pageRes = withTimeoutOrNull(12000L) {
                 SakuraNovelApi.fetchChaptersForSeri(wpIdFallback, page = page, perPage = 100)
             }
+            // Match by chapter number exactly. The old positional fallback
+            // ((number - 1) % 100) could return a DIFFERENT chapter's postId
+            // and silently show the wrong chapter's content.
             val matchedPostId = pageRes?.chapters
                 ?.firstOrNull { it.number == chapter.number }?.postId
-                ?: pageRes?.chapters?.getOrNull((chapter.number - 1).coerceAtLeast(0) % 100)?.postId
             if (matchedPostId != null) {
                 val fetched = withTimeoutOrNull(15000L) {
                     SakuraNovelApi.fetchChapterContent(matchedPostId)

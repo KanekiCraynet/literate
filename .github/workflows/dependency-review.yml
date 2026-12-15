@@ -1,0 +1,37 @@
+# Dependency Review — block PRs that introduce dependencies with known
+# high-severity vulnerabilities.
+#
+# Runs on every pull request against main. It compares the dependency
+# changes in the PR against the advisory database using the dependency
+# graph (kept complete by dependency-submission.yml on push to main).
+# Fails the PR when a newly introduced dependency has a vulnerability
+# of high severity or above. Licence denylists are not configured —
+# add `deny-licenses` here only if the project adopts a licence policy.
+#
+# See docs/ci-cd.md for the full pipeline guide.
+
+name: Dependency Review
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Review dependencies
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
