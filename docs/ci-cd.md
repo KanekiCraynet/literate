@@ -135,8 +135,25 @@ workflow", filling in `tag` (required, format `vX.Y.Z`) and `ref`
 - Any other value must be `main` or a `vX.Y.Z` tag. An unreviewed
   branch is never built and signed. When in doubt, release by pushing
   a tag instead.
+- If dispatch creates the tag, the tag points at the exact commit the
+  build job checked out (`target_commitish`), even if `main` moves
+  before the publish job runs.
+
+Dispatch also takes a `publish` input (default `true`). Set it to
+`false` for a **dry-run**: the workflow builds, signs, verifies,
+attests and uploads the artifact, but skips the publish job, so no tag
+and no GitHub Release are created. The run summary states that it is a
+dry-run. Use a dry-run to prove the release path green — in particular
+the `assembleRelease` + R8 path, which regular CI never exercises —
+before publishing for real. A pushed tag always publishes; tags have
+no dry-run.
 
 ### Verifying a release
+
+The workflow verifies the APK itself before publishing: `apksigner
+verify --print-certs` must pass, and the `versionCode`/`versionName`
+read back from the APK with `aapt2` must match the tag, or the run
+fails and nothing is published.
 
 Each release ships `SHA256SUMS.txt` and a Sigstore attestation:
 
