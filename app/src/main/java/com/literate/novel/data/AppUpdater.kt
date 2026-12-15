@@ -105,14 +105,23 @@ object AppUpdater {
                 var apkUrl = ""
                 var apkSize = 0L
                 if (assets != null) {
+                    // Releases ship per-ABI split APKs plus a universal
+                    // fallback; pick the asset for this device instead of
+                    // the first .apk listed (see ApkAssetSelector).
+                    val byName = LinkedHashMap<String, JSONObject>()
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
                         val name = asset.optString("name", "")
-                        if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", "")
-                            apkSize = asset.optLong("size", 0L)
-                            break
-                        }
+                        if (name.isNotBlank()) byName[name] = asset
+                    }
+                    val selectedName = ApkAssetSelector.selectApkAssetName(
+                        byName.keys.toList(),
+                        android.os.Build.SUPPORTED_ABIS.toList()
+                    )
+                    val selected = selectedName?.let { byName[it] }
+                    if (selected != null) {
+                        apkUrl = selected.optString("browser_download_url", "")
+                        apkSize = selected.optLong("size", 0L)
                     }
                 }
 
