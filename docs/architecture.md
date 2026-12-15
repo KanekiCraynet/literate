@@ -121,11 +121,27 @@ copy its shape, not the singleton access in unmigrated screens.
   can change elsewhere (cloud sync, account reset) refreshes on entry
   (`LaunchedEffect(Unit) { viewModel.onRefresh() }`) so it never
   renders or overwrites newer data with a stale copy.
+- Pager-tab variant (Perpustakaan): when a tab's data can change
+  while it is visible, bridge the singletons' snapshot state with
+  `snapshotFlow` behind an injected `Flow` seam and reload on each
+  emission, instead of refresh-on-entry alone. Gate collection to
+  the active tab — start on activation, cancel on leaving and on
+  dispose (`DisposableEffect` onDispose, because a far tab jump
+  disposes the screen without the active flag flipping) — because
+  an Activity-scoped collector otherwise reloads on the main thread
+  for background changes on other tabs. The seam must emit an
+  initial value on collect (`snapshotFlow` does) and that emission
+  is the activation reload: no explicit reload, no `drop(1)`, so no
+  change can fall between an explicit reload and subscription
+  actually starting. Activation is that tab's
+  entry refresh; do not also call `onRefresh()` on composition, or
+  the first visit loads repeatedly. Reloads must not reorder under
+  an in-flight drag, and must prune selections for removed items.
 - Every migrated screen ships JVM unit tests for its ViewModel with
   fake seams, asserting `uiState.value` after each event.
 
 Migration order (strangler, one screen per PR, no visible behaviour
-change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan → Detail →
+change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail →
 Reader last. The singleton behind a migrated screen is replaced only
 after the screen no longer reads it directly.
 
