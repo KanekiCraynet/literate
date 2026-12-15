@@ -125,10 +125,15 @@ copy its shape, not the singleton access in unmigrated screens.
   while it is visible, bridge the singletons' snapshot state with
   `snapshotFlow` behind an injected `Flow` seam and reload on each
   emission, instead of refresh-on-entry alone. Gate collection to
-  the active tab — start on activation (with one reload, dropping
-  the `snapshotFlow` initial emission), cancel on leaving — because
+  the active tab — start on activation, cancel on leaving and on
+  dispose (`DisposableEffect` onDispose, because a far tab jump
+  disposes the screen without the active flag flipping) — because
   an Activity-scoped collector otherwise reloads on the main thread
-  for background changes on other tabs. Activation is that tab's
+  for background changes on other tabs. The seam must emit an
+  initial value on collect (`snapshotFlow` does) and that emission
+  is the activation reload: no explicit reload, no `drop(1)`, so no
+  change can fall between an explicit reload and subscription
+  actually starting. Activation is that tab's
   entry refresh; do not also call `onRefresh()` on composition, or
   the first visit loads repeatedly. Reloads must not reorder under
   an in-flight drag, and must prune selections for removed items.

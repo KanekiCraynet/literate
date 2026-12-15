@@ -82,6 +82,11 @@ fun PerpustakaanScreen(
     // Activation is this tab's entry refresh: it reloads and starts
     // the change collector, gated to while the tab is active.
     LaunchedEffect(isActiveTab) { viewModel.onActiveTabChange(isActiveTab) }
+    // A far tab jump disposes this screen without isActiveTab ever
+    // flipping false; dispose must still cancel the collector.
+    DisposableEffect(Unit) {
+        onDispose { viewModel.onActiveTabChange(false) }
+    }
 
     LazyColumn(
         userScrollEnabled = !isDraggingSaved,

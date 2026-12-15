@@ -255,11 +255,12 @@ class PerpustakaanViewModelTest {
         changes.tryEmit(Unit)
         assertEquals(1, loads)
 
-        // Activation reloads once and starts collecting; the
-        // snapshotFlow initial emission is dropped, not reloaded.
+        // Activation starts collecting; the seam's initial
+        // emission (snapshotFlow in production, explicit here) is
+        // the activation reload.
         vm.onActiveTabChange(true)
-        assertEquals(2, loads)
-        changes.tryEmit(Unit)
+        assertEquals(1, loads)
+        changes.tryEmit(Unit) // initial emission
         assertEquals(2, loads)
         changes.tryEmit(Unit)
         assertEquals(3, loads)
@@ -270,13 +271,20 @@ class PerpustakaanViewModelTest {
         changes.tryEmit(Unit)
         assertEquals(3, loads)
 
-        // Reactivation reloads and collects again.
+        // Reactivation collects again, initial emission reloads.
         vm.onActiveTabChange(true)
-        assertEquals(4, loads)
-        changes.tryEmit(Unit)
+        changes.tryEmit(Unit) // initial emission
         assertEquals(4, loads)
         changes.tryEmit(Unit)
         assertEquals(5, loads)
+
+        // Double activation must not stack collectors: one
+        // emission still reloads exactly once.
+        vm.onActiveTabChange(true)
+        changes.tryEmit(Unit) // initial emission
+        assertEquals(6, loads)
+        changes.tryEmit(Unit)
+        assertEquals(7, loads)
     }
 
     @Test
@@ -300,7 +308,7 @@ class PerpustakaanViewModelTest {
             changes = changes
         )
         vm.onActiveTabChange(true)
-        changes.tryEmit(Unit) // initial emission, dropped
+        changes.tryEmit(Unit) // initial emission = activation reload
         changes.tryEmit(Unit)
         assertEquals(
             listOf("c_x", "n_b"),
@@ -339,7 +347,14 @@ class PerpustakaanViewModelTest {
             setOf("n_b", "c_x"),
             vm.uiState.value.selectedSavedKeys
         )
+        // Even mid-drag, where the displayed order is kept, a
+        // removed item leaves the selection.
+        vm.onDraggingSavedChange(true)
         vm.onRefresh()
+        assertEquals(
+            listOf("n_b", "c_x"),
+            vm.uiState.value.data.orderedKeys
+        )
         assertEquals(
             setOf("n_b"),
             vm.uiState.value.selectedSavedKeys

@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,7 +37,9 @@ import kotlinx.coroutines.launch
  * this ViewModel is Activity-scoped, and collecting while another
  * tab is visible would pay a full reload on the main thread for
  * background catalogue enrichment the user cannot see. Activation
- * reloads once and starts collecting; leaving the tab cancels.
+ * starts collecting and the seam's initial emission is the entry
+ * reload, so [libraryChanges] must emit an initial value on
+ * collect (snapshotFlow does); leaving the tab cancels.
  */
 data class PerpustakaanData(
     val readingNovels: List<Novel> = emptyList(),
@@ -199,14 +200,15 @@ class PerpustakaanViewModel(
     fun onActiveTabChange(isActive: Boolean) {
         if (isActive) {
             refreshCollections()
-            // Collect before reloading so a change landing during
-            // the reload is not lost; drop(1) skips the snapshotFlow
-            // initial emission, which the reload already covers.
+            // No explicit reload and no drop(1): the seam must emit
+            // an initial value on collect (snapshotFlow does), and
+            // that emission is the activation reload. Whenever
+            // subscription actually starts it reads current data,
+            // so no change can fall between reload and subscribe.
             changesJob?.cancel()
             changesJob = viewModelScope.launch {
-                libraryChanges.drop(1).collect { reloadLibrary() }
+                libraryChanges.collect { reloadLibrary() }
             }
-            reloadLibrary()
         } else {
             changesJob?.cancel()
             changesJob = null
@@ -336,8 +338,11 @@ class PerpustakaanViewModel(
                 data = data,
                 // Prune ghost selections: an item removed by cloud
                 // sync must not stay selected or counted.
+                // Intersect with the loaded keys, not data's: mid-drag
+                // data keeps the old order, but a removed item must
+                // still leave the selection.
                 selectedSavedKeys = state.selectedSavedKeys
-                    .intersect(data.orderedKeys.toSet())
+                    .intersect(loaded.orderedKeys.toSet())
             )
         }
     }
