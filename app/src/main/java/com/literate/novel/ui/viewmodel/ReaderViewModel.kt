@@ -95,6 +95,11 @@ data class ReaderUiState(
     val appendedChapters: List<AppendedChapter> = emptyList(),
     val isAppendingNext: Boolean = false,
     val isLoadingContent: Boolean = true,
+    // Load truly finished (success or error), unlike
+    // isLoadingContent, which progressive partials switch off
+    // while translation still streams. Scroll restore keys
+    // off this, never off the loading UI flag.
+    val loadFinished: Boolean = false,
     val loadError: Boolean = false,
     val isFullscreen: Boolean = true,
     val themeName: String = "DARK",
@@ -125,20 +130,25 @@ internal fun splitParagraphs(text: String?): List<String> =
  * translation partials grow the paragraph list repeatedly, so
  * restoring on every size change yanked the reader back to the
  * saved position while they scrolled during streaming. Restore
- * only when not yet done for this chapter and enough paragraphs
- * exist (or loading finished, so the index can be clamped).
+ * only when not yet done for this chapter, paragraphs exist,
+ * and either enough of them cover the saved index or the load
+ * truly finished, so the index can be clamped. The loading UI
+ * flag must not decide this: the first partial switches it off
+ * while streaming continues, which clamped the restore to the
+ * short partial and spent the once-per-chapter flag.
  */
 internal fun shouldRestoreScroll(
     alreadyRestored: Boolean,
     saved: ReaderScrollPosition?,
     currentChapterNumber: Int,
     paragraphCount: Int,
-    isLoadingContent: Boolean
+    loadFinished: Boolean
 ): Boolean {
     if (alreadyRestored || saved == null) return false
     if (saved.chapterNumber != currentChapterNumber) return false
     if (saved.itemIndex <= 0 && saved.scrollOffset <= 0) return false
-    return paragraphCount > saved.itemIndex || !isLoadingContent
+    if (paragraphCount == 0) return false
+    return paragraphCount > saved.itemIndex || loadFinished
 }
 
 /** Word replacement with case preservation, unchanged. */
@@ -312,7 +322,6 @@ class ReaderViewModel(
     private var loadJob: Job? = null
     private var loadGeneration = 0
     private var loadStarted = false
-    private var loadFinished = false
     private var appendJob: Job? = null
     private var appendGeneration = 0
     private var titleJob: Job? = null
@@ -392,6 +401,7 @@ class ReaderViewModel(
                 appendedChapters = emptyList(),
                 isAppendingNext = false,
                 isLoadingContent = true,
+                loadFinished = false,
                 loadError = false,
                 isFullscreen = data.appSettings.fullscreenReader,
                 themeName = normalizeReaderThemeName(prefs.themeName),
@@ -454,6 +464,12 @@ class ReaderViewModel(
                 chapterText = null,
                 appendedChapters = emptyList(),
                 isAppendingNext = false,
+                // Revisit first frame (before onEntry runs)
+                // must read as loading, not as an error with
+                // no paragraphs that spends scroll restore.
+                isLoadingContent = true,
+                loadFinished = false,
+                loadError = false,
                 showSettingsDialog = false,
                 showChapterListDialog = false,
                 showWordReplaceDialog = false,
@@ -503,11 +519,11 @@ class ReaderViewModel(
     private fun startLoad() {
         val chapterNumber = _uiState.value.currentChapterNumber
         val generation = ++loadGeneration
-        loadFinished = false
         loadJob?.cancel()
         _uiState.update {
             it.copy(
                 isLoadingContent = true,
+                loadFinished = false,
                 loadError = false,
                 chapterText = null
             )
@@ -584,7 +600,7 @@ class ReaderViewModel(
                     novelId, resolvedCh
                 ) { partialText ->
                     if (generation == loadGeneration &&
-                        !loadFinished && isActive
+                        !_uiState.value.loadFinished && isActive
                     ) {
                         if (splitParagraphs(partialText)
                                 .isNotEmpty()
@@ -601,7 +617,6 @@ class ReaderViewModel(
                     }
                 }
                 if (generation != loadGeneration) return@launch
-                loadFinished = true
                 if (!loaded.isNullOrBlank()) {
                     if (splitParagraphs(loaded).isNotEmpty()) {
                         paragraphsChapter = chapterNumber
@@ -609,6 +624,7 @@ class ReaderViewModel(
                     _uiState.update {
                         it.copy(
                             chapterText = loaded,
+                            loadFinished = true,
                             loadError = false
                         )
                     }
@@ -651,7 +667,11 @@ class ReaderViewModel(
                             " listSize=${latestChapters.size}"
                     )
                     _uiState.update {
-                        it.copy(chapterText = null, loadError = true)
+                        it.copy(
+                            chapterText = null,
+                            loadFinished = true,
+                            loadError = true
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -664,7 +684,11 @@ class ReaderViewModel(
                             "${e.javaClass.simpleName}: ${e.message}"
                     )
                     _uiState.update {
-                        it.copy(chapterText = null, loadError = true)
+                        it.copy(
+                            chapterText = null,
+                            loadFinished = true,
+                            loadError = true
+                        )
                     }
                 }
             } finally {
@@ -707,6 +731,7 @@ class ReaderViewModel(
                 chapterText = null,
                 appendedChapters = emptyList(),
                 isLoadingContent = true,
+                loadFinished = false,
                 loadError = false
             )
         }

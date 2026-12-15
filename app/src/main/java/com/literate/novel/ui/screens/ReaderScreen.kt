@@ -145,6 +145,7 @@ fun ReaderScreen(
     val chapters = novel.chaptersList
     val currentChapterNumber = uiState.currentChapterNumber
     val isLoadingContent = uiState.isLoadingContent
+    val loadFinished = uiState.loadFinished
     val loadError = uiState.loadError
     val appendedChapters = uiState.appendedChapters
     val isAppendingNext = uiState.isAppendingNext
@@ -230,7 +231,7 @@ fun ReaderScreen(
     }
     LaunchedEffect(
         novelId, currentChapterNumber, paragraphs.size,
-        isLoadingContent
+        loadFinished
     ) {
         val saved = viewModel.savedScrollPosition()
         if (shouldRestoreScroll(
@@ -238,13 +239,16 @@ fun ReaderScreen(
                 saved = saved,
                 currentChapterNumber = currentChapterNumber,
                 paragraphCount = paragraphs.size,
-                isLoadingContent = isLoadingContent
+                loadFinished = loadFinished
             ) && saved != null
         ) {
-            scrollRestored = true
             val safeIdx = saved.itemIndex
                 .coerceIn(0, paragraphs.size)
             listState.scrollToItem(safeIdx, saved.scrollOffset)
+            // Flag only after the scroll lands: a partial
+            // growing the list cancels this effect mid-scroll,
+            // and the retry must still be allowed.
+            scrollRestored = true
         }
     }
 

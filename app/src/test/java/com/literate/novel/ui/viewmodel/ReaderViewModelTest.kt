@@ -220,9 +220,29 @@ class ReaderViewModelTest {
         assertEquals(
             "Sebagian terjemahan", vm.uiState.value.chapterText
         )
+        // Production order: the first partial switches the
+        // loading UI off while streaming continues, so scroll
+        // restore must wait on loadFinished, not that flag.
         assertFalse(vm.uiState.value.isLoadingContent)
-        gate.complete("Isi lengkap")
-        assertEquals("Isi lengkap", vm.uiState.value.chapterText)
+        assertFalse(vm.uiState.value.loadFinished)
+        assertFalse(
+            shouldRestoreScroll(
+                false, ReaderScrollPosition(1, 7, 42), 1,
+                paragraphCount = 1,
+                loadFinished = vm.uiState.value.loadFinished
+            )
+        )
+        gate.complete(
+            (1..20).joinToString("\n\n") { "Paragraf $it" }
+        )
+        assertTrue(vm.uiState.value.loadFinished)
+        assertTrue(
+            shouldRestoreScroll(
+                false, ReaderScrollPosition(1, 7, 42), 1,
+                paragraphCount = 20,
+                loadFinished = vm.uiState.value.loadFinished
+            )
+        )
     }
 
     @Test
@@ -338,6 +358,7 @@ class ReaderViewModelTest {
         fake.contentHandler = { _, _ -> null }
         val vm = entered(fake)
         assertTrue(vm.uiState.value.loadError)
+        assertTrue(vm.uiState.value.loadFinished)
         assertNull(vm.uiState.value.chapterText)
         assertEquals(1, fake.logs.size)
         assertFalse(fake.logs[0].first)
@@ -777,37 +798,70 @@ class ReaderViewModelTest {
         fake.exactNovel = novel()
         val vm = entered(fake)
         assertTrue(vm.uiState.value.chapterText != null)
+        assertTrue(vm.uiState.value.loadFinished)
         vm.onLeave()
         assertEquals(null, vm.uiState.value.chapterText)
         assertTrue(vm.uiState.value.appendedChapters.isEmpty())
+        // Revisit first frame, before onEntry runs: loading,
+        // not an empty error state, and restore cannot be
+        // spent with no paragraphs on screen.
+        assertTrue(vm.uiState.value.isLoadingContent)
+        assertFalse(vm.uiState.value.loadFinished)
+        assertFalse(vm.uiState.value.loadError)
+        assertFalse(
+            shouldRestoreScroll(
+                false, ReaderScrollPosition(1, 7, 42), 1,
+                paragraphCount = 0,
+                loadFinished = vm.uiState.value.loadFinished
+            )
+        )
+        // Re-entry reloads; loadFinished only after the
+        // content actually lands.
+        val gate = CompletableDeferred<String?>()
+        fake.contentHandler = { _, _ -> gate.await() }
+        vm.onEntry()
+        assertTrue(vm.uiState.value.isLoadingContent)
+        assertFalse(vm.uiState.value.loadFinished)
+        gate.complete("Isi chapter 1")
+        assertEquals("Isi chapter 1", vm.uiState.value.chapterText)
+        assertFalse(vm.uiState.value.isLoadingContent)
+        assertTrue(vm.uiState.value.loadFinished)
     }
 
     @Test
     fun scrollRestoreOncePerChapter() {
         val saved = ReaderScrollPosition(1, 7, 42)
-        // Partial still short of the saved index: wait.
+        // Short partial, load not finished: wait, even though
+        // the loading UI flag is already off in production.
         assertFalse(
-            shouldRestoreScroll(false, saved, 1, 3, true)
+            shouldRestoreScroll(false, saved, 1, 3, false)
         )
-        // Enough paragraphs: restore.
+        // Enough paragraphs mid-stream: restore.
         assertTrue(
-            shouldRestoreScroll(false, saved, 1, 20, true)
+            shouldRestoreScroll(false, saved, 1, 20, false)
         )
         // Already restored: later partials never yank again.
         assertFalse(
-            shouldRestoreScroll(true, saved, 1, 40, false)
+            shouldRestoreScroll(true, saved, 1, 40, true)
         )
-        // Loading done with fewer paragraphs: restore clamped.
+        // Load finished with fewer paragraphs: restore clamped.
         assertTrue(
-            shouldRestoreScroll(false, saved, 1, 3, false)
+            shouldRestoreScroll(false, saved, 1, 3, true)
+        )
+        // No paragraphs yet: never, finished or not.
+        assertFalse(
+            shouldRestoreScroll(false, saved, 1, 0, true)
+        )
+        assertFalse(
+            shouldRestoreScroll(false, saved, 1, 0, false)
         )
         // Other chapter / zero position: never.
         assertFalse(
-            shouldRestoreScroll(false, saved, 2, 20, false)
+            shouldRestoreScroll(false, saved, 2, 20, true)
         )
         assertFalse(
             shouldRestoreScroll(
-                false, ReaderScrollPosition(1, 0, 0), 1, 20, false
+                false, ReaderScrollPosition(1, 0, 0), 1, 20, true
             )
         )
     }
