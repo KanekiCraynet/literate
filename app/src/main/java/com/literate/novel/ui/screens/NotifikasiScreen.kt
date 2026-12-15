@@ -20,7 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.literate.novel.data.NovelRepository
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.literate.novel.ui.viewmodel.NotifikasiViewModel
 import com.literate.novel.notifications.LiterateNotificationScheduler
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
@@ -31,47 +33,32 @@ fun NotifikasiScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val initial = NovelRepository.notificationSettings
-    var appNotification by remember { mutableStateOf(initial.appNotification) }
-    var newChapter by remember { mutableStateOf(initial.newChapter) }
-    var reviewReply by remember { mutableStateOf(initial.reviewReply) }
-    var novelRecommendation by remember { mutableStateOf(initial.novelRecommendation) }
-    var readingReminder by remember { mutableStateOf(initial.readingReminder) }
-    var appUpdate by remember { mutableStateOf(initial.appUpdate) }
-    var quietTimeEnabled by remember { mutableStateOf(initial.quietTimeEnabled) }
-    var quietTimeRange by remember { mutableStateOf(initial.quietTimeRange) }
-    var showQuietTimeDialog by remember { mutableStateOf(false) }
-    var isSaved by remember { mutableStateOf(false) }
-
-    val savePrefsNow: () -> Unit = {
-        val updated = initial.copy(
-            appNotification = appNotification,
-            emailNotification = false,
-            newChapter = newChapter,
-            reviewReply = reviewReply,
-            novelRecommendation = novelRecommendation,
-            readingReminder = readingReminder,
-            appUpdate = appUpdate,
-            quietTimeEnabled = quietTimeEnabled,
-            quietTimeRange = quietTimeRange
-        )
-        NovelRepository.updateNotificationSettings(updated)
-        LiterateNotificationScheduler.syncSchedule(context, updated)
-        isSaved = false
-    }
+    // Pilot ViewModel screen: state lives in NotifikasiViewModel, this
+    // composable only renders UiState and forwards events. The
+    // notification permission launcher stays here because it needs an
+    // Activity result; its result is forwarded as an event.
+    // The ViewModel outlives rotation, so its sync lambda must capture
+    // applicationContext, never the Activity from LocalContext.current.
+    val appContext = context.applicationContext
+    val viewModel: NotifikasiViewModel = viewModel(
+        factory = NotifikasiViewModel.factory { settings ->
+            LiterateNotificationScheduler.syncSchedule(appContext, settings)
+        }
+    )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Activity-scoped ViewModel outlives this visit; reload on entry so
+    // cloud-synced settings are not masked by a stale copy.
+    LaunchedEffect(Unit) { viewModel.onRefresh() }
+    val settings = uiState.settings
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            appNotification = true
-            savePrefsNow()
-            onShowMessage("Notifikasi aplikasi diaktifkan")
-        } else {
-            appNotification = false
-            savePrefsNow()
-            onShowMessage("Izin notifikasi ditolak di perangkat")
-        }
+        viewModel.onAppNotificationChange(granted)
+        onShowMessage(
+            if (granted) "Notifikasi aplikasi diaktifkan"
+            else "Izin notifikasi ditolak di perangkat"
+        )
     }
 
     LazyColumn(
@@ -118,7 +105,7 @@ fun NotifikasiScreen(
             NotificationToggleCard(
                 title = "Notifikasi Aplikasi",
                 subtitle = "Terima pemberitahuan langsung di perangkat.",
-                checked = appNotification,
+                checked = settings.appNotification,
                 onCheckedChange = { enabled ->
                     if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val granted = ContextCompat.checkSelfPermission(
@@ -130,8 +117,7 @@ fun NotifikasiScreen(
                             return@NotificationToggleCard
                         }
                     }
-                    appNotification = enabled
-                    savePrefsNow()
+                    viewModel.onAppNotificationChange(enabled)
                 }
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -144,29 +130,29 @@ fun NotifikasiScreen(
             NotificationToggleCard(
                 title = "Chapter Baru",
                 subtitle = "Pembaruan novel yang ada di perpustakaanmu.",
-                checked = newChapter,
-                onCheckedChange = { newChapter = it; savePrefsNow() }
+                checked = settings.newChapter,
+                onCheckedChange = viewModel::onNewChapterChange
             )
             Spacer(modifier = Modifier.height(6.dp))
             NotificationToggleCard(
                 title = "Rekomendasi Novel",
                 subtitle = "Cerita pilihan sesuai genre favoritmu.",
-                checked = novelRecommendation,
-                onCheckedChange = { novelRecommendation = it; savePrefsNow() }
+                checked = settings.novelRecommendation,
+                onCheckedChange = viewModel::onNovelRecommendationChange
             )
             Spacer(modifier = Modifier.height(6.dp))
             NotificationToggleCard(
                 title = "Pengingat Membaca",
                 subtitle = "Luangkan waktu untuk melanjutkan cerita.",
-                checked = readingReminder,
-                onCheckedChange = { readingReminder = it; savePrefsNow() }
+                checked = settings.readingReminder,
+                onCheckedChange = viewModel::onReadingReminderChange
             )
             Spacer(modifier = Modifier.height(6.dp))
             NotificationToggleCard(
                 title = "Update Aplikasi",
                 subtitle = "Pemberitahuan ketika versi baru LITERATE tersedia.",
-                checked = appUpdate,
-                onCheckedChange = { appUpdate = it; savePrefsNow() }
+                checked = settings.appUpdate,
+                onCheckedChange = viewModel::onAppUpdateChange
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -178,8 +164,8 @@ fun NotifikasiScreen(
             NotificationToggleCard(
                 title = "Jeda Notifikasi",
                 subtitle = "Nonaktifkan suara dan notifikasi sementara.",
-                checked = quietTimeEnabled,
-                onCheckedChange = { quietTimeEnabled = it; savePrefsNow() }
+                checked = settings.quietTimeEnabled,
+                onCheckedChange = viewModel::onQuietTimeEnabledChange
             )
             Spacer(modifier = Modifier.height(6.dp))
 
@@ -200,7 +186,7 @@ fun NotifikasiScreen(
                         Text(text = "Setiap hari", color = TextSecondary, fontSize = 11.sp)
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = quietTimeRange,
+                            text = settings.quietTimeRange,
                             color = TextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
@@ -211,7 +197,7 @@ fun NotifikasiScreen(
                         color = MintSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { showQuietTimeDialog = true }
+                        modifier = Modifier.clickable { viewModel.onQuietTimeDialogShown() }
                     )
                 }
             }
@@ -219,20 +205,7 @@ fun NotifikasiScreen(
 
             Button(
                 onClick = {
-                    val updated = initial.copy(
-                        appNotification = appNotification,
-                        emailNotification = false,
-                        newChapter = newChapter,
-                        reviewReply = reviewReply,
-                        novelRecommendation = novelRecommendation,
-                        readingReminder = readingReminder,
-                        appUpdate = appUpdate,
-                        quietTimeEnabled = quietTimeEnabled,
-                        quietTimeRange = quietTimeRange
-                    )
-                    NovelRepository.updateNotificationSettings(updated)
-                    LiterateNotificationScheduler.syncSchedule(context, updated)
-                    isSaved = true
+                    viewModel.onSaveClick()
                     onShowMessage("Preferensi notifikasi disimpan!")
                 },
                 modifier = Modifier
@@ -245,7 +218,7 @@ fun NotifikasiScreen(
                 shape = RoundedCornerShape(23.dp)
             ) {
                 Text(
-                    text = if (isSaved) "Preferensi Disimpan!" else "Simpan Preferensi",
+                    text = if (uiState.isSaved) "Preferensi Disimpan!" else "Simpan Preferensi",
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
@@ -254,23 +227,21 @@ fun NotifikasiScreen(
         }
     }
 
-    if (showQuietTimeDialog) {
+    if (uiState.showQuietTimeDialog) {
         val presets = listOf("21.00 – 06.00", "22.00 – 07.00", "23.00 – 07.00", "00.00 – 08.00")
         AlertDialog(
-            onDismissRequest = { showQuietTimeDialog = false },
+            onDismissRequest = { viewModel.onQuietTimeDialogDismissed() },
             containerColor = CardDark,
             title = { Text("Atur Waktu Tenang", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     presets.forEach { range ->
-                        val selected = range == quietTimeRange
+                        val selected = range == settings.quietTimeRange
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    quietTimeRange = range
-                                    savePrefsNow()
-                                    showQuietTimeDialog = false
+                                    viewModel.onQuietTimeRangeSelected(range)
                                     onShowMessage("Waktu tenang diatur ke $range")
                                 },
                             color = if (selected) MintPrimary else InputBg,
@@ -288,7 +259,7 @@ fun NotifikasiScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showQuietTimeDialog = false }) { Text("Tutup", color = CyanAccent) }
+                TextButton(onClick = { viewModel.onQuietTimeDialogDismissed() }) { Text("Tutup", color = CyanAccent) }
             }
         )
     }

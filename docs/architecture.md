@@ -1,11 +1,11 @@
 # Architecture
 
 LITERATE is a single-module Android app (`:app`, `com.literate.novel`)
-written in Kotlin with Jetpack Compose (Material 3). There is no MVVM
-layer, no dependency injection and no ViewModel — state lives in
-singleton objects and repositories, and Compose screens read them
-directly. That is the honest current state, not a design goal: see
-"Known limitations" below.
+written in Kotlin with Jetpack Compose (Material 3). There is no
+dependency injection framework. State historically lived in singleton
+objects that Compose screens read directly; that is being migrated
+screen by screen to ViewModels — see "UI state pattern" below and
+"Known limitations" for what has not moved yet.
 
 ## Module and package map
 
@@ -19,6 +19,7 @@ com.literate.novel/
 │   ├── components/              # Reusable Compose widgets
 │   ├── dialogs/                 # Auth, bookmark, rating dialogs
 │   ├── screens/                 # One file per screen
+│   ├── viewmodel/               # Screen ViewModels + UiState (migration in progress)
 │   └── theme/                   # Material 3 colour tokens (Color.kt, Theme.kt)
 ├── notifications/               # Local notification helpers
 └── res/                         # Android resources (drawables, strings, themes)
@@ -84,6 +85,50 @@ allowlist for the URLs these clients fetch — see `SECURITY.md`.
 `LiterateNotificationManager`, `LiterateNotificationReceiver`,
 `LiterateNotificationScheduler` — local notification helpers.
 
+## UI state pattern
+
+New and migrated screens follow one pattern, based on the official
+Android app-architecture guidance (UI layer, ViewModel, unidirectional
+data flow). `NotifikasiScreen` + `NotifikasiViewModel` is the pilot;
+copy its shape, not the singleton access in unmigrated screens.
+
+- One `StateFlow<XUiState>` per screen. `XUiState` is an immutable
+  `data class`; loading/error/message are fields, not separate flows,
+  unless the data is genuinely unrelated.
+- The ViewModel is the writer of its screen's state. The composable
+  renders `UiState` and forwards events; it never reads or writes
+  singleton repositories (`NovelRepository`, `SupabaseSync`,
+  `GuestStorage`, `ComicRepository`) directly. A migrated screen that
+  reintroduces a singleton import fails review.
+- Events are plain verb functions on the ViewModel
+  (`onNewChapterChange`, `onSaveClick`), not a sealed Intent/MVI
+  hierarchy. One-shot effects (snackbar text, navigation) stay in the
+  composable or as state fields the UI consumes and clears.
+- Platform effects that need an Activity (permission launchers, file
+  pickers) stay in the composable; only their results are forwarded
+  to the ViewModel as events.
+- Dependencies are constructor-injected lambdas/interfaces, plus a
+  small manual `factory()` (`viewModelFactory { initializer { } }`)
+  when a Context-bound collaborator is needed. A collaborator that
+  must never be skipped (e.g. schedule sync) has no default, so
+  forgetting it fails compilation instead of failing silently.
+  Defaults that point at a legacy singleton are a strangler
+  transition only; the target shape is a repository interface behind
+  the same seams. No Hilt until manual factories demonstrably hurt;
+  introducing DI mid-migration mixes two changes.
+- There is no NavHost yet, so ViewModels are Activity-scoped and
+  outlive one visit to their screen. A screen whose underlying data
+  can change elsewhere (cloud sync, account reset) refreshes on entry
+  (`LaunchedEffect(Unit) { viewModel.onRefresh() }`) so it never
+  renders or overwrites newer data with a stale copy.
+- Every migrated screen ships JVM unit tests for its ViewModel with
+  fake seams, asserting `uiState.value` after each event.
+
+Migration order (strangler, one screen per PR, no visible behaviour
+change): Notifikasi (done, pilot) → Privasi → Perpustakaan → Detail →
+Reader last. The singleton behind a migrated screen is replaced only
+after the screen no longer reads it directly.
+
 ## Data flow
 
 ```mermaid
@@ -145,12 +190,11 @@ flowchart TD
 
 ## Known limitations
 
-- **No ViewModel / DI / MVVM.** Singleton objects hold state. Do not
-  mistake this for a pattern to copy into new code — new screens should
-  keep state as local as possible until a ViewModel layer exists.
-- **No tests.** There is no `src/test` or `src/androidTest` directory.
-  CI runs the (vacuous) unit-test job so the gate exists when the first
-  test lands.
+- **Singleton state, migrating.** Most screens still read singleton
+  objects directly; only migrated screens (see "UI state pattern")
+  have ViewModels. Do not copy singleton access into new code.
+- **Thin tests.** Unit tests cover the updater policy/asset selection
+  and migrated ViewModels only; repositories and sync are untested.
 - **God objects.** `NovelRepository` (~2,150 lines) and `SupabaseSync`
   (~1,750 lines) are the two largest files; split them before adding
   more responsibilities to either.
