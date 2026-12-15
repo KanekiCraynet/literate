@@ -195,15 +195,20 @@ android {
 
 // Per-ABI versionCode (scheme documented at baseVersionCode above).
 // The universal output has no ABI filter and keeps base*10.
-android.applicationVariants.all {
-    outputs.all {
-        val abi = filters.find {
-            it.filterType == com.android.build.OutputFile.ABI
-        }?.identifier
-        versionCodeOverride = baseVersionCode * 10 + when (abi) {
-            "armeabi-v7a" -> 1
-            "arm64-v8a" -> 2
-            else -> 0
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.find {
+                it.filterType ==
+                    com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }?.identifier
+            output.versionCode.set(
+                baseVersionCode * 10 + when (abi) {
+                    "armeabi-v7a" -> 1
+                    "arm64-v8a" -> 2
+                    else -> 0
+                }
+            )
         }
     }
 }
