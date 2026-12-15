@@ -240,20 +240,67 @@ class PerpustakaanViewModelTest {
     }
 
     @Test
+    fun `collector is gated to the active tab`() {
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        var loads = 0
+        val vm = viewModel(
+            load = {
+                loads++
+                sampleData().copy(collectionCount = loads)
+            },
+            changes = changes
+        )
+        // Constructor load only; no collection before activation.
+        assertEquals(1, loads)
+        changes.tryEmit(Unit)
+        assertEquals(1, loads)
+
+        // Activation reloads once and starts collecting; the
+        // snapshotFlow initial emission is dropped, not reloaded.
+        vm.onActiveTabChange(true)
+        assertEquals(2, loads)
+        changes.tryEmit(Unit)
+        assertEquals(2, loads)
+        changes.tryEmit(Unit)
+        assertEquals(3, loads)
+        assertEquals(3, vm.uiState.value.data.collectionCount)
+
+        // Leaving the tab cancels collection.
+        vm.onActiveTabChange(false)
+        changes.tryEmit(Unit)
+        assertEquals(3, loads)
+
+        // Reactivation reloads and collects again.
+        vm.onActiveTabChange(true)
+        assertEquals(4, loads)
+        changes.tryEmit(Unit)
+        assertEquals(4, loads)
+        changes.tryEmit(Unit)
+        assertEquals(5, loads)
+    }
+
+    @Test
     fun `library changes reload, but never reorder mid-drag`() {
         val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
         var loads = 0
         val vm = viewModel(
             load = {
                 loads++
-                sampleData(
-                    savedOrderKeys =
-                        if (loads == 1) listOf("n_b", "c_x")
-                        else listOf("c_x", "n_b")
-                )
+                // Loads: 1 constructor, 2 activation, 3 first
+                // change, 4 change mid-drag. The mid-drag load
+                // returns a different order than the state holds,
+                // so the assert below fails if the guard is absent.
+                val order = when (loads) {
+                    1, 2, 4 -> listOf("n_b", "c_x")
+                    else -> listOf("c_x", "n_b")
+                }
+                sampleData(savedOrderKeys = order)
+                    .copy(collectionCount = loads)
             },
             changes = changes
         )
+        vm.onActiveTabChange(true)
+        changes.tryEmit(Unit) // initial emission, dropped
         changes.tryEmit(Unit)
         assertEquals(
             listOf("c_x", "n_b"),
@@ -261,10 +308,41 @@ class PerpustakaanViewModelTest {
         )
         vm.onDraggingSavedChange(true)
         changes.tryEmit(Unit)
-        // Order stays put while dragging even though data reloaded.
+        // Data reloaded (count proves it) but the order the load
+        // returned, n_b/c_x, must not replace the dragged order.
+        assertEquals(4, vm.uiState.value.data.collectionCount)
         assertEquals(
             listOf("c_x", "n_b"),
             vm.uiState.value.data.orderedKeys
+        )
+    }
+
+    @Test
+    fun `reload prunes selections for removed items`() {
+        var loads = 0
+        val vm = viewModel(load = {
+            loads++
+            if (loads == 1) {
+                sampleData()
+            } else {
+                // c_x removed elsewhere (e.g. cloud sync).
+                sampleData(savedOrderKeys = listOf("n_b")).copy(
+                    savedItemMap = sampleData().savedItemMap
+                        .filterKeys { it == "n_b" },
+                    orderedKeys = listOf("n_b")
+                )
+            }
+        })
+        vm.onManageSavedToggle()
+        vm.onToggleSelectAllSaved()
+        assertEquals(
+            setOf("n_b", "c_x"),
+            vm.uiState.value.selectedSavedKeys
+        )
+        vm.onRefresh()
+        assertEquals(
+            setOf("n_b"),
+            vm.uiState.value.selectedSavedKeys
         )
     }
 

@@ -79,7 +79,8 @@ fun PerpustakaanScreen(
         }
     }
 
-    LaunchedEffect(Unit) { viewModel.onRefresh() }
+    // Activation is this tab's entry refresh: it reloads and starts
+    // the change collector, gated to while the tab is active.
     LaunchedEffect(isActiveTab) { viewModel.onActiveTabChange(isActiveTab) }
 
     LazyColumn(

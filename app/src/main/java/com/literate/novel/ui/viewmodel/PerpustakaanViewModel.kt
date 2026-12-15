@@ -11,10 +11,12 @@ import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.components.CollectionGridItem
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -32,7 +34,11 @@ import kotlinx.coroutines.launch
  * elsewhere), so the default [libraryChanges] seam bridges the
  * singletons' Compose snapshot state into a Flow and the ViewModel
  * reloads on every change, matching the recomposition the screen
- * relied on pre-ViewModel.
+ * relied on pre-ViewModel. Collection is gated to the active tab:
+ * this ViewModel is Activity-scoped, and collecting while another
+ * tab is visible would pay a full reload on the main thread for
+ * background catalogue enrichment the user cannot see. Activation
+ * reloads once and starts collecting; leaving the tab cancels.
  */
 data class PerpustakaanData(
     val readingNovels: List<Novel> = emptyList(),
@@ -164,7 +170,7 @@ class PerpustakaanViewModel(
     private val ensureComicRegistered:
         (GuestStorage.ComicProgressEntry) -> Unit =
         { ComicRepository.ensureComicRegistered(it) },
-    libraryChanges: Flow<Unit> = snapshotFlow {
+    private val libraryChanges: Flow<Unit> = snapshotFlow {
         listOf(
             NovelRepository.novels,
             NovelRepository.remoteNovels,
@@ -179,14 +185,12 @@ class PerpustakaanViewModel(
     )
     val uiState: StateFlow<PerpustakaanUiState> = _uiState.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            libraryChanges.collect { reloadLibrary() }
-        }
-    }
+    private var changesJob: Job? = null
 
     /**
-     * Refresh on entry, as with the overlay screens. Filter, manage
+     * Explicit reload. Entry refresh for this tab is
+     * [onActiveTabChange] with `true`, which also starts the change
+     * collector; the screen does not call both. Filter, manage
      * mode, and selection are not reset: this tab lives in a pager,
      * so pre-ViewModel remember state survived tab switches too.
      */
@@ -195,7 +199,17 @@ class PerpustakaanViewModel(
     fun onActiveTabChange(isActive: Boolean) {
         if (isActive) {
             refreshCollections()
+            // Collect before reloading so a change landing during
+            // the reload is not lost; drop(1) skips the snapshotFlow
+            // initial emission, which the reload already covers.
+            changesJob?.cancel()
+            changesJob = viewModelScope.launch {
+                libraryChanges.drop(1).collect { reloadLibrary() }
+            }
+            reloadLibrary()
         } else {
+            changesJob?.cancel()
+            changesJob = null
             // Leaving the tab exits manage mode, as before.
             _uiState.update { state ->
                 if (state.isManagingSaved) {
@@ -318,7 +332,13 @@ class PerpustakaanViewModel(
             } else {
                 loaded
             }
-            state.copy(data = data)
+            state.copy(
+                data = data,
+                // Prune ghost selections: an item removed by cloud
+                // sync must not stay selected or counted.
+                selectedSavedKeys = state.selectedSavedKeys
+                    .intersect(data.orderedKeys.toSet())
+            )
         }
     }
 }
