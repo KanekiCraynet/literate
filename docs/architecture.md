@@ -140,8 +140,21 @@ copy its shape, not the singleton access in unmigrated screens.
 - Every migrated screen ships JVM unit tests for its ViewModel with
   fake seams, asserting `uiState.value` after each event.
 
+- Detail overlay variant: an AnimatedContent overlay whose view key
+  carries an entity id composes the outgoing and incoming screens
+  together during the transition, so its ViewModel is keyed per
+  entity (`viewModel(key = "detail_<novelId>")`) instead of one
+  Activity-scoped instance reset per entity — a reset would make the
+  outgoing screen render the incoming entity. Keyed instances stay
+  in the Activity store for the session, so dispose cancels
+  collection and resets transient state (dialogs, queries,
+  spoilers) to match the pre-ViewModel remember reset. Data that
+  changes while visible (chapter loading, downloads, bookmark and
+  review edits) uses the same snapshotFlow bridge as Perpustakaan,
+  gated to entry/dispose with the initial emission as entry reload.
+
 Migration order (strangler, one screen per PR, no visible behaviour
-change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail →
+change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail (done) →
 Reader last. The singleton behind a migrated screen is replaced only
 after the screen no longer reads it directly.
 
