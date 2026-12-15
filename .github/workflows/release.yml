@@ -12,10 +12,14 @@
 #
 # Versioning: derived from the tag itself, never from the GitHub API or
 # from run_number (the old MAJ*100+MIN*10+PAT+1 arithmetic wrapped at 10
-# and collided across branches). v1.2.3 -> versionName "1.2.3",
-# versionCode 1*10000 + 2*100 + 3 = 10203. A malformed tag fails loudly,
-# and so does any tag whose MINOR or PATCH component is >= 100 (the
-# scheme only stays collision-free below 100).
+# and collided across branches). v1.2.3 -> versionName "1.2.3", base
+# versionCode 1*10000 + 2*100 + 3 = 10203. The shipped versionCode is
+# base*10 + abiIndex (universal/AAB = 0, armeabi-v7a = 1, arm64-v8a = 2,
+# applied in app/build.gradle.kts) because the release ships per-ABI
+# split APKs plus a universal fallback, and every variant needs a
+# unique, monotonically rising code. A malformed tag fails loudly, and
+# so does any tag whose MINOR or PATCH component is >= 100 (the scheme
+# only stays collision-free below 100).
 #
 # Dispatch safety: the tag name and the ref are never interpolated into
 # a shell script (script injection via a crafted tag). Both arrive via
@@ -35,9 +39,15 @@
 # local release builds (see app/build.gradle.kts).
 #
 # Verification: after the build, before anything is staged or
-# published, the APK signature is checked with apksigner and its
-# versionCode/versionName (read back with aapt2) must match the tag.
-# A mismatch fails the run; nothing is published.
+# published, every APK's signature is checked with apksigner and its
+# versionCode/versionName (read back with aapt2) must match the tag
+# and its ABI variant. A mismatch fails the run; nothing is published.
+#
+# Split APKs: assembleRelease produces arm64-v8a and armeabi-v7a split
+# APKs plus a universal fallback (splits.abi in app/build.gradle.kts),
+# staged as LITERATE-<tag>-<abi>.apk and LITERATE-<tag>.apk. The AAB is
+# unaffected (Play splits it at delivery). AppUpdater selects the
+# asset matching the device ABI, falling back to universal.
 #
 # Provenance: every release asset is attested with
 # actions/attest-build-provenance (Sigstore/SLSA provenance, verifiable
@@ -269,39 +279,55 @@ jobs:
       # into the APK (read back with aapt2) must match the tag. The
       # runner image ships the Android SDK; use its newest build-tools.
       # Only the certificate fingerprint is printed, never a secret.
-      - name: Verify signed APK
+      - name: Verify signed APKs
         env:
           EXPECTED_VERSION_NAME: ${{ steps.version.outputs.version }}
-          EXPECTED_VERSION_CODE: ${{ steps.version.outputs.version-code }}
+          BASE_VERSION_CODE: ${{ steps.version.outputs.version-code }}
         run: |
-          APK="app/build/outputs/apk/release/app-release.apk"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           if [ -z "$SDK" ] || [ ! -d "$SDK/build-tools" ]; then
-            echo "::error::Android SDK build-tools not found (ANDROID_HOME='$SDK'); cannot verify the APK."
+            echo "::error::Android SDK build-tools not found (ANDROID_HOME='$SDK'); cannot verify the APKs."
             exit 1
           fi
           BUILD_TOOLS="$(ls -d "$SDK"/build-tools/*/ | sort -V | tail -n 1)"
           echo "Using build-tools: $BUILD_TOOLS"
-          "${BUILD_TOOLS}apksigner" verify --print-certs "$APK"
-          BADGING="$("${BUILD_TOOLS}aapt2" dump badging "$APK" | head -n 1)"
-          echo "$BADGING"
-          APK_VERSION_CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
-          APK_VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-          if [ "$APK_VERSION_CODE" != "$EXPECTED_VERSION_CODE" ] || [ "$APK_VERSION_NAME" != "$EXPECTED_VERSION_NAME" ]; then
-            echo "::error::APK version mismatch: APK has versionName='$APK_VERSION_NAME' versionCode='$APK_VERSION_CODE', tag expects versionName='$EXPECTED_VERSION_NAME' versionCode='$EXPECTED_VERSION_CODE'. Nothing is published."
-            exit 1
-          fi
-          echo "APK verified: signature valid, versionName $APK_VERSION_NAME, versionCode $APK_VERSION_CODE."
+          # file:abiIndex pairs; shipped versionCode = base*10 + abiIndex
+          # (universal = 0, armeabi-v7a = 1, arm64-v8a = 2).
+          for PAIR in "app-universal-release.apk:0" "app-armeabi-v7a-release.apk:1" "app-arm64-v8a-release.apk:2"; do
+            APK="app/build/outputs/apk/release/${PAIR%%:*}"
+            EXPECTED_VERSION_CODE=$((BASE_VERSION_CODE * 10 + ${PAIR##*:}))
+            if [ ! -f "$APK" ]; then
+              echo "::error::Expected APK $APK not found; split build output changed. Nothing is published."
+              exit 1
+            fi
+            "${BUILD_TOOLS}apksigner" verify --print-certs "$APK"
+            BADGING="$("${BUILD_TOOLS}aapt2" dump badging "$APK" | head -n 1)"
+            echo "$APK: $BADGING"
+            APK_VERSION_CODE="$(printf '%s' "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
+            APK_VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+            if [ "$APK_VERSION_CODE" != "$EXPECTED_VERSION_CODE" ] || [ "$APK_VERSION_NAME" != "$EXPECTED_VERSION_NAME" ]; then
+              echo "::error::APK version mismatch in $APK: APK has versionName='$APK_VERSION_NAME' versionCode='$APK_VERSION_CODE', expected versionName='$EXPECTED_VERSION_NAME' versionCode='$EXPECTED_VERSION_CODE'. Nothing is published."
+              exit 1
+            fi
+            echo "Verified $APK: signature valid, versionName $APK_VERSION_NAME, versionCode $APK_VERSION_CODE."
+          done
 
-      # Stage both artifacts plus a checksum file in dist/ so the artifact
+      # Stage all artifacts plus a checksum file in dist/ so the artifact
       # upload, the attestation and the GitHub Release all use the same files.
+      # Asset names are the contract AppUpdater selects by ABI:
+      # LITERATE-<tag>-<abi>.apk splits, LITERATE-<tag>.apk universal.
       - name: Stage release files + checksums
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/LITERATE-${{ steps.version.outputs.tag }}.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "dist/LITERATE-${{ steps.version.outputs.tag }}.aab"
-          (cd dist && sha256sum "LITERATE-${{ steps.version.outputs.tag }}.apk" "LITERATE-${{ steps.version.outputs.tag }}.aab" > SHA256SUMS.txt)
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/LITERATE-${TAG}-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "dist/LITERATE-${TAG}-armeabi-v7a.apk"
+          cp app/build/outputs/apk/release/app-universal-release.apk "dist/LITERATE-${TAG}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/LITERATE-${TAG}.aab"
+          (cd dist && sha256sum "LITERATE-${TAG}-arm64-v8a.apk" "LITERATE-${TAG}-armeabi-v7a.apk" "LITERATE-${TAG}.apk" "LITERATE-${TAG}.aab" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+          ls -la dist
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -354,14 +380,18 @@ jobs:
           target_commitish: ${{ needs.build.outputs.sha }}
           name: LITERATE ${{ needs.build.outputs.tag }}
           body: |
-            Release **${{ needs.build.outputs.tag }}** (versionCode ${{ needs.build.outputs.version-code }}), built from commit ${{ needs.build.outputs.sha }}.
+            Release **${{ needs.build.outputs.tag }}** (base versionCode ${{ needs.build.outputs.version-code }}; shipped versionCode is base*10 + ABI index), built from commit ${{ needs.build.outputs.sha }}.
 
-            - **LITERATE-${{ needs.build.outputs.tag }}.apk** — install directly on an Android phone.
+            - **LITERATE-${{ needs.build.outputs.tag }}-arm64-v8a.apk** — most modern phones (64-bit ARM). Smallest download.
+            - **LITERATE-${{ needs.build.outputs.tag }}-armeabi-v7a.apk** — older 32-bit ARM phones.
+            - **LITERATE-${{ needs.build.outputs.tag }}.apk** — universal APK for any architecture, if unsure.
             - **LITERATE-${{ needs.build.outputs.tag }}.aab** — Android App Bundle for Google Play upload.
-            - **SHA256SUMS.txt** — SHA-256 checksums for the APK and AAB. Verify with `sha256sum -c SHA256SUMS.txt`.
+            - **SHA256SUMS.txt** — SHA-256 checksums for the APKs and AAB. Verify with `sha256sum -c SHA256SUMS.txt`.
 
-            Build provenance (Sigstore/SLSA) is attached to the APK and AAB — verify with `gh attestation verify <file> --repo <owner>/<repo>`.
+            Build provenance (Sigstore/SLSA) is attached to the APKs and AAB — verify with `gh attestation verify <file> --repo <owner>/<repo>`.
           files: |
+            dist/LITERATE-${{ needs.build.outputs.tag }}-arm64-v8a.apk
+            dist/LITERATE-${{ needs.build.outputs.tag }}-armeabi-v7a.apk
             dist/LITERATE-${{ needs.build.outputs.tag }}.apk
             dist/LITERATE-${{ needs.build.outputs.tag }}.aab
             dist/SHA256SUMS.txt

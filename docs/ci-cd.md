@@ -118,9 +118,12 @@ git push origin v1.2.0
 ```
 
 Pushing the tag triggers Release CI: it builds the signed release,
-attests the APK and AAB with Sigstore/SLSA provenance, writes
-`SHA256SUMS.txt`, and creates a GitHub Release with all three files as
-assets.
+attests the APKs and AAB with Sigstore/SLSA provenance, writes
+`SHA256SUMS.txt`, and creates a GitHub Release with all files as
+assets. The release ships per-ABI split APKs
+(`LITERATE-<tag>-arm64-v8a.apk`, `LITERATE-<tag>-armeabi-v7a.apk`)
+plus a universal fallback (`LITERATE-<tag>.apk`); the in-app updater
+selects the asset matching the device ABI (`ApkAssetSelector`).
 
 > **Do not tag a commit that has not been reviewed or has not passed
 > CI.** A tag is a release trigger — once pushed, the APK is built and
@@ -150,10 +153,10 @@ no dry-run.
 
 ### Verifying a release
 
-The workflow verifies the APK itself before publishing: `apksigner
+The workflow verifies every APK itself before publishing: `apksigner
 verify --print-certs` must pass, and the `versionCode`/`versionName`
-read back from the APK with `aapt2` must match the tag, or the run
-fails and nothing is published.
+read back from each APK with `aapt2` must match the tag and its ABI
+variant, or the run fails and nothing is published.
 
 Each release ships `SHA256SUMS.txt` and a Sigstore attestation:
 
@@ -173,8 +176,11 @@ from `run_number`:
 - The tag must match `^vMAJOR.MINOR.PATCH$` (e.g. `v1.2.3`). A tag that
   does not match fails the workflow with a clear message.
 - `versionName` = `MAJOR.MINOR.PATCH` (tag `v1.2.3` → `"1.2.3"`).
-- `versionCode` = `MAJOR * 10000 + MINOR * 100 + PATCH`
-  (tag `v1.2.3` → `10203`).
+- Base `versionCode` = `MAJOR * 10000 + MINOR * 100 + PATCH`
+  (tag `v1.2.3` → `10203`). The shipped `versionCode` is
+  `base * 10 + abiIndex` (universal/AAB = 0, armeabi-v7a = 1,
+  arm64-v8a = 2, applied in `app/build.gradle.kts`) so each split APK
+  has a unique, monotonically rising code.
 - If the computed `versionCode` exceeds Android's maximum
   (`2100000000`), the workflow fails.
 
@@ -185,7 +191,8 @@ equals `v2.0.0` (`20000`). The workflow fails explicitly if any
 component is ≥ 100 — never release a version with a component ≥ 100.
 
 Local defaults when no `-P` properties are given (see
-`app/build.gradle.kts`): `versionCode = 4`, `versionName = "1.0.3"`.
+`app/build.gradle.kts`): base `versionCode = 4` (shipped `40`–`42`),
+`versionName = "1.0.3"`.
 The tag is the source of truth for releases; keep `CHANGELOG.md`
 in sync — each release gets a `## [X.Y.Z] - YYYY-MM-DD` entry.
 

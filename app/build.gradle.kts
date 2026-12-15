@@ -60,6 +60,15 @@ val releaseStorePassword = (System.getenv("LITERATE_STORE_PASS") ?: "").trim()
 val releaseKeyPassword = (System.getenv("LITERATE_KEY_PASS") ?: "").trim()
 val releaseKeystoreFile = rootProject.file("app/literate-release.jks")
 
+// Base versionCode from the release tag (workflow passes
+// MAJOR*10000 + MINOR*100 + PATCH, e.g. v1.4.0 -> 10400). The shipped
+// versionCode is base*10 + abiIndex (universal/AAB = 0, armeabi-v7a = 1,
+// arm64-v8a = 2) so every split APK has a unique, monotonically rising
+// code and no variant ever goes backwards across releases: the first
+// split release already exceeds the last universal-only release
+// (v1.3.0 = 10300) on every variant. See docs/ci-cd.md.
+val baseVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 4
+
 android {
     namespace = "com.literate.novel"
     compileSdk = 34
@@ -68,7 +77,7 @@ android {
         applicationId = "com.literate.novel"
         minSdk = 24
         targetSdk = 34
-        versionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull() ?: 4
+        versionCode = baseVersionCode * 10
         versionName = project.findProperty("versionName")?.toString()?.takeIf { it.isNotBlank() } ?: "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -93,6 +102,22 @@ android {
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
+        }
+    }
+
+    // Per-ABI split APKs for GitHub Release sideload distribution: the
+    // ML Kit Translate native library is ~28 MB across both ABIs, and a
+    // universal APK forces every device to download, extract and scan
+    // the foreign architecture too. Splits are ignored for the AAB
+    // (Play splits it at delivery), and the universal APK is still
+    // built as a fallback. AppUpdater picks the asset matching
+    // Build.SUPPORTED_ABIS (see ApkAssetSelector).
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = true
         }
     }
 
@@ -164,6 +189,21 @@ android {
                 "/META-INF/versions/**",
                 "DebugProbesKt.bin"
             )
+        }
+    }
+}
+
+// Per-ABI versionCode (scheme documented at baseVersionCode above).
+// The universal output has no ABI filter and keeps base*10.
+android.applicationVariants.all {
+    outputs.all {
+        val abi = filters.find {
+            it.filterType == com.android.build.OutputFile.ABI
+        }?.identifier
+        versionCodeOverride = baseVersionCode * 10 + when (abi) {
+            "armeabi-v7a" -> 1
+            "arm64-v8a" -> 2
+            else -> 0
         }
     }
 }
@@ -251,4 +291,6 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
+
+    testImplementation("junit:junit:4.13.2")
 }
