@@ -71,7 +71,7 @@ fun DetailNovelScreen(
     LaunchedEffect(uiState.message?.id) {
         uiState.message?.let {
             onShowMessage(it.text)
-            viewModel.onMessageShown()
+            viewModel.onMessageShown(it.id)
         }
     }
 
@@ -339,6 +339,11 @@ fun DetailNovelScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
+                // Translation starts only once the synopsis item
+                // composes, matching the pre-ViewModel effect.
+                LaunchedEffect(novel.id, novel.synopsis) {
+                    viewModel.onSynopsisVisible()
+                }
                 SectionHeader(title = "Sinopsis")
                 Spacer(modifier = Modifier.height(8.dp))
                 val displaySynopsis = uiState.displaySynopsis

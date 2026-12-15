@@ -4,6 +4,7 @@ import com.literate.novel.data.ChapterItem
 import com.literate.novel.data.Novel
 import com.literate.novel.data.ReadingProgress
 import com.literate.novel.data.ReviewItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -89,6 +90,7 @@ class DetailNovelViewModelTest {
         helpful: MutableList<Pair<String, String>> = mutableListOf(),
         downloads: MutableList<Int> = mutableListOf(),
         downloadOk: Boolean = true,
+        download: (suspend (String, ChapterItem) -> Boolean)? = null,
         cached: String? = null,
         translate: suspend (String, String) -> String =
             { _, _ -> "terjemahan" },
@@ -101,7 +103,7 @@ class DetailNovelViewModelTest {
             true
         },
         toggleReviewHelpful = { nid, rid -> helpful += nid to rid },
-        downloadChapter = { _, chapter ->
+        downloadChapter = download ?: { _, chapter ->
             downloads += chapter.number
             downloadOk
         },
@@ -261,6 +263,7 @@ class DetailNovelViewModelTest {
     fun `download skips downloaded and downloading, else messages`() {
         val downloads = mutableListOf<Int>()
         val vm = viewModel(downloads = downloads)
+        vm.onEntry()
         vm.onDownloadChapter(ChapterItem(1, "Chapter 1"))
         vm.onDownloadChapter(ChapterItem(2, "Chapter 2"))
         assertTrue(downloads.isEmpty())
@@ -270,13 +273,17 @@ class DetailNovelViewModelTest {
             "Chapter 3 berhasil diunduh!",
             vm.uiState.value.message?.text
         )
-        vm.onMessageShown()
+        val shownId = vm.uiState.value.message!!.id
+        vm.onMessageShown(shownId + 1)
+        assertEquals(shownId, vm.uiState.value.message?.id)
+        vm.onMessageShown(shownId)
         assertNull(vm.uiState.value.message)
     }
 
     @Test
     fun `download failure messages`() {
         val vm = viewModel(downloadOk = false)
+        vm.onEntry()
         vm.onDownloadChapter(ChapterItem(3, "Chapter 3"))
         assertEquals(
             "Gagal mengunduh Chapter 3",
@@ -288,6 +295,7 @@ class DetailNovelViewModelTest {
     fun `review spoiler reveals first, then helpful`() {
         val helpful = mutableListOf<Pair<String, String>>()
         val vm = viewModel(helpful = helpful)
+        vm.onEntry()
         vm.onReviewClick("r1", isSpoiler = true)
         assertEquals(setOf("r1"), vm.uiState.value.revealedSpoilers)
         assertTrue(helpful.isEmpty())
@@ -319,7 +327,14 @@ class DetailNovelViewModelTest {
             },
             translate = { _, _ -> translateCalls++; "dunia" }
         )
+        // Not translated until the synopsis item composes.
+        assertEquals(0, translateCalls)
+        assertEquals(
+            "Memuat sinopsis...", vm.uiState.value.displaySynopsis
+        )
+        vm.onSynopsisVisible()
         assertEquals("dunia", vm.uiState.value.displaySynopsis)
+        vm.onSynopsisVisible()
         assertEquals(1, translateCalls)
     }
 
@@ -338,6 +353,90 @@ class DetailNovelViewModelTest {
         )
         assertTrue(needsSynopsisTranslation(english))
         assertFalse(needsSynopsisTranslation(novel("a")))
+    }
+
+    @Test
+    fun `download finishing after leave posts no stale message`() {
+        val gate = CompletableDeferred<Boolean>()
+        val vm = viewModel(download = { _, _ -> gate.await() })
+        vm.onEntry()
+        vm.onDownloadChapter(ChapterItem(3, "Chapter 3"))
+        vm.onLeave()
+        gate.complete(true)
+        assertNull(vm.uiState.value.message)
+        vm.onEntry()
+        assertNull(vm.uiState.value.message)
+    }
+
+    @Test
+    fun `synopsis failure retries on next visibility`() {
+        var translateCalls = 0
+        val english = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = viewModel(
+            load = {
+                buildDetailNovelData(
+                    requestedId = it, novel = english,
+                    catalogue = listOf(english),
+                    normalizeGenre = { g -> g },
+                    isLoadingChapters = false,
+                    hasMoreChapters = false,
+                    downloadedChapters = emptySet(),
+                    downloadingChapters = emptySet()
+                )
+            },
+            translate = { _, _ ->
+                translateCalls++
+                if (translateCalls == 1) "" else "dunia"
+            },
+            changes = { changes }
+        )
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
+        // Reload while still visible does not hammer a failure.
+        changes.tryEmit(Unit)
+        assertEquals(1, translateCalls)
+        vm.onLeave()
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+    }
+
+    @Test
+    fun `stale synopsis translation is dropped`() {
+        val gate = CompletableDeferred<String>()
+        var current = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = viewModel(
+            load = {
+                buildDetailNovelData(
+                    requestedId = it, novel = current,
+                    catalogue = listOf(current),
+                    normalizeGenre = { g -> g },
+                    isLoadingChapters = false,
+                    hasMoreChapters = false,
+                    downloadedChapters = emptySet(),
+                    downloadingChapters = emptySet()
+                )
+            },
+            translate = { _, _ -> gate.await() },
+            changes = { changes }
+        )
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        current = novel("a", synopsis = "Sinopsis baru")
+        changes.tryEmit(Unit)
+        assertEquals("Sinopsis baru", vm.uiState.value.displaySynopsis)
+        gate.complete("terjemahan basi")
+        assertEquals("Sinopsis baru", vm.uiState.value.displaySynopsis)
     }
 
     @Test

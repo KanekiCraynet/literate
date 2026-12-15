@@ -145,7 +145,10 @@ copy its shape, not the singleton access in unmigrated screens.
   together during the transition, so its ViewModel is keyed per
   entity (`viewModel(key = "detail_<novelId>")`) instead of one
   Activity-scoped instance reset per entity — a reset would make the
-  outgoing screen render the incoming entity. Keyed instances stay
+  outgoing screen render the incoming entity. Keying alone is not
+  enough: the id passed to the screen must be derived from the
+  AnimatedContent view key, not current navigation state, or the
+  outgoing composition receives the incoming id. Keyed instances stay
   in the Activity store for the session, so dispose cancels
   collection and resets transient state (dialogs, queries,
   spoilers) to match the pre-ViewModel remember reset. Data that

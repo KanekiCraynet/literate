@@ -33,8 +33,11 @@ import kotlinx.coroutines.launch
  * during the transition. A single Activity-scoped ViewModel reset
  * per novel would make the outgoing screen render the incoming
  * novel, so the screen keys this ViewModel per novel id
- * (`viewModel(key = "detail_<novelId>")`): each novel gets its own
- * state and a novel change can never show the previous novel.
+ * (`viewModel(key = "detail_<novelId>")`) and MainActivity derives
+ * the id it passes from the AnimatedContent view key, not from
+ * current navigation state: each composition keeps its own novel
+ * through the transition and a novel change can never show the
+ * previous novel.
  * Keyed instances stay in the Activity store for the session, so
  * [onLeave] cancels collection and resets transient state (dialogs,
  * queries, spoilers) to match the pre-ViewModel remember reset.
@@ -240,18 +243,29 @@ class DetailNovelViewModel(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        DetailNovelUiState(data = loadDetail(novelId))
+        loadDetail(novelId).let { initial ->
+            DetailNovelUiState(
+                data = initial,
+                displaySynopsis = initial?.let {
+                    initialDisplaySynopsis(
+                        it.novel,
+                        cachedSynopsisTranslation(it.novel.id)
+                    )
+                } ?: ""
+            )
+        }
     )
     val uiState: StateFlow<DetailNovelUiState> = _uiState.asStateFlow()
 
     private var changesJob: Job? = null
     private var chaptersRequested = false
     private var synopsisKey: String? = null
+    private var synopsisTranslatedKey: String? = null
+    private var synopsisFailedKey: String? = null
+    private var synopsisTranslatingKey: String? = null
+    private var synopsisVisible = false
+    private var isActive = false
     private var messageCounter = 0L
-
-    init {
-        refreshSynopsis()
-    }
 
     /**
      * Entry: start collecting changes; the seam's initial emission
@@ -261,6 +275,10 @@ class DetailNovelViewModel(
      * LaunchedEffect did, and only once a novel resolves.
      */
     fun onEntry() {
+        isActive = true
+        // A message posted after the previous visit left must not
+        // surface as if it just happened.
+        _uiState.update { it.copy(message = null) }
         changesJob?.cancel()
         changesJob = viewModelScope.launch {
             detailChanges(novelId).collect { reload() }
@@ -269,6 +287,8 @@ class DetailNovelViewModel(
 
     /** Dispose: stop collecting, reset transient state. */
     fun onLeave() {
+        isActive = false
+        synopsisVisible = false
         changesJob?.cancel()
         changesJob = null
         chaptersRequested = false
@@ -353,25 +373,38 @@ class DetailNovelViewModel(
         val id = data.novel.id
         viewModelScope.launch {
             val ok = downloadChapter(id, chapter)
-            messageCounter++
-            _uiState.update {
-                it.copy(
-                    message = DetailMessage(
-                        id = messageCounter,
-                        text = if (ok) {
-                            "${chapter.title} berhasil diunduh!"
-                        } else {
-                            "Gagal mengunduh ${chapter.title}"
-                        }
-                    )
+            // Finishing after dispose must not post a message that
+            // surfaces stale on the next visit; pre-ViewModel the
+            // composition scope died with the screen.
+            if (isActive) {
+                postMessage(
+                    if (ok) {
+                        "${chapter.title} berhasil diunduh!"
+                    } else {
+                        "Gagal mengunduh ${chapter.title}"
+                    }
                 )
+                reload()
             }
-            reload()
         }
     }
 
-    fun onMessageShown() =
-        _uiState.update { it.copy(message = null) }
+    /** Clear only the message that was shown, by id. */
+    fun onMessageShown(id: Long) = _uiState.update { state ->
+        if (state.message?.id == id) {
+            state.copy(message = null)
+        } else {
+            state
+        }
+    }
+
+    private fun postMessage(text: String) {
+        if (!isActive) return
+        messageCounter++
+        _uiState.update {
+            it.copy(message = DetailMessage(messageCounter, text))
+        }
+    }
 
     /**
      * Review tap: a hidden spoiler is revealed; a visible review
@@ -388,14 +421,7 @@ class DetailNovelViewModel(
             }
         } else {
             toggleReviewHelpful(novel.id, reviewId)
-            messageCounter++
-            _uiState.update {
-                it.copy(
-                    message = DetailMessage(
-                        messageCounter, "Ditandai membantu"
-                    )
-                )
-            }
+            postMessage("Ditandai membantu")
             reload()
         }
     }
@@ -414,42 +440,82 @@ class DetailNovelViewModel(
             refreshSynopsis()
         } else if (hadNovel) {
             synopsisKey = null
+            synopsisTranslatedKey = null
+            synopsisFailedKey = null
         }
     }
 
     /**
+     * The synopsis item composed (the user scrolled to it), as the
+     * pre-ViewModel LaunchedEffect inside the LazyColumn item did.
+     * Only then is translation worth its network/ML Kit cost, and
+     * a previous failure is retried on this fresh visibility.
+     */
+    fun onSynopsisVisible() {
+        synopsisVisible = true
+        synopsisFailedKey = null
+        refreshSynopsis()
+    }
+
+    /**
      * Synopsis display follows the resolved novel. Translation is
-     * launched once per (novel, synopsis) pair so catalogue reloads
-     * do not re-translate or flash the loading text.
+     * launched once per (novel, synopsis) pair, and only while the
+     * synopsis is visible, so catalogue reloads do not re-translate
+     * or flash the loading text. A blank/failed result falls back
+     * to the raw text and is retried on the next visibility, not
+     * on every reload.
      */
     private fun refreshSynopsis() {
         val novel = _uiState.value.data?.novel ?: return
         val key = "${novel.id}\n${novel.synopsis}"
-        if (key == synopsisKey) return
-        synopsisKey = key
-        _uiState.update {
-            it.copy(
-                displaySynopsis = initialDisplaySynopsis(
-                    novel, cachedSynopsisTranslation(novel.id)
-                ),
-                isSynopsisOverflowing = false
-            )
+        if (key != synopsisKey) {
+            synopsisKey = key
+            _uiState.update {
+                it.copy(
+                    displaySynopsis = initialDisplaySynopsis(
+                        novel, cachedSynopsisTranslation(novel.id)
+                    ),
+                    isSynopsisOverflowing = false
+                )
+            }
         }
-        if (needsSynopsisTranslation(novel)) {
-            viewModelScope.launch {
-                val translated = translateSynopsis(
-                    novel.synopsis.trim(), "syn_${novel.id}"
-                ).trim()
-                // Drop the result if the novel moved on meanwhile.
-                if (synopsisKey == key) {
-                    _uiState.update {
-                        it.copy(
-                            displaySynopsis = translated.ifBlank {
-                                novel.synopsis
-                            }
-                        )
+        if (!synopsisVisible || !needsSynopsisTranslation(novel) ||
+            key == synopsisTranslatedKey ||
+            key == synopsisFailedKey ||
+            key == synopsisTranslatingKey
+        ) {
+            return
+        }
+        synopsisTranslatingKey = key
+        viewModelScope.launch {
+            val translated = translateSynopsis(
+                novel.synopsis.trim(), "syn_${novel.id}"
+            ).trim()
+            if (synopsisTranslatingKey == key) {
+                synopsisTranslatingKey = null
+            }
+            // Drop the result if the novel moved on meanwhile.
+            if (synopsisKey != key) return@launch
+            if (translated.isBlank()) {
+                synopsisFailedKey = key
+            } else {
+                synopsisTranslatedKey = key
+            }
+            _uiState.update { state ->
+                state.copy(
+                    // A blank result keeps a cached translation
+                    // already on screen; only the loading text
+                    // falls back to the raw synopsis.
+                    displaySynopsis = translated.ifBlank {
+                        if (state.displaySynopsis ==
+                            "Memuat sinopsis..."
+                        ) {
+                            novel.synopsis
+                        } else {
+                            state.displaySynopsis
+                        }
                     }
-                }
+                )
             }
         }
     }
