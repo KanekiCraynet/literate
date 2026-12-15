@@ -4,6 +4,7 @@ import com.literate.novel.data.ChapterItem
 import com.literate.novel.data.Novel
 import com.literate.novel.data.ReadingProgress
 import com.literate.novel.data.ReviewItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -609,6 +610,63 @@ class DetailNovelViewModelTest {
         assertEquals("Sinopsis baru", vm.uiState.value.displaySynopsis)
         gate.complete("terjemahan basi")
         assertEquals("Sinopsis baru", vm.uiState.value.displaySynopsis)
+    }
+
+    @Test
+    fun `synopsis change cancels in-flight translation`() {
+        // English A still translating when the catalogue reload
+        // swaps in English B: A is cancelled (its late finish
+        // would write the per-novel cache), only B is shown.
+        val gate = CompletableDeferred<String>()
+        var translateCalls = 0
+        var firstCancelled = false
+        var current = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = viewModel(
+            load = {
+                buildDetailNovelData(
+                    requestedId = it, novel = current,
+                    catalogue = listOf(current),
+                    normalizeGenre = { g -> g },
+                    isLoadingChapters = false,
+                    hasMoreChapters = false,
+                    downloadedChapters = emptySet(),
+                    downloadingChapters = emptySet()
+                )
+            },
+            translate = { _, _ ->
+                translateCalls++
+                if (translateCalls == 1) {
+                    try {
+                        gate.await()
+                    } catch (e: CancellationException) {
+                        firstCancelled = true
+                        throw e
+                    }
+                } else {
+                    "dunia B"
+                }
+            },
+            changes = { changes }
+        )
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(1, translateCalls)
+        current = novel(
+            "a", synopsis = "the queen and her crown after that"
+        ).copy(originalLanguage = "EN")
+        changes.tryEmit(Unit)
+        assertTrue(firstCancelled)
+        assertEquals(2, translateCalls)
+        assertEquals("dunia B", vm.uiState.value.displaySynopsis)
+        // A's late finish changes nothing.
+        gate.complete("terjemahan A")
+        assertEquals("dunia B", vm.uiState.value.displaySynopsis)
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
     }
 
     @Test

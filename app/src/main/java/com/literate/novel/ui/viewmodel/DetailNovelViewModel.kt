@@ -516,6 +516,12 @@ class DetailNovelViewModel(
         synopsisTranslatingKey = key
         val generation = ++synopsisGeneration
         val raw = novel.synopsis.trim()
+        // Synopsis changed mid-translation: cancel the previous
+        // attempt, as the old LaunchedEffect(novel.synopsis) did.
+        // Its result is dropped by the generation guard, but the
+        // translator writes the per-novel cache before returning,
+        // so a late finish could poison the new synopsis's cache.
+        synopsisJob?.cancel()
         synopsisJob = viewModelScope.launch {
             val translated = try {
                 translateSynopsis(raw, "syn_${novel.id}").trim()
