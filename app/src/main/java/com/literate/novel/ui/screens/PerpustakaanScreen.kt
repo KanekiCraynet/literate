@@ -31,14 +31,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlin.math.roundToInt
-import com.literate.novel.data.BookshelfType
-import com.literate.novel.data.SupabaseSync
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.data.ComicItem
-import com.literate.novel.data.ComicRepository
-import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.Novel
-import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.CollectionGridItem
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.ManageCollectionToolbar
@@ -47,6 +43,7 @@ import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.RatingPill
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
+import com.literate.novel.ui.viewmodel.PerpustakaanViewModel
 
 @Composable
 fun PerpustakaanScreen(
@@ -59,68 +56,31 @@ fun PerpustakaanScreen(
     onComicClick: (String) -> Unit = {},
     onReadComicChapter: (String, Int) -> Unit = { _, _ -> }
 ) {
-    var selectedFilterIndex by remember { mutableStateOf(0) }
-    var isManagingSaved by remember { mutableStateOf(false) }
-    var selectedSavedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val savedOrderKeys = remember {
-        val keys = mutableStateListOf<String>()
-        keys.addAll(GuestStorage.loadSavedOrder())
-        keys
-    }
-    var isDraggingSaved by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isActiveTab) {
-        if (isActiveTab) {
-            SupabaseSync.refreshCollectionsNow()
-        } else if (isManagingSaved) {
-            isManagingSaved = false
-            selectedSavedKeys = emptySet()
-            isDraggingSaved = false
-        }
-    }
-
-    LaunchedEffect(SupabaseSync.collectionOrderVersion) {
-        if (!isDraggingSaved) {
-            savedOrderKeys.clear()
-            savedOrderKeys.addAll(GuestStorage.loadSavedOrder())
-        }
-    }
-
-    val collectionVersion = SupabaseSync.collectionOrderVersion
-    val allBookmarkedNovels = remember(
-        NovelRepository.novels.toList(),
-        NovelRepository.remoteNovels.toList(),
-        collectionVersion
-    ) {
-        (NovelRepository.novels + NovelRepository.remoteNovels)
-            .distinctBy { it.id }
-            .filter { it.bookshelf != null || it.readingProgress != null }
-    }
-    val comicProgressList = remember(
-        ComicRepository.comicBookshelves,
-        collectionVersion
-    ) {
-        GuestStorage.loadAllComicProgress()
-    }
-    val allBookmarkedComics = remember(
-        ComicRepository.comicBookshelves,
-        comicProgressList,
-        collectionVersion
-    ) {
-        val bookmarked = BookshelfType.entries.flatMap { ComicRepository.getBookmarkedComics(it) }
-        val fromProgress = comicProgressList.mapNotNull { entry ->
-            ComicRepository.ensureComicRegistered(entry)
-            ComicRepository.getComicById(entry.comicId)
-        }
-        (bookmarked + fromProgress).distinctBy { it.id }
-    }
-    val savedNovels = allBookmarkedNovels.filter { it.bookshelf == BookshelfType.WANT_TO_READ }
-    val savedComics = allBookmarkedComics.filter {
-        ComicRepository.getComicBookshelf(it.id) == BookshelfType.WANT_TO_READ
-    }
-    val collectionCount = allBookmarkedNovels.size + allBookmarkedComics.size
-    val savedCount = savedNovels.size + savedComics.size
+    val viewModel: PerpustakaanViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectedFilterIndex = uiState.selectedFilterIndex
+    val isManagingSaved = uiState.isManagingSaved
+    val selectedSavedKeys = uiState.selectedSavedKeys
+    val isDraggingSaved = uiState.isDraggingSaved
+    val comicProgressList = uiState.data.comicProgress
+    val collectionCount = uiState.data.collectionCount
+    val savedCount = uiState.data.savedCount
     val filters = listOf("Semua ($collectionCount)", "Disimpan ($savedCount)")
+
+    // The grid mutates this list directly while dragging; it mirrors
+    // the ViewModel's persisted order whenever no drag is in flight.
+    val savedOrderKeys = remember { mutableStateListOf<String>() }
+    LaunchedEffect(uiState.data.savedOrderKeys, isDraggingSaved) {
+        if (!isDraggingSaved &&
+            savedOrderKeys.toList() != uiState.data.savedOrderKeys
+        ) {
+            savedOrderKeys.clear()
+            savedOrderKeys.addAll(uiState.data.savedOrderKeys)
+        }
+    }
+
+    LaunchedEffect(Unit) { viewModel.onRefresh() }
+    LaunchedEffect(isActiveTab) { viewModel.onActiveTabChange(isActiveTab) }
 
     LazyColumn(
         userScrollEnabled = !isDraggingSaved,
@@ -217,7 +177,7 @@ fun PerpustakaanScreen(
                 filters.forEachIndexed { idx, filter ->
                     val isSelected = selectedFilterIndex == idx
                     Surface(
-                        modifier = Modifier.clickable { selectedFilterIndex = idx },
+                        modifier = Modifier.clickable { viewModel.onFilterSelected(idx) },
                         color = if (isSelected) MintPrimary else ButtonDarkBg,
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -240,12 +200,7 @@ fun PerpustakaanScreen(
                 Spacer(modifier = Modifier.height(10.dp))
             }
 
-            val readingNovels = (NovelRepository.novels + NovelRepository.remoteNovels)
-                .distinctBy { it.id }
-                .filter {
-                    it.bookshelf == BookshelfType.CURRENTLY_READING ||
-                        (it.bookshelf == null && it.readingProgress != null)
-                }
+            val readingNovels = uiState.data.readingNovels
             if (readingNovels.isEmpty() && comicProgressList.isEmpty()) {
                 item {
                     Surface(
@@ -271,7 +226,7 @@ fun PerpustakaanScreen(
                         .fillMaxWidth()
                         .padding(vertical = 5.dp)
                         .clickable {
-                            ComicRepository.ensureComicRegistered(entry)
+                            viewModel.onComicOpened(entry)
                             onComicClick(entry.comicId)
                         },
                     color = CardDark,
@@ -296,7 +251,7 @@ fun PerpustakaanScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable {
-                                    ComicRepository.ensureComicRegistered(entry)
+                                    viewModel.onComicOpened(entry)
                                     onReadComicChapter(entry.comicId, entry.currentChapter)
                                 }
                             )
@@ -466,77 +421,24 @@ fun PerpustakaanScreen(
         }
 
         if (selectedFilterIndex != 2) {
-            val rawMap = LinkedHashMap<String, Any>().apply {
-                savedComics.forEach { put("c_${it.id}", it) }
-                savedNovels.forEach { put("n_${it.id}", it) }
-            }
-            val itemMap = LinkedHashMap<String, CollectionGridItem>().apply {
-                savedComics.forEach { comic ->
-                    put(
-                        "c_${comic.id}",
-                        CollectionGridItem(
-                            key = "c_${comic.id}",
-                            title = comic.title,
-                            coverUrl = comic.coverUrl,
-                            fallbackTitle = comic.title,
-                            badgeText = ComicRepository.getComicBookshelf(comic.id)?.label ?: "Disimpan",
-                            payload = comic
-                        )
-                    )
-                }
-                savedNovels.forEach { novel ->
-                    put(
-                        "n_${novel.id}",
-                        CollectionGridItem(
-                            key = "n_${novel.id}",
-                            title = novel.title,
-                            coverUrl = novel.coverUrl,
-                            fallbackTitle = novel.originalTitle.ifBlank { novel.title },
-                            badgeText = novel.readingProgress?.let { "Ch. ${it.currentChapter}" } ?: "Ch. 1",
-                            payload = novel
-                        )
-                    )
-                }
-            }
-            val validOrder = savedOrderKeys.filter { it in itemMap }
-            val remainingOrder = itemMap.keys.filter { it !in validOrder }
-            val orderedKeys = validOrder + remainingOrder
-            val allSelected = orderedKeys.isNotEmpty() && orderedKeys.all { it in selectedSavedKeys }
+            val itemMap = uiState.data.savedItemMap
+            val orderedKeys = uiState.data.orderedKeys
+            val allSelected = orderedKeys.isNotEmpty() &&
+                orderedKeys.all { it in selectedSavedKeys }
 
             item {
                 SectionHeader(
                     title = "Disimpan untuk Nanti",
                     trailingText = if (orderedKeys.isEmpty()) null else if (isManagingSaved) "Selesai" else "Kelola ›",
-                    onTrailingClick = {
-                        isManagingSaved = !isManagingSaved
-                        if (!isManagingSaved) {
-                            selectedSavedKeys = emptySet()
-                            isDraggingSaved = false
-                        }
-                    }
+                    onTrailingClick = { viewModel.onManageSavedToggle() }
                 )
                 if (isManagingSaved && orderedKeys.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     ManageCollectionToolbar(
                         allSelected = allSelected,
                         selectedCount = selectedSavedKeys.size,
-                        onToggleSelectAll = {
-                            selectedSavedKeys = if (allSelected) emptySet() else orderedKeys.toSet()
-                        },
-                        onDeleteSelected = {
-                            selectedSavedKeys.forEach { key ->
-                                when (val item = rawMap[key]) {
-                                    is ComicItem -> ComicRepository.updateComicBookshelf(item, null)
-                                    is Novel -> NovelRepository.updateBookshelf(item.id, null)
-                                }
-                            }
-                            savedOrderKeys.removeAll(selectedSavedKeys)
-                            val updatedOrder = savedOrderKeys.toList()
-                            GuestStorage.saveSavedOrder(updatedOrder)
-                            SupabaseSync.pushCollectionOrder(updatedOrder)
-                            selectedSavedKeys = emptySet()
-                            if (savedOrderKeys.isEmpty()) isManagingSaved = false
-                        }
+                        onToggleSelectAll = { viewModel.onToggleSelectAllSaved() },
+                        onDeleteSelected = { viewModel.onDeleteSelectedSaved() }
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -568,24 +470,15 @@ fun PerpustakaanScreen(
                         orderedKeys = orderedKeys,
                         isManaging = isManagingSaved,
                         selectedKeys = selectedSavedKeys,
-                        onToggleSelect = { itemKey ->
-                            selectedSavedKeys = if (itemKey in selectedSavedKeys) {
-                                selectedSavedKeys - itemKey
-                            } else {
-                                selectedSavedKeys + itemKey
-                            }
-                        },
+                        onToggleSelect = { viewModel.onToggleSavedSelection(it) },
                         onItemClick = { itemObj ->
                             when (val payload = itemObj.payload) {
                                 is ComicItem -> onComicClick(payload.id)
                                 is Novel -> onNovelClick(payload.id)
                             }
                         },
-                        onDraggingChange = { isDraggingSaved = it },
-                        onPersistOrder = {
-                            GuestStorage.saveSavedOrder(it)
-                            SupabaseSync.pushCollectionOrder(it)
-                        }
+                        onDraggingChange = { viewModel.onDraggingSavedChange(it) },
+                        onPersistOrder = { viewModel.onPersistSavedOrder(it) }
                     )
                 }
             }
@@ -597,8 +490,8 @@ fun PerpustakaanScreen(
                 SectionHeader(title = "Selesai Dibaca")
                 Spacer(modifier = Modifier.height(10.dp))
 
-                val finishedNovels = NovelRepository.novels.filter { it.bookshelf == BookshelfType.READ }
-                if (finishedNovels.isEmpty()) {
+                val finishedNovel = uiState.data.finishedNovel
+                if (finishedNovel == null) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = CardDark,
@@ -614,8 +507,6 @@ fun PerpustakaanScreen(
                     }
                     Spacer(modifier = Modifier.height(30.dp))
                 } else {
-                val finishedNovel = finishedNovels.first()
-
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
