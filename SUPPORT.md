@@ -2,14 +2,14 @@
 
 ## Questions and ideas
 
-Please use [GitHub Discussions](https://github.com/KanekiCraynet/literate/discussions)
+Please use [GitHub Discussions](https://github.com/Malfurra/literate/discussions)
 for questions, ideas and general discussion — not Issues. A question
 asked in Discussions stays searchable for the next person with the
 same problem.
 
 ## Bugs and feature requests
 
-Open an [Issue](https://github.com/KanekiCraynet/literate/issues) using
+Open an [Issue](https://github.com/Malfurra/literate/issues) using
 the bug report or feature request form. The forms ask for the app
 version, Android version/device, reproduction steps and logs — a report
 without those usually cannot be fixed.

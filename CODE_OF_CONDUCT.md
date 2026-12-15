@@ -63,7 +63,7 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may
 be reported to the community leaders responsible for enforcement. There
 is a single maintainer for this project: report by opening a private
 vulnerability-style report via the repository's Security tab, or by
-mentioning [@KanekiCraynet](https://github.com/KanekiCraynet) in a
+mentioning [@Malfurra](https://github.com/Malfurra) in a
 private context. All complaints will be reviewed and investigated
 promptly and fairly.
 

@@ -2,9 +2,9 @@
 
 # LITERATE
 
-[![CI](https://github.com/KanekiCraynet/literate/actions/workflows/ci.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/KanekiCraynet/literate)](https://github.com/KanekiCraynet/literate/releases/latest)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/KanekiCraynet/literate/badge)](https://securityscorecards.dev/viewer/?uri=github.com/KanekiCraynet/literate)
+[![CI](https://github.com/Malfurra/literate/actions/workflows/ci.yml/badge.svg)](https://github.com/Malfurra/literate/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Malfurra/literate)](https://github.com/Malfurra/literate/releases/latest)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/Malfurra/literate/badge)](https://securityscorecards.dev/viewer/?uri=github.com/Malfurra/literate)
 
 **LITERATE** is an Android reader for novels, light novels, manga, manhwa, manhua and
 webtoons, built with Kotlin and Jetpack Compose. It aggregates catalogues from many
@@ -59,7 +59,7 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/KanekiCraynet/literate.git
+git clone https://github.com/Malfurra/literate.git
 cd literate
 ```
 
@@ -89,16 +89,13 @@ but cloud features are unavailable.
 ```
 
 Or download the latest pre-built `LITERATE.apk` from the
-[GitHub Releases](https://github.com/KanekiCraynet/literate/releases/latest) page.
+[GitHub Releases](https://github.com/Malfurra/literate/releases/latest) page.
 
 > Release signing uses `literate-release.jks` with passwords from the
-> environment (`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS`). A local build
-> still falls back to a built-in default password when they are absent —
-> that fallback is insecure and is being removed (see
-> [upstream PR #6](https://github.com/Malfurra/literate/pull/6), not yet
-> ported to this fork). Never run `assembleRelease` locally without the
-> environment variables set. See [docs/ci-cd.md](docs/ci-cd.md) and
-> [SECURITY.md](SECURITY.md).
+> environment (`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS`). There is no
+> fallback password: a release build without them fails fast (see
+> [PR #6](https://github.com/Malfurra/literate/pull/6)). See
+> [docs/ci-cd.md](docs/ci-cd.md) and [SECURITY.md](SECURITY.md).
 
 The full local guide — tests, lint, common problems — is in
 [docs/development.md](docs/development.md).
@@ -136,18 +133,17 @@ disagree, the workflow is right and the doc is a bug.
 
 - OAuth sign-in uses PKCE with a random `state` value, validated and consumed
   exactly once; implicit access tokens from the redirect are never accepted
-  (merged, [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
+  (merged, [PR #2](https://github.com/Malfurra/literate/pull/2)).
 - Image and media downloads re-validate every redirect hop against a
-  private-address guard (merged, [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
-- Tokens are encrypted with Android Keystore AES-256-GCM before storage —
-  but `CryptoVault` still stores them **unencrypted if encryption fails**
-  (fail-open), a known open issue tracked in
-  [upstream PR #5](https://github.com/Malfurra/literate/pull/5).
-- The release keystore password fallback is being removed so the build fails
-  rather than signing with a known password (open,
-  [upstream PR #6](https://github.com/Malfurra/literate/pull/6)).
+  private-address guard (merged, [PR #2](https://github.com/Malfurra/literate/pull/2)).
+- Tokens are encrypted with Android Keystore AES-256-GCM before storage,
+  and `CryptoVault` fails closed if encryption fails
+  ([PR #5](https://github.com/Malfurra/literate/pull/5)).
+- The release keystore has no fallback password: the build fails rather
+  than signing with a known password
+  ([PR #6](https://github.com/Malfurra/literate/pull/6)).
 
-PR numbers here refer to `Malfurra/literate` (upstream), not this fork. Read
+Read
 [SECURITY.md](SECURITY.md) for the full picture, including known open issues
 and how to report a vulnerability.
 

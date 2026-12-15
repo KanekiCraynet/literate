@@ -27,7 +27,7 @@ a fix has been released.
 ## Supported versions
 
 Only the latest release published on the
-[Releases page](https://github.com/KanekiCraynet/literate/releases) receives
+[Releases page](https://github.com/Malfurra/literate/releases) receives
 security fixes. Older releases are not patched.
 
 ## How sign-in works (OAuth with PKCE and state)
@@ -81,13 +81,11 @@ Security properties of this flow:
 
 | Issue | Fix | Status |
 | --- | --- | --- |
-| OAuth callback had no `state` validation, and implicit access tokens from the redirect were accepted | PKCE `state` is generated, stored encrypted, validated before any token is processed, and consumed once; implicit tokens are rejected | Merged ([upstream PR #2](https://github.com/Malfurra/literate/pull/2)) |
-| SSRF guard could be bypassed through redirects, and did not block `172.16.0.0/12` or `::1` | Redirects are followed manually (at most five hops) with the guard re-applied at every hop; the private-address block was extended | Merged ([upstream PR #2](https://github.com/Malfurra/literate/pull/2)) |
-| `CryptoVault.encryptLocal` returned plaintext when encryption failed, so tokens could be stored unencrypted | Fail closed (return empty) and use a random per-account PBKDF2 salt | Open ([upstream PR #5](https://github.com/Malfurra/literate/pull/5)) |
-| Release keystore password had a hard-coded fallback in the Gradle build and in CI | Remove the fallback and fail the build when the secrets are missing | Open ([upstream PR #6](https://github.com/Malfurra/literate/pull/6)) |
+| OAuth callback had no `state` validation, and implicit access tokens from the redirect were accepted | PKCE `state` is generated, stored encrypted, validated before any token is processed, and consumed once; implicit tokens are rejected | Merged ([PR #2](https://github.com/Malfurra/literate/pull/2)) |
+| SSRF guard could be bypassed through redirects, and did not block `172.16.0.0/12` or `::1` | Redirects are followed manually (at most five hops) with the guard re-applied at every hop; the private-address block was extended | Merged ([PR #2](https://github.com/Malfurra/literate/pull/2)) |
+| `CryptoVault.encryptLocal` returned plaintext when encryption failed, so tokens could be stored unencrypted | Fail closed (return empty) and use a random per-account PBKDF2 salt | Merged ([PR #5](https://github.com/Malfurra/literate/pull/5)) |
+| Release keystore password had a hard-coded fallback in the Gradle build and in CI | Remove the fallback and fail the build when the secrets are missing | Merged ([PR #6](https://github.com/Malfurra/literate/pull/6)) |
 
-> PR numbers in this file refer to `Malfurra/literate` (upstream), not to
-> this fork — this fork has its own PR numbering.
 
 ## Known open issues
 
@@ -121,7 +119,7 @@ detail.
 ## Good practice for users
 
 - Download LITERATE only from the
-  [GitHub Releases page](https://github.com/KanekiCraynet/literate/releases) of
+  [GitHub Releases page](https://github.com/Malfurra/literate/releases) of
   this repository.
 - Do not share your Supabase credentials or your `local.properties` file.
 - If the app asks you to sign in through an unexpected browser page, stop

@@ -17,7 +17,7 @@ How to build, test and lint LITERATE locally. CI runs the same commands
 ## Setup
 
 ```bash
-git clone https://github.com/KanekiCraynet/literate.git
+git clone https://github.com/Malfurra/literate.git
 cd literate
 ```
 

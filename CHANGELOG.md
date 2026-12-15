@@ -13,11 +13,12 @@ are not listed separately.
 
 ### Added
 
-- Industry-standard CI/CD: `ci.yml` (action pin-check, Android Lint, unit
-  tests, debug build), Dependency Review, Dependency Submission, OpenSSF
-  Scorecard (published, score 5.2), CodeQL advanced setup (Java/Kotlin +
-  Actions), secret scanning with push protection, private vulnerability
-  reporting, and branch/tag rulesets.
+- Industry-standard CI/CD workflows: `ci.yml` (action pin-check, Android
+  Lint, unit tests, debug build), Dependency Review, Dependency
+  Submission, OpenSSF Scorecard, and CodeQL advanced setup (Java/Kotlin +
+  Actions). Repository settings that pair with them (secret scanning with
+  push protection, private vulnerability reporting, branch/tag rulesets)
+  are enabled by the maintainer in Settings; see `docs/ci-cd.md`.
 - Release provenance: Sigstore/SLSA attestations and `SHA256SUMS.txt` on
   every release.
 - Documentation restructure: `docs/` guide (architecture, development,
@@ -55,8 +56,7 @@ are not listed separately.
   `enableStrongSkippingMode` (strong skipping is now the default in
   the 2.4 compiler; the flag is a hard error, and there is no
   replacement).
-- Hardcoded release keystore fallback password removed (ported from
-  upstream PR #6, now merged upstream): `app/build.gradle.kts` no
+- Hardcoded release keystore fallback password removed (PR #6): `app/build.gradle.kts` no
   longer signs with a public default when `LITERATE_STORE_PASS` /
   `LITERATE_KEY_PASS` are unset — a release build without the secrets
   now fails fast with a clear error, for local builds as well as CI
@@ -81,8 +81,8 @@ are not listed separately.
 
 ## [1.1.0] - 2026-11-29
 
-First release of this fork (baseline: upstream `main` at the merge of
-[upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
+Baseline release (at the merge of
+[PR #2](https://github.com/Malfurra/literate/pull/2)).
 
 ### Added
 
@@ -106,5 +106,5 @@ First release of this fork (baseline: upstream `main` at the merge of
   private-address guard, and the guard now also blocks `172.16.0.0/12`
   and `::1`.
 
-[Unreleased]: https://github.com/KanekiCraynet/literate/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/KanekiCraynet/literate/releases/tag/v1.1.0
+[Unreleased]: https://github.com/Malfurra/literate/compare/v1.2.5...HEAD
+[1.1.0]: https://github.com/Malfurra/literate/releases

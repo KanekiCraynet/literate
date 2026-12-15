@@ -165,7 +165,7 @@ Each release ships `SHA256SUMS.txt` and a Sigstore attestation:
 sha256sum -c SHA256SUMS.txt
 
 # Verify build provenance (binds the file to the exact workflow run)
-gh attestation verify LITERATE-v1.2.0.apk --repo KanekiCraynet/literate
+gh attestation verify LITERATE-v1.2.0.apk --repo Malfurra/literate
 ```
 
 ### Version scheme
@@ -253,15 +253,9 @@ Owner steps:
    treats that as a different app for updates: users must uninstall and
    reinstall.
 
-> Note: on this fork's `main`, `app/build.gradle.kts` **still contains
-> the old fallback password** in `signingConfigs` — removing it is
-> prepared in [upstream PR #6](https://github.com/Malfurra/literate/pull/6)
-> (against `Malfurra/literate`, not merged there yet, and not ported to
-> this fork). The new workflows are already clean; the pipeline is fully
-> clean once that fix lands here. Until then, never run
-> `assembleRelease` locally without the `LITERATE_STORE_PASS` /
-> `LITERATE_KEY_PASS` environment variables — a local build without them
-> silently uses the exposed old password.
+> Note: the fallback password is removed (PR #6); a local release build
+> without `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` fails fast instead
+> of signing with the exposed old password.
 
 ## Release retention policy
 
@@ -436,7 +430,7 @@ These are repository settings, not workflow files:
 | Version numbering | Computed from the last release tag via `MAJ*100 + MIN*10 + PAT + 1` (broke when a component reached 10) | From the tag: `versionName` = tag without `v`, `versionCode` = `MAJ*10000 + MIN*100 + PAT` (workflow fails clearly if a component is ≥ 100) |
 | `versionCode` | `github.run_number` (rose per run, unrelated to the version) | From the tag (deterministic, reproducible from the same tag) |
 | Build output | Only APK (`LITERATE.apk`) | APK + AAB (`LITERATE-<tag>.apk`, `LITERATE-<tag>.aab`) + `SHA256SUMS.txt` + Sigstore attestation |
-| Password fallback | Hardcoded fallback password in the workflow + `build.gradle.kts` | Removed from the workflows; fail-fast when a secret is empty (the fallback in `build.gradle.kts` is removed by upstream PR #6, not yet ported to this fork) |
+| Password fallback | Hardcoded fallback password in the workflow + `build.gradle.kts` | Removed everywhere (PR #6); fail-fast when a secret is empty |
 | Keystore | Generated automatically when missing | Never generated automatically; must come from the `RELEASE_KEYSTORE_BASE64` secret |
 | Retention | Deleted **all** old releases/tags, keeping only the newest release | Keeps **all** releases; nothing is deleted automatically |
 | Artifact upload | 30 days | 14 days (job handoff only) |
@@ -451,8 +445,8 @@ These are repository settings, not workflow files:
 ## Checklist before the first release with the new CI
 
 - [ ] All three secrets are set (and the password has been rotated — see above).
-- [ ] The keystore fallback in `build.gradle.kts` is removed (upstream PR #6, to be ported to this fork).
+- [x] The keystore fallback in `build.gradle.kts` is removed (PR #6).
 - [ ] CI is green on `main`.
-- [x] Release immutability is enabled (Settings → General → Releases) — done 30 Nov 2026.
+- [ ] Release immutability is enabled (Settings → General → Releases).
 - [ ] The tag is created from a `main` commit that passed CI.
 - [ ] After release: download the APK from the Releases page, verify `SHA256SUMS.txt` and the attestation, install it on a device, verify the version (`versionName`/`versionCode`) and the main flows (sign-in, loading content).

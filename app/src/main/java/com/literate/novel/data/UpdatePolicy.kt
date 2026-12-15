@@ -14,7 +14,7 @@ package com.literate.novel.data
  */
 object UpdatePolicy {
     const val LATEST_RELEASE_API =
-        "https://api.github.com/repos/KanekiCraynet/literate/releases/latest"
+        "https://api.github.com/repos/Malfurra/literate/releases/latest"
 
     fun cleanVersion(raw: String): String {
         return raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()

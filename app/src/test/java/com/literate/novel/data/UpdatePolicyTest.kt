@@ -10,7 +10,7 @@ class UpdatePolicyTest {
     @Test
     fun `updater reads fork releases, not upstream`() {
         assertEquals(
-            "https://api.github.com/repos/KanekiCraynet/literate/releases/latest",
+            "https://api.github.com/repos/Malfurra/literate/releases/latest",
             UpdatePolicy.LATEST_RELEASE_API
         )
     }
