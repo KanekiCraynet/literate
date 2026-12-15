@@ -112,6 +112,26 @@ class DetailNovelViewModelTest {
         detailChanges = changes
     )
 
+    private fun englishViewModel(
+        english: Novel,
+        changes: MutableSharedFlow<Unit>,
+        translate: suspend (String, String) -> String
+    ) = viewModel(
+        load = {
+            buildDetailNovelData(
+                requestedId = it, novel = english,
+                catalogue = listOf(english),
+                normalizeGenre = { g -> g },
+                isLoadingChapters = false,
+                hasMoreChapters = false,
+                downloadedChapters = emptySet(),
+                downloadingChapters = emptySet()
+            )
+        },
+        translate = translate,
+        changes = { changes }
+    )
+
     @Test
     fun `builder falls back to first catalogue novel`() {
         val built = buildDetailNovelData(
@@ -398,6 +418,59 @@ class DetailNovelViewModelTest {
         vm.onSynopsisVisible()
         assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
         // Reload while still visible does not hammer a failure.
+        changes.tryEmit(Unit)
+        assertEquals(1, translateCalls)
+        vm.onLeave()
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+    }
+
+    @Test
+    fun `raw synopsis result is failure and retries`() {
+        // Production shape: total failure returns the original
+        // text, not blank.
+        var translateCalls = 0
+        val english = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = englishViewModel(english, changes) { raw, _ ->
+            translateCalls++
+            if (translateCalls == 1) "  $raw  " else "dunia"
+        }
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
+        changes.tryEmit(Unit)
+        assertEquals(1, translateCalls)
+        vm.onLeave()
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals("dunia", vm.uiState.value.displaySynopsis)
+    }
+
+    @Test
+    fun `synopsis exception retries on next visibility`() {
+        var translateCalls = 0
+        val english = novel(
+            "a", synopsis = "the world and his sword after that"
+        ).copy(originalLanguage = "EN")
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        val vm = englishViewModel(english, changes) { _, _ ->
+            translateCalls++
+            if (translateCalls == 1) {
+                throw IllegalStateException("offline")
+            }
+            "dunia"
+        }
+        vm.onEntry()
+        vm.onSynopsisVisible()
+        assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
         changes.tryEmit(Unit)
         assertEquals(1, translateCalls)
         vm.onLeave()

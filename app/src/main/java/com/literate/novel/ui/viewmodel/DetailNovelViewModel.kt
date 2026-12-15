@@ -9,6 +9,7 @@ import com.literate.novel.data.DownloadManager
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -461,9 +462,14 @@ class DetailNovelViewModel(
      * Synopsis display follows the resolved novel. Translation is
      * launched once per (novel, synopsis) pair, and only while the
      * synopsis is visible, so catalogue reloads do not re-translate
-     * or flash the loading text. A blank/failed result falls back
-     * to the raw text and is retried on the next visibility, not
-     * on every reload.
+     * or flash the loading text. A failed result falls back to
+     * the raw text and is retried on the next visibility, not on
+     * every reload. Failure is blank, an exception, or a result
+     * identical to the raw synopsis: the production translator
+     * falls back to the original chunks on total failure instead
+     * of returning blank. A partial failure (some chunks raw,
+     * some translated) is not detected this way and is not
+     * retried.
      */
     private fun refreshSynopsis() {
         val novel = _uiState.value.data?.novel ?: return
@@ -487,26 +493,36 @@ class DetailNovelViewModel(
             return
         }
         synopsisTranslatingKey = key
+        val raw = novel.synopsis.trim()
         viewModelScope.launch {
-            val translated = translateSynopsis(
-                novel.synopsis.trim(), "syn_${novel.id}"
-            ).trim()
+            val translated = try {
+                translateSynopsis(raw, "syn_${novel.id}").trim()
+            } catch (e: CancellationException) {
+                if (synopsisTranslatingKey == key) {
+                    synopsisTranslatingKey = null
+                }
+                throw e
+            } catch (e: Exception) {
+                null
+            }
             if (synopsisTranslatingKey == key) {
                 synopsisTranslatingKey = null
             }
             // Drop the result if the novel moved on meanwhile.
             if (synopsisKey != key) return@launch
-            if (translated.isBlank()) {
+            val failed = translated.isNullOrBlank() ||
+                translated == raw
+            if (failed) {
                 synopsisFailedKey = key
             } else {
                 synopsisTranslatedKey = key
             }
             _uiState.update { state ->
                 state.copy(
-                    // A blank result keeps a cached translation
+                    // A failed result keeps a cached translation
                     // already on screen; only the loading text
                     // falls back to the raw synopsis.
-                    displaySynopsis = translated.ifBlank {
+                    displaySynopsis = if (failed) {
                         if (state.displaySynopsis ==
                             "Memuat sinopsis..."
                         ) {
@@ -514,6 +530,8 @@ class DetailNovelViewModel(
                         } else {
                             state.displaySynopsis
                         }
+                    } else {
+                        translated
                     }
                 )
             }
