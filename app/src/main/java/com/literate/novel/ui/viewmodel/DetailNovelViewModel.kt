@@ -307,10 +307,7 @@ class DetailNovelViewModel(
         // its late failure would land with no retry until the
         // item recomposed. The pre-ViewModel effect died with
         // the composition and retried on the next visit.
-        synopsisGeneration++
-        synopsisJob?.cancel()
-        synopsisJob = null
-        synopsisTranslatingKey = null
+        cancelSynopsisTranslation()
         changesJob?.cancel()
         changesJob = null
         chaptersRequested = false
@@ -461,6 +458,7 @@ class DetailNovelViewModel(
             }
             refreshSynopsis()
         } else if (hadNovel) {
+            cancelSynopsisTranslation()
             synopsisKey = null
             synopsisTranslatedKey = null
             synopsisFailedKey = null
@@ -477,6 +475,13 @@ class DetailNovelViewModel(
         synopsisVisible = true
         synopsisFailedKey = null
         refreshSynopsis()
+    }
+
+    private fun cancelSynopsisTranslation() {
+        synopsisGeneration++
+        synopsisJob?.cancel()
+        synopsisJob = null
+        synopsisTranslatingKey = null
     }
 
     /**
@@ -496,6 +501,12 @@ class DetailNovelViewModel(
         val novel = _uiState.value.data?.novel ?: return
         val key = "${novel.id}\n${novel.synopsis}"
         if (key != synopsisKey) {
+            // Cancel before the guards below: a new synopsis
+            // that needs no translation launches nothing, but
+            // the old attempt must still stop, or its late
+            // finish writes the per-novel cache and the next
+            // visit shows the old synopsis's translation.
+            cancelSynopsisTranslation()
             synopsisKey = key
             _uiState.update {
                 it.copy(
@@ -516,12 +527,6 @@ class DetailNovelViewModel(
         synopsisTranslatingKey = key
         val generation = ++synopsisGeneration
         val raw = novel.synopsis.trim()
-        // Synopsis changed mid-translation: cancel the previous
-        // attempt, as the old LaunchedEffect(novel.synopsis) did.
-        // Its result is dropped by the generation guard, but the
-        // translator writes the per-novel cache before returning,
-        // so a late finish could poison the new synopsis's cache.
-        synopsisJob?.cancel()
         synopsisJob = viewModelScope.launch {
             val translated = try {
                 translateSynopsis(raw, "syn_${novel.id}").trim()

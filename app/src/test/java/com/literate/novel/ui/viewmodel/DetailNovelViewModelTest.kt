@@ -581,8 +581,13 @@ class DetailNovelViewModelTest {
     }
 
     @Test
-    fun `stale synopsis translation is dropped`() {
+    fun `synopsis change to Indonesian cancels in-flight translation`() {
+        // English A still translating when the catalogue reload
+        // swaps in Indonesian B, which launches nothing: A must
+        // still be cancelled, or its late finish writes the
+        // per-novel cache over B.
         val gate = CompletableDeferred<String>()
+        var firstCancelled = false
         var current = novel(
             "a", synopsis = "the world and his sword after that"
         ).copy(originalLanguage = "EN")
@@ -600,13 +605,21 @@ class DetailNovelViewModelTest {
                     downloadingChapters = emptySet()
                 )
             },
-            translate = { _, _ -> gate.await() },
+            translate = { _, _ ->
+                try {
+                    gate.await()
+                } catch (e: CancellationException) {
+                    firstCancelled = true
+                    throw e
+                }
+            },
             changes = { changes }
         )
         vm.onEntry()
         vm.onSynopsisVisible()
         current = novel("a", synopsis = "Sinopsis baru")
         changes.tryEmit(Unit)
+        assertTrue(firstCancelled)
         assertEquals("Sinopsis baru", vm.uiState.value.displaySynopsis)
         gate.complete("terjemahan basi")
         assertEquals("Sinopsis baru", vm.uiState.value.displaySynopsis)
