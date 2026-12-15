@@ -437,14 +437,26 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
-          EXPECTED="LITERATE-${TAG}-arm64-v8a.apk LITERATE-${TAG}-armeabi-v7a.apk LITERATE-${TAG}.apk LITERATE-${TAG}.aab SHA256SUMS.txt"
-          ASSETS="$(gh release view "$TAG" --repo "$REPO" --json assets,isDraft --jq '[.assets[].name] | sort | join(" ")')"
+          EXPECTED="$(printf '%s\n' "LITERATE-${TAG}-arm64-v8a.apk" "LITERATE-${TAG}-armeabi-v7a.apk" "LITERATE-${TAG}.apk" "LITERATE-${TAG}.aab" "SHA256SUMS.txt" | sort | tr '\n' ' ')"
+          ASSETS="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '[.assets[].name] | sort | join(" ")') "
           IS_DRAFT="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)"
           echo "draft=$IS_DRAFT assets: $ASSETS"
+          echo "expected: $EXPECTED"
           if [ "$IS_DRAFT" != "true" ]; then echo "::error::Release $TAG is not a draft; refusing to touch a published release."; exit 1; fi
-          for f in $EXPECTED; do
-            case " $ASSETS " in *" $f "*) ;; *) echo "::error::Draft $TAG missing asset $f; not publishing."; exit 1;; esac
-          done
-          (cd dist && sha256sum -c SHA256SUMS.txt)
+          # Exact set: a missing asset fails, and so does any extra asset
+          # left over from an earlier failed attempt — publishing would
+          # lock it in immutably.
+          if [ "$ASSETS" != "$EXPECTED" ]; then echo "::error::Draft $TAG asset set does not match the five expected assets; not publishing."; exit 1; fi
+          # Verify the uploaded bytes, not the local copies: download the
+          # draft assets and check their hashes against the checksum file
+          # as uploaded. A truncated/corrupt upload keeps its name, so
+          # name checks alone would publish a broken immutable asset.
+          VERIFY_DIR="$(mktemp -d)"
+          trap 'rm -rf "$VERIFY_DIR"' EXIT
+          gh release download "$TAG" --repo "$REPO" --dir "$VERIFY_DIR"
+          # The checksum file itself must be the one this run produced,
+          # otherwise a swapped SHA256SUMS.txt could bless wrong bytes.
+          if ! cmp -s "$VERIFY_DIR/SHA256SUMS.txt" dist/SHA256SUMS.txt; then echo "::error::Draft $TAG SHA256SUMS.txt differs from this run's checksum file; not publishing."; exit 1; fi
+          (cd "$VERIFY_DIR" && sha256sum -c SHA256SUMS.txt)
           gh release edit "$TAG" --repo "$REPO" --draft=false --latest
           echo "Published $TAG (immutable once published)."
