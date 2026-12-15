@@ -15,11 +15,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.os.Environment
 import androidx.compose.ui.platform.LocalContext
-import com.literate.novel.data.BookshelfType
-import com.literate.novel.data.ComicRepository
-import com.literate.novel.data.NovelRepository
-import com.literate.novel.data.SupabaseSync
-import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.literate.novel.ui.viewmodel.PrivasiViewModel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -33,26 +31,21 @@ fun PrivasiScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val initial = NovelRepository.privacySettings
-    var visibility by remember { mutableStateOf(initial.profileVisibility) }
-    var showLibrary by remember { mutableStateOf(initial.showLibrary) }
-    var showProgress by remember { mutableStateOf(initial.showReadingProgress) }
-    var showRating by remember { mutableStateOf(initial.showRatingAndReview) }
-    var isSaved by remember { mutableStateOf(false) }
-    var activeInfoDialog by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    val savePrivacyNow: () -> Unit = {
-        NovelRepository.updatePrivacySettings(
-            initial.copy(
-                profileVisibility = visibility,
-                showLibrary = showLibrary,
-                showReadingProgress = showProgress,
-                showRatingAndReview = showRating
-            )
-        )
-        isSaved = false
-    }
+    // Migrated screen: state lives in PrivasiViewModel, this composable
+    // only renders UiState and forwards events. Writing the export
+    // file stays here because it needs a Context; it uses
+    // applicationContext, never the Activity.
+    val appContext = context.applicationContext
+    val viewModel: PrivasiViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Activity-scoped ViewModel outlives this visit; reload on entry so
+    // cloud-synced settings are not masked by a stale copy.
+    LaunchedEffect(Unit) { viewModel.onRefresh() }
+    val visibility = uiState.settings.profileVisibility
+    val showLibrary = uiState.settings.showLibrary
+    val showProgress = uiState.settings.showReadingProgress
+    val isSaved = uiState.isSaved
+    val activeInfoDialog = uiState.activeInfoDialog
 
     LazyColumn(
         modifier = Modifier
@@ -118,7 +111,7 @@ fun PrivasiScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
-                                .clickable { visibility = "Publik"; savePrivacyNow() },
+                                .clickable { viewModel.onVisibilityChange("Publik") },
                             color = if (visibility == "Publik") MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -136,7 +129,7 @@ fun PrivasiScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(38.dp)
-                                .clickable { visibility = "Privat"; savePrivacyNow() },
+                                .clickable { viewModel.onVisibilityChange("Privat") },
                             color = if (visibility == "Privat") MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -170,14 +163,14 @@ fun PrivasiScreen(
                 title = "Tampilkan Perpustakaan",
                 subtitle = "Izinkan pembaca lain melihat koleksimu.",
                 checked = showLibrary,
-                onCheckedChange = { showLibrary = it; savePrivacyNow() }
+                onCheckedChange = { viewModel.onShowLibraryChange(it) }
             )
             Spacer(modifier = Modifier.height(6.dp))
             PrivacyToggleCard(
                 title = "Tampilkan Progres Bacaan",
                 subtitle = "Bagikan novel dan progres yang sedang dibaca.",
                 checked = showProgress,
-                onCheckedChange = { showProgress = it; savePrivacyNow() }
+                onCheckedChange = { viewModel.onShowProgressChange(it) }
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -189,33 +182,25 @@ fun PrivasiScreen(
             PrivacyLinkItem(
                 title = "Unduh Data Saya",
                 subtitle = "Dapatkan salinan profil dan koleksi.",
-                onClick = { activeInfoDialog = "download" }
+                onClick = { viewModel.onInfoDialogShown("download") }
             )
             Spacer(modifier = Modifier.height(6.dp))
             PrivacyLinkItem(
                 title = "Akun Diblokir",
                 subtitle = "Kelola pembaca yang kamu blokir.",
-                onClick = { activeInfoDialog = "blocked" }
+                onClick = { viewModel.onInfoDialogShown("blocked") }
             )
             Spacer(modifier = Modifier.height(6.dp))
             PrivacyLinkItem(
                 title = "Kebijakan Privasi",
                 subtitle = "Pelajari bagaimana data kamu digunakan.",
-                onClick = { activeInfoDialog = "policy" }
+                onClick = { viewModel.onInfoDialogShown("policy") }
             )
             Spacer(modifier = Modifier.height(20.dp))
 
             Button(
                 onClick = {
-                    NovelRepository.updatePrivacySettings(
-                        initial.copy(
-                            profileVisibility = visibility,
-                            showLibrary = showLibrary,
-                            showReadingProgress = showProgress,
-                            showRatingAndReview = showRating
-                        )
-                    )
-                    isSaved = true
+                    viewModel.onSaveClick()
                     onShowMessage("Pengaturan privasi disimpan!")
                 },
                 modifier = Modifier
@@ -249,14 +234,14 @@ fun PrivasiScreen(
     }
 
     if (activeInfoDialog != null) {
-        val comicCollectionCount = BookshelfType.entries.sumOf { ComicRepository.getBookmarkedComics(it).size }
+        val exportData = uiState.exportData
         val (dialogTitle, dialogBody) = when (activeInfoDialog) {
-            "download" -> "Unduh Data Saya" to "Ringkasan data akun kamu:\n• Profil: ${NovelRepository.userProfile.name} (${NovelRepository.userProfile.username})\n• Koleksi Novel: ${NovelRepository.collectionCount} novel\n• Koleksi Komik: $comicCollectionCount komik\n\nFile JSON akan disimpan ke folder Unduhan aplikasi."
+            "download" -> "Unduh Data Saya" to "Ringkasan data akun kamu:\n• Profil: ${exportData.name} (${exportData.username})\n• Koleksi Novel: ${exportData.novelCount} novel\n• Koleksi Komik: ${exportData.comicCount} komik\n\nFile JSON akan disimpan ke folder Unduhan aplikasi."
             "blocked" -> "Akun Diblokir" to "Saat ini kamu belum memblokir akun pembaca mana pun."
             else -> "Literate Privacy Policy" to "Literate respects your privacy. Your profile details, digital bookshelves, and reading history are stored locally on your device solely to personalize your reading experience and are never sold or shared with third parties."
         }
         AlertDialog(
-            onDismissRequest = { activeInfoDialog = null },
+            onDismissRequest = { viewModel.onInfoDialogDismissed() },
             containerColor = CardDark,
             title = { Text(dialogTitle, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = { Text(dialogBody, color = TextSecondary, fontSize = 13.sp, lineHeight = 19.sp) },
@@ -265,15 +250,14 @@ fun PrivasiScreen(
                     if (activeInfoDialog == "download") {
                         try {
                             val exportObj = JSONObject().apply {
-                                put("name", NovelRepository.userProfile.name)
-                                put("username", NovelRepository.userProfile.username)
-                                put("email", NovelRepository.userProfile.email)
-                                put("bio", NovelRepository.userProfile.bio)
-                                put("novels", JSONArray(NovelRepository.novels.filter { it.bookshelf != null }.map { it.title }))
-                                val comics = BookshelfType.entries.flatMap { ComicRepository.getBookmarkedComics(it) }.distinctBy { it.id }
-                                put("comics", JSONArray(comics.map { it.title }))
+                                put("name", exportData.name)
+                                put("username", exportData.username)
+                                put("email", exportData.email)
+                                put("bio", exportData.bio)
+                                put("novels", JSONArray(exportData.novelTitles))
+                                put("comics", JSONArray(exportData.comicTitles))
                             }
-                            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                            val dir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir
                             val outFile = File(dir, "literate_data_${System.currentTimeMillis()}.json")
                             outFile.writeText(exportObj.toString(2))
                             onShowMessage("Data disimpan ke ${outFile.name}")
@@ -281,7 +265,7 @@ fun PrivasiScreen(
                             onShowMessage("Gagal mengekspor data akun.")
                         }
                     }
-                    activeInfoDialog = null
+                    viewModel.onInfoDialogDismissed()
                 }) {
                     Text(if (activeInfoDialog == "download") "Unduh Sekarang" else "Tutup", color = MintPrimary, fontWeight = FontWeight.Bold)
                 }

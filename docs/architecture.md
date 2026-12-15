@@ -125,7 +125,7 @@ copy its shape, not the singleton access in unmigrated screens.
   fake seams, asserting `uiState.value` after each event.
 
 Migration order (strangler, one screen per PR, no visible behaviour
-change): Notifikasi (done, pilot) → Privasi → Perpustakaan → Detail →
+change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan → Detail →
 Reader last. The singleton behind a migrated screen is replaced only
 after the screen no longer reads it directly.
 
