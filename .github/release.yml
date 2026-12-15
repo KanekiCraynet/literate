@@ -1,29 +1,32 @@
 # Auto-generated release notes — categories for `generate_release_notes`.
 # Used by the Release workflow (softprops/action-gh-release). Labels are
-# matched against PR labels; anything unmatched falls under Other Changes.
+# matched against PR labels; anything unmatched falls under the last
+# category. Titles are plain text: GitHub renders each category as a
+# level-3 heading itself, so a "##" prefix here would show up literally
+# as "### ## ...".
 
 changelog:
   exclude:
     labels:
       - ignore-for-release
   categories:
-    - title: "## Features"
+    - title: "Fitur"
       labels:
         - feature
         - enhancement
-    - title: "## Bug Fixes"
+    - title: "Perbaikan"
       labels:
         - fix
         - bug
-    - title: "## Documentation"
+    - title: "Dokumentasi"
       labels:
         - documentation
         - docs
-    - title: "## Maintenance"
+    - title: "Pemeliharaan"
       labels:
         - chore
         - dependencies
         - ci
-    - title: "## Other Changes"
+    - title: "Perubahan Lainnya"
       labels:
         - "*"

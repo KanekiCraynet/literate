@@ -400,6 +400,69 @@ jobs:
           name: literate-${{ needs.build.outputs.tag }}
           path: dist
 
+      # Release notes for users first (Indonesian, download table with
+      # real sizes, install + verify steps), generated changelog after.
+      # Values arrive via env; tag/version were validated in build.
+      - name: Compose release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          VERSION_CODE: ${{ needs.build.outputs.version-code }}
+          SHA: ${{ needs.build.outputs.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Indonesian decimal comma: 12,8 MB, not 12.8 MB.
+          size_mb() { awk -v b="$(stat -c%s "$1")" 'BEGIN { printf "%.1f MB", b/1048576 }' | tr '.' ','; }
+          {
+            echo "## Unduhan"
+            echo ""
+            echo "| Berkas | Untuk | Ukuran |"
+            echo "| --- | --- | --- |"
+            echo "| \`LITERATE-${TAG}-arm64-v8a.apk\` | HP modern 64-bit ARM (kebanyakan HP sekarang), lebih kecil dari universal | $(size_mb "dist/LITERATE-${TAG}-arm64-v8a.apk") |"
+            echo "| \`LITERATE-${TAG}-armeabi-v7a.apk\` | HP lama 32-bit ARM | $(size_mb "dist/LITERATE-${TAG}-armeabi-v7a.apk") |"
+            echo "| \`LITERATE-${TAG}.apk\` | Universal, semua arsitektur, bila ragu | $(size_mb "dist/LITERATE-${TAG}.apk") |"
+            echo "| \`LITERATE-${TAG}.aab\` | Android App Bundle untuk unggah Google Play | $(size_mb "dist/LITERATE-${TAG}.aab") |"
+            echo "| \`SHA256SUMS.txt\` | Checksum SHA-256 semua berkas di atas | - |"
+            echo ""
+            echo "## Cara pasang"
+            echo ""
+            echo "1. Unduh APK sesuai HP di atas, kebanyakan HP cukup \`arm64-v8a\`."
+            echo "2. Buka berkasnya, izinkan pemasangan dari sumber ini bila Android bertanya."
+            echo "3. Pengguna versi sebelumnya bisa langsung memasang di atasnya, data tidak hilang. Pembaruan dalam aplikasi memilih berkas sesuai arsitektur HP secara otomatis."
+            echo ""
+            echo "## Verifikasi (opsional)"
+            echo ""
+            echo '```sh'
+            echo "sha256sum -c SHA256SUMS.txt"
+            echo "gh attestation verify <berkas> --repo ${REPO}"
+            echo '```'
+            echo ""
+            echo "Provenance build (Sigstore/SLSA) melekat pada APK dan AAB."
+            echo ""
+            echo "<details>"
+            echo "<summary>Detail teknis</summary>"
+            echo ""
+            echo "- Versi: ${VERSION} (versionCode dasar ${VERSION_CODE}; yang terpasang dasar*10 + indeks ABI)"
+            echo "- Commit: [\`${SHA}\`](https://github.com/${REPO}/commit/${SHA})"
+            echo ""
+            echo "</details>"
+          } > release-notes.md
+          # Changelog via the generate-notes API, headings translated to
+          # Indonesian before the draft is created. softprops'
+          # generate_release_notes would append GitHub's English
+          # "What's Changed" / "Full Changelog" headings verbatim, so it
+          # stays off and the translated body is part of body_path.
+          # Categories come from .github/release.yml at the built commit.
+          gh api "repos/${REPO}/releases/generate-notes" \
+            -f tag_name="$TAG" -f target_commitish="$SHA" --jq .body \
+            | sed -e '/^<!-- Release notes generated/d' \
+                  -e "s/^## What's Changed$/## Perubahan/" \
+                  -e 's/^## New Contributors$/## Kontributor Baru/' \
+                  -e 's/^\*\*Full Changelog\*\*/**Changelog lengkap**/' \
+            >> release-notes.md
+          cat release-notes.md
+
       # Immutable releases lock assets/tag at publish, so create a draft,
       # verify it, and only then publish.
       - name: Create draft GitHub Release
@@ -412,23 +475,16 @@ jobs:
           # Ignored when the tag already exists (pushed-tag releases).
           target_commitish: ${{ needs.build.outputs.sha }}
           name: LITERATE ${{ needs.build.outputs.tag }}
-          body: |
-            Release **${{ needs.build.outputs.tag }}** (base versionCode ${{ needs.build.outputs.version-code }}; shipped versionCode is base*10 + ABI index), built from commit ${{ needs.build.outputs.sha }}.
-
-            - **LITERATE-${{ needs.build.outputs.tag }}-arm64-v8a.apk** — most modern phones (64-bit ARM). Smallest download.
-            - **LITERATE-${{ needs.build.outputs.tag }}-armeabi-v7a.apk** — older 32-bit ARM phones.
-            - **LITERATE-${{ needs.build.outputs.tag }}.apk** — universal APK for any architecture, if unsure.
-            - **LITERATE-${{ needs.build.outputs.tag }}.aab** — Android App Bundle for Google Play upload.
-            - **SHA256SUMS.txt** — SHA-256 checksums for the APKs and AAB. Verify with `sha256sum -c SHA256SUMS.txt`.
-
-            Build provenance (Sigstore/SLSA) is attached to the APKs and AAB — verify with `gh attestation verify <file> --repo <owner>/<repo>`.
+          body_path: release-notes.md
           files: |
             dist/LITERATE-${{ needs.build.outputs.tag }}-arm64-v8a.apk
             dist/LITERATE-${{ needs.build.outputs.tag }}-armeabi-v7a.apk
             dist/LITERATE-${{ needs.build.outputs.tag }}.apk
             dist/LITERATE-${{ needs.build.outputs.tag }}.aab
             dist/SHA256SUMS.txt
-          generate_release_notes: true
+          # No generate_release_notes: the changelog is already in
+          # body_path with Indonesian headings (see Compose step);
+          # enabling it would append a second, English-headed copy.
           make_latest: true
 
       - name: Verify draft, then publish
