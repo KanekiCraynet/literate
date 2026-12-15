@@ -95,7 +95,7 @@ copy its shape, not the singleton access in unmigrated screens.
 - One `StateFlow<XUiState>` per screen. `XUiState` is an immutable
   `data class`; loading/error/message are fields, not separate flows,
   unless the data is genuinely unrelated.
-- The ViewModel is the single writer of screen state. The composable
+- The ViewModel is the writer of its screen's state. The composable
   renders `UiState` and forwards events; it never reads or writes
   singleton repositories (`NovelRepository`, `SupabaseSync`,
   `GuestStorage`, `ComicRepository`) directly. A migrated screen that
@@ -107,10 +107,20 @@ copy its shape, not the singleton access in unmigrated screens.
 - Platform effects that need an Activity (permission launchers, file
   pickers) stay in the composable; only their results are forwarded
   to the ViewModel as events.
-- Dependencies are constructor-injected lambdas/interfaces with
-  production defaults, plus a small manual `factory()` when a
-  Context-bound collaborator is needed. No Hilt until manual factories
-  demonstrably hurt; introducing DI mid-migration mixes two changes.
+- Dependencies are constructor-injected lambdas/interfaces, plus a
+  small manual `factory()` (`viewModelFactory { initializer { } }`)
+  when a Context-bound collaborator is needed. A collaborator that
+  must never be skipped (e.g. schedule sync) has no default, so
+  forgetting it fails compilation instead of failing silently.
+  Defaults that point at a legacy singleton are a strangler
+  transition only; the target shape is a repository interface behind
+  the same seams. No Hilt until manual factories demonstrably hurt;
+  introducing DI mid-migration mixes two changes.
+- There is no NavHost yet, so ViewModels are Activity-scoped and
+  outlive one visit to their screen. A screen whose underlying data
+  can change elsewhere (cloud sync, account reset) refreshes on entry
+  (`LaunchedEffect(Unit) { viewModel.onRefresh() }`) so it never
+  renders or overwrites newer data with a stale copy.
 - Every migrated screen ships JVM unit tests for its ViewModel with
   fake seams, asserting `uiState.value` after each event.
 

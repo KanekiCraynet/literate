@@ -46,6 +46,9 @@ fun NotifikasiScreen(
         }
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Activity-scoped ViewModel outlives this visit; reload on entry so
+    // cloud-synced settings are not masked by a stale copy.
+    LaunchedEffect(Unit) { viewModel.onRefresh() }
     val settings = uiState.settings
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(

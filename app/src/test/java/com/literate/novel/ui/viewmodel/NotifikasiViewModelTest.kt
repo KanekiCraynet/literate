@@ -79,4 +79,39 @@ class NotifikasiViewModelTest {
         assertFalse(vm.uiState.value.isSaved)
         assertFalse(vm.uiState.value.settings.appNotification)
     }
+
+    @Test
+    fun `save click forces email notification off and syncs, as before`() {
+        val saved = mutableListOf<NotificationSettings>()
+        val synced = mutableListOf<NotificationSettings>()
+        val vm = viewModel(
+            initial = NotificationSettings(emailNotification = true),
+            saved = saved,
+            synced = synced
+        )
+        vm.onSaveClick()
+        assertFalse(vm.uiState.value.settings.emailNotification)
+        assertFalse(saved.single().emailNotification)
+        assertEquals(saved, synced)
+        assertTrue(vm.uiState.value.isSaved)
+    }
+
+    @Test
+    fun `refresh reloads settings changed elsewhere and resets flags`() {
+        var current = NotificationSettings(newChapter = true)
+        val vm = NotifikasiViewModel(
+            loadSettings = { current },
+            saveSettings = {},
+            syncSchedule = {}
+        )
+        vm.onQuietTimeDialogShown()
+        vm.onSaveClick()
+        // Cloud sync changes the underlying settings while the
+        // Activity-scoped ViewModel keeps its first copy.
+        current = NotificationSettings(newChapter = false, quietTimeRange = "22.00 – 05.00")
+        vm.onRefresh()
+        assertEquals(current, vm.uiState.value.settings)
+        assertFalse(vm.uiState.value.showQuietTimeDialog)
+        assertFalse(vm.uiState.value.isSaved)
+    }
 }
