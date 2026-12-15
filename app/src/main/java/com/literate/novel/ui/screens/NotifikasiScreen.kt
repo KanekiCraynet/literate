@@ -37,9 +37,12 @@ fun NotifikasiScreen(
     // composable only renders UiState and forwards events. The
     // notification permission launcher stays here because it needs an
     // Activity result; its result is forwarded as an event.
+    // The ViewModel outlives rotation, so its sync lambda must capture
+    // applicationContext, never the Activity from LocalContext.current.
+    val appContext = context.applicationContext
     val viewModel: NotifikasiViewModel = viewModel(
         factory = NotifikasiViewModel.factory { settings ->
-            LiterateNotificationScheduler.syncSchedule(context, settings)
+            LiterateNotificationScheduler.syncSchedule(appContext, settings)
         }
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()

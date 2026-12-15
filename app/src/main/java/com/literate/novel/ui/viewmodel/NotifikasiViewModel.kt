@@ -30,7 +30,9 @@ class NotifikasiViewModel(
     loadSettings: () -> NotificationSettings = { NovelRepository.notificationSettings },
     private val saveSettings: (NotificationSettings) -> Unit =
         { NovelRepository.updateNotificationSettings(it) },
-    private val syncSchedule: (NotificationSettings) -> Unit = {}
+    // No default: a ViewModel built without the scheduler would silently
+    // skip schedule sync, so every construction site must supply it.
+    private val syncSchedule: (NotificationSettings) -> Unit
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(NotifikasiUiState(settings = loadSettings()))
