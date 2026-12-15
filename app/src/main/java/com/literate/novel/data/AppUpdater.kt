@@ -32,7 +32,8 @@ data class UpdateInfo(
 )
 
 object AppUpdater {
-    private const val LATEST_RELEASE_API = "https://api.github.com/repos/Malfurra/literate/releases/latest"
+    // Fork releases, not upstream: see UpdatePolicy.
+    private const val LATEST_RELEASE_API = UpdatePolicy.LATEST_RELEASE_API
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadJob: Job? = null
@@ -90,8 +91,8 @@ object AppUpdater {
                 }
 
                 val tagName = json.optString("tag_name", "").trim()
-                val cleanRemoteVersion = cleanVersion(tagName)
-                if (cleanRemoteVersion.isBlank() || !isNewerVersion(cleanRemoteVersion, currentVersion)) {
+                val cleanRemoteVersion = UpdatePolicy.cleanVersion(tagName)
+                if (cleanRemoteVersion.isBlank() || !UpdatePolicy.isNewerVersion(cleanRemoteVersion, currentVersion)) {
                     File(appContext.cacheDir, "updates").listFiles()?.forEach { it.delete() }
                     withContext(Dispatchers.Main) {
                         availableUpdate = null
@@ -361,27 +362,10 @@ object AppUpdater {
         return try {
             @Suppress("DEPRECATION")
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            cleanVersion(info.versionName ?: "1.0.2")
+            UpdatePolicy.cleanVersion(info.versionName ?: "1.0.2")
         } catch (_: Exception) {
             "1.0.2"
         }
-    }
-
-    private fun cleanVersion(raw: String): String {
-        return raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()
-    }
-
-    private fun isNewerVersion(remote: String, current: String): Boolean {
-        val rParts = remote.split(".").map { it.toIntOrNull() ?: 0 }
-        val cParts = current.split(".").map { it.toIntOrNull() ?: 0 }
-        val maxLen = maxOf(rParts.size, cParts.size)
-        for (i in 0 until maxLen) {
-            val r = rParts.getOrElse(i) { 0 }
-            val c = cParts.getOrElse(i) { 0 }
-            if (r > c) return true
-            if (r < c) return false
-        }
-        return false
     }
 
     fun formatBytes(bytes: Long): String {
