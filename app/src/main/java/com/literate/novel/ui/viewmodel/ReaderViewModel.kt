@@ -120,6 +120,27 @@ internal fun splitParagraphs(text: String?): List<String> =
         ?.filter { it.isNotBlank() }
         ?: emptyList()
 
+/**
+ * Scroll restore decision, once per chapter: progressive
+ * translation partials grow the paragraph list repeatedly, so
+ * restoring on every size change yanked the reader back to the
+ * saved position while they scrolled during streaming. Restore
+ * only when not yet done for this chapter and enough paragraphs
+ * exist (or loading finished, so the index can be clamped).
+ */
+internal fun shouldRestoreScroll(
+    alreadyRestored: Boolean,
+    saved: ReaderScrollPosition?,
+    currentChapterNumber: Int,
+    paragraphCount: Int,
+    isLoadingContent: Boolean
+): Boolean {
+    if (alreadyRestored || saved == null) return false
+    if (saved.chapterNumber != currentChapterNumber) return false
+    if (saved.itemIndex <= 0 && saved.scrollOffset <= 0) return false
+    return paragraphCount > saved.itemIndex || !isLoadingContent
+}
+
 /** Word replacement with case preservation, unchanged. */
 internal fun applyWordReplacements(
     text: String,
@@ -297,7 +318,7 @@ class ReaderViewModel(
     private var titleJob: Job? = null
     private var titleGeneration = 0
     private var titleKey: String? = null
-    private var downloadJob: Job? = null
+    private val downloadJobs = mutableSetOf<Job>()
     private var goNextJob: Job? = null
     private var loadMoreJob: Job? = null
     private val backgroundJobs = mutableSetOf<Job>()
@@ -397,9 +418,12 @@ class ReaderViewModel(
     }
 
     /**
-     * Dispose: cancel collection and every job. Chapter text and
-     * the current chapter are kept so a scroll dispose save that
-     * runs after this still passes its guard; [onEntry] resets.
+     * Dispose: cancel collection and every job, and drop chapter
+     * text plus the append chain: keyed instances live for the
+     * session, so retaining full text per visited target grows
+     * without bound. The scroll dispose save still passes its
+     * guard, which reads paragraphsChapter, not the text;
+     * [onEntry] reloads.
      */
     fun onLeave() {
         isActive = false
@@ -413,8 +437,8 @@ class ReaderViewModel(
         appendJob = null
         titleJob?.cancel()
         titleJob = null
-        downloadJob?.cancel()
-        downloadJob = null
+        downloadJobs.toList().forEach { it.cancel() }
+        downloadJobs.clear()
         goNextJob?.cancel()
         goNextJob = null
         loadMoreJob?.cancel()
@@ -427,6 +451,8 @@ class ReaderViewModel(
         loadStarted = false
         _uiState.update { state ->
             state.copy(
+                chapterText = null,
+                appendedChapters = emptyList(),
                 isAppendingNext = false,
                 showSettingsDialog = false,
                 showChapterListDialog = false,
@@ -758,11 +784,16 @@ class ReaderViewModel(
         ) {
             return
         }
-        downloadJob?.cancel()
-        downloadJob = viewModelScope.launch {
+        // Downloads of different chapters run in parallel, as
+        // before; DownloadManager guards per chapter. Cancelling
+        // the previous click here regressed that and could leave
+        // its activeDownloads entry stuck.
+        val job = viewModelScope.launch {
             downloadChapter(novelId, chapter)
             if (isActive) reload()
         }
+        downloadJobs += job
+        job.invokeOnCompletion { downloadJobs -= job }
     }
 
     /**

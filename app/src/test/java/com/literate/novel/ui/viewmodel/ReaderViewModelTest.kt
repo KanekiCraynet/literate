@@ -6,6 +6,7 @@ import com.literate.novel.data.Novel
 import com.literate.novel.data.ReaderPrefs
 import com.literate.novel.data.ReaderScrollPosition
 import com.literate.novel.data.WordReplaceRule
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -739,6 +740,76 @@ class ReaderViewModelTest {
         vm.onDownloadCurrentChapterClick()
         assertEquals(listOf(1), fake.downloads)
         assertTrue(fake.loadDataCount > loadsBefore)
+    }
+
+    @Test
+    fun twoDownloadsDoNotCancelEachOther() {
+        val fake = Fake()
+        fake.exactNovel = novel()
+        val gates = mutableMapOf<Int, CompletableDeferred<Boolean>>()
+        val cancelled = mutableListOf<Int>()
+        fake.downloadHandler = { chapter ->
+            val gate = CompletableDeferred<Boolean>()
+            gates[chapter.number] = gate
+            try {
+                gate.await()
+            } catch (e: CancellationException) {
+                cancelled += chapter.number
+                throw e
+            }
+        }
+        val vm = entered(fake)
+        vm.onDownloadCurrentChapterClick()
+        // Move to chapter 2 and download it too: the first
+        // download must keep running, as before the migration.
+        vm.onChapterSelected(2)
+        vm.onDownloadCurrentChapterClick()
+        assertEquals(listOf(1, 2), fake.downloads)
+        assertTrue(cancelled.isEmpty())
+        gates.getValue(1).complete(true)
+        gates.getValue(2).complete(true)
+        assertTrue(cancelled.isEmpty())
+    }
+
+    @Test
+    fun leaveClearsChapterTextAndAppendChain() {
+        val fake = Fake()
+        fake.exactNovel = novel()
+        val vm = entered(fake)
+        assertTrue(vm.uiState.value.chapterText != null)
+        vm.onLeave()
+        assertEquals(null, vm.uiState.value.chapterText)
+        assertTrue(vm.uiState.value.appendedChapters.isEmpty())
+    }
+
+    @Test
+    fun scrollRestoreOncePerChapter() {
+        val saved = ReaderScrollPosition(1, 7, 42)
+        // Partial still short of the saved index: wait.
+        assertFalse(
+            shouldRestoreScroll(false, saved, 1, 3, true)
+        )
+        // Enough paragraphs: restore.
+        assertTrue(
+            shouldRestoreScroll(false, saved, 1, 20, true)
+        )
+        // Already restored: later partials never yank again.
+        assertFalse(
+            shouldRestoreScroll(true, saved, 1, 40, false)
+        )
+        // Loading done with fewer paragraphs: restore clamped.
+        assertTrue(
+            shouldRestoreScroll(false, saved, 1, 3, false)
+        )
+        // Other chapter / zero position: never.
+        assertFalse(
+            shouldRestoreScroll(false, saved, 2, 20, false)
+        )
+        assertFalse(
+            shouldRestoreScroll(
+                false, ReaderScrollPosition(1, 0, 0), 1, 20, false
+            )
+        )
     }
 
     @Test

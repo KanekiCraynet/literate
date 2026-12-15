@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,7 +109,10 @@ object DownloadManager {
             }
             savedOk
         } finally {
-            withContext(Dispatchers.Main) {
+            // NonCancellable: on a cancelled coroutine plain
+            // withContext throws before remove runs, leaking the
+            // active entry and blocking re-download all session.
+            withContext(NonCancellable + Dispatchers.Main) {
                 activeDownloads.remove(key)
             }
         }
@@ -218,7 +222,7 @@ object DownloadManager {
             }
             savedOk
         } finally {
-            withContext(Dispatchers.Main) {
+            withContext(NonCancellable + Dispatchers.Main) {
                 activeDownloads.remove(dlKey)
             }
         }

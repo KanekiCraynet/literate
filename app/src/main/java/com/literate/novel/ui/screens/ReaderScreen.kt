@@ -41,6 +41,7 @@ import com.literate.novel.ui.viewmodel.ReaderViewModel
 import com.literate.novel.ui.viewmodel.applyWordReplacements
 import com.literate.novel.ui.viewmodel.filterReaderChapters
 import com.literate.novel.ui.viewmodel.readerChapterIndex
+import com.literate.novel.ui.viewmodel.shouldRestoreScroll
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlin.math.roundToInt
@@ -224,17 +225,26 @@ fun ReaderScreen(
         )
     }
 
-    LaunchedEffect(novelId, currentChapterNumber, paragraphs.size) {
-        if (paragraphs.isNotEmpty()) {
-            val saved = viewModel.savedScrollPosition()
-            if (saved != null &&
-                saved.chapterNumber == currentChapterNumber &&
-                (saved.itemIndex > 0 || saved.scrollOffset > 0)
-            ) {
-                val safeIdx = saved.itemIndex
-                    .coerceIn(0, paragraphs.size)
-                listState.scrollToItem(safeIdx, saved.scrollOffset)
-            }
+    var scrollRestored by remember(novelId, currentChapterNumber) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(
+        novelId, currentChapterNumber, paragraphs.size,
+        isLoadingContent
+    ) {
+        val saved = viewModel.savedScrollPosition()
+        if (shouldRestoreScroll(
+                alreadyRestored = scrollRestored,
+                saved = saved,
+                currentChapterNumber = currentChapterNumber,
+                paragraphCount = paragraphs.size,
+                isLoadingContent = isLoadingContent
+            ) && saved != null
+        ) {
+            scrollRestored = true
+            val safeIdx = saved.itemIndex
+                .coerceIn(0, paragraphs.size)
+            listState.scrollToItem(safeIdx, saved.scrollOffset)
         }
     }
 
