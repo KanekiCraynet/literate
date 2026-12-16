@@ -154,15 +154,34 @@ set search_path = public
 as $$
 declare
   wanted text := lower(coalesce(new.raw_user_meta_data ->> 'username', ''));
+  placeholder text := 'user_' || left(replace(new.id::text, '-', ''), 12);
+  candidate text;
+  attempt int;
 begin
   if wanted !~ '^[a-z0-9_]{3,30}$'
      or exists (select 1 from public.profiles where lower(username) = wanted) then
-    wanted := 'user_' || left(replace(new.id::text, '-', ''), 12);
+    candidate := placeholder;
+  else
+    candidate := wanted;
   end if;
 
-  insert into public.profiles (user_id, username, display_name)
-  values (new.id, wanted, new.raw_user_meta_data ->> 'full_name')
-  on conflict (user_id) do nothing;
+  -- The exists check above races with a concurrent signup claiming the
+  -- same username (or the placeholder itself being taken): the loser
+  -- must fall back to a placeholder, not fail the whole signup.
+  for attempt in 1..3 loop
+    begin
+      insert into public.profiles (user_id, username, display_name)
+      values (new.id, candidate, new.raw_user_meta_data ->> 'full_name')
+      on conflict (user_id) do nothing;
+      exit;
+    exception when unique_violation then
+      candidate := placeholder || '_' || attempt;
+    end;
+  end loop;
+
+  if not exists (select 1 from public.profiles where user_id = new.id) then
+    raise exception 'could not provision profile for new user';
+  end if;
 
   insert into public.user_settings (user_id)
   values (new.id)
@@ -175,6 +194,15 @@ $$;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Trigger functions are not API surface: public-schema functions get
+-- EXECUTE to PUBLIC by default, and handle_new_user is security definer.
+-- Revoking does not stop triggers firing; it stops direct calls via
+-- PostgREST (/rest/v1/rpc/...) by anon/authenticated.
+revoke execute on function public.handle_new_user()
+  from public, anon, authenticated;
+revoke execute on function public.set_updated_at()
+  from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- RLS + grants. Two layers: grants decide which operations are possible,

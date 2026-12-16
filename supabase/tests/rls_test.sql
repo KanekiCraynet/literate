@@ -74,6 +74,21 @@ begin
 end
 $$;
 
+-- Trigger functions are not callable by authenticated (execute revoked),
+-- yet triggers still fire on her own writes.
+do $$
+begin
+  if has_function_privilege('authenticated', 'public.handle_new_user()', 'execute')
+     or has_function_privilege('authenticated', 'public.set_updated_at()', 'execute') then
+    raise exception 'authenticated can execute trigger functions';
+  end if;
+end
+$$;
+
+insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-3', 'novel', 'read', 'Alice Own');
+delete from public.collections where external_id = 'novel-3';
+
 -- Alice cannot update or delete Bob's profile (zero rows affected).
 do $$
 declare
@@ -115,6 +130,11 @@ set request.jwt.claim.sub = '';
 
 do $$
 begin
+  if has_function_privilege('anon', 'public.handle_new_user()', 'execute')
+     or has_function_privilege('anon', 'public.set_updated_at()', 'execute')
+     or has_function_privilege('public', 'public.handle_new_user()', 'execute') then
+    raise exception 'anon/public can execute trigger functions';
+  end if;
   begin
     perform count(*) from public.profiles;
     raise exception 'anon could read profiles — grants broken';
@@ -132,6 +152,42 @@ end
 $$;
 
 reset role;
+
+-- --- Provisioning username conflicts fall back, never fail signup. ---
+-- Duplicate wanted username: placeholder instead of an error.
+insert into auth.users (id, raw_user_meta_data) values
+  ('55555555-5555-5555-5555-555555555555', '{"username":"bob"}');
+
+-- Placeholder itself already taken (simulates the unique_violation the
+-- exists check cannot see in a concurrent signup): retry must land on
+-- the suffixed placeholder.
+insert into auth.users (id, raw_user_meta_data) values
+  ('33333333-3333-3333-3333-333333333333', '{"username":"charlie"}');
+update public.profiles set username = 'user_444444444444'
+ where user_id = '33333333-3333-3333-3333-333333333333';
+insert into auth.users (id, raw_user_meta_data) values
+  ('44444444-4444-4444-4444-444444444444', '{}');
+
+do $$
+begin
+  if (select username from public.profiles
+       where user_id = '55555555-5555-5555-5555-555555555555')
+     <> 'user_555555555555' then
+    raise exception 'duplicate username signup did not get placeholder';
+  end if;
+  if (select username from public.profiles
+       where user_id = '44444444-4444-4444-4444-444444444444')
+     <> 'user_444444444444_1' then
+    raise exception 'placeholder collision did not retry with suffix';
+  end if;
+  if (select count(*) from public.user_settings
+       where user_id in ('33333333-3333-3333-3333-333333333333',
+                         '44444444-4444-4444-4444-444444444444',
+                         '55555555-5555-5555-5555-555555555555')) <> 3 then
+    raise exception 'conflict signups missing settings rows';
+  end if;
+end
+$$;
 
 -- --- Account deletion cascade: deleting the auth user removes everything. ---
 delete from auth.users where id = '11111111-1111-1111-1111-111111111111';
