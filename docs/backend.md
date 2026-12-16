@@ -16,8 +16,9 @@ without a fence.
    tables at all. There is no username-to-email RPC: username login is
    resolved server-side without exposing email.
 2. **Stable catalog keys and sync.** Collections and progress point at
-   `(source, external_id)` (e.g. `sanka` + the API id/slug), never at
-   titles. `updated_at` is server-filled by trigger. Conflict rule:
+   `(source, external_id, item_type)` (e.g. `sanka` + the API id/slug +
+   `novel`/`comic` — the same slug can exist as both), never at titles.
+   `updated_at` is server-filled by trigger. Conflict rule:
    last-write-wins per row on server `updated_at`; clients send the
    `updated_at` they last saw so the server can detect stale writes.
    Deletes are hard deletes in tahap 0; tombstones (`deleted_at`) are
@@ -35,8 +36,8 @@ without a fence.
 | Table | Purpose |
 |---|---|
 | `profiles` | One row per user; unique case-insensitive username; avatar/banner are storage paths, never public URLs or base64 |
-| `collections` | Bookshelves; unique `(user_id, source, external_id)`; shelf values mirror the app's `BookshelfType` |
-| `reading_progress` | Chapter (numeric, fractional chapters exist), scroll position, `last_read_at` |
+| `collections` | Bookshelves; unique `(user_id, source, external_id, item_type)`; shelf values mirror the app's `BookshelfType` |
+| `reading_progress` | Chapter (numeric, fractional chapters exist), scroll position, `last_read_at`; unique `(user_id, source, external_id, item_type)` |
 | `user_settings` | App/notification/privacy JSONB; local-only values (custom font path) must not sync |
 
 Signup provisioning is a trigger on `auth.users` creating the profile and

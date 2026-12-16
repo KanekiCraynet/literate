@@ -5,7 +5,8 @@
 --      RLS owner-only from the first migration. The anon key ships in the
 --      APK, so RLS + grants are the only fence.
 --   2. Stable catalog keys: collections/progress point at
---      (source, external_id), never at titles. updated_at is server-filled;
+--      (source, external_id, item_type) — the same slug can exist as
+--      both a novel and a comic — never at titles. updated_at is server-filled;
 --      conflict rule is last-write-wins per row on server updated_at.
 --   3. Account deletion: on delete cascade from auth.users removes every
 --      user row in one transaction. Storage media is deleted explicitly
@@ -78,13 +79,13 @@ create table public.collections (
   bookshelf text not null check (bookshelf in (
     'want_to_read', 'currently_reading', 'read', 'dnf'
   )),
-  -- Display snapshot; may go stale, identity is (source, external_id).
+  -- Display snapshot; may go stale, identity is the unique key below.
   title text not null,
   cover_url text,
   sort_order int not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique (user_id, source, external_id)
+  unique (user_id, source, external_id, item_type)
 );
 
 create index collections_user_shelf_idx
@@ -112,7 +113,7 @@ create table public.reading_progress (
   last_read_at timestamptz not null default now(),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  unique (user_id, source, external_id)
+  unique (user_id, source, external_id, item_type)
 );
 
 create index reading_progress_user_recent_idx
