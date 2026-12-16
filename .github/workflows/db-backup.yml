@@ -1,0 +1,73 @@
+# DB Backup — encrypted pg_dump artifact. Free-tier Supabase has no
+# automatic backups, so this plus a tested restore are obligations.
+# Artifacts retain 90 days max; they are not a permanent archive.
+# See docs/backend.md.
+#
+# Secrets (database-backup environment only, never repo-level).
+# Separate from the migrate `database` environment on purpose: that one
+# has a required reviewer, and a scheduled job behind a reviewer gate
+# waits for a human instead of running daily. This environment has no
+# reviewer; secrets still never live at repo level.
+#   SUPABASE_DB_URL       — session pooler connection string (port 5432)
+#   BACKUP_GPG_PUBLIC_KEY — armored public key; the private key stays
+#                           offline with the owner.
+
+name: DB Backup
+
+on:
+  schedule:
+    # Daily 01:30 WIB (18:30 UTC).
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Encrypted database backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: database-backup
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_GPG_PUBLIC_KEY: ${{ secrets.BACKUP_GPG_PUBLIC_KEY }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$BACKUP_GPG_PUBLIC_KEY" ]; then
+            echo "::warning::Database backup not configured yet (tahap 1 creates the project and secrets). Skipping."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Dump and encrypt
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          stamp="$(date -u +%Y%m%d-%H%M%S)"
+          echo "$BACKUP_GPG_PUBLIC_KEY" | gpg --batch --import
+          fingerprint="$(gpg --batch --with-colons --list-keys \
+            | awk -F: '/^fpr:/ {print $10; exit}')"
+          docker run --rm -e PGCONNECT_TIMEOUT=30 postgres:17 \
+            pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner \
+            > "literate-$stamp.dump"
+          gpg --batch --yes --trust-model always \
+            --encrypt --recipient "$fingerprint" \
+            --output "literate-$stamp.dump.gpg" "literate-$stamp.dump"
+          rm "literate-$stamp.dump"
+          ls -lh "literate-$stamp.dump.gpg"
+
+      - name: Upload encrypted backup
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: literate-*.dump.gpg
+          retention-days: 90
+          if-no-files-found: error
