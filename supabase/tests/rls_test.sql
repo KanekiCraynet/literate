@@ -26,6 +26,23 @@ values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel', 'cu
 insert into public.reading_progress (user_id, source, external_id, item_type, current_chapter)
 values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel', 10.5);
 
+-- Server-filled timestamps: a forged future created_at/updated_at on
+-- insert is overwritten, so it cannot win last-write-wins.
+insert into public.collections
+  (user_id, source, external_id, item_type, bookshelf, title, created_at, updated_at)
+values ('22222222-2222-2222-2222-222222222222', 'sanka', 'novel-9', 'novel',
+        'read', 'Forged Time', now() + interval '10 years',
+        now() + interval '10 years');
+do $$
+begin
+  if exists (select 1 from public.collections
+             where external_id = 'novel-9'
+               and (created_at > now() or updated_at > now())) then
+    raise exception 'forged future timestamp survived insert';
+  end if;
+end
+$$;
+
 -- --- As Alice: sees and writes only her own rows. ---
 set role authenticated;
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
@@ -79,8 +96,8 @@ set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 
 do $$
 begin
-  if (select count(*) from public.collections) <> 0 then
-    raise exception 'bob must not see alice collections';
+  if (select count(*) from public.collections) <> 1 then
+    raise exception 'bob must see only his own collection';
   end if;
   if (select count(*) from public.reading_progress) <> 0 then
     raise exception 'bob must not see alice progress';

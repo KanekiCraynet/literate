@@ -23,7 +23,15 @@ returns trigger
 language plpgsql
 as $$
 begin
-  new.updated_at = now();
+  if tg_op = 'INSERT' then
+    -- Server-filled: a client-supplied future timestamp must not win
+    -- last-write-wins.
+    new.created_at = now();
+    new.updated_at = now();
+  else
+    new.created_at = old.created_at;
+    new.updated_at = now();
+  end if;
   return new;
 end;
 $$;
@@ -53,7 +61,7 @@ create unique index profiles_username_lower_key
   on public.profiles (lower(username));
 
 create trigger profiles_set_updated_at
-  before update on public.profiles
+  before insert or update on public.profiles
   for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------------
@@ -83,7 +91,7 @@ create index collections_user_shelf_idx
   on public.collections (user_id, bookshelf, sort_order);
 
 create trigger collections_set_updated_at
-  before update on public.collections
+  before insert or update on public.collections
   for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------------
@@ -111,7 +119,7 @@ create index reading_progress_user_recent_idx
   on public.reading_progress (user_id, last_read_at desc);
 
 create trigger reading_progress_set_updated_at
-  before update on public.reading_progress
+  before insert or update on public.reading_progress
   for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------------
@@ -129,7 +137,7 @@ create table public.user_settings (
 );
 
 create trigger user_settings_set_updated_at
-  before update on public.user_settings
+  before insert or update on public.user_settings
   for each row execute function public.set_updated_at();
 
 -- ---------------------------------------------------------------------------

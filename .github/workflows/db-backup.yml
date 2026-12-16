@@ -3,7 +3,11 @@
 # Artifacts retain 90 days max; they are not a permanent archive.
 # See docs/backend.md.
 #
-# Secrets (database environment only, never repo-level):
+# Secrets (database-backup environment only, never repo-level).
+# Separate from the migrate `database` environment on purpose: that one
+# has a required reviewer, and a scheduled job behind a reviewer gate
+# waits for a human instead of running daily. This environment has no
+# reviewer; secrets still never live at repo level.
 #   SUPABASE_DB_URL       — session pooler connection string (port 5432)
 #   BACKUP_GPG_PUBLIC_KEY — armored public key; the private key stays
 #                           offline with the owner.
@@ -28,7 +32,7 @@ jobs:
     name: Encrypted database backup
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: database
+    environment: database-backup
     env:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       BACKUP_GPG_PUBLIC_KEY: ${{ secrets.BACKUP_GPG_PUBLIC_KEY }}

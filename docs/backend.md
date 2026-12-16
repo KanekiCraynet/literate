@@ -70,14 +70,19 @@ edited; fix forward with a new file.
   required reviewer. Secret: `SUPABASE_DB_URL` (session pooler, port
   5432; the transaction pooler breaks advisory locks). Never automatic
   on push to main.
-- `db-backup.yml` — scheduled + dispatch, same environment. `pg_dump`
+- `db-backup.yml` — scheduled + dispatch, separate `database-backup`
+  environment with no required reviewer (a scheduled job behind the
+  migrate reviewer gate would wait for a human instead of running).
+  `pg_dump`
   encrypted to `BACKUP_GPG_PUBLIC_KEY`, uploaded as an artifact (90-day
   retention; artifacts are not a permanent archive). Free-tier Supabase
   has no automatic backups and pauses after a week idle, so this backup
   plus a tested restore are obligations, not extras.
 
-Database secrets live only in the `database` environment, never
-repo-level. `service_role` never ships in the APK.
+Database secrets live only in the `database` / `database-backup`
+environments, never repo-level. The `public.schema_migrations` ledger
+has RLS enabled and all grants revoked from `public`/`anon`/
+`authenticated`, so the anon key cannot read or forge it. `service_role` never ships in the APK.
 
 ## Not yet (tahap 1+)
 
