@@ -189,6 +189,42 @@ begin
 end
 $$;
 
+-- --- Same slug as novel and comic coexists; exact duplicate rejected. ---
+-- Alice already holds ('sanka', 'novel-1', 'novel') in both tables.
+insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'comic', 'read', 'Alice Comic Same Slug');
+insert into public.reading_progress (user_id, source, external_id, item_type, current_chapter)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'comic', 3);
+
+do $$
+begin
+  if (select count(*) from public.collections
+       where user_id = '11111111-1111-1111-1111-111111111111'
+         and source = 'sanka' and external_id = 'novel-1') <> 2 then
+    raise exception 'novel+comic same slug must coexist in collections';
+  end if;
+  if (select count(*) from public.reading_progress
+       where user_id = '11111111-1111-1111-1111-111111111111'
+         and source = 'sanka' and external_id = 'novel-1') <> 2 then
+    raise exception 'novel+comic same slug must coexist in reading_progress';
+  end if;
+  begin
+    insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
+    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel', 'read', 'Dup');
+    raise exception 'duplicate collections item_type accepted';
+  exception when unique_violation then
+    null; -- expected
+  end;
+  begin
+    insert into public.reading_progress (user_id, source, external_id, item_type, current_chapter)
+    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'comic', 4);
+    raise exception 'duplicate reading_progress item_type accepted';
+  exception when unique_violation then
+    null; -- expected
+  end;
+end
+$$;
+
 -- --- Account deletion cascade: deleting the auth user removes everything. ---
 delete from auth.users where id = '11111111-1111-1111-1111-111111111111';
 
