@@ -249,4 +249,25 @@ begin
 end
 $$;
 
+-- --- Catalog cache: public read, client writes denied. ---
+insert into public.catalog_cache (source, cache_key, item_type, payload, expires_at)
+values ('sanka', 'home', 'list', '{"items":[]}', now() + interval '1 hour');
+
+set role anon;
+do $$
+begin
+  if (select count(*) from public.catalog_cache) <> 1 then
+    raise exception 'anon must read the public catalog cache';
+  end if;
+  begin
+    insert into public.catalog_cache (source, cache_key, item_type, payload, expires_at)
+    values ('sanka', 'evil', 'list', '{}', now());
+    raise exception 'anon wrote to catalog_cache';
+  exception when insufficient_privilege then
+    null; -- expected: no insert grant
+  end;
+end
+$$;
+reset role;
+
 select 'RLS TESTS PASSED' as result;
