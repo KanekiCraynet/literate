@@ -475,7 +475,7 @@ object ComicRepository {
                 if (myReq != activeReqId) return
                 results[0] + results[3] + results[2] + results[1] + results[4] + results[5] + results[6]
             } else {
-                val subPage = (currentPage / 4) + 1
+                val subPage = maxOf(1, (currentPage + 2) / 3)
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = subPage) }
