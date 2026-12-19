@@ -94,9 +94,9 @@ class MainActivity : ComponentActivity() {
             // Runtime permission must go through the Activity Result API;
             // requestPermissions() in onCreate never showed the dialog.
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (!granted) {
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { results ->
+                if (results[android.Manifest.permission.POST_NOTIFICATIONS] == false) {
                     // Persist the opt-out so settings, scheduler, and the
                     // next launch all agree the user declined.
                     val updated = NovelRepository.notificationSettings.copy(appNotification = false)
@@ -106,14 +106,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) {
-                if (NovelRepository.notificationSettings.appNotification &&
-                    android.os.Build.VERSION.SDK_INT >= 33 &&
-                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    notificationPermissionLauncher.launch(
-                        android.Manifest.permission.POST_NOTIFICATIONS
-                    )
+                // Notifications + file/media access for downloads, asked
+                // together once. Media images on Android 13+, legacy
+                // storage only where it still exists.
+                val wanted = mutableListOf<String>()
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    if (NovelRepository.notificationSettings.appNotification) {
+                        wanted += android.Manifest.permission.POST_NOTIFICATIONS
+                    }
+                    wanted += android.Manifest.permission.READ_MEDIA_IMAGES
+                } else {
+                    wanted += android.Manifest.permission.READ_EXTERNAL_STORAGE
+                    if (android.os.Build.VERSION.SDK_INT <= 28) {
+                        wanted += android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    }
+                }
+                val missing = wanted.filter {
+                    checkSelfPermission(it) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                }
+                if (missing.isNotEmpty()) {
+                    notificationPermissionLauncher.launch(missing.toTypedArray())
                 }
             }
             LiterateTheme {
