@@ -137,17 +137,22 @@ object SupabaseSync {
         }
     }
 
-    suspend fun resolveEmailByUsername(identifier: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun resolveEmailByUsername(identifier: String, password: String = ""): Result<String> = withContext(Dispatchers.IO) {
         val clean = identifier.trim().removePrefix("@")
         if (clean.isBlank()) return@withContext Result.failure(IllegalStateException("Username tidak valid"))
         if (!isConfigured) {
             return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
         }
         try {
-            val payload = JSONObject().apply { put("p_identifier", clean) }
+            // Email is only returned when the password verifies server-side;
+            // the old resolve RPC let anyone enumerate emails by username.
+            val payload = JSONObject().apply {
+                put("p_username", clean)
+                put("p_password", password)
+            }
             val (code, body) = requestJson(
                 method = "POST",
-                url = "$baseUrl/rest/v1/rpc/resolve_email_by_username",
+                url = "$baseUrl/rest/v1/rpc/verify_username_login",
                 body = payload.toString()
             )
             if (code !in 200..299) {
@@ -290,7 +295,7 @@ object SupabaseSync {
             val resolvedEmail = if (isEmailInput) {
                 trimmed
             } else {
-                resolveEmailByUsername(trimmed).getOrElse {
+                resolveEmailByUsername(trimmed, password).getOrElse {
                     return@withContext Result.failure(IllegalStateException("Username tidak ditemukan."))
                 }
             }

@@ -6,7 +6,9 @@ create schema if not exists auth;
 
 create table if not exists auth.users (
   id uuid primary key,
-  raw_user_meta_data jsonb not null default '{}'
+  raw_user_meta_data jsonb not null default '{}',
+  email text,
+  encrypted_password text
 );
 
 -- Mirrors Supabase: auth.uid() reads the JWT subject claim.
