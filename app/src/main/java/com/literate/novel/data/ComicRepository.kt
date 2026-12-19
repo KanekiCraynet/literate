@@ -458,7 +458,7 @@ object ComicRepository {
                     listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await())
                 }
                 if (myReq != activeReqId) return
-                results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
+                results[0] + results[1] + results[2] + results[3]
             } else if (typeFilter == null && reset) {
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(null, page = 1) }.orEmpty() }
@@ -500,7 +500,7 @@ object ComicRepository {
                     listOf(sg.await(), ki.await(), km.awaitAll().flatten(), md.await(), ms.await(), nh.await())
                 }
                 if (myReq != activeReqId) return
-                results[0] + results[1] + results[2] + results[3]
+                results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
             }
 
             if (fetched.isNotEmpty()) {
