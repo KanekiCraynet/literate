@@ -4,6 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import com.literate.novel.data.db.LiterateDatabase
+import com.literate.novel.data.db.ReadingProgressEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 data class SavedUserReview(
     val novelId: String,
@@ -53,6 +59,59 @@ object GuestStorage {
         }
         if (appFilesDir == null) {
             appFilesDir = context.applicationContext.filesDir
+        }
+        appContext = context.applicationContext
+        importLegacyProgressOnce()
+    }
+
+    private var appContext: Context? = null
+    private val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** One-time import of the legacy JSON blob into Room. */
+    private fun importLegacyProgressOnce() {
+        val ctx = appContext ?: return
+        val p = prefs ?: return
+        if (p.getBoolean("room_progress_imported", false)) return
+        val legacy = loadReadingProgress()
+        dbScope.launch {
+            runCatching {
+                LiterateDatabase.get(ctx).readingProgressDao().insertIfAbsent(
+                    legacy.map { (id, prog) ->
+                        ReadingProgressEntity(
+                            itemId = id,
+                            itemType = if (id.startsWith("novel")) "novel" else "comic",
+                            currentChapter = prog.currentChapter,
+                            totalChapters = prog.totalChapters,
+                            lastReadText = prog.lastReadText,
+                            updatedAtMs = System.currentTimeMillis()
+                        )
+                    }
+                )
+                p.edit().putBoolean("room_progress_imported", true).apply()
+            }
+        }
+    }
+
+    /** Dual-write: Room is the source of truth, JSON stays as fallback. */
+    private fun mirrorProgressToRoom(map: Map<String, ReadingProgress>) {
+        val ctx = appContext ?: return
+        dbScope.launch {
+            runCatching {
+                val dao = LiterateDatabase.get(ctx).readingProgressDao()
+                val now = System.currentTimeMillis()
+                map.forEach { (id, prog) ->
+                    dao.upsert(
+                        ReadingProgressEntity(
+                            itemId = id,
+                            itemType = if (id.startsWith("novel")) "novel" else "comic",
+                            currentChapter = prog.currentChapter,
+                            totalChapters = prog.totalChapters,
+                            lastReadText = prog.lastReadText,
+                            updatedAtMs = now
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -381,6 +440,7 @@ object GuestStorage {
             )
         }
         p.edit().putString("reading_progress_json", obj.toString()).apply()
+        mirrorProgressToRoom(map)
     }
 
     fun loadReadingProgress(): Map<String, ReadingProgress> {
