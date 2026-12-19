@@ -95,7 +95,16 @@ class MainActivity : ComponentActivity() {
             // requestPermissions() in onCreate never showed the dialog.
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
-            ) { }
+            ) { granted ->
+                if (!granted) {
+                    // Persist the opt-out so settings, scheduler, and the
+                    // next launch all agree the user declined.
+                    val updated = NovelRepository.notificationSettings.copy(appNotification = false)
+                    NovelRepository.updateNotificationSettings(updated)
+                    com.literate.novel.notifications.LiterateNotificationScheduler
+                        .syncSchedule(applicationContext, updated)
+                }
+            }
             LaunchedEffect(Unit) {
                 if (NovelRepository.notificationSettings.appNotification &&
                     android.os.Build.VERSION.SDK_INT >= 33 &&
