@@ -144,6 +144,12 @@ object KeiyoushiComicApi {
         if (comic.id.startsWith("wt_")) {
             return@withContext WebtoonsIdApi.fetchComicDetail(comic)
         }
+        if (comic.id.startsWith("ms_")) {
+            return@withContext MangaSusukuApi.fetchComicDetail(comic)
+        }
+        if (comic.id.startsWith("nh_")) {
+            return@withContext NHentaiApi.fetchComicDetail(comic)
+        }
         if (!comic.id.startsWith("km_")) {
             return@withContext comic
         }
@@ -214,6 +220,12 @@ object KeiyoushiComicApi {
         }
         if (chapterPath.startsWith("md_ch_")) {
             return@withContext MangaDexApi.fetchChapterPages(chapterPath)
+        }
+        if (chapterPath.startsWith("ms_ch_")) {
+            return@withContext MangaSusukuApi.fetchChapterPages(chapterPath)
+        }
+        if (chapterPath.startsWith("nh_ch_")) {
+            return@withContext NHentaiApi.fetchChapterPages(chapterPath)
         }
         if (isAllowedHost(chapterPath, KomikIndoApi.ALLOWED_HOSTS)) {
             return@withContext KomikIndoApi.fetchChapterPages(chapterPath)
