@@ -45,7 +45,11 @@ object AgeGate {
         }
         val now = Calendar.getInstance()
         val year = picked.get(Calendar.YEAR)
-        if (year > now.get(Calendar.YEAR) || year < now.get(Calendar.YEAR) - 130) return false
+        if (year < now.get(Calendar.YEAR) - 130) return false
+        val pickedLocal = Calendar.getInstance().apply {
+            set(year, picked.get(Calendar.MONTH), picked.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        }
+        if (pickedLocal.after(now)) return false
         val iso = "%04d-%02d-%02d".format(
             year, picked.get(Calendar.MONTH) + 1, picked.get(Calendar.DAY_OF_MONTH)
         )
