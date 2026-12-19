@@ -277,7 +277,7 @@ jobs:
           LITERATE_KEY_PASS: ${{ secrets.LITERATE_KEY_PASS }}
           VERSION_NAME: ${{ steps.version.outputs.version }}
           VERSION_CODE: ${{ steps.version.outputs.version-code }}
-        run: ./gradlew assembleRelease bundleRelease -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" --stacktrace
+        run: ./gradlew assembleRelease && ./gradlew bundleRelease -PnoSplits=true -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" --stacktrace
 
       # Verify the signed APK before anything is staged or published:
       # the signature must validate (apksigner) and the version baked

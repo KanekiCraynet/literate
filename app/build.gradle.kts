@@ -116,7 +116,7 @@ android {
     // Build.SUPPORTED_ABIS (see ApkAssetSelector).
     splits {
         abi {
-            isEnable = true
+            isEnable = !project.hasProperty("noSplits")
             reset()
             include("armeabi-v7a", "arm64-v8a")
             isUniversalApk = true
