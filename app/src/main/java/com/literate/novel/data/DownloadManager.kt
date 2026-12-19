@@ -1,6 +1,8 @@
 package com.literate.novel.data
 
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +24,74 @@ object DownloadManager {
 
     private val dmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private var appContext: Context? = null
+
+    /** User-picked download folder (SAF tree URI), persisted. */
+    fun exportTreeUri(): Uri? {
+        val ctx = appContext ?: return null
+        val raw = ctx.getSharedPreferences("literate_downloads", Context.MODE_PRIVATE)
+            .getString("export_tree_uri", null) ?: return null
+        return runCatching { Uri.parse(raw) }.getOrNull()
+    }
+
+    fun setExportTree(uri: Uri) {
+        val ctx = appContext ?: return
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
+        ctx.getSharedPreferences("literate_downloads", Context.MODE_PRIVATE)
+            .edit().putString("export_tree_uri", uri.toString()).apply()
+    }
+
+    /**
+     * Copy a finished download into the user's folder so the files are
+     * theirs and visible in a file manager, Mihon-style. The internal
+     * copy stays as the reader's working copy. Best-effort: a revoked
+     * folder grant never fails the download itself.
+     */
+    private fun exportToUserFolder(relativePath: String, source: File) {
+        val ctx = appContext ?: return
+        val tree = exportTreeUri() ?: return
+        runCatching {
+            val resolver = ctx.contentResolver
+            var parentDocId = DocumentsContract.getTreeDocumentId(tree)
+            val parts = relativePath.split('/')
+            for (dir in parts.dropLast(1)) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
+                var found: String? = null
+                resolver.query(
+                    childrenUri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    null, null, null
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (cursor.getString(1) == dir) { found = cursor.getString(0); break }
+                    }
+                }
+                parentDocId = found ?: run {
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
+                    val created = DocumentsContract.createDocument(
+                        resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, dir
+                    ) ?: return
+                    DocumentsContract.getDocumentId(created)
+                }
+            }
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
+            val mime = if (source.extension.equals("txt", true)) "text/plain" else "image/jpeg"
+            val doc = DocumentsContract.createDocument(resolver, parentUri, mime, parts.last())
+                ?: return
+            resolver.openOutputStream(doc)?.use { out ->
+                source.inputStream().use { it.copyTo(out) }
+            }
+        }
+    }
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         if (downloadsRoot != null) return
         val root = File(context.applicationContext.filesDir, "literate_downloads")
         downloadsRoot = root
@@ -98,7 +167,9 @@ object DownloadManager {
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
-                File(dir, "ch_${chapter.number}.txt").writeText(content, Charsets.UTF_8)
+                val out = File(dir, "ch_${chapter.number}.txt")
+                out.writeText(content, Charsets.UTF_8)
+                exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
                 true
             }
             if (savedOk) {
@@ -212,6 +283,10 @@ object DownloadManager {
                 }
                 if (fileNames.length() == 0) return@withContext false
                 File(dir, "manifest.json").writeText(fileNames.toString(), Charsets.UTF_8)
+                for (i in 0 until fileNames.length()) {
+                    val fname = fileNames.optString(i)
+                    exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))
+                }
                 true
             }
             if (savedOk) {

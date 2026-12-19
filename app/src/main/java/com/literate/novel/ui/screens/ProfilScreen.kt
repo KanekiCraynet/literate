@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.DownloadManager
 import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LyricLine
 import com.literate.novel.data.LyricsApi
@@ -551,6 +552,47 @@ fun ProfilScreen(
                             fontSize = 13.sp
                         )
                     }
+                }
+            }
+            Spacer(modifier = Modifier.height(22.dp))
+        }
+
+        item {
+            var exportFolder by remember { mutableStateOf(DownloadManager.exportTreeUri()?.toString()) }
+            val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+            ) { uri ->
+                if (uri != null) {
+                    DownloadManager.setExportTree(uri)
+                    exportFolder = uri.toString()
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SectionHeader(title = "Folder Download")
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (exportFolder == null) {
+                        "Belum dipilih. Download hanya tersimpan di dalam aplikasi."
+                    } else {
+                        "Download juga disalin ke folder pilihanmu dan bisa dibuka dari file manager."
+                    },
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier.clickable { folderPicker.launch(null) },
+                    color = CardDark,
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                ) {
+                    Text(
+                        text = if (exportFolder == null) "Pilih folder download" else "Ganti folder download",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(22.dp))
