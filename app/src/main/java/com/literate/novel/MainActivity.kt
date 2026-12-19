@@ -2,7 +2,9 @@ package com.literate.novel
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -77,15 +79,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // POST_NOTIFICATIONS is a runtime permission on Android 13+; without
-        // requesting it, download/update notifications silently never show
-        // and the app lists no permissions at all.
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
-        }
 
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
@@ -98,6 +91,31 @@ class MainActivity : ComponentActivity() {
         SupabaseSync.startRealtimeCollectionSync()
         handleOAuthIntent(intent)
         setContent {
+            // Runtime permission must go through the Activity Result API;
+            // requestPermissions() in onCreate never showed the dialog.
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (!granted) {
+                    // Persist the opt-out so settings, scheduler, and the
+                    // next launch all agree the user declined.
+                    val updated = NovelRepository.notificationSettings.copy(appNotification = false)
+                    NovelRepository.updateNotificationSettings(updated)
+                    com.literate.novel.notifications.LiterateNotificationScheduler
+                        .syncSchedule(applicationContext, updated)
+                }
+            }
+            LaunchedEffect(Unit) {
+                if (NovelRepository.notificationSettings.appNotification &&
+                    android.os.Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionLauncher.launch(
+                        android.Manifest.permission.POST_NOTIFICATIONS
+                    )
+                }
+            }
             LiterateTheme {
                 LiterateApp(
                     pendingOAuthUri = pendingOAuthUri,

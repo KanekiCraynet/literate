@@ -590,7 +590,7 @@ fun ReaderScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Pastikan koneksi internet aktif untuk memuat chapter dari server.",
+                            text = "Sumber novel tidak merespons atau menolak permintaan. Periksa koneksi, lalu coba lagi.",
                             color = themeMode.muted,
                             fontSize = 12.sp
                         )
