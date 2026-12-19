@@ -612,6 +612,7 @@ fun ProfilScreen(
                     )
                 }
             }
+            @OptIn(ExperimentalMaterial3Api::class)
             if (showDatePicker) {
                 val pickerState = rememberDatePickerState()
                 DatePickerDialog(
