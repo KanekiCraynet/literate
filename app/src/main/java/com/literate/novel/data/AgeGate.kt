@@ -1,14 +1,17 @@
 package com.literate.novel.data
 
 import android.content.Context
-import java.time.LocalDate
-import java.time.Period
+import java.util.Calendar
+import java.util.TimeZone
 
 /**
  * 18+ gate for adult sources (nhentai, MangaSusuku). Default hidden:
  * no birth date on file means not an adult. The date is stored locally
  * for guests and mirrored to the profile row when signed in; the
  * server locks it after first set.
+ *
+ * Plain Calendar math instead of java.time: minSdk 24 predates it and
+ * core library desugaring is not enabled.
  */
 object AgeGate {
     private var appContext: Context? = null
@@ -19,21 +22,34 @@ object AgeGate {
 
     private fun prefs() = appContext?.getSharedPreferences("literate_age_gate", Context.MODE_PRIVATE)
 
-    fun birthDate(): LocalDate? {
-        val raw = prefs()?.getString("birth_date", null) ?: return null
-        return runCatching { LocalDate.parse(raw) }.getOrNull()
-    }
+    /** ISO date string (yyyy-MM-dd), or null when unset. */
+    fun birthDate(): String? = prefs()?.getString("birth_date", null)
 
     fun isAdult(): Boolean {
-        val birth = birthDate() ?: return false
-        return Period.between(birth, LocalDate.now()).years >= 18
+        val raw = birthDate() ?: return false
+        val parts = raw.split("-").mapNotNull { it.toIntOrNull() }
+        if (parts.size != 3) return false
+        val (year, month, day) = parts
+        val now = Calendar.getInstance()
+        var age = now.get(Calendar.YEAR) - year
+        val monthNow = now.get(Calendar.MONTH) + 1
+        if (monthNow < month || (monthNow == month && now.get(Calendar.DAY_OF_MONTH) < day)) age--
+        return age >= 18
     }
 
-    /** Returns false when a date is already locked in. */
-    fun setBirthDate(date: LocalDate): Boolean {
+    /** Returns false when a date is already locked in or implausible. */
+    fun setBirthDate(epochMillisUtc: Long): Boolean {
         if (birthDate() != null) return false
-        if (date.isAfter(LocalDate.now()) || date.isBefore(LocalDate.now().minusYears(130))) return false
-        prefs()?.edit()?.putString("birth_date", date.toString())?.apply()
+        val picked = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = epochMillisUtc
+        }
+        val now = Calendar.getInstance()
+        val year = picked.get(Calendar.YEAR)
+        if (year > now.get(Calendar.YEAR) || year < now.get(Calendar.YEAR) - 130) return false
+        val iso = "%04d-%02d-%02d".format(
+            year, picked.get(Calendar.MONTH) + 1, picked.get(Calendar.DAY_OF_MONTH)
+        )
+        prefs()?.edit()?.putString("birth_date", iso)?.apply()
         return true
     }
 }

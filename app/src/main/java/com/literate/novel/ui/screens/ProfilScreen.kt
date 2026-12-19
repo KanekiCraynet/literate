@@ -621,11 +621,9 @@ fun ProfilScreen(
                         TextButton(onClick = {
                             val millis = pickerState.selectedDateMillis
                             if (millis != null) {
-                                val date = java.time.Instant.ofEpochMilli(millis)
-                                    .atZone(java.time.ZoneOffset.UTC).toLocalDate()
-                                if (com.literate.novel.data.AgeGate.setBirthDate(date)) {
-                                    birthDate = date
-                                    SupabaseSync.syncBirthDate(date)
+                                if (com.literate.novel.data.AgeGate.setBirthDate(millis)) {
+                                    birthDate = com.literate.novel.data.AgeGate.birthDate()
+                                    birthDate?.let { SupabaseSync.syncBirthDate(it) }
                                 }
                             }
                             showDatePicker = false

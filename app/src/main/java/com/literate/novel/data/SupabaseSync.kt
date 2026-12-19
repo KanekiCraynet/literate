@@ -111,7 +111,7 @@ object SupabaseSync {
         get() = isConfigured && currentAccessToken().isNotBlank() && currentUserId().isNotBlank()
 
     /** Mirror the locked birth date to the profile row; server trigger locks it. */
-    fun syncBirthDate(date: java.time.LocalDate) {
+    fun syncBirthDate(isoDate: String) {
         if (!hasSession) return
         scope.launch {
             runCatching {
@@ -120,7 +120,7 @@ object SupabaseSync {
                     url = "$baseUrl/rest/v1/profiles?user_id=eq.${currentUserId()}",
                     bearer = currentAccessToken(),
                     prefer = "return=minimal",
-                    body = JSONObject().put("birth_date", date.toString()).toString()
+                    body = JSONObject().put("birth_date", isoDate).toString()
                 )
             }
         }
