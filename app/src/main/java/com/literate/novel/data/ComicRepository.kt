@@ -468,12 +468,12 @@ object ComicRepository {
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(null, page = 1) }
                     val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
-                    val ms = async { withTimeoutOrNull(2200L) { MangaSusukuApi.fetchCatalog(page = 1) }.orEmpty() }
-                    val nh = async { withTimeoutOrNull(2200L) { NHentaiApi.fetchCatalog(page = 1) }.orEmpty() }
+                    val ms = async { withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = 1) }.orEmpty() }
+                    val nh = async { withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = 1) }.orEmpty() }
                     listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ms.await(), nh.await())
                 }
                 if (myReq != activeReqId) return
-                results[0] + results[3] + results[2] + results[1] + results[4] + results[5] + results[6]
+                interleaveSources(listOf(results[0], results[3], results[2], results[1], results[4], results[5], results[6]))
             } else {
                 val subPage = maxOf(1, (currentPage + 2) / 3)
                 val results = coroutineScope {
@@ -489,18 +489,18 @@ object ComicRepository {
                     }
                     val ms = async {
                         if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                            withTimeoutOrNull(2200L) { MangaSusukuApi.fetchCatalog(page = subPage) }.orEmpty()
+                            withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = subPage) }.orEmpty()
                         } else emptyList()
                     }
                     val nh = async {
                         if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                            withTimeoutOrNull(2200L) { NHentaiApi.fetchCatalog(page = subPage) }.orEmpty()
+                            withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = subPage) }.orEmpty()
                         } else emptyList()
                     }
                     listOf(sg.await(), ki.await(), km.awaitAll().flatten(), md.await(), ms.await(), nh.await())
                 }
                 if (myReq != activeReqId) return
-                results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
+                interleaveSources(results)
             }
 
             if (fetched.isNotEmpty()) {
@@ -519,6 +519,21 @@ object ComicRepository {
                 isLoadingMore = false
             }
         }
+    }
+
+    /** Round-robin merge so every source shows on the first screen. */
+    private fun interleaveSources(lists: List<List<ComicItem>>): List<ComicItem> {
+        val out = ArrayList<ComicItem>(lists.sumOf { it.size })
+        var i = 0
+        while (true) {
+            var added = false
+            for (list in lists) {
+                if (i < list.size) { out.add(list[i]); added = true }
+            }
+            if (!added) break
+            i++
+        }
+        return out
     }
 
     private fun chapterNum(title: String): Double? =
