@@ -77,6 +77,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // POST_NOTIFICATIONS is a runtime permission on Android 13+; without
+        // requesting it, download/update notifications silently never show
+        // and the app lists no permissions at all.
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
 
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
