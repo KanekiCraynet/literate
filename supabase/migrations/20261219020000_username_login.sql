@@ -2,7 +2,8 @@
 -- anyone fetch a user's email by username without logging in. The app
 -- now calls verify_username_login, which only returns the auth email
 -- when the supplied password matches auth.users.encrypted_password.
-create extension if not exists pgcrypto;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 
 create or replace function public.verify_username_login(
   p_username text,
