@@ -625,6 +625,7 @@ fun ProfilScreen(
                                     .atZone(java.time.ZoneOffset.UTC).toLocalDate()
                                 if (com.literate.novel.data.AgeGate.setBirthDate(date)) {
                                     birthDate = date
+                                    SupabaseSync.syncBirthDate(date)
                                 }
                             }
                             showDatePicker = false

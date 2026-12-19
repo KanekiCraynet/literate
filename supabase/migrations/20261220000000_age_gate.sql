@@ -3,7 +3,9 @@
 -- by trigger: changing it needs a support flow, not a settings toggle.
 alter table public.profiles
     add column if not exists birth_date date,
-    add column if not exists age_verified_at timestamptz;
+    add column if not exists age_verified_at timestamptz,
+    add constraint profiles_birth_date_sane
+        check (birth_date is null or (birth_date <= current_date and birth_date > current_date - interval '130 years'));
 
 create or replace function public.lock_birth_date()
 returns trigger

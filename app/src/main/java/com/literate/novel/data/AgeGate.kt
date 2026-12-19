@@ -32,6 +32,7 @@ object AgeGate {
     /** Returns false when a date is already locked in. */
     fun setBirthDate(date: LocalDate): Boolean {
         if (birthDate() != null) return false
+        if (date.isAfter(LocalDate.now()) || date.isBefore(LocalDate.now().minusYears(130))) return false
         prefs()?.edit()?.putString("birth_date", date.toString())?.apply()
         return true
     }
