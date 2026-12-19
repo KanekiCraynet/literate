@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
 
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
+        com.literate.novel.data.AgeGate.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
         com.literate.novel.notifications.LiterateNotificationScheduler.syncSchedule(
