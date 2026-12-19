@@ -558,6 +558,88 @@ fun ProfilScreen(
         }
 
         item {
+            var birthDate by remember { mutableStateOf(com.literate.novel.data.AgeGate.birthDate()) }
+            var showDatePicker by remember { mutableStateOf(false) }
+            var confirmedAdult by remember { mutableStateOf(false) }
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                SectionHeader(title = "Verifikasi Umur 18+")
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = when {
+                        birthDate == null ->
+                            "Sumber 18+ disembunyikan sampai tanggal lahirmu terverifikasi."
+                        com.literate.novel.data.AgeGate.isAdult() ->
+                            "Terverifikasi 18+. Sumber dewasa tampil di katalog."
+                        else ->
+                            "Umur di bawah 18. Sumber dewasa tetap disembunyikan."
+                    },
+                    color = TextMuted,
+                    fontSize = 12.sp
+                )
+                if (birthDate == null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { confirmedAdult = !confirmedAdult }
+                    ) {
+                        Checkbox(checked = confirmedAdult, onCheckedChange = { confirmedAdult = it })
+                        Text(
+                            text = "Saya menyatakan sudah berusia 18 tahun atau lebih",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        modifier = Modifier.clickable(enabled = confirmedAdult) { showDatePicker = true },
+                        color = if (confirmedAdult) CardDark else CardDark.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                    ) {
+                        Text(
+                            text = "Isi tanggal lahir",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                    Text(
+                        text = "Tanggal lahir terkunci setelah disimpan.",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            }
+            @OptIn(ExperimentalMaterial3Api::class)
+            if (showDatePicker) {
+                val pickerState = rememberDatePickerState()
+                DatePickerDialog(
+                    onDismissRequest = { showDatePicker = false },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val millis = pickerState.selectedDateMillis
+                            if (millis != null) {
+                                if (com.literate.novel.data.AgeGate.setBirthDate(millis)) {
+                                    birthDate = com.literate.novel.data.AgeGate.birthDate()
+                                    birthDate?.let { SupabaseSync.syncBirthDate(it) }
+                                }
+                            }
+                            showDatePicker = false
+                        }) { Text("Simpan") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDatePicker = false }) { Text("Batal") }
+                    }
+                ) {
+                    DatePicker(state = pickerState)
+                }
+            }
+            Spacer(modifier = Modifier.height(22.dp))
+        }
+
+        item {
             var exportFolder by remember { mutableStateOf(DownloadManager.exportTreeUri()?.toString()) }
             val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()

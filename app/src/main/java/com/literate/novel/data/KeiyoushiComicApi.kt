@@ -129,6 +129,9 @@ object KeiyoushiComicApi {
     }
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
+        if ((comic.id.startsWith("ms_") || comic.id.startsWith("nh_")) && !AgeGate.isAdult()) {
+            return@withContext comic
+        }
         if (comic.id.startsWith("ki_")) {
             return@withContext KomikIndoApi.fetchComicDetail(comic)
         }
@@ -212,6 +215,9 @@ object KeiyoushiComicApi {
     }
 
     suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
+        if ((chapterPath.startsWith("ms_ch_") || chapterPath.startsWith("nh_ch_")) && !AgeGate.isAdult()) {
+            return@withContext emptyList()
+        }
         // Route by id prefix / exact host. The old substring dispatch
         // ("evil.com/?x=komikindo.ch") could send an arbitrary URL to the
         // wrong source's fetcher; unknown hosts are refused here.

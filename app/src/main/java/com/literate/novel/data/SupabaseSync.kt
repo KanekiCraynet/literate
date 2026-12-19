@@ -110,6 +110,22 @@ object SupabaseSync {
     val hasSession: Boolean
         get() = isConfigured && currentAccessToken().isNotBlank() && currentUserId().isNotBlank()
 
+    /** Mirror the locked birth date to the profile row; server trigger locks it. */
+    fun syncBirthDate(isoDate: String) {
+        if (!hasSession) return
+        scope.launch {
+            runCatching {
+                requestJson(
+                    method = "PATCH",
+                    url = "$baseUrl/rest/v1/profiles?user_id=eq.${currentUserId()}",
+                    bearer = currentAccessToken(),
+                    prefer = "return=minimal",
+                    body = JSONObject().put("birth_date", isoDate).toString()
+                )
+            }
+        }
+    }
+
     suspend fun checkUsernameAvailable(username: String, excludeSelf: Boolean = false): Result<Boolean> = withContext(Dispatchers.IO) {
         val clean = username.trim().removePrefix("@")
         if (clean.isBlank()) return@withContext Result.success(false)
