@@ -286,8 +286,8 @@ object ComicRepository {
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { KeiyoushiComicApi.fetchCatalog(typeFilter, page = 1, query = primaryQuery) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
-                    async { if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else null.orEmpty() },
-                    async { if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else null.orEmpty() }
+                    async { if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList<ComicItem>().orEmpty() },
+                    async { if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList<ComicItem>().orEmpty() }
                 )
                 else -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
@@ -296,8 +296,8 @@ object ComicRepository {
                     async { withTimeoutOrNull(1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KeiyoushiComicApi.fetchCatalog(null, page = 1, query = primaryQuery) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
-                    async { if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else null.orEmpty() },
-                    async { if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else null.orEmpty() }
+                    async { if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList<ComicItem>().orEmpty() },
+                    async { if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList<ComicItem>().orEmpty() }
                 )
             }
             tasks.awaitAll().flatten()
@@ -468,8 +468,8 @@ object ComicRepository {
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(null, page = 1) }
                     val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
-                    val ms = async { if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = 1) } else null.orEmpty() }
-                    val nh = async { if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = 1) } else null.orEmpty() }
+                    val ms = async { if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = 1) } else emptyList<ComicItem>().orEmpty() }
+                    val nh = async { if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = 1) } else emptyList<ComicItem>().orEmpty() }
                     listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ms.await(), nh.await())
                 }
                 if (myReq != activeReqId) return
@@ -489,12 +489,12 @@ object ComicRepository {
                     }
                     val ms = async {
                         if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                            if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = subPage) } else null.orEmpty()
+                            if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = subPage) } else emptyList<ComicItem>().orEmpty()
                         } else emptyList()
                     }
                     val nh = async {
                         if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                            if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = subPage) } else null.orEmpty()
+                            if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = subPage) } else emptyList<ComicItem>().orEmpty()
                         } else emptyList()
                     }
                     listOf(sg.await(), ki.await(), km.awaitAll().flatten(), md.await(), ms.await(), nh.await())
