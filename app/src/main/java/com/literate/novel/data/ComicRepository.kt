@@ -411,7 +411,15 @@ object ComicRepository {
 
         val myReq = ++activeReqId
         if (reset) isLoadingCatalog = true else isLoadingMore = true
+        val cacheable = reset && query.isBlank() && genre == "Semua" && status == "Semua"
         try {
+            if (cacheable) {
+                val cached = CatalogCache.load(key)
+                if (myReq == activeReqId && cached.isNotEmpty()) {
+                    registerComics(cached)
+                    comics = cached
+                }
+            }
             if (query.isNotBlank()) {
                 if (!reset) {
                     hasMoreCatalog = false
@@ -462,10 +470,11 @@ object ComicRepository {
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = wtPage) }
                     val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
-                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await())
+                    val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
+                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await(), ik.await())
                 }
                 if (myReq != activeReqId) return
-                results[0] + results[1] + results[2] + results[3] + results[4]
+                results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
             } else if (typeFilter == null && reset) {
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(null, page = 1) }.orEmpty() }
@@ -516,12 +525,21 @@ object ComicRepository {
 
             if (fetched.isNotEmpty()) {
                 currentPage = pagesToFetch.last()
-                val seen = comics.map { it.id }.toHashSet()
-                val uniqueNew = fetched.filter { seen.add(it.id) }
-                registerComics(uniqueNew)
-                comics = comics + uniqueNew
+                if (reset) {
+                    val seen = HashSet<String>()
+                    val unique = fetched.filter { seen.add(it.id) }
+                    registerComics(unique)
+                    comics = unique
+                    if (cacheable) CatalogCache.store(key, unique)
+                } else {
+                    val seen = comics.map { it.id }.toHashSet()
+                    val uniqueNew = fetched.filter { seen.add(it.id) }
+                    registerComics(uniqueNew)
+                    comics = comics + uniqueNew
+                }
                 hasMoreCatalog = true
             } else {
+                // Network empty: cached rows (if shown) stay as fallback.
                 hasMoreCatalog = false
             }
         } finally {

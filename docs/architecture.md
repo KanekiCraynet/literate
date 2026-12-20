@@ -265,8 +265,10 @@ the registry instead of prefix/host conditional chains. Kiryuu joined
 through the registry (WordPress REST API, chapter list parsed from the
 detail page), then Ikiru (Nuxt SSR HTML parsing; no public JSON API). Phase 4 wired
 bookshelves to Room: legacy JSON imported once, every save dual-writes
-full state per type (novel/comic), JSON stays as fallback. Later phases,
-in order: Room catalog wiring, remaining screen ViewModels, Supabase split with
+full state per type (novel/comic), JSON stays as fallback. Phase 5 added
+the Room catalog cache (DB v3): stale-while-revalidate on catalog reset,
+network stays authoritative, adult rows filtered on read. Later phases,
+in order: remaining screen ViewModels, Supabase split with
 WorkManager sync, then navigation and OkHttp/Coil.
 
 ## Known limitations
