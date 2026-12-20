@@ -222,6 +222,9 @@ object ComicRepository {
 
     fun isLoadingDetail(comicId: String): Boolean = loadingDetails[comicId] == true
 
+    private val detailErrors = mutableStateMapOf<String, String>()
+    fun detailError(comicId: String): String? = detailErrors[comicId]
+
     fun getComicById(id: String): ComicItem? =
         comics.find { it.id == id } ?: comicLookup[id]
 
@@ -668,6 +671,12 @@ object ComicRepository {
 
             comicLookup[comicId] = loaded
             comics = comics.map { if (it.id == comicId) loaded else it }
+            if (loaded.chapters.isEmpty()) {
+                detailErrors[comicId] =
+                    "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
+            } else {
+                detailErrors.remove(comicId)
+            }
             if (loaded.chapters.isNotEmpty() && comicBookshelves[comicId] == BookshelfType.READ) {
                 val isOngoing = !loaded.status.equals("Tamat", ignoreCase = true) &&
                     !loaded.status.equals("Completed", ignoreCase = true) &&
