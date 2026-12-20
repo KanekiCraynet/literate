@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,7 +46,9 @@ object KiryuuApi {
         val liveConn = AtomicReference<HttpURLConnection?>(null)
         val cancelHandle = currentCoroutineContext()
             .let { it[Job] }
-            ?.invokeOnCancellation { liveConn.get()?.disconnect() }
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
+                if (cause is CancellationException) liveConn.get()?.disconnect()
+            }
         try {
             val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
                 liveConn.set(c)
