@@ -3,7 +3,7 @@ package com.literate.novel.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 
 private val DarkColorScheme = darkColorScheme(
     primary = MintPrimary,
@@ -26,9 +26,9 @@ fun LiterateTheme(
     themeName: String = "DEFAULT",
     content: @Composable () -> Unit
 ) {
-    // Transitional global palette: apply before children compose so a theme
-    // change does not flash the previous colours for one frame.
-    remember(themeName) { applyAppTheme(themeName) }
+    // Transitional global palette. MainActivity applies the initial theme
+    // before setContent; this keeps cloud/reset changes in sync.
+    SideEffect { applyAppTheme(themeName) }
     MaterialTheme(
         colorScheme = DarkColorScheme,
         content = content
