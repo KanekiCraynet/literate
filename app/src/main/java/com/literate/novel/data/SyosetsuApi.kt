@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,7 +17,7 @@ object SyosetsuApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 7000
             c.readTimeout = 10000

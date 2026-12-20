@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -1084,7 +1085,7 @@ object SupabaseSync {
     ): Pair<Int, String> {
         // Fixed host (the app's own Supabase project URL from BuildConfig);
         // the safe connection re-validates every redirect hop.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             url,
             configure = { c ->
                 c.requestMethod = "POST"
@@ -1160,7 +1161,7 @@ object SupabaseSync {
                 outFile.writeBytes(bytes)
                 return outFile.absolutePath
             }
-            val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+            val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
                 c.requestMethod = "GET"
                 c.connectTimeout = 10_000
                 c.readTimeout = 15_000
@@ -1897,7 +1898,7 @@ object SupabaseSync {
         } else {
             null
         }
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             url,
             configure = { c ->
                 c.requestMethod = method

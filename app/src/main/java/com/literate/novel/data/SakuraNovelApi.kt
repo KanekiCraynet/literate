@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +44,7 @@ object SakuraNovelApi {
 
         // Fixed host (sakuranovel.id); the safe connection re-validates
         // every redirect hop instead of following blindly.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(requestUrl) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(requestUrl) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 8000
             c.readTimeout = 10000
@@ -175,7 +176,7 @@ object SakuraNovelApi {
 
         // Fixed host (sakuranovel.id); the safe connection re-validates
         // every redirect hop instead of following blindly.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 10000
             c.readTimeout = 14000
@@ -284,7 +285,7 @@ object SakuraNovelApi {
         val url = "$POSTS_ENDPOINT?include=$postId&_fields=id,title,content"
         // Fixed host (sakuranovel.id); the safe connection re-validates
         // every redirect hop instead of following blindly.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 10000
             c.readTimeout = 14000

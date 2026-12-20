@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -184,7 +185,7 @@ object LyricsApi {
 
     private fun httpGet(urlStr: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(urlStr, allowedHosts)) return null
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(urlStr) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(urlStr) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 8000
             c.readTimeout = 8000

@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +66,7 @@ object ScribdApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 10000
             c.readTimeout = 15000
@@ -292,7 +293,7 @@ object ScribdApi {
         // accepted (the caller also filters on "scribdassets.com/", which
         // is a substring match and must not be trusted on its own).
         if (!isAllowedHost(url, ASSET_HOSTS)) return false
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 8000
             c.readTimeout = 10000
