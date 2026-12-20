@@ -180,9 +180,10 @@ copy its shape, not the singleton access in unmigrated screens.
 
 Migration order (strangler, one screen per PR, no visible behaviour
 change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail (done) →
-Reader (done, last). That sequence is complete; the remaining
-screens still read singletons directly and migrate only when
-touched, following the same pattern. The singleton behind a
+Reader (done). Komik catalog followed (done; the comic detail
+composable in the same file still reads singletons directly and
+migrates separately). The remaining screens still read singletons
+directly and migrate only when touched, following the same pattern. The singleton behind a
 migrated screen is replaced only after the screen no longer
 reads it directly.
 
@@ -276,9 +277,9 @@ WorkManager sync, then navigation and OkHttp/Coil.
 
 ## Known limitations
 
-- **Singleton state, migrating.** The five-screen migration
-  sequence (Notifikasi, Privasi, Perpustakaan, Detail, Reader) is
-  complete, but the remaining screens still read singleton
+- **Singleton state, migrating.** The migration sequence
+  (Notifikasi, Privasi, Perpustakaan, Detail, Reader, Komik
+  catalog) is done, but the remaining screens still read singleton
   objects directly; only migrated screens (see "UI state pattern")
   have ViewModels. Do not copy singleton access into new code.
 - **Thin tests.** Unit tests cover the updater policy/asset selection

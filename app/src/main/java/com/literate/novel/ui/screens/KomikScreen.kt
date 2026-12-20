@@ -35,7 +35,9 @@ import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
-import kotlinx.coroutines.delay
+import com.literate.novel.ui.viewmodel.KomikViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,14 +45,19 @@ import kotlinx.coroutines.launch
 fun KomikScreen(
     onComicClick: (String) -> Unit = {}
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf<ComicType?>(null) }
-    var selectedStatus by remember { mutableStateOf("Semua") }
-    var selectedGenre by remember { mutableStateOf("Semua") }
-    var showFilters by remember { mutableStateOf(false) }
-    var isActionLoading by remember { mutableStateOf(false) }
-    var isRefreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val viewModel: KomikViewModel = viewModel()
+    // The ViewModel outlives this composition; entry re-checks
+    // the catalog (repository TTL decides reuse).
+    LaunchedEffect(Unit) { viewModel.onScreenEntry() }
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery = uiState.searchQuery
+    val selectedType = uiState.selectedType
+    val selectedStatus = uiState.selectedStatus
+    val selectedGenre = uiState.selectedGenre
+    val showFilters = uiState.showFilters
+    val isActionLoading = uiState.isActionLoading
+    val isRefreshing = uiState.isRefreshing
+    val displayedComics = uiState.catalog.comics
 
     val statusOptions = listOf("Semua", "Ongoing", "Completed")
     val genreOptions = listOf(
@@ -63,26 +70,6 @@ fun KomikScreen(
         "Slice of Life", "Sports", "Supernatural", "System",
         "Thriller", "Tragedy", "Wuxia", "Xianxia"
     )
-
-    LaunchedEffect(searchQuery, selectedType, selectedStatus, selectedGenre) {
-        val q = searchQuery.trim()
-        if (q.length == 1) return@LaunchedEffect
-        if (q.isNotBlank()) delay(180) else delay(100)
-        isActionLoading = true
-        try {
-            ComicRepository.loadCatalog(
-                typeFilter = selectedType,
-                query = q,
-                genre = selectedGenre,
-                status = selectedStatus,
-                reset = true
-            )
-        } finally {
-            isActionLoading = false
-        }
-    }
-
-    val displayedComics = ComicRepository.comics
 
     Column(
         modifier = Modifier
@@ -101,7 +88,7 @@ fun KomikScreen(
 
         OutlinedTextField(
             value = searchQuery,
-            onValueChange = { searchQuery = it },
+            onValueChange = { viewModel.onSearchQueryChange(it) },
             placeholder = {
                 Text(
                     text = "Cari manga, manhwa, atau webtoon...",
@@ -133,23 +120,7 @@ fun KomikScreen(
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,
-            onRefresh = {
-                scope.launch {
-                    isRefreshing = true
-                    try {
-                        ComicRepository.loadCatalog(
-                            typeFilter = selectedType,
-                            query = searchQuery.trim(),
-                            genre = selectedGenre,
-                            status = selectedStatus,
-                            reset = true,
-                            forceRefresh = true
-                        )
-                    } finally {
-                        isRefreshing = false
-                    }
-                }
-            },
+            onRefresh = { viewModel.onRefresh() },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -177,7 +148,7 @@ fun KomikScreen(
                     val selected = selectedType == typeVal
                     Surface(
                         modifier = Modifier.clickable {
-                            selectedType = typeVal
+                            viewModel.onTypeSelected(typeVal)
                         },
                         color = if (selected) MintPrimary else CardDark,
                         shape = RoundedCornerShape(8.dp)
@@ -194,7 +165,7 @@ fun KomikScreen(
 
                 val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
                 Surface(
-                    modifier = Modifier.clickable { showFilters = !showFilters },
+                    modifier = Modifier.clickable { viewModel.onFiltersToggle() },
                     color = if (hasActiveFilter || showFilters) MintSecondary.copy(alpha = 0.2f) else CardDark,
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -253,10 +224,7 @@ fun KomikScreen(
                                     color = MintSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable {
-                                        selectedStatus = "Semua"
-                                        selectedGenre = "Semua"
-                                    }
+                                    modifier = Modifier.clickable { viewModel.onFiltersReset() }
                                 )
                             }
                         }
@@ -268,7 +236,7 @@ fun KomikScreen(
                             statusOptions.forEach { st ->
                                 val selected = selectedStatus == st
                                 Surface(
-                                    modifier = Modifier.clickable { selectedStatus = st },
+                                    modifier = Modifier.clickable { viewModel.onStatusSelected(st) },
                                     color = if (selected) MintPrimary else ButtonDarkBg,
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
@@ -300,7 +268,7 @@ fun KomikScreen(
                             genreOptions.forEach { g ->
                                 val selected = selectedGenre == g
                                 Surface(
-                                    modifier = Modifier.clickable { selectedGenre = g },
+                                    modifier = Modifier.clickable { viewModel.onGenreSelected(g) },
                                     color = if (selected) MintPrimary else ButtonDarkBg,
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
@@ -322,7 +290,7 @@ fun KomikScreen(
 
         // Cached rows stay visible while the network revalidates; the
         // spinner is only for a load with nothing to show yet.
-        if ((isActionLoading || ComicRepository.isLoadingCatalog) && displayedComics.isEmpty()) {
+        if ((isActionLoading || uiState.catalog.isLoadingCatalog) && displayedComics.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier
@@ -368,25 +336,15 @@ fun KomikScreen(
                 }
             }
 
-            if (ComicRepository.hasMoreCatalog &&
-                !ComicRepository.isLoadingCatalog && !isActionLoading
+            if (uiState.catalog.hasMoreCatalog &&
+                !uiState.catalog.isLoadingCatalog && !isActionLoading
             ) {
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                scope.launch {
-                                    ComicRepository.loadCatalog(
-                                        typeFilter = selectedType,
-                                        query = searchQuery,
-                                        genre = selectedGenre,
-                                        status = selectedStatus,
-                                        reset = false
-                                    )
-                                }
-                            },
+                            .clickable { viewModel.onLoadMore() },
                         color = CardDark,
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -396,7 +354,7 @@ fun KomikScreen(
                                 .padding(vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (ComicRepository.isLoadingMore) {
+                            if (uiState.catalog.isLoadingMore) {
                                 CircularProgressIndicator(
                                     color = MintPrimary,
                                     strokeWidth = 2.dp,
