@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import com.literate.novel.data.db.LiterateDatabase
+import com.literate.novel.data.db.BookshelfDao
+import com.literate.novel.data.db.BookshelfEntity
 import com.literate.novel.data.db.ReadingProgressEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,7 @@ object GuestStorage {
         }
         appContext = context.applicationContext
         importLegacyProgressOnce()
+        importLegacyBookshelvesOnce()
     }
 
     private var appContext: Context? = null
@@ -111,6 +114,64 @@ object GuestStorage {
                         )
                     )
                 }
+            }
+        }
+    }
+
+    /** One-time import of legacy bookshelf JSON into Room. */
+    private fun importLegacyBookshelvesOnce() {
+        val ctx = appContext ?: return
+        val p = prefs ?: return
+        if (p.getBoolean("room_bookshelves_imported", false)) return
+        val novels = loadBookshelves()
+        val comics = loadComicBookshelves()
+        dbScope.launch {
+            runCatching {
+                importBookshelvesToRoom(
+                    LiterateDatabase.get(ctx).bookshelfDao(), novels, comics
+                )
+                p.edit().putBoolean("room_bookshelves_imported", true).apply()
+            }
+        }
+    }
+
+    internal suspend fun importBookshelvesToRoom(
+        dao: BookshelfDao,
+        novels: Map<String, BookshelfType>,
+        comics: Map<String, BookshelfType>
+    ) {
+        val now = System.currentTimeMillis()
+        dao.insertIfAbsent(
+            novels.map { (id, shelf) -> BookshelfEntity(id, "novel", shelf.name, now) } +
+                comics.map { (id, shelf) -> BookshelfEntity(id, "comic", shelf.name, now) }
+        )
+    }
+
+    /**
+     * Dual-write: the saved map is the full state for its type, so Room
+     * rows for that type are replaced wholesale. That keeps removals and
+     * clear-all in sync without per-item diffing.
+     */
+    internal suspend fun mirrorBookshelvesToRoom(
+        dao: BookshelfDao,
+        itemType: String,
+        map: Map<String, BookshelfType>
+    ) {
+        val now = System.currentTimeMillis()
+        dao.deleteByType(itemType)
+        map.forEach { (id, shelf) ->
+            dao.upsert(BookshelfEntity(id, itemType, shelf.name, now))
+        }
+    }
+
+    private fun mirrorBookshelves(itemType: String, map: Map<String, BookshelfType>) {
+        val ctx = appContext ?: return
+        val snapshot = map.toMap()
+        dbScope.launch {
+            runCatching {
+                mirrorBookshelvesToRoom(
+                    LiterateDatabase.get(ctx).bookshelfDao(), itemType, snapshot
+                )
             }
         }
     }
@@ -362,6 +423,7 @@ object GuestStorage {
 
     fun saveBookshelves(map: Map<String, BookshelfType>) {
         saveShelfMap("bookshelves_json", map)
+        mirrorBookshelves("novel", map)
     }
 
     fun loadBookshelves(): Map<String, BookshelfType> {
@@ -370,6 +432,7 @@ object GuestStorage {
 
     fun saveComicBookshelves(map: Map<String, BookshelfType>) {
         saveShelfMap("comic_bookshelves_json", map)
+        mirrorBookshelves("comic", map)
     }
 
     fun loadComicBookshelves(): Map<String, BookshelfType> {
