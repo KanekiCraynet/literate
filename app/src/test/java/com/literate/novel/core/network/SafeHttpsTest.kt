@@ -31,4 +31,14 @@ class SafeHttpsTest {
     fun `unsafe connection is rejected before network access`() {
         assertNull(SafeHttps.openSafeHttpsConnection("https://127.0.0.1/image.jpg"))
     }
+
+    @Test
+    fun `host outside allowlist is rejected before network access`() {
+        assertNull(
+            SafeHttps.openSafeHttpsConnection(
+                "https://8.8.8.8/image.jpg",
+                allowedHosts = setOf("v1.ikiru.ws")
+            )
+        )
+    }
 }

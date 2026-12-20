@@ -1,10 +1,13 @@
 package com.literate.novel.data
 
 import com.literate.novel.core.network.SafeHttps
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
 import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 /**
  * Ikiru (v1.ikiru.ws), a Nuxt SSR site with no public JSON API found when
@@ -27,22 +30,47 @@ object IkiruApi {
         null -> ""
     }
 
-    private fun httpGet(url: String): String? {
+    private suspend fun httpGet(url: String): String? {
         if (!isAllowedHost(url, ALLOWED_HOSTS)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 20000
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", "text/html")
-            c.setRequestProperty("Referer", "$BASE/")
-        } ?: return null
+        // Blocking connect/read ignores coroutine cancellation, so a stalled
+        // Ikiru would hold the caller's withTimeoutOrNull deadline until the
+        // socket timeout. Run the fetch on its own thread and disconnect the
+        // live connection on cancellation; configure runs per redirect hop,
+        // so the ref always points at the hop in flight. Same pattern as
+        // KiryuuApi (PR #69 review).
+        val liveConn = AtomicReference<HttpURLConnection?>(null)
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { liveConn.get()?.disconnect() }
+            Thread {
+                val result = blockingHttpGet(url, liveConn)
+                if (cont.isActive) cont.resume(result)
+            }.apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun blockingHttpGet(
+        url: String,
+        liveConn: AtomicReference<HttpURLConnection?>
+    ): String? {
+        // allowedHosts pins every redirect hop to v1.ikiru.ws, not just the
+        // start URL, so Ikiru cannot redirect the fetch to another host.
+        val conn = SafeHttps.openSafeHttpsConnection(
+            url,
+            configure = { c ->
+                liveConn.set(c)
+                c.requestMethod = "GET"
+                c.connectTimeout = 9000
+                c.readTimeout = 20000
+                c.setRequestProperty("User-Agent", USER_AGENT)
+                c.setRequestProperty("Accept", "text/html")
+                c.setRequestProperty("Referer", "$BASE/")
+            },
+            allowedHosts = ALLOWED_HOSTS
+        ) ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.use { it.readCappedText() }
             } else null
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (_: Exception) {
             null
         } finally {
@@ -50,10 +78,17 @@ object IkiruApi {
         }
     }
 
-    private fun cachedText(cacheKey: String, url: String): String? {
+    /**
+     * [marker] must appear in a genuine Ikiru page of this kind. A 2xx body
+     * without it (markup change, interstitial) is not cached and does not
+     * replace a usable stale entry; the stale entry is served instead. A
+     * marker, not a non-empty parse, so genuine no-results search pages
+     * still cache.
+     */
+    private suspend fun cachedText(cacheKey: String, url: String, marker: String): String? {
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { return it }
         val fresh = httpGet(url)
-        if (fresh != null) {
+        if (fresh != null && fresh.contains(marker)) {
             LiterateCache.putCachedApiResponse(cacheKey, fresh)
             return fresh
         }
@@ -66,7 +101,8 @@ object IkiruApi {
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
         val url = "$BASE/advanced-search?sort=latest&page=$safePage${typeParam(typeFilter)}"
-        val html = cachedText("ikiru_catalog_$url", url) ?: return@withContext emptyList()
+        val html = cachedText("ikiru_catalog_$url", url, "advanced-search")
+            ?: return@withContext emptyList()
         parseCards(html, typeFilter)
     }
 
@@ -76,14 +112,15 @@ object IkiruApi {
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$BASE/advanced-search?q=$enc${typeParam(typeFilter)}"
-        val html = cachedText("ikiru_search_$url", url) ?: return@withContext emptyList()
+        val html = cachedText("ikiru_search_$url", url, "advanced-search")
+            ?: return@withContext emptyList()
         parseCards(html, typeFilter)
     }
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val slug = comic.id.removePrefix("ik_")
         if (!isPathSafeToken(slug)) return@withContext comic
-        val html = cachedText("ikiru_detail_$slug", "$BASE/series/$slug")
+        val html = cachedText("ikiru_detail_$slug", "$BASE/series/$slug", "/series/$slug")
             ?: return@withContext comic
         val detail = parseDetail(html, slug)
         comic.copy(
@@ -109,7 +146,8 @@ object IkiruApi {
             }
             val html = cachedText(
                 "ikiru_pages_${slug}_$number",
-                "$BASE/series/$slug/chapter/$number"
+                "$BASE/series/$slug/chapter/$number",
+                "cdn.ikiru.app"
             ) ?: return@withContext emptyList()
             parseChapterImages(html)
         }
@@ -126,7 +164,8 @@ object IkiruApi {
                 .orEmpty()
             if (title.isBlank()) continue
             val cover = Regex("""<img src="([^"]+)" alt="Cover """)
-                .find(block)?.groupValues?.get(1)?.let { decodeHtml(it) }.orEmpty()
+                .find(block)?.groupValues?.get(1)?.let { decodeHtml(it) }
+                ?.takeIf { it.startsWith("https://") }.orEmpty()
             val type = when {
                 block.contains("<title>Korea Selatan</title>") -> ComicType.MANHWA
                 block.contains("<title>Jepang</title>") -> ComicType.MANGA
@@ -164,7 +203,8 @@ object IkiruApi {
 
     internal fun parseDetail(html: String, slug: String): Detail {
         val cover = Regex("""property="og:image" content="([^"]+)"""")
-            .find(html)?.groupValues?.get(1)?.let { decodeHtml(it) }.orEmpty()
+            .find(html)?.groupValues?.get(1)?.let { decodeHtml(it) }
+            ?.takeIf { it.startsWith("https://") }.orEmpty()
         val status = Regex("""<dt[^>]*>Status</dt><dd[^>]*>([^<]+)</dd>""")
             .find(html)?.groupValues?.get(1)?.trim()
             ?.lowercase()?.replaceFirstChar { it.uppercase() }.orEmpty()

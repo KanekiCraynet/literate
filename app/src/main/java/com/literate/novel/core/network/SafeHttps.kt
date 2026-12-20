@@ -48,15 +48,23 @@ object SafeHttps {
      * A failed connect / status read (ConnectException, SocketTimeoutException,
      * UnknownHostException, ...) also fails the fetch (null) — it must never
      * escape to the caller as a fatal exception.
+     *
+     * [allowedHosts], when given, additionally pins every hop (start URL and
+     * each redirect) to that host allowlist (exact host, or "*.domain" for a
+     * domain and its subdomains), so a provider cannot redirect the fetch to
+     * a host outside its registered source. Null keeps the shared policy only
+     * (image loading, where CDNs vary per provider).
      */
     fun openSafeHttpsConnection(
         startUrl: String,
         configure: (HttpURLConnection) -> Unit = {},
-        writeBody: ((HttpURLConnection) -> Unit)? = null
+        writeBody: ((HttpURLConnection) -> Unit)? = null,
+        allowedHosts: Set<String>? = null
     ): HttpURLConnection? {
         var current = startUrl
         var firstHop = true
         repeat(6) {
+            if (allowedHosts != null && !isAllowedHost(current, allowedHosts)) return null
             if (!isSafeExternalHttpsUrl(current)) return null
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
@@ -100,5 +108,21 @@ object SafeHttps {
             }
         }
         return null
+    }
+
+    private fun isAllowedHost(rawUrl: String, allowedHosts: Set<String>): Boolean {
+        val host = try {
+            URL(rawUrl).host?.lowercase()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        return allowedHosts.any { allowed ->
+            if (allowed.startsWith("*.")) {
+                val domain = allowed.substring(2)
+                host == domain || host.endsWith(".$domain")
+            } else {
+                host == allowed
+            }
+        }
     }
 }
