@@ -37,6 +37,10 @@ class ComicSourceRegistryTest {
         assertEquals("mangasusuku", ComicSourceRegistry.forChapterPath("ms_ch_1")?.id)
         assertEquals("nhentai", ComicSourceRegistry.forChapterPath("nh_ch_1")?.id)
         assertEquals(
+            "mangapill",
+            ComicSourceRegistry.forChapterPath("mp_ch_/chapters/1")?.id
+        )
+        assertEquals(
             "komikindo",
             ComicSourceRegistry.forChapterPath("https://komikindo.ch/x-chapter-1/")?.id
         )

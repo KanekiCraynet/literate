@@ -72,9 +72,25 @@ object ComicSourceRegistry {
         ),
         ComicSourceAdapter(
             id = "mangapill", displayName = "MangaPill", idPrefix = "mp_",
-            allowedHosts = MangaPillApi.ALLOWED_HOSTS,
-            detail = MangaPillApi::fetchComicDetail,
-            chapterPages = MangaPillApi::fetchChapterPages
+            chapterPathPrefix = "mp_ch_", allowedHosts = MangaPillApi.ALLOWED_HOSTS,
+            // MangaPill chapter paths are bare site paths ("/chapters/..."),
+            // indistinguishable from legacy Komiku relative paths. Tag them
+            // at this boundary and untag before the fetcher sees them.
+            detail = { comic ->
+                val loaded = MangaPillApi.fetchComicDetail(comic)
+                loaded.copy(
+                    chapters = loaded.chapters.map { chapter ->
+                        if (chapter.path.startsWith("/")) {
+                            chapter.copy(path = "mp_ch_" + chapter.path)
+                        } else {
+                            chapter
+                        }
+                    }
+                )
+            },
+            chapterPages = { path ->
+                MangaPillApi.fetchChapterPages(path.removePrefix("mp_ch_"))
+            }
         ),
         ComicSourceAdapter(
             id = "mangasusuku", displayName = "MangaSusuku", idPrefix = "ms_",
