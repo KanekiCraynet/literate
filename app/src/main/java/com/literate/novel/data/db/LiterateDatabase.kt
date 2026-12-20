@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -73,6 +74,16 @@ interface BookshelfDao {
 
     @Query("DELETE FROM bookshelves WHERE itemType = :itemType")
     suspend fun deleteByType(itemType: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<BookshelfEntity>)
+
+    /** Full-state replace for one type, atomic: a failure keeps the old rows. */
+    @Transaction
+    suspend fun replaceByType(itemType: String, entities: List<BookshelfEntity>) {
+        deleteByType(itemType)
+        if (entities.isNotEmpty()) upsertAll(entities)
+    }
 }
 
 @Database(
