@@ -46,11 +46,56 @@ interface ReadingProgressDao {
     suspend fun delete(itemId: String)
 }
 
-@Database(entities = [ReadingProgressEntity::class], version = 1, exportSchema = true)
+@Entity(tableName = "bookshelves", primaryKeys = ["itemId", "itemType"])
+data class BookshelfEntity(
+    val itemId: String,
+    val itemType: String,
+    val shelf: String,
+    val updatedAtMs: Long
+)
+
+@Dao
+interface BookshelfDao {
+    @Query("SELECT * FROM bookshelves WHERE itemType = :itemType")
+    fun observeByType(itemType: String): Flow<List<BookshelfEntity>>
+
+    @Query("SELECT * FROM bookshelves WHERE itemType = :itemType")
+    suspend fun getByType(itemType: String): List<BookshelfEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: BookshelfEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entities: List<BookshelfEntity>)
+
+    @Query("DELETE FROM bookshelves WHERE itemId = :itemId AND itemType = :itemType")
+    suspend fun delete(itemId: String, itemType: String)
+
+    @Query("DELETE FROM bookshelves WHERE itemType = :itemType")
+    suspend fun deleteByType(itemType: String)
+}
+
+@Database(
+    entities = [ReadingProgressEntity::class, BookshelfEntity::class],
+    version = 2,
+    exportSchema = true
+)
 abstract class LiterateDatabase : RoomDatabase() {
     abstract fun readingProgressDao(): ReadingProgressDao
+    abstract fun bookshelfDao(): BookshelfDao
 
     companion object {
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `bookshelves` (" +
+                        "`itemId` TEXT NOT NULL, `itemType` TEXT NOT NULL, " +
+                        "`shelf` TEXT NOT NULL, `updatedAtMs` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`itemId`, `itemType`))"
+                )
+            }
+        }
+
         @Volatile private var instance: LiterateDatabase? = null
 
         fun get(context: Context): LiterateDatabase =
@@ -59,7 +104,7 @@ abstract class LiterateDatabase : RoomDatabase() {
                     context.applicationContext,
                     LiterateDatabase::class.java,
                     "literate.db"
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }
