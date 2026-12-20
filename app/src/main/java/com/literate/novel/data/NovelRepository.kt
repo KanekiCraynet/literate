@@ -779,7 +779,6 @@ object NovelRepository {
         notificationSettings = GuestStorage.loadNotificationSettings()
         privacySettings = GuestStorage.loadPrivacySettings()
         appSettings = GuestStorage.loadAppSettings()
-        com.literate.novel.ui.theme.applyAppTheme(appSettings.appTheme)
 
         savedBookshelves.clear()
         savedBookshelves.putAll(GuestStorage.loadBookshelves())
@@ -1556,7 +1555,6 @@ object NovelRepository {
     fun updateAppSettings(newSettings: AppSettings) {
         appSettings = newSettings
         GuestStorage.saveAppSettings(newSettings)
-        com.literate.novel.ui.theme.applyAppTheme(newSettings.appTheme)
         SupabaseSync.pushSettings(appSettings, notificationSettings, privacySettings)
     }
 
@@ -1571,7 +1569,6 @@ object NovelRepository {
         GuestStorage.saveAppSettings(app)
         GuestStorage.saveNotificationSettings(notif)
         GuestStorage.savePrivacySettings(priv)
-        com.literate.novel.ui.theme.applyAppTheme(app.appTheme)
     }
 
     fun loadCustomFontFamily(): androidx.compose.ui.text.font.FontFamily? {
@@ -1791,7 +1788,6 @@ object NovelRepository {
         appSettings = AppSettings()
         notificationSettings = NotificationSettings()
         privacySettings = PrivacySettings()
-        com.literate.novel.ui.theme.applyAppTheme(appSettings.appTheme)
         GuestStorage.saveProfile(userProfile, false, avatarText, avatarColor)
     }
 

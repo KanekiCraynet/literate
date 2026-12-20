@@ -255,9 +255,10 @@ python3 scripts/architecture_metrics.py --check
 ```
 
 Phase 1 moved the shared HTTPS policy from `ui/components/ImageCache` to
-`core/network/SafeHttps`. Data-to-UI network references went from 36 to 0;
-four theme calls from `NovelRepository` remain and are the next boundary to
-remove. Later phases, in order: provider contract and registry, Room
+`core/network/SafeHttps`. Data-to-UI network references went from 36 to 0.
+Phase 2 moved theme application into `LiterateTheme`, so total data-to-UI
+references are now 0 and `--check` enforces that boundary. Later phases, in
+order: provider contract and registry, Room
 bookshelf/catalog wiring, remaining screen ViewModels, Supabase split with
 WorkManager sync, then navigation and OkHttp/Coil.
 

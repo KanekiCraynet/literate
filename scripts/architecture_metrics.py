@@ -145,9 +145,8 @@ def main() -> int:
     if args.check and metrics["data_to_ui_network_refs"] != 0:
         print("architecture check failed: data layer depends on UI network code")
         return 1
-    # Four theme calls remain in NovelRepository; phase 2 removes them.
-    if args.check and metrics["data_to_ui_refs"] > 4:
-        print("architecture check failed: data-to-UI references regressed")
+    if args.check and metrics["data_to_ui_refs"] != 0:
+        print("architecture check failed: data layer depends on UI")
         return 1
     return 0
 
