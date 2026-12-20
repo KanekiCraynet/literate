@@ -10,7 +10,7 @@ class ComicSourceRegistryTest {
     fun `every comic id prefix resolves to its source`() {
         val expected = mapOf(
             "sg_1" to "shinigami", "ki_1" to "komikindo", "bk_1" to "bacakomik",
-            "wz_1" to "wurmz", "km_1" to "komiku", "md_1" to "mangadex",
+            "ky_1" to "kiryuu", "wz_1" to "wurmz", "km_1" to "komiku", "md_1" to "mangadex",
             "wt_1" to "webtoons-id", "wc_1" to "weebcentral", "mp_1" to "mangapill",
             "ms_1" to "mangasusuku", "nh_1" to "nhentai"
         )
@@ -60,6 +60,7 @@ class ComicSourceRegistryTest {
     fun `search priorities are preserved`() {
         assertEquals(50, ComicSourceRegistry.priorityFor("sg_1"))
         assertEquals(48, ComicSourceRegistry.priorityFor("ki_1"))
+        assertEquals(46, ComicSourceRegistry.priorityFor("ky_1"))
         assertEquals(44, ComicSourceRegistry.priorityFor("wz_1"))
         assertEquals(40, ComicSourceRegistry.priorityFor("km_1"))
         assertEquals(26, ComicSourceRegistry.priorityFor("md_1"))
@@ -69,6 +70,6 @@ class ComicSourceRegistryTest {
         assertEquals(14, ComicSourceRegistry.priorityFor("nh_1"))
         assertEquals(12, ComicSourceRegistry.priorityFor("bk_1"))
         assertEquals(12, ComicSourceRegistry.priorityFor("unknown_1"))
-        assertTrue(ComicSourceRegistry.sources.size >= 11)
+        assertTrue(ComicSourceRegistry.sources.size >= 12)
     }
 }

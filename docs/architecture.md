@@ -259,10 +259,11 @@ Phase 1 moved the shared HTTPS policy from `ui/components/ImageCache` to
 Phase 2 moved theme application into `LiterateTheme`, so total data-to-UI
 references are now 0 and `--check` enforces that boundary. Phase 3 added
 the `ComicSource` contract and `ComicSourceRegistry` under `data/source`:
-all 11 comic providers register id/chapter prefixes, hosts, adult flag, and
+all comic providers register id/chapter prefixes, hosts, adult flag, and
 search priority in one place, and detail/chapter dispatch resolves through
-the registry instead of prefix/host conditional chains. New providers
-(Kiryuu, Ikiru) register there. Later phases, in order: Room
+the registry instead of prefix/host conditional chains. Kiryuu joined
+through the registry (WordPress REST API, chapter list parsed from the
+detail page); Ikiru is next. Later phases, in order: Room
 bookshelf/catalog wiring, remaining screen ViewModels, Supabase split with
 WorkManager sync, then navigation and OkHttp/Coil.
 
