@@ -758,6 +758,28 @@ fun ComicDetailScreen(
                     CircularProgressIndicator(color = MintPrimary, strokeWidth = 2.dp)
                 }
             }
+        } else if (comic.chapters.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = ComicRepository.detailError(comicId)
+                            ?: "Chapter belum tersedia dari sumber.",
+                        color = TextMuted,
+                        fontSize = 13.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(onClick = {
+                        scope.launch { ComicRepository.loadDetailIfNeeded(comicId) }
+                    }) {
+                        Text("Coba Lagi")
+                    }
+                }
+            }
         } else {
             items(displayedChapters, key = { it.path }) { ch ->
                 val isDownloaded = DownloadManager.isComicChapterDownloaded(comic.id, ch.path)
