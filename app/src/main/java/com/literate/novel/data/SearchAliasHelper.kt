@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -162,7 +163,7 @@ object SearchAliasHelper {
             put("variables", JSONObject().put("search", trimmed))
         }.toString()
         // Fixed host; the safe connection re-validates every redirect hop.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             "https://graphql.anilist.co",
             configure = { c ->
                 c.requestMethod = "POST"
@@ -222,7 +223,7 @@ object SearchAliasHelper {
         }.toString()
 
         // Fixed host; the safe connection re-validates every redirect hop.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             "https://graphql.anilist.co",
             configure = { c ->
                 c.requestMethod = "POST"

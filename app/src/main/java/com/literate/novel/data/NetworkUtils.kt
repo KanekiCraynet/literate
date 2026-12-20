@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -58,7 +59,7 @@ fun InputStream.readCappedText(
  * longer pass as "novelfire.net" the way String.contains() allowed.
  *
  * All fetches must additionally go through
- * [com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection],
+ * [SafeHttps.openSafeHttpsConnection],
  * which enforces HTTPS, blocks private / link-local hosts and re-validates
  * every redirect hop.
  */

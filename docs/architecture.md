@@ -14,6 +14,8 @@ All Kotlin sources live under `app/src/main/java/com/literate/novel/`.
 ```text
 com.literate.novel/
 ├── MainActivity.kt              # App entry point, OAuth deep-link handler, navigation
+├── core/
+│   └── network/                 # Shared HTTPS policy (SafeHttps)
 ├── data/                        # Repositories, network clients, storage, sync
 ├── ui/
 │   ├── components/              # Reusable Compose widgets
@@ -59,9 +61,9 @@ and OAuth `state` are completed after sign-in (see
 
 Novel sources: `SakuraNovelApi`, `NovelFireApi`, `SyosetsuApi`,
 `AkashicRecordsApi`, `ZeroKaitoApi`, `UminekoApi`, `ScribdApi`,
-`FlipHtml5Api`. Comic sources: `KeiyoushiComicApi`, `KomikIndoApi`,
+`FlipHtml5Api`. Comic sources: `KeiyoushiComicApi`, `KomikIndoApi`, `BacaKomikApi`,
 `MangaDexApi`, `MangaPillApi`, `WebtoonsIdApi`, `WeebCentralApi`,
-`WurmzApi`, `ShinigamiApi`. Media/lyrics: `YouTubeMusicApi`,
+`WurmzApi`, `ShinigamiApi`, `MangaSusukuApi`, `NHentaiApi`. Media/lyrics: `YouTubeMusicApi`,
 `LyricsApi`. Each client scrapes its source over HTTPS and returns
 catalogue/chapter data to the repositories. There is no shared
 allowlist for the URLs these clients fetch — see `SECURITY.md`.
@@ -231,7 +233,7 @@ flowchart TD
 - `build.gradle.kts` (root) and `app/build.gradle.kts` — Gradle Kotlin
   DSL. No version catalog (`gradle/libs.versions.toml` does not exist);
   versions are declared inline in `app/build.gradle.kts`.
-- AGP 8.5.2, Gradle 9.5.0, Kotlin 2.4.21, bytecode target 17
+- AGP 8.13.2, Gradle 9.5.0, Kotlin 2.4.21, bytecode target 17
   (`sourceCompatibility`/`jvmTarget` 17) on JDK 21, `compileSdk`/
   `targetSdk` 34, `minSdk` 24, `applicationId` `com.literate.novel`.
   The bytecode target is 17, not 21: Kotlin 2.4 compiles
@@ -242,6 +244,35 @@ flowchart TD
   and are signed with `literate-release.jks` (see `docs/ci-cd.md`).
 - `gradle.properties`: `android.useAndroidX=true`,
   `android.nonTransitiveRClass=true`, `kotlin.code.style=official`.
+
+## Incremental rewrite
+
+The rewrite is strangler-style: one measurable boundary per PR, no
+behaviour change unless the PR says so. Run:
+
+```bash
+python3 scripts/architecture_metrics.py --check
+```
+
+Phase 1 moved the shared HTTPS policy from `ui/components/ImageCache` to
+`core/network/SafeHttps`. Data-to-UI network references went from 36 to 0.
+Phase 2 moved theme application into `LiterateTheme`, so total data-to-UI
+references are now 0 and `--check` enforces that boundary. Phase 3 added
+the `ComicSource` contract and `ComicSourceRegistry` under `data/source`:
+all comic providers register id/chapter prefixes, hosts, adult flag, and
+search priority in one place, and detail/chapter dispatch resolves through
+the registry instead of prefix/host conditional chains. Kiryuu joined
+through the registry (WordPress REST API, chapter list parsed from the
+detail page), then Ikiru (Nuxt SSR HTML parsing; no public JSON API). Phase 4 wired
+bookshelves to Room: legacy JSON imported once, every save dual-writes
+full state per type (novel/comic), JSON stays as fallback. Phase 5 added
+the Room catalog cache in its own disposable database file
+(`catalog-cache.db`, destructive migration; the user-data schema in
+`literate.db` stays v2 so a rollback never blocks progress/bookshelves):
+stale-while-revalidate on catalog reset, network stays authoritative,
+adult rows filtered on read. Later phases,
+in order: remaining screen ViewModels, Supabase split with
+WorkManager sync, then navigation and OkHttp/Coil.
 
 ## Known limitations
 

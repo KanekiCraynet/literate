@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -244,11 +245,11 @@ object DownloadManager {
                 val dir = File(root, "comics/$cId/$chId").apply { mkdirs() }
                 val fileNames = JSONArray()
                 pageUrls.forEachIndexed { idx, imgUrl ->
-                    if (!com.literate.novel.ui.components.ImageCache.isSafeExternalHttpsUrl(imgUrl)) return@forEachIndexed
+                    if (!SafeHttps.isSafeExternalHttpsUrl(imgUrl)) return@forEachIndexed
                     val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
                     val outFile = File(dir, fname)
                     if (!outFile.exists() || outFile.length() == 0L) {
-                        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(imgUrl) { c ->
+                        val conn = SafeHttps.openSafeHttpsConnection(imgUrl) { c ->
                             c.connectTimeout = 9000
                             c.readTimeout = 12000
                             c.setRequestProperty("User-Agent", "Mozilla/5.0")

@@ -1,5 +1,7 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
+import com.literate.novel.data.source.ComicSourceRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,7 +16,7 @@ object KeiyoushiComicApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 9000
             c.readTimeout = 14000
@@ -128,34 +130,14 @@ object KeiyoushiComicApi {
         return result
     }
 
-    suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
-        if ((comic.id.startsWith("ms_") || comic.id.startsWith("nh_")) && !AgeGate.isAdult()) {
-            return@withContext comic
-        }
-        if (comic.id.startsWith("ki_")) {
-            return@withContext KomikIndoApi.fetchComicDetail(comic)
-        }
-        if (comic.id.startsWith("wz_")) {
-            return@withContext WurmzApi.fetchComicDetail(comic)
-        }
-        if (comic.id.startsWith("sg_")) {
-            return@withContext ShinigamiApi.fetchComicDetail(comic)
-        }
-        if (comic.id.startsWith("md_")) {
-            return@withContext MangaDexApi.fetchComicDetail(comic)
-        }
-        if (comic.id.startsWith("wt_")) {
-            return@withContext WebtoonsIdApi.fetchComicDetail(comic)
-        }
-        if (comic.id.startsWith("ms_")) {
-            return@withContext MangaSusukuApi.fetchComicDetail(comic)
-        }
-        if (comic.id.startsWith("nh_")) {
-            return@withContext NHentaiApi.fetchComicDetail(comic)
-        }
-        if (!comic.id.startsWith("km_")) {
-            return@withContext comic
-        }
+    /** Detail dispatch through the source registry; unknown ids pass through. */
+    suspend fun fetchComicDetail(comic: ComicItem): ComicItem {
+        val source = ComicSourceRegistry.forComicId(comic.id) ?: return comic
+        if (source.adultOnly && !AgeGate.isAdult()) return comic
+        return source.fetchDetail(comic)
+    }
+
+    suspend fun fetchKomikuDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val url = if (comic.path.startsWith("http")) comic.path else "$WEB_BASE${comic.path}"
         val cacheKey = "keiyoushi_komiku_detail_${comic.id}"
         val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
@@ -214,34 +196,23 @@ object KeiyoushiComicApi {
         )
     }
 
-    suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
-        if ((chapterPath.startsWith("ms_ch_") || chapterPath.startsWith("nh_ch_")) && !AgeGate.isAdult()) {
-            return@withContext emptyList()
-        }
-        // Route by id prefix / exact host. The old substring dispatch
-        // ("evil.com/?x=komikindo.ch") could send an arbitrary URL to the
-        // wrong source's fetcher; unknown hosts are refused here.
-        if (chapterPath.startsWith("sg_ch_")) {
-            return@withContext ShinigamiApi.fetchChapterPages(chapterPath)
-        }
-        if (chapterPath.startsWith("md_ch_")) {
-            return@withContext MangaDexApi.fetchChapterPages(chapterPath)
-        }
-        if (chapterPath.startsWith("ms_ch_")) {
-            return@withContext MangaSusukuApi.fetchChapterPages(chapterPath)
-        }
-        if (chapterPath.startsWith("nh_ch_")) {
-            return@withContext NHentaiApi.fetchChapterPages(chapterPath)
-        }
-        if (isAllowedHost(chapterPath, KomikIndoApi.ALLOWED_HOSTS)) {
-            return@withContext KomikIndoApi.fetchChapterPages(chapterPath)
-        }
-        if (isAllowedHost(chapterPath, WurmzApi.ALLOWED_HOSTS)) {
-            return@withContext WurmzApi.fetchChapterPages(chapterPath)
-        }
-        if (isAllowedHost(chapterPath, WebtoonsIdApi.ALLOWED_HOSTS)) {
-            return@withContext WebtoonsIdApi.fetchChapterPages(chapterPath)
-        }
+    /**
+     * Chapter dispatch through the source registry: id prefix first, then
+     * exact host. Unknown hosts are refused; a relative path is a legacy
+     * Komiku chapter path.
+     */
+    suspend fun fetchChapterPages(chapterPath: String): List<String> {
+        val source = ComicSourceRegistry.forChapterPath(chapterPath)
+            ?: return if (chapterPath.startsWith("/")) {
+                fetchKomikuChapterPages(chapterPath)
+            } else {
+                emptyList()
+            }
+        if (source.adultOnly && !AgeGate.isAdult()) return emptyList()
+        return source.fetchChapterPages(chapterPath)
+    }
+
+    suspend fun fetchKomikuChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
         if (!chapterPath.startsWith("/") && !isAllowedHost(chapterPath, ALLOWED_HOSTS)) {
             return@withContext emptyList()
         }

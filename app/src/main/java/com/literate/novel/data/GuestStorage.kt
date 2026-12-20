@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import com.literate.novel.data.db.LiterateDatabase
+import com.literate.novel.data.db.BookshelfDao
+import com.literate.novel.data.db.BookshelfEntity
 import com.literate.novel.data.db.ReadingProgressEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,10 +64,21 @@ object GuestStorage {
         }
         appContext = context.applicationContext
         importLegacyProgressOnce()
+        importLegacyBookshelvesOnce()
     }
 
     private var appContext: Context? = null
+
+    fun appContextOrNull(): Context? = appContext
     private val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Bookshelf Room writes (import, mirrors, logout clear) run on one
+    // serial writer so they commit in call order: a pending import cannot
+    // resurrect a removed item, and an older snapshot cannot overwrite a
+    // newer save.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val bookshelfScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     /** One-time import of the legacy JSON blob into Room. */
     private fun importLegacyProgressOnce() {
@@ -111,6 +124,89 @@ object GuestStorage {
                         )
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * One-time import of legacy bookshelf JSON into Room, plus recovery:
+     * a mirror that failed sets a per-type dirty flag, and the next init
+     * re-mirrors that type from the current JSON. Queued first on the
+     * serial writer, so later saves and the logout clear commit after it.
+     */
+    private fun importLegacyBookshelvesOnce() {
+        val ctx = appContext ?: return
+        val p = prefs ?: return
+        val imported = p.getBoolean("room_bookshelves_imported", false)
+        val dirtyNovel = p.getBoolean("room_bookshelves_dirty_novel", false)
+        val dirtyComic = p.getBoolean("room_bookshelves_dirty_comic", false)
+        if (imported && !dirtyNovel && !dirtyComic) return
+        val novels = loadBookshelves()
+        val comics = loadComicBookshelves()
+        bookshelfScope.launch {
+            runCatching {
+                val dao = LiterateDatabase.get(ctx).bookshelfDao()
+                if (!imported) {
+                    importBookshelvesToRoom(dao, novels, comics)
+                    p.edit().putBoolean("room_bookshelves_imported", true).apply()
+                }
+                if (dirtyNovel) {
+                    mirrorBookshelvesToRoom(dao, "novel", novels)
+                    p.edit().remove("room_bookshelves_dirty_novel").apply()
+                }
+                if (dirtyComic) {
+                    mirrorBookshelvesToRoom(dao, "comic", comics)
+                    p.edit().remove("room_bookshelves_dirty_comic").apply()
+                }
+            }
+        }
+    }
+
+    internal suspend fun importBookshelvesToRoom(
+        dao: BookshelfDao,
+        novels: Map<String, BookshelfType>,
+        comics: Map<String, BookshelfType>
+    ) {
+        val now = System.currentTimeMillis()
+        dao.insertIfAbsent(
+            novels.map { (id, shelf) -> BookshelfEntity(id, "novel", shelf.name, now) } +
+                comics.map { (id, shelf) -> BookshelfEntity(id, "comic", shelf.name, now) }
+        )
+    }
+
+    /**
+     * Dual-write: the saved map is the full state for its type, so Room
+     * rows for that type are replaced wholesale. That keeps removals and
+     * clear-all in sync without per-item diffing.
+     */
+    internal suspend fun mirrorBookshelvesToRoom(
+        dao: BookshelfDao,
+        itemType: String,
+        map: Map<String, BookshelfType>
+    ) {
+        val now = System.currentTimeMillis()
+        dao.replaceByType(
+            itemType,
+            map.map { (id, shelf) -> BookshelfEntity(id, itemType, shelf.name, now) }
+        )
+    }
+
+    private fun mirrorBookshelves(itemType: String, map: Map<String, BookshelfType>) {
+        val ctx = appContext ?: return
+        val snapshot = map.toMap()
+        val dirtyKey = "room_bookshelves_dirty_$itemType"
+        bookshelfScope.launch {
+            try {
+                mirrorBookshelvesToRoom(
+                    LiterateDatabase.get(ctx).bookshelfDao(), itemType, snapshot
+                )
+                // Full-state success supersedes any earlier failed mirror.
+                prefs?.edit()?.remove(dirtyKey)?.apply()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // JSON stays readable; next init reconciles this type.
+                prefs?.edit()?.putBoolean(dirtyKey, true)?.apply()
             }
         }
     }
@@ -362,6 +458,7 @@ object GuestStorage {
 
     fun saveBookshelves(map: Map<String, BookshelfType>) {
         saveShelfMap("bookshelves_json", map)
+        mirrorBookshelves("novel", map)
     }
 
     fun loadBookshelves(): Map<String, BookshelfType> {
@@ -370,6 +467,7 @@ object GuestStorage {
 
     fun saveComicBookshelves(map: Map<String, BookshelfType>) {
         saveShelfMap("comic_bookshelves_json", map)
+        mirrorBookshelves("comic", map)
     }
 
     fun loadComicBookshelves(): Map<String, BookshelfType> {
@@ -1011,6 +1109,11 @@ object GuestStorage {
             }
         }
         editor.apply()
+        // Room holds a second bookshelf copy; clear both types. Queued on
+        // the serial writer after any pending import/mirror, so neither
+        // can repopulate the rows after logout.
+        mirrorBookshelves("novel", emptyMap())
+        mirrorBookshelves("comic", emptyMap())
     }
 
     fun allocateNextLocalUid(): Long {

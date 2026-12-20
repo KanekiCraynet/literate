@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         com.literate.novel.data.AgeGate.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
+        applyAppTheme(NovelRepository.appSettings.appTheme)
         com.literate.novel.notifications.LiterateNotificationScheduler.syncSchedule(
             applicationContext,
             NovelRepository.notificationSettings
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
                     notificationPermissionLauncher.launch(missing.toTypedArray())
                 }
             }
-            LiterateTheme {
+            LiterateTheme(themeName = NovelRepository.appSettings.appTheme) {
                 LiterateApp(
                     pendingOAuthUri = pendingOAuthUri,
                     onConsumeOAuthUri = { pendingOAuthUri = null }
