@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
                     notificationPermissionLauncher.launch(missing.toTypedArray())
                 }
             }
-            LiterateTheme {
+            LiterateTheme(themeName = NovelRepository.appSettings.appTheme) {
                 LiterateApp(
                     pendingOAuthUri = pendingOAuthUri,
                     onConsumeOAuthUri = { pendingOAuthUri = null }
