@@ -702,7 +702,7 @@ fun NetworkImage(
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
                         var downloaded: ByteArray? = null
                         for (attempt in 0..1) {
-                            val conn = ImageCache.openSafeHttpsConnection(targetUrl) { c ->
+                            val conn = ImageCache.openSafeHttpsConnection(targetUrl, configure = { c ->
                                 c.connectTimeout = 9000
                                 c.readTimeout = 14000
                                 c.setRequestProperty(
@@ -734,7 +734,7 @@ fun NetworkImage(
                                     c.setRequestProperty("Referer", "https://www.fandom.com/")
                                 }
                                 c.doInput = true
-                            } ?: continue
+                            }) ?: continue
                             try {
                                 // Already connected by openSafeHttpsConnection;
                                 // a second connect() is a no-op.
