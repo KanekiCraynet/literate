@@ -38,6 +38,7 @@ import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KomikScreen(
     onComicClick: (String) -> Unit = {}
