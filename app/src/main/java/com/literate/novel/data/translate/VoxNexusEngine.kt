@@ -12,13 +12,17 @@ import java.io.File
  * wiring and fallback land in later PRs. Requires Android 9 (API 28)+;
  * callers must gate on that and fall back below it.
  *
- * One instance wraps one native context. Native calls on the same
- * context are serialized inside the library, but [translate] blocks the
- * calling thread, so call it off the main thread.
+ * One instance wraps one native context. [translate] and [close] hold
+ * the same instance lock, so closing waits for an active translation
+ * and a double close cannot free the context twice. [translate] blocks
+ * the calling thread, so call it off the main thread. A translation
+ * cut off at the output-token limit fails instead of returning
+ * partial text as success.
  */
 class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseable {
 
     /** Translates [text] between app language codes, e.g. "ja" -> "id". */
+    @Synchronized
     fun translate(text: String, sourceLang: String, targetLang: String): Result<String> {
         check(handle != 0L) { "VoxNexusEngine already closed" }
         val source = languageCode(sourceLang)
@@ -32,10 +36,12 @@ class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseab
         return Result.success(output)
     }
 
+    @Synchronized
     override fun close() {
         if (handle != 0L) {
-            nativeFree(handle)
+            val toFree = handle
             handle = 0L
+            nativeFree(toFree)
         }
     }
 
@@ -106,7 +112,14 @@ class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseab
         @JvmStatic
         private external fun nativeInit(modelPath: String, errorOut: Array<String?>): Long
 
+        /** Native library version; loads the library if needed. */
         @JvmStatic
-        external fun nativeVersion(): String
+        fun nativeVersion(): String {
+            loadLibrary()
+            return nativeVersionNative()
+        }
+
+        @JvmStatic
+        private external fun nativeVersionNative(): String
     }
 }
