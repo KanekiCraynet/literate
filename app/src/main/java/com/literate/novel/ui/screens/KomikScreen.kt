@@ -15,6 +15,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,7 @@ import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KomikScreen(
     onComicClick: (String) -> Unit = {}
@@ -46,6 +49,7 @@ fun KomikScreen(
     var selectedGenre by remember { mutableStateOf("Semua") }
     var showFilters by remember { mutableStateOf(false) }
     var isActionLoading by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val statusOptions = listOf("Semua", "Ongoing", "Completed")
@@ -127,10 +131,31 @@ fun KomikScreen(
         )
         Spacer(modifier = Modifier.height(10.dp))
 
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                scope.launch {
+                    isRefreshing = true
+                    try {
+                        ComicRepository.loadCatalog(
+                            typeFilter = selectedType,
+                            query = searchQuery.trim(),
+                            genre = selectedGenre,
+                            status = selectedStatus,
+                            reset = true,
+                            forceRefresh = true
+                        )
+                    } finally {
+                        isRefreshing = false
+                    }
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
 
@@ -385,6 +410,7 @@ fun KomikScreen(
                     }
                 }
             }
+        }
         }
         }
     }
