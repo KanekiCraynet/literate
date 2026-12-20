@@ -266,8 +266,11 @@ through the registry (WordPress REST API, chapter list parsed from the
 detail page), then Ikiru (Nuxt SSR HTML parsing; no public JSON API). Phase 4 wired
 bookshelves to Room: legacy JSON imported once, every save dual-writes
 full state per type (novel/comic), JSON stays as fallback. Phase 5 added
-the Room catalog cache (DB v3): stale-while-revalidate on catalog reset,
-network stays authoritative, adult rows filtered on read. Later phases,
+the Room catalog cache in its own disposable database file
+(`catalog-cache.db`, destructive migration; the user-data schema in
+`literate.db` stays v2 so a rollback never blocks progress/bookshelves):
+stale-while-revalidate on catalog reset, network stays authoritative,
+adult rows filtered on read. Later phases,
 in order: remaining screen ViewModels, Supabase split with
 WorkManager sync, then navigation and OkHttp/Coil.
 

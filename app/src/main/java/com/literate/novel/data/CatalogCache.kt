@@ -2,7 +2,7 @@ package com.literate.novel.data
 
 import com.literate.novel.data.db.CatalogCacheDao
 import com.literate.novel.data.db.CatalogCacheEntity
-import com.literate.novel.data.db.LiterateDatabase
+import com.literate.novel.data.db.CatalogCacheDatabase
 import org.json.JSONArray
 
 /**
@@ -17,7 +17,7 @@ object CatalogCache {
     private const val PRUNE_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
     private fun dao(): CatalogCacheDao? =
-        GuestStorage.appContextOrNull()?.let { LiterateDatabase.get(it).catalogCacheDao() }
+        GuestStorage.appContextOrNull()?.let { CatalogCacheDatabase.get(it).catalogCacheDao() }
 
     suspend fun load(cacheKey: String): List<ComicItem> {
         val dao = dao() ?: return emptyList()

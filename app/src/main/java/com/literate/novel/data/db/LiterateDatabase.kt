@@ -86,56 +86,14 @@ interface BookshelfDao {
     }
 }
 
-@Entity(tableName = "catalog_cache", primaryKeys = ["cacheKey", "itemId"])
-data class CatalogCacheEntity(
-    val cacheKey: String,
-    val position: Int,
-    val itemId: String,
-    val title: String,
-    val type: String,
-    val path: String,
-    val coverUrl: String,
-    val status: String,
-    val genresJson: String,
-    val estimatedChapters: Int,
-    val updatedAtMs: Long
-)
-
-@Dao
-interface CatalogCacheDao {
-    @Query("SELECT * FROM catalog_cache WHERE cacheKey = :cacheKey ORDER BY position ASC")
-    suspend fun getByKey(cacheKey: String): List<CatalogCacheEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(entities: List<CatalogCacheEntity>)
-
-    @Query("DELETE FROM catalog_cache WHERE cacheKey = :cacheKey")
-    suspend fun deleteByKey(cacheKey: String)
-
-    @Query("DELETE FROM catalog_cache WHERE updatedAtMs < :cutoffMs")
-    suspend fun deleteOlderThan(cutoffMs: Long)
-
-    /** Full replace for one catalog key, atomic. */
-    @Transaction
-    suspend fun replaceByKey(cacheKey: String, entities: List<CatalogCacheEntity>) {
-        deleteByKey(cacheKey)
-        if (entities.isNotEmpty()) upsertAll(entities)
-    }
-}
-
 @Database(
-    entities = [
-        ReadingProgressEntity::class,
-        BookshelfEntity::class,
-        CatalogCacheEntity::class
-    ],
-    version = 3,
+    entities = [ReadingProgressEntity::class, BookshelfEntity::class],
+    version = 2,
     exportSchema = true
 )
 abstract class LiterateDatabase : RoomDatabase() {
     abstract fun readingProgressDao(): ReadingProgressDao
     abstract fun bookshelfDao(): BookshelfDao
-    abstract fun catalogCacheDao(): CatalogCacheDao
 
     companion object {
         val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
@@ -149,22 +107,6 @@ abstract class LiterateDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
-            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                db.execSQL(
-                    "CREATE TABLE IF NOT EXISTS `catalog_cache` (" +
-                        "`cacheKey` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
-                        "`itemId` TEXT NOT NULL, `title` TEXT NOT NULL, " +
-                        "`type` TEXT NOT NULL, `path` TEXT NOT NULL, " +
-                        "`coverUrl` TEXT NOT NULL, `status` TEXT NOT NULL, " +
-                        "`genresJson` TEXT NOT NULL, " +
-                        "`estimatedChapters` INTEGER NOT NULL, " +
-                        "`updatedAtMs` INTEGER NOT NULL, " +
-                        "PRIMARY KEY(`cacheKey`, `itemId`))"
-                )
-            }
-        }
-
         @Volatile private var instance: LiterateDatabase? = null
 
         fun get(context: Context): LiterateDatabase =
@@ -173,7 +115,7 @@ abstract class LiterateDatabase : RoomDatabase() {
                     context.applicationContext,
                     LiterateDatabase::class.java,
                     "literate.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }

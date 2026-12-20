@@ -2,7 +2,7 @@ package com.literate.novel.data
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.literate.novel.data.db.LiterateDatabase
+import com.literate.novel.data.db.CatalogCacheDatabase
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 class CatalogCacheTest {
     private fun dao() = Room.inMemoryDatabaseBuilder(
         ApplicationProvider.getApplicationContext(),
-        LiterateDatabase::class.java
+        CatalogCacheDatabase::class.java
     ).allowMainThreadQueries().build().catalogCacheDao()
 
     private fun item(id: String, title: String) = ComicItem(

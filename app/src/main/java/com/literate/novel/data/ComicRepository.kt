@@ -537,9 +537,14 @@ object ComicRepository {
                     registerComics(uniqueNew)
                     comics = comics + uniqueNew
                 }
-                hasMoreCatalog = true
+                // CatalogCache.store suspends: a superseded reset must not
+                // overwrite the active request's pagination decision.
+                if (myReq == activeReqId) hasMoreCatalog = true
             } else {
-                // Network empty: cached rows (if shown) stay as fallback.
+                // Network empty: cached rows (if shown) stay as fallback,
+                // but they are not a fresh catalog — the next same-key
+                // reset must retry the network instead of early-returning.
+                if (reset) lastCatalogAtMs = 0L
                 hasMoreCatalog = false
             }
         } finally {
