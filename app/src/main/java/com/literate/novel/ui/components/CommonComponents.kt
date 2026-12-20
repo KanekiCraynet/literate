@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.literate.novel.core.network.SafeHttps
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.readCappedBytes
 import com.literate.novel.data.readCappedText
@@ -44,8 +45,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import kotlin.math.abs
 
@@ -83,96 +82,6 @@ object ImageCache {
     fun put(key: String, bitmap: Bitmap) = LiterateCache.putBitmap(key, bitmap)
     fun putRamOnly(key: String, bitmap: Bitmap) = LiterateCache.putRamOnly(key, bitmap)
 
-    fun isSafeExternalHttpsUrl(rawUrl: String): Boolean {
-        return try {
-            val u = URL(rawUrl)
-            if (!u.protocol.equals("https", ignoreCase = true)) return false
-            val rawHost = u.host?.takeIf { it.isNotBlank() } ?: return false
-            // URL.getHost() returns IPv6 literals wrapped in brackets ("[::1]");
-            // InetAddress.getByName expects the bare literal.
-            val host = rawHost.removePrefix("[").removeSuffix("]")
-            // Canonicalize before deciding: getByName resolves non-canonical
-            // IPv4 forms (0x7f.0.0.1, 2130706433, 0177.0.0.1, 127.1, 10.1,
-            // "0") and IPv6-mapped forms ([::ffff:127.0.0.1]) to their real
-            // address, so string comparisons can no longer be bypassed.
-            val addr = java.net.InetAddress.getByName(host)
-            !addr.isLoopbackAddress &&
-                !addr.isLinkLocalAddress &&
-                !addr.isSiteLocalAddress &&
-                !addr.isAnyLocalAddress &&
-                !addr.isMulticastAddress
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    /**
-     * Opens an HTTPS connection, following redirects manually (max 5 hops) and
-     * re-validating every hop with [isSafeExternalHttpsUrl]. Returns null when
-     * any hop is unsafe, the redirect chain is too long, or a hop has no Location.
-     * The returned connection is already connected; the caller must disconnect it.
-     *
-     * [writeBody], when given, is invoked on the first hop only, before
-     * connect() reads the status line — this is how POST/PUT bodies are sent.
-     * Redirect hops are followed without a body, matching the standard
-     * 301/302/303 behaviour. A body failure fails the whole fetch (null).
-     *
-     * A failed connect / status read (ConnectException, SocketTimeoutException,
-     * UnknownHostException, ...) also fails the fetch (null) — it must never
-     * escape to the caller as a fatal exception.
-     */
-    fun openSafeHttpsConnection(
-        startUrl: String,
-        configure: (HttpURLConnection) -> Unit = {},
-        writeBody: ((HttpURLConnection) -> Unit)? = null
-    ): HttpURLConnection? {
-        var current = startUrl
-        var firstHop = true
-        repeat(6) {
-            if (!isSafeExternalHttpsUrl(current)) return null
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 9000
-                readTimeout = 14000
-                configure(this)
-            }
-            if (firstHop) {
-                firstHop = false
-                try {
-                    writeBody?.invoke(conn)
-                } catch (_: Exception) {
-                    conn.disconnect()
-                    return null
-                }
-            }
-            // connect() / responseCode are I/O: a failed connect (e.g. host
-            // unreachable) must fail this fetch (null), never throw to the
-            // caller. IOException covers ConnectException,
-            // SocketTimeoutException, UnknownHostException, SSLException.
-            // CancellationException is not an IOException, so coroutine
-            // cancellation still propagates.
-            val code = try {
-                conn.connect()
-                conn.responseCode
-            } catch (_: java.io.IOException) {
-                conn.disconnect()
-                return null
-            }
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location")?.takeIf { it.isNotBlank() }
-                conn.disconnect()
-                if (location == null) return null
-                current = try {
-                    URL(URL(current), location).toString()
-                } catch (_: Exception) {
-                    return null
-                }
-            } else {
-                return conn
-            }
-        }
-        return null
-    }
 
     suspend fun resolveCoverUrl(title: String): String {
         val normalized = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
@@ -235,7 +144,7 @@ object ImageCache {
             put("search", title)
             put("perpage", 3)
         }.toString()
-        val conn = openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             "https://api.mangaupdates.com/v1/series/search",
             configure = { c ->
                 c.requestMethod = "POST"
@@ -297,7 +206,7 @@ object ImageCache {
             put("query", query)
             put("variables", JSONObject().put("s", title))
         }.toString()
-        val conn = openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             "https://graphql.anilist.co",
             configure = { c ->
                 c.requestMethod = "POST"
@@ -332,7 +241,7 @@ object ImageCache {
         val url = "https://api.mangadex.org/manga?title=$encoded&limit=1&includes[]=cover_art"
         // Fixed host; routed through the safe connection so redirects are
         // re-validated per hop instead of followed blindly.
-        val conn = openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 5000
             c.readTimeout = 5000
@@ -368,7 +277,7 @@ object ImageCache {
         val encoded = URLEncoder.encode(title, "UTF-8")
         // Fixed host; routed through the safe connection so redirects are
         // re-validated per hop instead of followed blindly.
-        val conn = openSafeHttpsConnection("https://kitsu.io/api/edge/manga?filter[text]=$encoded&page[limit]=3") { c ->
+        val conn = SafeHttps.openSafeHttpsConnection("https://kitsu.io/api/edge/manga?filter[text]=$encoded&page[limit]=3") { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 5000
             c.readTimeout = 5000
@@ -408,7 +317,7 @@ object ImageCache {
         val url = "https://www.googleapis.com/books/v1/volumes?q=$encoded&maxResults=5"
         // Fixed host; routed through the safe connection so redirects are
         // re-validated per hop instead of followed blindly.
-        val conn = openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 5000
             c.readTimeout = 5000
@@ -440,7 +349,7 @@ object ImageCache {
         val encoded = URLEncoder.encode("$title light novel", "UTF-8")
         // Fixed host; routed through the safe connection so redirects are
         // re-validated per hop instead of followed blindly.
-        val conn = openSafeHttpsConnection("https://www.bing.com/images/search?q=$encoded&first=1") { c ->
+        val conn = SafeHttps.openSafeHttpsConnection("https://www.bing.com/images/search?q=$encoded&first=1") { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 5000
             c.readTimeout = 5000
@@ -476,7 +385,7 @@ object ImageCache {
         val encoded = URLEncoder.encode(title, "UTF-8")
         // Fixed host; routed through the safe connection so redirects are
         // re-validated per hop instead of followed blindly.
-        val conn = openSafeHttpsConnection("https://novelfire.net/search?keyword=$encoded") { c ->
+        val conn = SafeHttps.openSafeHttpsConnection("https://novelfire.net/search?keyword=$encoded") { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 5000
             c.readTimeout = 5000
@@ -515,7 +424,7 @@ object ImageCache {
         val encoded = URLEncoder.encode(title, "UTF-8")
         // Fixed host; routed through the safe connection so redirects are
         // re-validated per hop instead of followed blindly.
-        val conn = openSafeHttpsConnection("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded") { c ->
+        val conn = SafeHttps.openSafeHttpsConnection("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded") { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 3500
             c.readTimeout = 3500
@@ -691,7 +600,7 @@ fun NetworkImage(
                         ImageCache.resolveCoverUrl(fallbackTitle)
                     } else ""
 
-                    if (targetUrl.isBlank() || !ImageCache.isSafeExternalHttpsUrl(targetUrl)) return@withContext null
+                    if (targetUrl.isBlank() || !SafeHttps.isSafeExternalHttpsUrl(targetUrl)) return@withContext null
 
                     val targetCacheKey = if (highRes) "hd_$targetUrl" else targetUrl
                     ImageCache.getDisk(targetCacheKey)?.let {
@@ -702,7 +611,7 @@ fun NetworkImage(
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
                         var downloaded: ByteArray? = null
                         for (attempt in 0..1) {
-                            val conn = ImageCache.openSafeHttpsConnection(targetUrl, configure = { c ->
+                            val conn = SafeHttps.openSafeHttpsConnection(targetUrl, configure = { c ->
                                 c.connectTimeout = 9000
                                 c.readTimeout = 14000
                                 c.setRequestProperty(

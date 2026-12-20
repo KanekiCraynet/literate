@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -22,7 +23,7 @@ object NovelFireApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 5000
             c.readTimeout = 8000
@@ -368,7 +369,7 @@ object NovelFireApi {
         return try {
             val reqBody = """{"translate":"ai","language":"en","raw_id":$rawId,"chapter_no":$chapterNo,"retry":false,"force_retry":false}"""
             // Fixed host; the safe connection re-validates every redirect hop.
-            val reqConn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+            val reqConn = SafeHttps.openSafeHttpsConnection(
                 "https://wtr-lab.com/api/reader/get",
                 configure = { c ->
                     c.requestMethod = "POST"

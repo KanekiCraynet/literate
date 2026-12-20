@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -262,7 +263,7 @@ object AutoTranslator {
     private fun translateViaClients5Post(chunk: String): String? {
         val body = ("q=" + URLEncoder.encode(chunk, "UTF-8")).toByteArray(Charsets.UTF_8)
         // Fixed host; the safe connection re-validates every redirect hop.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnection(
             CLIENTS5_T_URL,
             configure = { c ->
                 c.requestMethod = "POST"
@@ -432,7 +433,7 @@ object AutoTranslator {
     private fun translateViaGtx(chunk: String): String? {
         val enc = URLEncoder.encode(chunk, "UTF-8")
         // Fixed host; the safe connection re-validates every redirect hop.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection("$GTX_URL$enc") { c ->
+        val conn = SafeHttps.openSafeHttpsConnection("$GTX_URL$enc") { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 6000
             c.readTimeout = 8000
@@ -473,7 +474,7 @@ object AutoTranslator {
         val encQ = URLEncoder.encode(chunk, "UTF-8")
         val encPair = URLEncoder.encode("$srcLang|id", "UTF-8")
         // Fixed host; the safe connection re-validates every redirect hop.
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection("$MYMEMORY_URL?q=$encQ&langpair=$encPair") { c ->
+        val conn = SafeHttps.openSafeHttpsConnection("$MYMEMORY_URL?q=$encQ&langpair=$encPair") { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 7000
             c.readTimeout = 10000

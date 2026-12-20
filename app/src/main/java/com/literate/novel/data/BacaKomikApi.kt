@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,7 +25,7 @@ object BacaKomikApi {
     val ALLOWED_HOSTS = setOf("bacakomik.my", "www.bacakomik.my", "bacakomik.cx")
 
     private fun httpGetJson(url: String): JSONObject? {
-        val conn = com.literate.novel.ui.components.ImageCache.openSafeHttpsConnection(url) { c ->
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
             c.requestMethod = "GET"
             c.connectTimeout = 9000
             c.readTimeout = 14000

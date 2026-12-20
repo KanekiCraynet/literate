@@ -1,6 +1,6 @@
 package com.literate.novel.data
 
-import com.literate.novel.ui.components.ImageCache
+import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -200,7 +200,7 @@ object MusicCatalogApi {
 
     private fun httpGet(url: String): String? {
         return try {
-            val conn = ImageCache.openSafeHttpsConnection(
+            val conn = SafeHttps.openSafeHttpsConnection(
                 url,
                 configure = { c ->
                     c.requestMethod = "GET"
