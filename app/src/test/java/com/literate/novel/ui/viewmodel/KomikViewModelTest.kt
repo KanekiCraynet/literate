@@ -1,0 +1,162 @@
+package com.literate.novel.ui.viewmodel
+
+import com.literate.novel.data.ComicItem
+import com.literate.novel.data.ComicType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class KomikViewModelTest {
+
+    private val dispatcher = StandardTestDispatcher()
+
+    private data class LoadCall(
+        val type: ComicType?,
+        val query: String,
+        val genre: String,
+        val status: String,
+        val reset: Boolean,
+        val forceRefresh: Boolean
+    )
+
+    private val calls = mutableListOf<LoadCall>()
+    private val catalog = MutableStateFlow(KomikCatalogSnapshot())
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        calls.clear()
+        catalog.value = KomikCatalogSnapshot()
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel() = KomikViewModel(
+        loadCatalog = { type, query, genre, status, reset, force ->
+            calls += LoadCall(type, query, genre, status, reset, force)
+        },
+        catalogChanges = catalog
+    )
+
+    @Test
+    fun `initial load runs after filter debounce`() {
+        viewModel()
+        dispatcher.scheduler.advanceTimeBy(99)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.isEmpty())
+        dispatcher.scheduler.advanceTimeBy(1)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(
+            listOf(LoadCall(null, "", "Semua", "Semua", true, false)),
+            calls
+        )
+    }
+
+    @Test
+    fun `one character query loads nothing, longer query debounces`() {
+        val vm = viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+
+        vm.onSearchQueryChange("a")
+        dispatcher.scheduler.advanceTimeBy(1_000)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.isEmpty())
+
+        vm.onSearchQueryChange("ab")
+        dispatcher.scheduler.advanceTimeBy(179)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.isEmpty())
+        dispatcher.scheduler.advanceTimeBy(1)
+        dispatcher.scheduler.runCurrent()
+        assertEquals("ab", calls.single().query)
+        assertFalse(vm.uiState.value.isActionLoading)
+    }
+
+    @Test
+    fun `filter events reload with selected values`() {
+        val vm = viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+
+        vm.onTypeSelected(ComicType.MANHWA)
+        vm.onStatusSelected("Ongoing")
+        vm.onGenreSelected("Action")
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+
+        // Rapid filter changes cancel into one load, as the old
+        // LaunchedEffect key change did.
+        assertEquals(
+            listOf(
+                LoadCall(ComicType.MANHWA, "", "Action", "Ongoing", true, false)
+            ),
+            calls
+        )
+
+        vm.onFiltersReset()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        assertEquals("Semua", calls.last().genre)
+        assertEquals("Semua", calls.last().status)
+    }
+
+    @Test
+    fun `refresh forces and load more appends`() {
+        val vm = viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+
+        vm.onRefresh()
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.single().forceRefresh)
+        assertTrue(calls.single().reset)
+        assertFalse(vm.uiState.value.isRefreshing)
+
+        vm.onLoadMore()
+        dispatcher.scheduler.runCurrent()
+        assertFalse(calls.last().reset)
+        assertFalse(calls.last().forceRefresh)
+    }
+
+    @Test
+    fun `catalog snapshot flows into ui state`() {
+        val vm = viewModel()
+        val comic = ComicItem(
+            id = "ky_x",
+            title = "X",
+            type = ComicType.MANGA,
+            path = "x",
+            coverUrl = "",
+            status = "Ongoing",
+            genres = emptyList()
+        )
+        catalog.value = KomikCatalogSnapshot(
+            comics = listOf(comic),
+            isLoadingCatalog = true,
+            hasMoreCatalog = false
+        )
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf(comic), vm.uiState.value.catalog.comics)
+        assertTrue(vm.uiState.value.catalog.isLoadingCatalog)
+        assertFalse(vm.uiState.value.catalog.hasMoreCatalog)
+    }
+}
