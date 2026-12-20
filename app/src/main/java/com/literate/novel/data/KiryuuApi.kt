@@ -1,17 +1,15 @@
 package com.literate.novel.data
 
 import com.literate.novel.core.network.SafeHttps
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 /**
  * Kiryuu (v8.kiryuu.to) via its public WordPress REST API: `manga` posts
@@ -40,42 +38,40 @@ object KiryuuApi {
         if (!isAllowedHost(url, ALLOWED_HOSTS)) return null
         // Blocking connect/read ignores coroutine cancellation, so a stalled
         // Kiryuu would hold the caller's withTimeoutOrNull deadline until the
-        // socket timeout. Disconnecting the live connection from the
-        // cancellation handler unblocks it; configure runs per redirect hop,
+        // socket timeout. Run the fetch on its own thread and disconnect the
+        // live connection on cancellation; configure runs per redirect hop,
         // so the ref always points at the hop in flight.
         val liveConn = AtomicReference<HttpURLConnection?>(null)
-        val cancelHandle = currentCoroutineContext()
-            .let { it[Job] }
-            ?.invokeOnCompletion(onCancelling = true) { cause ->
-                if (cause is CancellationException) liveConn.get()?.disconnect()
-            }
-        try {
-            val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-                liveConn.set(c)
-                c.requestMethod = "GET"
-                c.connectTimeout = 9000
-                c.readTimeout = 20000
-                c.setRequestProperty("User-Agent", USER_AGENT)
-                c.setRequestProperty("Accept", "application/json,text/html")
-                c.setRequestProperty("Referer", "$BASE/")
-            } ?: run {
-                currentCoroutineContext().ensureActive()
-                return null
-            }
-            return try {
-                if (conn.responseCode in 200..299) {
-                    conn.inputStream.use { it.readCappedText() }
-                } else null
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-                null
-            } finally {
-                conn.disconnect()
-            }
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { liveConn.get()?.disconnect() }
+            Thread {
+                val result = blockingHttpGet(url, liveConn)
+                if (cont.isActive) cont.resume(result)
+            }.apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun blockingHttpGet(
+        url: String,
+        liveConn: AtomicReference<HttpURLConnection?>
+    ): String? {
+        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
+            liveConn.set(c)
+            c.requestMethod = "GET"
+            c.connectTimeout = 9000
+            c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", USER_AGENT)
+            c.setRequestProperty("Accept", "application/json,text/html")
+            c.setRequestProperty("Referer", "$BASE/")
+        } ?: return null
+        return try {
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.use { it.readCappedText() }
+            } else null
+        } catch (_: Exception) {
+            null
         } finally {
-            cancelHandle?.dispose()
+            conn.disconnect()
         }
     }
 
