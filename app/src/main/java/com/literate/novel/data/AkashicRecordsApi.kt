@@ -30,7 +30,6 @@ object AkashicRecordsApi {
             c.readTimeout = 15000
             c.setRequestProperty("User-Agent", USER_AGENT)
             c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("Connection", "close")
         } ?: return null
         return try {
             val code = conn.responseCode

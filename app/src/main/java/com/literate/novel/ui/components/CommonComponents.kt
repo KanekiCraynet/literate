@@ -702,7 +702,7 @@ fun NetworkImage(
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
                         var downloaded: ByteArray? = null
                         for (attempt in 0..1) {
-                            val conn = ImageCache.openSafeHttpsConnection(targetUrl) { c ->
+                            val conn = ImageCache.openSafeHttpsConnection(targetUrl, configure = { c ->
                                 c.connectTimeout = 9000
                                 c.readTimeout = 14000
                                 c.setRequestProperty(
@@ -710,8 +710,11 @@ fun NetworkImage(
                                     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
                                 )
                                 c.setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-                                c.setRequestProperty("Connection", "close")
-                                if (targetUrl.contains("shinigami")) {
+                                if (targetUrl.contains("nhentai.net")) {
+                                    c.setRequestProperty("Referer", "https://nhentai.net/")
+                                } else if (targetUrl.contains("mangasusuku")) {
+                                    c.setRequestProperty("Referer", "https://mangasusuku.com/")
+                                } else if (targetUrl.contains("shinigami")) {
                                     c.setRequestProperty("Referer", "https://s1.shinigami.mx/")
                                 } else if (targetUrl.contains("readdetectiveconan.com") || targetUrl.contains("mangapill")) {
                                     c.setRequestProperty("Referer", "https://mangapill.com/")
@@ -731,7 +734,7 @@ fun NetworkImage(
                                     c.setRequestProperty("Referer", "https://www.fandom.com/")
                                 }
                                 c.doInput = true
-                            } ?: continue
+                            }) ?: continue
                             try {
                                 // Already connected by openSafeHttpsConnection;
                                 // a second connect() is a no-op.
