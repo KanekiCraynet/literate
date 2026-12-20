@@ -132,6 +132,38 @@ jstring errorString(JNIEnv* env, voxnexus_mt_status status) {
     return fromUtf8(env, message.c_str());
 }
 
+// ggml backend registration, declared directly to avoid vendoring the
+// ggml headers for two functions. libggml.so is linked in CMakeLists.
+extern "C" {
+void* ggml_backend_load(const char* path);
+size_t ggml_backend_reg_count(void);
+}
+
+// With extractNativeLibs=false there is no extracted native-lib
+// directory for ggml to scan for libggml-cpu*.so, and the engine's
+// filesystem discovery (next to libvoxnexus-mt, bin/../lib, exe dir,
+// cwd) finds nothing inside the APK. Register the packaged backend
+// modules by soname instead: the Android linker resolves sonames from
+// the APK, and ggml scores each variant against the CPU features, the
+// same selection its directory scan performs. Failures are ignored;
+// voxnexus_mt_init still reports a clear error if no backend registers.
+void registerCpuBackends() {
+    if (ggml_backend_reg_count() > 0) return;
+    static const char* const kBackends[] = {
+        "libggml-cpu.so",  // armeabi-v7a single backend
+        "libggml-cpu-android_armv8.0_1.so",
+        "libggml-cpu-android_armv8.2_1.so",
+        "libggml-cpu-android_armv8.2_2.so",
+        "libggml-cpu-android_armv8.6_1.so",
+        "libggml-cpu-android_armv9.0_1.so",
+        "libggml-cpu-android_armv9.2_1.so",
+        "libggml-cpu-android_armv9.2_2.so",
+    };
+    for (const char* backend : kBackends) {
+        ggml_backend_load(backend);
+    }
+}
+
 void setError(JNIEnv* env, jobjectArray errorOut, jstring message) {
     if (errorOut != nullptr && message != nullptr) {
         env->SetObjectArrayElement(errorOut, 0, message);
@@ -158,6 +190,7 @@ Java_com_literate_novel_data_translate_VoxNexusEngine_nativeInit(
     try {
         std::string path;
         if (!toUtf8(env, modelPath, path)) return 0;
+        registerCpuBackends();
         voxnexus_mt_context* ctx = nullptr;
         const voxnexus_mt_status status = voxnexus_mt_init(path.c_str(), nullptr, &ctx);
         if (status != VOXNEXUS_MT_OK || ctx == nullptr) {
