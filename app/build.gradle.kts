@@ -75,6 +75,16 @@ val baseVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNu
 android {
     namespace = "com.literate.novel"
     compileSdk = 34
+    // Only the VoxNexus JNI shim is compiled here; the engine itself is
+    // the prebuilt voxnexus-mt.cpp v0.1.3 release in jniLibs/<abi>/.
+    ndkVersion = "27.0.12077973"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.literate.novel"
