@@ -57,9 +57,9 @@ object SafeHttps {
      */
     fun openSafeHttpsConnection(
         startUrl: String,
+        allowedHosts: Set<String>? = null,
         configure: (HttpURLConnection) -> Unit = {},
-        writeBody: ((HttpURLConnection) -> Unit)? = null,
-        allowedHosts: Set<String>? = null
+        writeBody: ((HttpURLConnection) -> Unit)? = null
     ): HttpURLConnection? {
         var current = startUrl
         var firstHop = true
