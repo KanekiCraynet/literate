@@ -89,11 +89,16 @@ class KiryuuApiTest {
                 "rendered",
                 """<p><img src="https://cdn.kiryuu.io/img/1.webp" />""" +
                     """<img src="https://cdn.kiryuu.io/img/2.webp" />""" +
+                    """<img src='https://cdn.kiryuu.io/img/3.webp' />""" +
                     """<img src="https://cdn.kiryuu.io/img/1.webp" /></p>"""
             )
         ).toString()
         assertEquals(
-            listOf("https://cdn.kiryuu.io/img/1.webp", "https://cdn.kiryuu.io/img/2.webp"),
+            listOf(
+                "https://cdn.kiryuu.io/img/1.webp",
+                "https://cdn.kiryuu.io/img/2.webp",
+                "https://cdn.kiryuu.io/img/3.webp"
+            ),
             KiryuuApi.parseChapterImages(json)
         )
     }

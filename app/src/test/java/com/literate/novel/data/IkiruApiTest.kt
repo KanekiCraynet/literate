@@ -53,6 +53,20 @@ class IkiruApiTest {
     }
 
     @Test
+    fun `local cover references are dropped`() {
+        val localCard = card.replace(
+            "https://cdn.ikiru.app/featured/cover.jpg?md5=x&amp;expires=1",
+            "file:///data/user/0/com.literate.novel/files/cover.jpg"
+        )
+        assertEquals("", IkiruApi.parseCards(localCard, null)[0].coverUrl)
+        val detail = IkiruApi.parseDetail(
+            """<meta property="og:image" content="asset:///cover.jpg">""",
+            "1-second"
+        )
+        assertEquals("", detail.coverUrl)
+    }
+
+    @Test
     fun `chapter images keep order and drop duplicates`() {
         val html = """
             <img src="https://cdn.ikiru.app/1/1-second/chapter-145/001.jpg?v=1">
