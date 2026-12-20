@@ -6,7 +6,7 @@ import org.junit.Test
 
 class IkiruApiTest {
     private val card = """
-        <article class="card"><a href="/series/1-second" class="cover">
+        <article class="card" data-v-319873eb><a href="/series/1-second" class="cover">
         <img src="https://cdn.ikiru.app/featured/cover.jpg?md5=x&amp;expires=1" alt="Cover 1 Second" loading="lazy">
         <span class="pill"><svg aria-label="Korea Selatan"><title>Korea Selatan</title></svg></span>
         <span class="rating">★ 7.8/10</span></a>

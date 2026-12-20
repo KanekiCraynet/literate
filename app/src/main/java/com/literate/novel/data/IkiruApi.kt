@@ -117,7 +117,7 @@ object IkiruApi {
     internal fun parseCards(html: String, fallbackType: ComicType?): List<ComicItem> {
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
-        for (block in html.split("<article class=\"card\">").drop(1)) {
+        for (block in html.split(Regex("<article class=\"card\"[^>]*>")).drop(1)) {
             val slug = Regex("""href="/series/([a-z0-9-]+)"""")
                 .find(block)?.groupValues?.get(1) ?: continue
             if (!seen.add(slug)) continue
