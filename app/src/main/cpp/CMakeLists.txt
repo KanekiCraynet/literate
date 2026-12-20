@@ -8,7 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # The JNI shim only links libvoxnexus-mt; its DT_NEEDED entries pull in
 # libllama/libggml/libc++_shared from the same native library directory,
 # and ggml dlopen()s the libggml-cpu backend modules from there too
-# (the app already extracts native libs: useLegacyPackaging = true).
+# Native libs load directly from the APK (useLegacyPackaging = false),
+# so the backend dlopen must resolve inside the APK; device-verified
+# before release.
 add_library(voxnexus-mt SHARED IMPORTED)
 set_target_properties(voxnexus-mt PROPERTIES
     IMPORTED_LOCATION "${CMAKE_CURRENT_LIST_DIR}/../jniLibs/${ANDROID_ABI}/libvoxnexus-mt.so")
