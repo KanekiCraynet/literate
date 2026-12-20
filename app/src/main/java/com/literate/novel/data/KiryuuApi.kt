@@ -1,12 +1,15 @@
 package com.literate.novel.data
 
 import com.literate.novel.core.network.SafeHttps
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 /**
  * Kiryuu (v8.kiryuu.to) via its public WordPress REST API: `manga` posts
@@ -31,9 +34,29 @@ object KiryuuApi {
         null -> null
     }
 
-    private fun httpGet(url: String): String? {
+    private suspend fun httpGet(url: String): String? {
         if (!isAllowedHost(url, ALLOWED_HOSTS)) return null
+        // Blocking connect/read ignores coroutine cancellation, so a stalled
+        // Kiryuu would hold the caller's withTimeoutOrNull deadline until the
+        // socket timeout. Run the fetch on its own thread and disconnect the
+        // live connection on cancellation; configure runs per redirect hop,
+        // so the ref always points at the hop in flight.
+        val liveConn = AtomicReference<HttpURLConnection?>(null)
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { liveConn.get()?.disconnect() }
+            Thread {
+                val result = blockingHttpGet(url, liveConn)
+                if (cont.isActive) cont.resume(result)
+            }.apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun blockingHttpGet(
+        url: String,
+        liveConn: AtomicReference<HttpURLConnection?>
+    ): String? {
         val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
+            liveConn.set(c)
             c.requestMethod = "GET"
             c.connectTimeout = 9000
             c.readTimeout = 20000
@@ -45,8 +68,6 @@ object KiryuuApi {
             if (conn.responseCode in 200..299) {
                 conn.inputStream.use { it.readCappedText() }
             } else null
-        } catch (ce: CancellationException) {
-            throw ce
         } catch (_: Exception) {
             null
         } finally {
@@ -54,7 +75,7 @@ object KiryuuApi {
         }
     }
 
-    private fun cachedText(cacheKey: String, url: String): String? {
+    private suspend fun cachedText(cacheKey: String, url: String): String? {
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { return it }
         val fresh = httpGet(url)
         if (fresh != null) {
@@ -205,9 +226,11 @@ object KiryuuApi {
     internal fun parseChapterImages(jsonText: String): List<String> {
         val content = runCatching { JSONObject(jsonText) }.getOrNull()
             ?.optJSONObject("content")?.optString("rendered").orEmpty()
-        return Regex("""<img[^>]+src="([^"]+)"""")
+        // Chapter content mixes double- and single-quoted src attributes
+        // (e.g. post 153249 is all single-quoted), so accept both.
+        return Regex("""<img[^>]+src=(?:"([^"]+)"|'([^']+)')""")
             .findAll(content)
-            .map { decodeHtml(it.groupValues[1]).trim() }
+            .map { decodeHtml(it.groupValues[1].ifEmpty { it.groupValues[2] }).trim() }
             .filter { it.startsWith("https://") }
             .distinct()
             .toList()

@@ -281,7 +281,8 @@ object ComicRepository {
                 typeFilter == ComicType.WEBTOON -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() }
+                    async { withTimeoutOrNull(1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() }
                 )
                 typeFilter == ComicType.MANHWA -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
@@ -295,6 +296,7 @@ object ComicRepository {
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
@@ -459,10 +461,11 @@ object ComicRepository {
                         async { BacaKomikApi.fetchCatalog(typeFilter, page = p) }
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = wtPage) }
-                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await())
+                    val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
+                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await())
                 }
                 if (myReq != activeReqId) return
-                results[0] + results[1] + results[2] + results[3]
+                results[0] + results[1] + results[2] + results[3] + results[4]
             } else if (typeFilter == null && reset) {
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(null, page = 1) }.orEmpty() }
