@@ -710,8 +710,11 @@ fun NetworkImage(
                                     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
                                 )
                                 c.setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-                                c.setRequestProperty("Connection", "close")
-                                if (targetUrl.contains("shinigami")) {
+                                                                if (targetUrl.contains("nhentai.net")) {
+                                    c.setRequestProperty("Referer", "https://nhentai.net/")
+                                } else if (targetUrl.contains("mangasusuku")) {
+                                    c.setRequestProperty("Referer", "https://mangasusuku.com/")
+                                } else if (targetUrl.contains("shinigami")) {
                                     c.setRequestProperty("Referer", "https://s1.shinigami.mx/")
                                 } else if (targetUrl.contains("readdetectiveconan.com") || targetUrl.contains("mangapill")) {
                                     c.setRequestProperty("Referer", "https://mangapill.com/")
