@@ -479,7 +479,7 @@ object AutoTranslator {
             c.readTimeout = 10000
             c.setRequestProperty("User-Agent", "LiterateReader/1.0")
             c.setRequestProperty("Accept", "application/json")
-                    } ?: return null
+        } ?: return null
         return try {
             if (conn.responseCode in 200..299) {
                 val raw = conn.inputStream.use { it.readCappedText() }
