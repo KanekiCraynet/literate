@@ -68,6 +68,8 @@ object GuestStorage {
     }
 
     private var appContext: Context? = null
+
+    fun appContextOrNull(): Context? = appContext
     private val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // Bookshelf Room writes (import, mirrors, logout clear) run on one

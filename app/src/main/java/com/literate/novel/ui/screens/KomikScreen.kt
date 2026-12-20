@@ -320,7 +320,9 @@ fun KomikScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        if (isActionLoading || ComicRepository.isLoadingCatalog) {
+        // Cached rows stay visible while the network revalidates; the
+        // spinner is only for a load with nothing to show yet.
+        if ((isActionLoading || ComicRepository.isLoadingCatalog) && displayedComics.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier
@@ -366,7 +368,9 @@ fun KomikScreen(
                 }
             }
 
-            if (ComicRepository.hasMoreCatalog) {
+            if (ComicRepository.hasMoreCatalog &&
+                !ComicRepository.isLoadingCatalog && !isActionLoading
+            ) {
                 item {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
