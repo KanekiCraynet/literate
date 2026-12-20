@@ -28,7 +28,12 @@ object ComicRepository {
 
     private var currentPage = 0
     private var lastQueryKey = ""
+    private var lastCatalogAtMs = 0L
     private var activeReqId = 0
+
+    /** Catalog data is stale after 30 minutes; pull-to-refresh forces it. */
+    fun catalogStale(): Boolean =
+        System.currentTimeMillis() - lastCatalogAtMs > 30 * 60 * 1000L
 
     private val loadingDetails = mutableStateMapOf<String, Boolean>()
     private val comicLookup = mutableMapOf<String, ComicItem>()
@@ -390,11 +395,13 @@ object ComicRepository {
         query: String,
         genre: String = "Semua",
         status: String = "Semua",
-        reset: Boolean = true
+        reset: Boolean = true,
+        forceRefresh: Boolean = false
     ) {
         val key = "${typeFilter?.name ?: "ALL"}|${query.trim()}|$genre|$status"
         if (reset) {
-            if (key == lastQueryKey && comics.isNotEmpty()) return
+            if (!forceRefresh && key == lastQueryKey && comics.isNotEmpty() && !catalogStale()) return
+            lastCatalogAtMs = System.currentTimeMillis()
             lastQueryKey = key
             currentPage = 0
             comics = emptyList()
