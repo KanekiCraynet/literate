@@ -200,7 +200,10 @@ android {
     // 2.4 compiler because strong skipping is now the default.
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            // Load .so directly from the APK (page-aligned, uncompressed)
+            // instead of extracting ~17 MB of native libs at install
+            // time; extraction was the slow phase on low-end devices.
+            useLegacyPackaging = false
         }
         resources {
             excludes += setOf(
