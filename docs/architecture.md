@@ -257,8 +257,12 @@ python3 scripts/architecture_metrics.py --check
 Phase 1 moved the shared HTTPS policy from `ui/components/ImageCache` to
 `core/network/SafeHttps`. Data-to-UI network references went from 36 to 0.
 Phase 2 moved theme application into `LiterateTheme`, so total data-to-UI
-references are now 0 and `--check` enforces that boundary. Later phases, in
-order: provider contract and registry, Room
+references are now 0 and `--check` enforces that boundary. Phase 3 added
+the `ComicSource` contract and `ComicSourceRegistry` under `data/source`:
+all 11 comic providers register id/chapter prefixes, hosts, adult flag, and
+search priority in one place, and detail/chapter dispatch resolves through
+the registry instead of prefix/host conditional chains. New providers
+(Kiryuu, Ikiru) register there. Later phases, in order: Room
 bookshelf/catalog wiring, remaining screen ViewModels, Supabase split with
 WorkManager sync, then navigation and OkHttp/Coil.
 

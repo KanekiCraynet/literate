@@ -330,18 +330,8 @@ object ComicRepository {
         val seenIds = HashSet<String>()
         val dedupedById = rawAll.filter { seenIds.add(it.id) }
 
-        fun sourcePriority(id: String): Int = when {
-            id.startsWith("sg_") -> 50
-            id.startsWith("ki_") -> 48
-            id.startsWith("wz_") -> 44
-            id.startsWith("km_") -> 40
-            id.startsWith("md_") -> 26
-            id.startsWith("wt_") -> 20
-            id.startsWith("wc_") -> 18
-            id.startsWith("ms_") -> 16
-            id.startsWith("nh_") -> 14
-            else -> 12
-        }
+        fun sourcePriority(id: String): Int =
+            com.literate.novel.data.source.ComicSourceRegistry.priorityFor(id)
 
         val scored = dedupedById.mapNotNull { item ->
             val baseScore = SearchAliasHelper.scoreTitleMatch(item.title, variants)

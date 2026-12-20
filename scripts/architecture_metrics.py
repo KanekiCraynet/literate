@@ -96,6 +96,11 @@ def main() -> int:
         in {("ui", "screens"), ("ui", "dialogs"), ("ui", "components")}
     ]
 
+    registry = MAIN / "data" / "source" / "ComicSourceRegistry.kt"
+    comic_sources = (
+        len(re.findall(r"idPrefix\s*=", code_only(registry.read_text())))
+        if registry.exists() else 0
+    )
     metrics = {
         "kotlin_files": len(files),
         "kotlin_lines": sum(line_counts.values()),
@@ -103,6 +108,7 @@ def main() -> int:
             len(re.findall(r"(?m)^object ", text)) for text in code.values()
         ),
         "provider_api_files": len(list((MAIN / "data").glob("*Api.kt"))),
+        "comic_sources_registered": comic_sources,
         "data_to_ui_refs": sum(
             len(re.findall(r"com\.literate\.novel\.ui\.", code[path]))
             for path in data_files
@@ -144,6 +150,9 @@ def main() -> int:
 
     if args.check and metrics["data_to_ui_network_refs"] != 0:
         print("architecture check failed: data layer depends on UI network code")
+        return 1
+    if args.check and metrics["comic_sources_registered"] < 11:
+        print("architecture check failed: comic source registry shrank")
         return 1
     if args.check and metrics["data_to_ui_refs"] != 0:
         print("architecture check failed: data layer depends on UI")
