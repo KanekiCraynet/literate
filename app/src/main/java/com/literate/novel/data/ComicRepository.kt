@@ -287,6 +287,7 @@ object ComicRepository {
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1600L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
@@ -303,6 +304,7 @@ object ComicRepository {
                     async { withTimeoutOrNull(1800L) { KomikIndoApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { BacaKomikApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
@@ -467,18 +469,20 @@ object ComicRepository {
                         async { BacaKomikApi.fetchCatalog(null, page = p) }
                     }
                     val ki = async { KomikIndoApi.fetchCatalog(null, page = 1) }
+                    val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(null, page = 1) }.orEmpty() }
                     val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
                     val ms = async { (if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = 1) } else emptyList()).orEmpty() }
                     val nh = async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = 1) } else emptyList()).orEmpty() }
-                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ms.await(), nh.await())
+                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ms.await(), nh.await(), ky.await())
                 }
                 if (myReq != activeReqId) return
-                interleaveSources(listOf(results[0], results[3], results[2], results[1], results[4], results[5], results[6]))
+                interleaveSources(listOf(results[0], results[3], results[7], results[2], results[1], results[4], results[5], results[6]))
             } else {
                 val subPage = maxOf(1, (currentPage + 2) / 3)
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = subPage) }
+                    val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
                     val km = pagesToFetch.map { p ->
                         async { BacaKomikApi.fetchCatalog(typeFilter, page = p) }
                     }
@@ -497,7 +501,7 @@ object ComicRepository {
                             (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = subPage) } else emptyList()).orEmpty()
                         } else emptyList()
                     }
-                    listOf(sg.await(), ki.await(), km.awaitAll().flatten(), md.await(), ms.await(), nh.await())
+                    listOf(sg.await(), ki.await(), ky.await(), km.awaitAll().flatten(), md.await(), ms.await(), nh.await())
                 }
                 if (myReq != activeReqId) return
                 interleaveSources(results)

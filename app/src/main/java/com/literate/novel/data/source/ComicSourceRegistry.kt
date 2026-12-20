@@ -2,6 +2,7 @@ package com.literate.novel.data.source
 
 import com.literate.novel.data.BacaKomikApi
 import com.literate.novel.data.KeiyoushiComicApi
+import com.literate.novel.data.KiryuuApi
 import com.literate.novel.data.KomikIndoApi
 import com.literate.novel.data.MangaDexApi
 import com.literate.novel.data.MangaPillApi
@@ -32,6 +33,13 @@ object ComicSourceRegistry {
             allowedHosts = KomikIndoApi.ALLOWED_HOSTS, priority = 48,
             detail = KomikIndoApi::fetchComicDetail,
             chapterPages = KomikIndoApi::fetchChapterPages
+        ),
+        ComicSourceAdapter(
+            id = "kiryuu", displayName = "Kiryuu", idPrefix = "ky_",
+            chapterPathPrefix = "ky_ch_", allowedHosts = KiryuuApi.ALLOWED_HOSTS,
+            priority = 46,
+            detail = KiryuuApi::fetchComicDetail,
+            chapterPages = KiryuuApi::fetchChapterPages
         ),
         ComicSourceAdapter(
             id = "bacakomik", displayName = "BacaKomik", idPrefix = "bk_",
