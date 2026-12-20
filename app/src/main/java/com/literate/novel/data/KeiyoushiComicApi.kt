@@ -135,6 +135,9 @@ object KeiyoushiComicApi {
         if (comic.id.startsWith("ki_")) {
             return@withContext KomikIndoApi.fetchComicDetail(comic)
         }
+        if (comic.id.startsWith("bk_")) {
+            return@withContext BacaKomikApi.fetchComicDetail(comic)
+        }
         if (comic.id.startsWith("wz_")) {
             return@withContext WurmzApi.fetchComicDetail(comic)
         }
@@ -235,6 +238,9 @@ object KeiyoushiComicApi {
         }
         if (isAllowedHost(chapterPath, KomikIndoApi.ALLOWED_HOSTS)) {
             return@withContext KomikIndoApi.fetchChapterPages(chapterPath)
+        }
+        if (isAllowedHost(chapterPath, BacaKomikApi.ALLOWED_HOSTS)) {
+            return@withContext BacaKomikApi.fetchChapterPages(chapterPath)
         }
         if (isAllowedHost(chapterPath, WurmzApi.ALLOWED_HOSTS)) {
             return@withContext WurmzApi.fetchChapterPages(chapterPath)
