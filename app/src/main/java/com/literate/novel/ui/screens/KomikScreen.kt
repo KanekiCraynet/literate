@@ -46,6 +46,9 @@ fun KomikScreen(
     onComicClick: (String) -> Unit = {}
 ) {
     val viewModel: KomikViewModel = viewModel()
+    // The ViewModel outlives this composition; entry re-checks
+    // the catalog (repository TTL decides reuse).
+    LaunchedEffect(Unit) { viewModel.onScreenEntry() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery = uiState.searchQuery
     val selectedType = uiState.selectedType

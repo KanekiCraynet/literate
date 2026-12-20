@@ -138,6 +138,51 @@ class KomikViewModelTest {
     }
 
     @Test
+    fun `screen re-entry reloads through debounced path`() {
+        val vm = viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+
+        vm.onScreenEntry()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(
+            listOf(LoadCall(null, "", "Semua", "Semua", true, false)),
+            calls
+        )
+    }
+
+    @Test
+    fun `unchanged selection does not reschedule a load`() {
+        val vm = viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+
+        vm.onTypeSelected(null)
+        vm.onStatusSelected("Semua")
+        vm.onGenreSelected("Semua")
+        vm.onFiltersReset()
+        dispatcher.scheduler.advanceTimeBy(1_000)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun `load more is skipped while a reset is pending`() {
+        val vm = viewModel()
+        vm.onLoadMore()
+        dispatcher.scheduler.runCurrent()
+        assertTrue(calls.isEmpty())
+
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, calls.size)
+        assertTrue(calls.single().reset)
+    }
+
+    @Test
     fun `catalog snapshot flows into ui state`() {
         val vm = viewModel()
         val comic = ComicItem(

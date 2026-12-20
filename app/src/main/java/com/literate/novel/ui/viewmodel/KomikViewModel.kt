@@ -96,17 +96,32 @@ class KomikViewModel(
         scheduleLoad()
     }
 
+    /**
+     * Screen (re-)entry: the Activity-scoped ViewModel survives
+     * disposal, so init does not rerun on return. Route entry
+     * through the normal debounced load so an empty result can
+     * retry and expired catalog data is rechecked; the repository
+     * TTL decides reuse, this never force-refreshes.
+     */
+    fun onScreenEntry() = scheduleLoad()
+
+    // Unchanged selections must not reschedule: cancelling the
+    // active load can strand cached rows as if fresh, and the old
+    // keyed LaunchedEffect did not restart for an unchanged value.
     fun onTypeSelected(type: ComicType?) {
+        if (_uiState.value.selectedType == type) return
         _uiState.update { it.copy(selectedType = type) }
         scheduleLoad()
     }
 
     fun onStatusSelected(status: String) {
+        if (_uiState.value.selectedStatus == status) return
         _uiState.update { it.copy(selectedStatus = status) }
         scheduleLoad()
     }
 
     fun onGenreSelected(genre: String) {
+        if (_uiState.value.selectedGenre == genre) return
         _uiState.update { it.copy(selectedGenre = genre) }
         scheduleLoad()
     }
@@ -115,6 +130,10 @@ class KomikViewModel(
         _uiState.update { it.copy(showFilters = !it.showFilters) }
 
     fun onFiltersReset() {
+        val state = _uiState.value
+        if (state.selectedStatus == "Semua" &&
+            state.selectedGenre == "Semua"
+        ) return
         _uiState.update {
             it.copy(selectedStatus = "Semua", selectedGenre = "Semua")
         }
@@ -142,6 +161,10 @@ class KomikViewModel(
     }
 
     fun onLoadMore() {
+        // While a reset is debouncing or running, uiState already
+        // holds the new filter but the list still belongs to the
+        // old one; appending would mix pages from both.
+        if (loadJob?.isActive == true) return
         val state = _uiState.value
         viewModelScope.launch {
             loadCatalog(
