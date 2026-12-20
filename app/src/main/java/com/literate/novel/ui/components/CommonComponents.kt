@@ -732,6 +732,15 @@ fun NetworkImage(
                                     c.setRequestProperty("Referer", "https://sakuranovel.id/")
                                 } else if (targetUrl.contains("wikia.nocookie.net") || targetUrl.contains("fandom.com")) {
                                     c.setRequestProperty("Referer", "https://www.fandom.com/")
+                                } else {
+                                    // Generic fallback: many CDNs (e.g. komiktap)
+                                    // reject hotlinks without a same-site Referer.
+                                    runCatching {
+                                        val host = java.net.URL(targetUrl).host
+                                        if (!host.isNullOrBlank()) {
+                                            c.setRequestProperty("Referer", "https://$host/")
+                                        }
+                                    }
                                 }
                                 c.doInput = true
                             }) ?: continue
