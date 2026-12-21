@@ -726,10 +726,22 @@ object GuestStorage {
         return comicShelfCache ?: loadShelfMap("comic_bookshelves_json")
     }
 
-    fun saveBookmarkedComicMeta(comic: ComicItem) {
+    fun saveBookmarkedComicMeta(comic: ComicItem) =
+        saveBookmarkedComicMetas(listOf(comic))
+
+    /**
+     * Bulk meta save for cloud imports: one read/rebuild/write
+     * for the whole batch instead of one per comic on the main
+     * thread. Incoming order is newest-first and wins dedupe;
+     * existing metas not in the batch keep their order after it.
+     */
+    fun saveBookmarkedComicMetas(comics: List<ComicItem>) {
+        if (comics.isEmpty()) return
         val p = prefs ?: return
-        val existing = loadBookmarkedComicMetas().filter { it.id != comic.id }
-        val updated = cappedBookmarkedMetas(listOf(comic) + existing)
+        val incomingIds = comics.map { it.id }.toSet()
+        val existing = loadBookmarkedComicMetas()
+            .filter { it.id !in incomingIds }
+        val updated = cappedBookmarkedMetas(comics + existing)
         val arr = JSONArray()
         for (c in updated) {
             arr.put(

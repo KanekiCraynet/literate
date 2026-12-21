@@ -79,6 +79,35 @@ class GuestStorageCapsTest {
     }
 
     @Test
+    fun `normal progress saves survive past old cap of 50`() {
+        for (i in 1..120) {
+            GuestStorage.saveComicProgressEntry(entry("c$i", i.toLong()))
+        }
+        var loaded = GuestStorage.loadAllComicProgress()
+        assertEquals(120, loaded.size)
+        assertEquals("c120", loaded.first().comicId)
+        // Re-saving an existing comic updates it in place at the
+        // front, without duplicating or dropping others.
+        GuestStorage.saveComicProgressEntry(entry("c1", 999))
+        loaded = GuestStorage.loadAllComicProgress()
+        assertEquals(120, loaded.size)
+        assertEquals("c1", loaded.first().comicId)
+        assertEquals(999L, loaded.first().updatedAt)
+    }
+
+    @Test
+    fun `bulk meta save merges in one write, incoming wins`() {
+        GuestStorage.saveBookmarkedComicMeta(meta("old"))
+        GuestStorage.saveBookmarkedComicMetas(
+            (1..150).map { meta("m$it") }
+        )
+        val loaded = GuestStorage.loadBookmarkedComicMetas()
+        assertEquals(151, loaded.size)
+        assertEquals("m1", loaded.first().id)
+        assertEquals("old", loaded.last().id)
+    }
+
+    @Test
     fun `stored meta survives past old cap of 100, newest first`() {
         for (i in 1..150) GuestStorage.saveBookmarkedComicMeta(meta("m$i"))
         val loaded = GuestStorage.loadBookmarkedComicMetas()
