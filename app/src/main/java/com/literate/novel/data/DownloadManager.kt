@@ -1186,6 +1186,24 @@ object DownloadManager {
         }.getOrDefault(false)
     }
 
+    /**
+     * Page loop driver: runs [block] per page and stops after the
+     * first page whose block reports a permanent failure. A
+     * permanently gone page means the chapter can never complete,
+     * so the remaining pages must not spend metered data on a
+     * download already known to fail terminally (21 Dec 2026
+     * re-check). Split out so the early exit is testable without
+     * a network fetch seam.
+     */
+    internal inline fun forEachPageUntilPermanent(
+        pageUrls: List<String>,
+        block: (idx: Int, imgUrl: String) -> Boolean
+    ) {
+        for ((idx, imgUrl) in pageUrls.withIndex()) {
+            if (block(idx, imgUrl)) break
+        }
+    }
+
     internal suspend fun runComicDownload(
         comicId: String,
         chapter: ComicChapter,
@@ -1273,7 +1291,7 @@ object DownloadManager {
                     val fileNames = JSONArray()
                     var complete = true
                     var sawPermanent = false
-                    for ((idx, imgUrl) in pageUrls.withIndex()) {
+                    forEachPageUntilPermanent(pageUrls) { idx, imgUrl ->
                         jobContext.ensureActive()
                         val fname =
                             "page_${idx.toString().padStart(3, '0')}.jpg"
@@ -1334,12 +1352,7 @@ object DownloadManager {
                             complete = false
                         }
                         onProgress(idx + 1, pageUrls.size)
-                        // A permanently gone page means the chapter
-                        // can never complete: stop here instead of
-                        // spending metered data on the remaining
-                        // pages of a download already known to fail
-                        // terminally (21 Dec 2026 re-check).
-                        if (sawPermanent) break
+                        sawPermanent
                     }
                     if (!complete || fileNames.length() != pageUrls.size) {
                         // Staging keeps its validated pages. Any

@@ -497,4 +497,58 @@ class DownloadWorkerTest {
             }
             assertTrue("re-download must be queued", live)
         }
+
+    @Test
+    fun `page loop stops after first permanent failure`() {
+        val visited = mutableListOf<String>()
+        DownloadManager.forEachPageUntilPermanent(
+            listOf("p1", "p2", "p3", "p4")
+        ) { _, url ->
+            visited += url
+            // p2 is permanently gone (404): p3/p4 must not fetch.
+            url == "p2"
+        }
+        assertEquals(listOf("p1", "p2"), visited)
+
+        val all = mutableListOf<String>()
+        DownloadManager.forEachPageUntilPermanent(
+            listOf("p1", "p2")
+        ) { _, url ->
+            all += url
+            false
+        }
+        assertEquals(listOf("p1", "p2"), all)
+    }
+
+    @Test
+    fun `notification batal action targets cancel receiver with key`() =
+        runBlocking {
+            val key = DownloadManager.comicWorkKey(
+                "comic-notif-intent", "/ch-1"
+            )
+            val worker = TestListenableWorkerBuilder<
+                ChapterDownloadWorker
+            >(context).setInputData(
+                workDataOf(
+                    ChapterDownloadWorker.KEY_KIND to
+                        ChapterDownloadWorker.KIND_COMIC,
+                    ChapterDownloadWorker.KEY_WORK_KEY to key,
+                    ChapterDownloadWorker.KEY_TITLE to "Chapter 1"
+                )
+            ).build()
+            val notification = worker.getForegroundInfo().notification
+            val action = notification.actions.single()
+            val saved = org.robolectric.Shadows
+                .shadowOf(action.actionIntent).savedIntent
+            assertEquals(
+                DownloadCancelReceiver::class.java.name,
+                saved.component?.className
+            )
+            assertEquals(
+                key,
+                saved.getStringExtra(
+                    DownloadCancelReceiver.EXTRA_WORK_KEY
+                )
+            )
+        }
 }
