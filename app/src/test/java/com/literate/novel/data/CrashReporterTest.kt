@@ -75,6 +75,15 @@ class CrashReporterTest {
     }
 
     @Test
+    fun `sanitizer removes unquoted secret values whole including punctuation`() {
+        val clean = CrashReporter.sanitize("login failed password=hunter2,blue retrying")
+        assertFalse(clean.contains("hunter2"))
+        assertFalse(clean.contains("blue"))
+        assertTrue(clean.contains("password=[redacted]"))
+        assertTrue(clean.contains("retrying"))
+    }
+
+    @Test
     fun `oversized report is capped at max bytes with truncation marker`() {
         // Short separated words: a single long letter run would be
         // scrubbed as one token blob and never reach the cap.

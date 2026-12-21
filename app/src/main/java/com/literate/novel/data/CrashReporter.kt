@@ -187,6 +187,7 @@ object CrashReporter {
         out = EMAIL.replace(out, "[email]")
         out = JWT.replace(out, "[token]")
         out = BEARER.replace(out, "Bearer [redacted]")
+        out = SECRET_PAIR_QUOTED.replace(out) { match -> "${match.groupValues[1]}=[redacted]" }
         out = SECRET_PAIR.replace(out) { match -> "${match.groupValues[1]}=[redacted]" }
         out = ABSOLUTE_PATH.replace(out, "[path]")
         out = LONG_BLOB.replace(out, "[token]")
@@ -222,9 +223,14 @@ object CrashReporter {
     private val JWT = Regex("""eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}""")
     private val BEARER = Regex("""(?i)\bbearer\s+\S+""")
     // Quoted JSON keys/values and compound names (refresh_token,
-    // client_secret) included; value stops at quote/comma/brace.
+    // client_secret) included. Quoted values end at the closing
+    // quote; unquoted values consume the whole non-space run so a
+    // comma inside a password cannot leave part of it behind.
+    private val SECRET_PAIR_QUOTED = Regex(
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*"[^"]*""""
+    )
     private val SECRET_PAIR = Regex(
-        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*"?[^\s",}]+"?"""
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*\S+"""
     )
     private val ABSOLUTE_PATH = Regex("""(?:/[\w.@-]{1,64}){2,32}/?""")
     private val LONG_BLOB = Regex("""\b[A-Za-z0-9+/=_-]{48,}\b""")
