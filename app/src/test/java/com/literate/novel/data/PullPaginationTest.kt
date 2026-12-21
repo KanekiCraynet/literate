@@ -104,4 +104,14 @@ class PullPaginationTest {
         assertNull(bioError("a".repeat(MAX_BIO_LENGTH)))
         assertNotNull(bioError("a".repeat(MAX_BIO_LENGTH + 1)))
     }
+
+    @Test
+    fun `caps count code points like postgres char_length`() {
+        // U+1F600 is one code point but two UTF-16 units.
+        val emoji = "\uD83D\uDE00"
+        assertNull(bioError(emoji.repeat(MAX_BIO_LENGTH)))
+        assertNotNull(bioError(emoji.repeat(MAX_BIO_LENGTH + 1)))
+        assertNull(fullNameError(emoji.repeat(MAX_FULL_NAME_LENGTH)))
+        assertNotNull(fullNameError(emoji.repeat(MAX_FULL_NAME_LENGTH + 1)))
+    }
 }

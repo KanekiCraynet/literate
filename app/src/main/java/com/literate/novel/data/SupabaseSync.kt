@@ -96,8 +96,14 @@ internal object PullPagination {
  * database error from the provisioning trigger. */
 internal const val MAX_FULL_NAME_LENGTH = 200
 
+// PostgreSQL char_length counts Unicode code points; Kotlin
+// String.length counts UTF-16 units, so an emoji outside the BMP
+// would count double here and valid names/bios would be rejected.
+private fun String.codePointLength(): Int =
+    codePointCount(0, length)
+
 internal fun fullNameError(fullName: String): String? =
-    if (fullName.trim().length > MAX_FULL_NAME_LENGTH) {
+    if (fullName.trim().codePointLength() > MAX_FULL_NAME_LENGTH) {
         "Nama terlalu panjang (maksimal $MAX_FULL_NAME_LENGTH karakter)."
     } else {
         null
@@ -107,7 +113,7 @@ internal fun fullNameError(fullName: String): String? =
 internal const val MAX_BIO_LENGTH = 500
 
 internal fun bioError(bio: String): String? =
-    if (bio.trim().length > MAX_BIO_LENGTH) {
+    if (bio.trim().codePointLength() > MAX_BIO_LENGTH) {
         "Bio terlalu panjang (maksimal $MAX_BIO_LENGTH karakter)."
     } else {
         null
