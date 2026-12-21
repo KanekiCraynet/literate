@@ -239,10 +239,10 @@ object CrashReporter {
     private val SCHEME_URL = Regex("""[a-zA-Z][a-zA-Z0-9+.-]{0,30}://\S+""")
     private val EMAIL = Regex("""[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,63}""")
     private val JWT = Regex("""eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}""")
-    // Basic credentials are base64 user:password; Bearer tokens may
-    // contain dots/dashes. Either way the whole credential goes.
+    // Basic credentials are base64 user:password; Bearer tokens
+    // (RFC 6750 b64token) may contain dots, dashes and tildes. Either way the whole credential goes.
     private val AUTH_SCHEME =
-        Regex("""(?i)\b(Basic|Bearer)\s+[A-Za-z0-9+/=_.-]+""")
+        Regex("""(?i)\b(Basic|Bearer)\s+[A-Za-z0-9+/=_~.-]+""")
     // Token parameters in a bare query/fragment string (a full URL is
     // already replaced above). Neighbouring parameters survive.
     private val QUERY_SECRET = Regex(

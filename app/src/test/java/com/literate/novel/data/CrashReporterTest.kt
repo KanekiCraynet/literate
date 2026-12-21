@@ -226,7 +226,7 @@ class CrashReporterTest {
             "Set-Cookie: refresh=xyz789; Path=/; HttpOnly\n" +
             "Authorization: Basic dXNlcjpwYXNzd29yZA==\n" +
             "Authorization: Bearer tok-123\n" +
-            "retry with Basic dXNlcjpwYXNz and Bearer tok-456"
+            "retry with Basic dXNlcjpwYXNz and Bearer tok~456"
         val clean = CrashReporter.sanitize(dirty)
         assertFalse(clean.contains("abc123"))
         assertFalse(clean.contains("theme=dark"))
@@ -234,7 +234,7 @@ class CrashReporterTest {
         assertFalse(clean.contains("dXNlcjpwYXNzd29yZA"))
         assertFalse(clean.contains("dXNlcjpwYXNz"))
         assertFalse(clean.contains("tok-123"))
-        assertFalse(clean.contains("tok-456"))
+        assertFalse(clean.contains("tok~456"))
         assertTrue(clean.contains("Cookie: [redacted]"))
         assertTrue(clean.contains("Set-Cookie: [redacted]"))
         assertTrue(clean.contains("Authorization: [redacted]"))
