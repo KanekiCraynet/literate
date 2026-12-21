@@ -16,7 +16,53 @@ object LiterateCache {
         .toInt()
         .coerceIn(10 * 1024 * 1024, 64 * 1024 * 1024)
     private const val MAX_DISK_IMAGE_BYTES = 150L * 1024 * 1024
-    private const val API_TTL_MS = 24L * 60 * 60 * 1000
+    internal const val API_TTL_MS = 24L * 60 * 60 * 1000
+
+    /**
+     * Hard age bound for the stale-if-error fallback: a validated
+     * entry may be served past its TTL when the fetch fails, but
+     * not forever. Without a bound, a provider that died (or a
+     * work that was removed) kept serving its last response
+     * indefinitely and the failure never surfaced (21 Dec 2026
+     * re-check). Seven days covers a long offline stretch; past
+     * it the entry is evicted and the fetch error is the answer.
+     */
+    internal const val MAX_STALE_MS = 7L * 24 * 60 * 60 * 1000
+
+    /**
+     * Completed translations (tr_id_* keys) are not provider
+     * responses: they are bound to the exact source text by hash,
+     * never go stale in content, and re-translating costs network
+     * or ML Kit time. They keep a bound (a year) so the cache
+     * still cannot grow forever, instead of expiring with the
+     * provider stale window.
+     */
+    internal const val MAX_STALE_TRANSLATION_MS =
+        365L * 24 * 60 * 60 * 1000
+
+    internal fun maxStaleMsFor(cacheKey: String): Long =
+        if (cacheKey.startsWith("tr_id_")) {
+            MAX_STALE_TRANSLATION_MS
+        } else {
+            MAX_STALE_MS
+        }
+
+    /**
+     * Serve decision for one API cache entry of age [ageMs]:
+     * fresh within [ttlMs], stale only when [allowExpired] and
+     * within [MAX_STALE_MS]. A negative age (clock moved back)
+     * counts as fresh rather than evicting everything.
+     */
+    internal fun apiCacheServable(
+        ageMs: Long,
+        allowExpired: Boolean,
+        ttlMs: Long = API_TTL_MS,
+        maxStaleMs: Long = MAX_STALE_MS
+    ): Boolean = when {
+        ageMs <= ttlMs -> true
+        !allowExpired -> false
+        else -> ageMs <= maxStaleMs
+    }
 
     @Volatile
     var isLowRamDeviceTier: Boolean = false
@@ -361,7 +407,17 @@ object LiterateCache {
         val file = File(dir, "${md5(cacheKey)}.json")
         if (!file.exists()) return null
         val age = System.currentTimeMillis() - file.lastModified()
-        if (!allowExpired && age > API_TTL_MS) return null
+        if (!apiCacheServable(
+                age, allowExpired, maxStaleMs = maxStaleMsFor(cacheKey)
+            )
+        ) {
+            // Past the stale bound the entry is dead weight that
+            // would shadow every future fetch failure; evict it.
+            if (age > maxStaleMsFor(cacheKey)) {
+                runCatching { file.delete() }
+            }
+            return null
+        }
         return try {
             file.readText(Charsets.UTF_8)
         } catch (_: Exception) {
