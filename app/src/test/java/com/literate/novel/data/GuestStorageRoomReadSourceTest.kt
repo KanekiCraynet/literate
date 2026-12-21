@@ -83,7 +83,7 @@ class GuestStorageRoomReadSourceTest {
         )
         assertEquals(
             emptyMap<String, Int>(),
-            GuestStorage.reconcileRoomState(emptyMap(), emptyMap(), jsonWins = false)
+            GuestStorage.reconcileRoomState<Int>(emptyMap(), emptyMap(), jsonWins = false)
         )
     }
 }
