@@ -997,6 +997,7 @@ object SupabaseSync {
 
     fun signOut() {
         val token = currentAccessToken()
+        AgeGate.clearOnLogout()
         GuestStorage.clearSupabaseSession()
         if (!isConfigured || token.isBlank()) return
         scope.launch {
@@ -1462,6 +1463,12 @@ object SupabaseSync {
                                 if (g.isNotBlank()) add(g)
                             }
                         }
+                    }
+                    val serverBirthDate = obj.optString("birth_date", "").trim()
+                    if (serverBirthDate.isNotBlank() && serverBirthDate != "null") {
+                        AgeGate.applyServerBirthDate(serverBirthDate, uid)
+                    } else {
+                        AgeGate.bindGuestToAccount(uid)?.let { syncBirthDate(it) }
                     }
                     val cloudUsername = obj.optString("username", "").trim()
                     val usernameUpdatedAtRaw = obj.optString("username_updated_at", "").trim()

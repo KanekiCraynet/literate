@@ -108,6 +108,7 @@ object ComicRepository {
 
     fun getBookmarkedComics(shelf: BookshelfType): List<ComicItem> {
         val ids = comicBookshelves.filterValues { it == shelf }.keys
+            .filter { AgeGate.isAdult() || !AgeGate.isAdultItem(it) }
         return ids.mapNotNull { getComicById(it) }
     }
 
@@ -118,15 +119,19 @@ object ComicRepository {
     }
 
     fun applyCloudCollections(items: List<ComicItem>, shelves: Map<String, BookshelfType>) {
-        for (raw in items) {
+        val visibleItems = if (AgeGate.isAdult()) items
+            else items.filterNot { AgeGate.isAdultItem(it.id) }
+        val visibleShelves = if (AgeGate.isAdult()) shelves
+            else shelves.filterKeys { !AgeGate.isAdultItem(it) }
+        for (raw in visibleItems) {
             val c = raw.copy(title = cleanComicTitle(raw.title).ifBlank { raw.title })
             comicLookup[c.id] = c
-            if (shelves.containsKey(c.id)) {
+            if (visibleShelves.containsKey(c.id)) {
                 GuestStorage.saveBookmarkedComicMeta(c)
             }
         }
-        comicBookshelves = shelves
-        GuestStorage.saveComicBookshelves(shelves)
+        comicBookshelves = visibleShelves
+        GuestStorage.saveComicBookshelves(visibleShelves)
     }
 
     fun cleanComicTitle(raw: String): String = raw
@@ -161,7 +166,9 @@ object ComicRepository {
 
     private val resolvingMetaIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    fun applyCloudReadingProgress(entries: List<GuestStorage.ComicProgressEntry>) {
+    fun applyCloudReadingProgress(rawEntries: List<GuestStorage.ComicProgressEntry>) {
+        val entries = if (AgeGate.isAdult()) rawEntries
+            else rawEntries.filterNot { AgeGate.isAdultItem(it.comicId) }
         val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
         val toResolve = ArrayList<String>()
         val normalized = entries.map { entry ->
@@ -580,7 +587,25 @@ object ComicRepository {
         return keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
     }
 
+    /**
+     * Chapter-source identity check: a fallback source may only lend
+     * chapters when its title is the same work (canonical key equal or
+     * strong title score). No match means no chapters, never a guess.
+     */
+    internal fun pickChapterSourceMatch(
+        loadedTitle: String,
+        aliases: List<String>,
+        candidates: List<ComicItem>
+    ): ComicItem? {
+        val loadedKey = SearchAliasHelper.canonicalGroupKey(loadedTitle)
+        return candidates.firstOrNull { c ->
+            SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
+                SearchAliasHelper.scoreTitleMatch(c.title, aliases) >= 820
+        }
+    }
+
     suspend fun loadDetailIfNeeded(comicId: String): ComicItem? {
+        if (AgeGate.isAdultItem(comicId) && !AgeGate.isAdult()) return null
         val current = getComicById(comicId) ?: return null
         if (current.chapters.isNotEmpty()) return current
         if (loadingDetails[comicId] == true) return current
@@ -621,10 +646,7 @@ object ComicRepository {
                     val mdMatches = aliases.flatMap { q ->
                         withTimeoutOrNull(2500L) { MangaDexApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
                     }
-                    val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
-                    val bestMd = mdMatches.firstOrNull { m ->
-                        SearchAliasHelper.canonicalGroupKey(m.title) == loadedKey
-                    } ?: mdMatches.firstOrNull()
+                    val bestMd = pickChapterSourceMatch(loaded.title, aliases, mdMatches)
                     if (bestMd != null) {
                         val mdLoaded = MangaDexApi.fetchComicDetail(bestMd).let { c ->
                             c.copy(chapters = sanitizeChapters(c.chapters))
@@ -640,7 +662,11 @@ object ComicRepository {
                 }
                 if (!loaded.id.startsWith("km_") && loaded.title.contains("Umineko", ignoreCase = true)) {
                     val kmMatches = withTimeoutOrNull(2500L) { BacaKomikApi.searchComics("Umineko", loaded.type) }.orEmpty()
-                    val bestKm = kmMatches.firstOrNull()
+                    val bestKm = pickChapterSourceMatch(
+                        loaded.title,
+                        listOf(loaded.title, "Umineko no Naku Koro ni"),
+                        kmMatches.filter { it.title.contains("Umineko", ignoreCase = true) }
+                    )
                     if (bestKm != null) {
                         val kmLoaded = KeiyoushiComicApi.fetchComicDetail(bestKm).let { c ->
                             c.copy(chapters = sanitizeChapters(c.chapters))
