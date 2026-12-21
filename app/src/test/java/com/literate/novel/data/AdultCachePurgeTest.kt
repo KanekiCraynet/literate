@@ -127,32 +127,69 @@ class AdultCachePurgeTest {
     }
 
     @Test
-    fun `adult export blocked per file while locked`() {
+    fun `adult export blocked per file even while unlocked`() {
+        // A SAF copy sits outside the age gate, so adult pages
+        // never export, locked or unlocked.
         assertTrue(
             DownloadManager.adultExportBlocked(
-                "comics/nh_123/nh_ch_123/page_000.jpg", adultUnlocked = false
+                "comics/nh_123/nh_ch_123/page_000.jpg"
             )
         )
         assertTrue(
             DownloadManager.adultExportBlocked(
-                "comics/ms_x/ch-1/page_000.jpg", adultUnlocked = false
+                "comics/ms_x/ch-1/page_000.jpg"
             )
         )
         assertFalse(
             DownloadManager.adultExportBlocked(
-                "comics/nh_123/nh_ch_123/page_000.jpg", adultUnlocked = true
+                "comics/ky_a/ch-1/page_000.jpg"
             )
         )
         assertFalse(
             DownloadManager.adultExportBlocked(
-                "comics/ky_a/ch-1/page_000.jpg", adultUnlocked = false
+                "novels/nf_a/ch_1.txt"
             )
         )
-        assertFalse(
-            DownloadManager.adultExportBlocked(
-                "novels/nf_a/ch_1.txt", adultUnlocked = false
+    }
+
+    @Test
+    fun `adult reads stop as soon as purge starts`() {
+        putApiUntilPresent("nhentai_detail_readblock")
+        LiterateCache.putBitmap(
+            "https://t1.nhentai.net/cover.jpg",
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        )
+        // Async purge: files may still exist when this returns,
+        // but adult reads must already be blocked.
+        LiterateCache.purgeForGateLock()
+        assertNull(
+            LiterateCache.getCachedApiResponse(
+                "nhentai_detail_readblock"
             )
         )
+        assertNull(
+            LiterateCache.getBitmapFromRam(
+                "https://t1.nhentai.net/cover.jpg"
+            )
+        )
+        assertNull(
+            LiterateCache.getBitmapFromDisk(
+                "https://t1.nhentai.net/cover.jpg"
+            )
+        )
+        // Non-adult reads are unaffected by the block itself
+        // (the purge deletes the whole disposable cache, so
+        // re-put and read back).
+        val deadline = System.currentTimeMillis() + 5_000
+        var served: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            LiterateCache.putCachedApiResponse("ky_readblock", "{}")
+            served = LiterateCache.getCachedApiResponse("ky_readblock")
+            if (served == "{}") break
+            Thread.sleep(50)
+        }
+        assertEquals("{}", served)
+        LiterateCache.onGateUnlocked()
     }
 
     @Test
