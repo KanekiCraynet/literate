@@ -226,8 +226,8 @@ internal class ConvergenceRepushGuard(private val minIntervalMs: Long) {
     @Synchronized
     fun shouldAttempt(key: String, stampMs: Long, nowMs: Long): Boolean {
         val guardKey = "$key@$stampMs"
-        val last = lastAttemptMs[guardKey] ?: 0L
-        if (nowMs - last < minIntervalMs) return false
+        val last = lastAttemptMs[guardKey]
+        if (last != null && nowMs - last < minIntervalMs) return false
         lastAttemptMs[guardKey] = nowMs
         return true
     }
