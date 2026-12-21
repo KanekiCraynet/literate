@@ -2,6 +2,9 @@ package com.literate.novel.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import com.literate.novel.data.db.LiterateDatabase
@@ -86,6 +89,61 @@ object GuestStorage {
     ): List<ComicItem> = metas
         .distinctBy { it.id }
         .take(MAX_BOOKMARKED_COMIC_METAS)
+
+    /**
+     * Set when a cap above actually drops entries, persisted
+     * until dismissed and shown in Perpustakaan. The caps used
+     * to drop the oldest progress/meta silently (21 Dec 2026
+     * re-check): the user lost resume points and shelf covers
+     * with no signal anything was gone.
+     */
+    var capDropNotice by mutableStateOf<String?>(null)
+        private set
+
+    // Pending dropped counts per category, accumulated until
+    // dismissed: a pull that exceeds both caps, or repeated
+    // single drops, must not replace the earlier warning.
+    private fun composeCapDropNotice(): String? {
+        val p = prefs ?: return capDropNotice
+        val progress = p.getInt("cap_dropped_progress", 0)
+        val meta = p.getInt("cap_dropped_meta", 0)
+        if (progress <= 0 && meta <= 0) {
+            return p.getString("cap_drop_notice", null)
+        }
+        val parts = mutableListOf<String>()
+        if (progress > 0) {
+            parts += "$progress progres baca komik tertua " +
+                "(maksimal $MAX_COMIC_PROGRESS_ENTRIES)"
+        }
+        if (meta > 0) {
+            parts += "$meta data komik tersimpan tertua " +
+                "(maksimal $MAX_BOOKMARKED_COMIC_METAS)"
+        }
+        return "Batas penyimpanan lokal tercapai: " +
+            parts.joinToString(" dan ") +
+            " dihapus. Yang terbaru tetap tersimpan."
+    }
+
+    private fun recordCapDrop(category: String, dropped: Int) {
+        if (dropped <= 0) return
+        val p = prefs ?: return
+        val key = "cap_dropped_$category"
+        p.edit()
+            .putInt(key, p.getInt(key, 0) + dropped)
+            .remove("cap_drop_notice")
+            .apply()
+        capDropNotice = composeCapDropNotice()
+    }
+
+    fun dismissCapDropNotice() {
+        capDropNotice = null
+        prefs?.edit()
+            ?.remove("cap_drop_notice")
+            ?.remove("cap_dropped_progress")
+            ?.remove("cap_dropped_meta")
+            ?.apply()
+    }
+
     private var prefs: SharedPreferences? = null
     private var appFilesDir: java.io.File? = null
 
@@ -97,6 +155,7 @@ object GuestStorage {
             appFilesDir = context.applicationContext.filesDir
         }
         appContext = context.applicationContext
+        capDropNotice = composeCapDropNotice()
         // Seed generations past any dirty marker a previous process
         // left, so a fresh save never reuses its number and hydration
         // cannot clear the new save's marker by mistake.
@@ -742,6 +801,10 @@ object GuestStorage {
         val existing = loadBookmarkedComicMetas()
             .filter { it.id !in incomingIds }
         val updated = cappedBookmarkedMetas(comics + existing)
+        recordCapDrop(
+            "meta",
+            (comics + existing).distinctBy { it.id }.size - updated.size
+        )
         val arr = JSONArray()
         for (c in updated) {
             arr.put(
@@ -1134,6 +1197,10 @@ object GuestStorage {
         val p = prefs ?: return
         val existing = loadAllComicProgress().filter { it.comicId != entry.comicId }
         val updated = cappedComicProgress(listOf(entry) + existing)
+        recordCapDrop(
+            "progress",
+            existing.size + 1 - updated.size
+        )
         val arr = JSONArray()
         for (e in updated) {
             arr.put(
@@ -1155,8 +1222,13 @@ object GuestStorage {
 
     fun replaceAllComicProgress(entries: List<ComicProgressEntry>) {
         val p = prefs ?: return
+        val capped = cappedComicProgress(entries)
+        recordCapDrop(
+            "progress",
+            entries.distinctBy { it.comicId }.size - capped.size
+        )
         val arr = JSONArray()
-        for (e in cappedComicProgress(entries)) {
+        for (e in capped) {
             arr.put(
                 JSONObject().apply {
                     put("comicId", e.comicId)
@@ -1407,6 +1479,7 @@ object GuestStorage {
     }
 
     fun clearAccountLocalData() {
+        capDropNotice = null
         val p = prefs ?: return
         val editor = p.edit()
             .remove("bookshelves_json")
@@ -1420,6 +1493,11 @@ object GuestStorage {
             .remove("profile_music_json")
             .remove("saved_music_tracks_json")
             .remove("user_reviews_json")
+            // The cap-drop warning belongs to the account whose
+            // library hit the cap, not the next one.
+            .remove("cap_drop_notice")
+            .remove("cap_dropped_progress")
+            .remove("cap_dropped_meta")
         // Only per-account reading positions are swept here. App settings
         // (app_*, notif_*, priv_*) are NOT account data and must survive a
         // logout — the old loop reset theme, font and notification settings.
