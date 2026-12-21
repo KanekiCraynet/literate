@@ -69,8 +69,36 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/tests/00_auth_stub.sql
           for f in supabase/migrations/*.sql; do
             echo "Applying $f"
-            psql -v ON_ERROR_STOP=1 -f "$f"
+            # Same transactional apply as the DB Migrate workflow;
+            # migrations may LOCK TABLE inside their transaction.
+            psql -v ON_ERROR_STOP=1 --single-transaction -f "$f"
           done
 
       - name: Run RLS test (two users + anon)
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
+
+      # Upgrade path: dated profile exists BEFORE the birth-date lock
+      # migration; the backfill must lock it exactly.
+      - name: Birth-date lock upgrade test
+        run: |
+          psql -v ON_ERROR_STOP=1 -d postgres \
+            -c "create database literate_upgrade"
+          export PGDATABASE=literate_upgrade
+          psql -v ON_ERROR_STOP=1 -f supabase/tests/00_auth_stub.sql
+          for f in supabase/migrations/*.sql; do
+            case "$f" in *birth_date_lock*) continue ;; esac
+            psql -v ON_ERROR_STOP=1 -f "$f"
+          done
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          insert into auth.users (id, raw_user_meta_data) values
+            ('88888888-8888-8888-8888-888888888888', '{"username":"gita"}');
+          update public.profiles set birth_date = '1998-04-02'
+           where user_id = '88888888-8888-8888-8888-888888888888';
+          update public.profiles
+             set age_verified_at = '2026-12-20T00:00:00Z'
+           where user_id = '88888888-8888-8888-8888-888888888888';
+          SQL
+          psql -v ON_ERROR_STOP=1 --single-transaction \
+            -f supabase/migrations/20261221010000_birth_date_lock.sql
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/birth_date_upgrade_test.sql
