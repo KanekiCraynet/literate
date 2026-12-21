@@ -225,8 +225,8 @@ class CrashReporterTest {
         val dirty = "headers: Cookie: session=abc123; theme=dark\n" +
             "Set-Cookie: refresh=xyz789; Path=/; HttpOnly\n" +
             "Authorization: Basic dXNlcjpwYXNzd29yZA==\n" +
-            "Authorization: Bearer <redacted>\n" +
-            "retry with Basic dXNlcjpwYXNz and Bearer <redacted>"
+            "Authorization: Bearer [redacted]\n" +
+            "retry with Basic dXNlcjpwYXNz and Bearer [redacted]"
         val clean = CrashReporter.sanitize(dirty)
         assertFalse(clean.contains("abc123"))
         assertFalse(clean.contains("theme=dark"))
@@ -257,7 +257,7 @@ class CrashReporterTest {
         assertFalse(clean.contains("sekrit456"))
         assertTrue(clean.contains("[uuid]"))
         assertTrue(clean.contains("[phone]"))
-        assertTrue(clean, clean.contains("access_token=<redacted>"))
+        assertTrue(clean, clean.contains("access_token=[redacted]"))
         // Neighbouring query parameter, date, version and plain
         // numbers are not identifiers and survive.
         assertTrue(clean.contains("next=/home"))
