@@ -1,7 +1,7 @@
 package com.literate.novel.data
 
-import com.literate.novel.core.network.SafeHttps
-import kotlinx.coroutines.CancellationException
+import com.literate.novel.core.network.FetchResult
+import com.literate.novel.core.network.ResilientHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -19,25 +19,41 @@ object MangaSusukuApi {
     private const val API_BASE = "https://www.sankavollerei.web.id/comic/mangasusuku"
     val ALLOWED_HOSTS = setOf("mangasusuku.com", "www.mangasusuku.com")
 
-    private fun httpGetJson(url: String): JSONObject? {
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 14000
-            c.setRequestProperty("Accept", "application/json")
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                val json = JSONObject(conn.inputStream.use { it.readCappedText() })
-                if (json.optBoolean("success")) json else null
-            } else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+    @Volatile
+    var lastDetailError: String? = null
+        private set
+
+    private val apiHosts = setOf("www.sankavollerei.web.id")
+    private val siteHosts = setOf("mangasusuku.com", "www.mangasusuku.com")
+
+    private fun fetchJson(url: String): Pair<JSONObject?, FetchResult> {
+        val result = ResilientHttp.getText(url, apiHosts)
+        val body = result.body ?: return null to result
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        return if (json != null && json.optBoolean("success")) json to result
+        else null to result.copy(body = null, failure = com.literate.novel.core.network.FetchFailure.HTTP,
+            httpCode = if (result.httpCode in 200..299) 500 else result.httpCode)
+    }
+
+    private fun httpGetJson(url: String): JSONObject? = fetchJson(url).first
+
+    /**
+     * Sanka list items carry no slug; the title-derived slug is wrong
+     * whenever the site slug differs (e.g. "Agensi Perselingkuhan" is
+     * affair-agency). The site redirects /komik/<derived>/ to the real
+     * slug, so resolve it there and retry detail with the real slug.
+     */
+    internal fun slugFromFinalUrl(finalUrl: String): String? {
+        val path = runCatching { java.net.URL(finalUrl).path }.getOrNull() ?: return null
+        val parts = path.trim('/').split('/').filter { it.isNotBlank() }
+        return if (parts.size >= 2 && parts[0] == "komik") parts[1] else null
+    }
+
+    private fun resolveRealSlug(derivedSlug: String): String? {
+        val result = ResilientHttp.getText(
+            "https://mangasusuku.com/komik/$derivedSlug/", siteHosts
+        )
+        return slugFromFinalUrl(result.finalUrl)?.takeIf { it != derivedSlug }
     }
 
     private fun cachedJson(cacheKey: String, url: String): JSONObject? {
@@ -105,8 +121,41 @@ object MangaSusukuApi {
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val slug = comic.id.removePrefix("ms_").takeIf { it.isNotBlank() && it != comic.id }
             ?: return@withContext comic
-        val url = "$API_BASE/detail/$slug"
-        val json = cachedJson("sanka_mangasusuku_detail_$slug", url) ?: return@withContext comic
+        var url = "$API_BASE/detail/$slug"
+        var json = cachedJson("sanka_mangasusuku_detail_$slug", url)
+        if (json == null) {
+            val realSlug = resolveRealSlug(slug)
+            if (realSlug != null) {
+                url = "$API_BASE/detail/$realSlug"
+                json = cachedJson("sanka_mangasusuku_detail_$realSlug", url)
+            }
+        }
+        if (json == null) {
+            val (_, failure) = fetchJson(url)
+            lastDetailError = failure.describe("MangaSusuku")
+            return@withContext comic
+        }
+        // Identity: detail title or alternative titles must be this work.
+        val detailTitle = json.optString("title")
+        val altTitles = json.optString("alternativeTitle")
+            .split("/").map { it.trim() }.filter { it.isNotBlank() }
+        // Trusted aliases come only from the requested comic. The
+        // returned detail's own alternative titles are candidates to
+        // check, never trusted aliases, or any wrong detail could
+        // match itself.
+        val trusted = listOf(comic.title) +
+            SearchAliasHelper.getCuratedAliases(comic.title)
+        val returnedTitles = listOf(detailTitle) + altTitles
+        val identityOk = returnedTitles.any { returned ->
+            ComicRepository.pickChapterSourceMatch(
+                comic.title, trusted, listOf(comic.copy(title = returned))
+            ) != null
+        }
+        if (!identityOk) {
+            lastDetailError = "Detail MangaSusuku tidak cocok dengan judul ini."
+            return@withContext comic
+        }
+        lastDetailError = null
 
         val genresArray = json.optJSONArray("genres")
         val parsedGenres = ArrayList<String>()

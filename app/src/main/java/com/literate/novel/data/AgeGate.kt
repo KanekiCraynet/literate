@@ -22,8 +22,51 @@ object AgeGate {
 
     private fun prefs() = appContext?.getSharedPreferences("literate_age_gate", Context.MODE_PRIVATE)
 
-    /** ISO date string (yyyy-MM-dd), or null when unset. */
-    fun birthDate(): String? = prefs()?.getString("birth_date", null)
+    private fun currentOwnerId(): String = GuestStorage.loadSupabaseUserId().trim()
+
+    /**
+     * ISO date string (yyyy-MM-dd) for the current identity only.
+     * A date set by another account (or as guest while signed in) is
+     * invisible: unlock never carries across accounts.
+     */
+    fun birthDate(): String? {
+        val p = prefs() ?: return null
+        val date = p.getString("birth_date", null) ?: return null
+        val owner = p.getString("birth_date_owner", "") ?: ""
+        return if (owner == currentOwnerId()) date else null
+    }
+
+    fun isAdultItem(itemId: String): Boolean =
+        itemId.startsWith("nh_") || itemId.startsWith("ms_")
+
+    /** Logout removes the unlock entirely; next login re-reads server. */
+    fun clearOnLogout() {
+        prefs()?.edit()?.remove("birth_date")?.remove("birth_date_owner")?.apply()
+    }
+
+    /**
+     * Server read-back on login: the profile row is authoritative and
+     * locked server-side, so it replaces any local value for this uid.
+     */
+    fun applyServerBirthDate(isoDate: String, userId: String): Boolean {
+        val clean = isoDate.trim()
+        if (userId.isBlank()) return false
+        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) return false
+        prefs()?.edit()?.putString("birth_date", clean)
+            ?.putString("birth_date_owner", userId)?.apply()
+        return true
+    }
+
+    /** Guest-set date binds to the account on first login; returns it. */
+    fun bindGuestToAccount(userId: String): String? {
+        val p = prefs() ?: return null
+        if (userId.isBlank()) return null
+        val owner = p.getString("birth_date_owner", "") ?: ""
+        val date = p.getString("birth_date", null) ?: return null
+        if (owner.isNotBlank()) return null
+        p.edit().putString("birth_date_owner", userId).apply()
+        return date
+    }
 
     fun isAdult(): Boolean {
         val raw = birthDate() ?: return false
@@ -53,7 +96,7 @@ object AgeGate {
         val iso = "%04d-%02d-%02d".format(
             year, picked.get(Calendar.MONTH) + 1, picked.get(Calendar.DAY_OF_MONTH)
         )
-        prefs()?.edit()?.putString("birth_date", iso)?.apply()
+        prefs()?.edit()?.putString("birth_date", iso)?.putString("birth_date_owner", currentOwnerId())?.apply()
         return true
     }
 }

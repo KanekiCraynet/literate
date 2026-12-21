@@ -108,25 +108,37 @@ object ComicRepository {
 
     fun getBookmarkedComics(shelf: BookshelfType): List<ComicItem> {
         val ids = comicBookshelves.filterValues { it == shelf }.keys
+            .filter { AgeGate.isAdult() || !AgeGate.isAdultItem(it) }
         return ids.mapNotNull { getComicById(it) }
     }
 
     fun clearLocalCollections() {
         comicBookshelves = emptyMap()
         comicLookup.clear()
+        // Account change: adult items and their loaded chapters must not
+        // survive into the guest/next account, and the catalog must not
+        // early-return as fresh with the previous account's list.
+        comics = comics.filterNot { AgeGate.isAdultItem(it.id) }
+            .map { it.copy(chapters = emptyList()) }
+        lastCatalogAtMs = 0L
+        lastQueryKey = ""
         GuestStorage.saveComicBookshelves(emptyMap())
     }
 
     fun applyCloudCollections(items: List<ComicItem>, shelves: Map<String, BookshelfType>) {
-        for (raw in items) {
+        val visibleItems = if (AgeGate.isAdult()) items
+            else items.filterNot { AgeGate.isAdultItem(it.id) }
+        val visibleShelves = if (AgeGate.isAdult()) shelves
+            else shelves.filterKeys { !AgeGate.isAdultItem(it) }
+        for (raw in visibleItems) {
             val c = raw.copy(title = cleanComicTitle(raw.title).ifBlank { raw.title })
             comicLookup[c.id] = c
-            if (shelves.containsKey(c.id)) {
+            if (visibleShelves.containsKey(c.id)) {
                 GuestStorage.saveBookmarkedComicMeta(c)
             }
         }
-        comicBookshelves = shelves
-        GuestStorage.saveComicBookshelves(shelves)
+        comicBookshelves = visibleShelves
+        GuestStorage.saveComicBookshelves(visibleShelves)
     }
 
     fun cleanComicTitle(raw: String): String = raw
@@ -161,7 +173,9 @@ object ComicRepository {
 
     private val resolvingMetaIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    fun applyCloudReadingProgress(entries: List<GuestStorage.ComicProgressEntry>) {
+    fun applyCloudReadingProgress(rawEntries: List<GuestStorage.ComicProgressEntry>) {
+        val entries = if (AgeGate.isAdult()) rawEntries
+            else rawEntries.filterNot { AgeGate.isAdultItem(it.comicId) }
         val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
         val toResolve = ArrayList<String>()
         val normalized = entries.map { entry ->
@@ -230,8 +244,10 @@ object ComicRepository {
     private val detailErrors = mutableStateMapOf<String, String>()
     fun detailError(comicId: String): String? = detailErrors[comicId]
 
-    fun getComicById(id: String): ComicItem? =
-        comics.find { it.id == id } ?: comicLookup[id]
+    fun getComicById(id: String): ComicItem? {
+        if (AgeGate.isAdultItem(id) && !AgeGate.isAdult()) return null
+        return comics.find { it.id == id } ?: comicLookup[id]
+    }
 
     fun registerComics(items: List<ComicItem>) {
         for (c in items) comicLookup[c.id] = c
@@ -580,7 +596,44 @@ object ComicRepository {
         return keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
     }
 
+    /**
+     * Chapter-source identity check: a fallback source may only lend
+     * chapters when its title is the same work (canonical key equal or
+     * strong title score). No match means no chapters, never a guess.
+     */
+    internal fun pickChapterSourceMatch(
+        loadedTitle: String,
+        aliases: List<String>,
+        candidates: List<ComicItem>
+    ): ComicItem? {
+        val loadedKey = SearchAliasHelper.canonicalGroupKey(loadedTitle)
+        val loadedParts = partNumbers(loadedTitle)
+        return candidates.firstOrNull { c ->
+            val candidateParts = partNumbers(c.title)
+            // Episode/season/part numbers must agree when both sides
+            // state them: Episode 1 never lends chapters to Episode 8,
+            // even when an episode-free alias scores high.
+            val partsAgree = loadedParts.all { (kind, num) ->
+                candidateParts[kind]?.let { it == num } ?: true
+            } && candidateParts.all { (kind, num) ->
+                loadedParts[kind]?.let { it == num } ?: true
+            }
+            partsAgree && (SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
+                SearchAliasHelper.scoreTitleMatch(c.title, aliases) >= 820)
+        }
+    }
+
+    internal fun partNumbers(title: String): Map<String, Int> {
+        val out = mutableMapOf<String, Int>()
+        for (kind in listOf("episode", "season", "part", "chapter")) {
+            Regex("""(?i)\b$kind\s*(\d+)""").find(title)?.groupValues?.get(1)
+                ?.toIntOrNull()?.let { out[kind] = it }
+        }
+        return out
+    }
+
     suspend fun loadDetailIfNeeded(comicId: String): ComicItem? {
+        if (AgeGate.isAdultItem(comicId) && !AgeGate.isAdult()) return null
         val current = getComicById(comicId) ?: return null
         if (current.chapters.isNotEmpty()) return current
         if (loadingDetails[comicId] == true) return current
@@ -591,92 +644,92 @@ object ComicRepository {
                 c.copy(chapters = sanitizeChapters(c.chapters))
             }
 
-            if (!loaded.id.startsWith("sg_") && !loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)) {
+            // Chapter enrichment from other sources runs in parallel:
+            // serially these three searches+details added up to ~7s of
+            // timeout budget to every detail open under 180 chapters.
+            if (!loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") &&
+                (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)
+            ) {
                 val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
-                val sgMatches = aliases.flatMap { q ->
-                    withTimeoutOrNull(2200L) { ShinigamiApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
-                }
-                val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
-                val bestSg = sgMatches.firstOrNull { s ->
-                    SearchAliasHelper.canonicalGroupKey(s.title) == loadedKey ||
-                        SearchAliasHelper.scoreTitleMatch(s.title, aliases) >= 820
-                }
-                if (bestSg != null && (bestSg.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
-                    val sgLoaded = ShinigamiApi.fetchComicDetail(bestSg).let { c ->
-                        c.copy(chapters = sanitizeChapters(c.chapters))
-                    }
-                    if (sgLoaded.chapters.size > loaded.chapters.size) {
-                        loaded = loaded.copy(
-                            synopsis = loaded.synopsis.ifBlank { sgLoaded.synopsis },
-                            genres = if (sgLoaded.genres.size > loaded.genres.size) sgLoaded.genres else loaded.genres,
-                            chapters = sgLoaded.chapters
-                        )
-                    }
-                }
-            }
-
-            if (!loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") && (loaded.chapters.isEmpty() || loaded.chapters.size < 180)) {
-                if (!loaded.id.startsWith("md_")) {
-                    val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
-                    val mdMatches = aliases.flatMap { q ->
-                        withTimeoutOrNull(2500L) { MangaDexApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
-                    }
-                    val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
-                    val bestMd = mdMatches.firstOrNull { m ->
-                        SearchAliasHelper.canonicalGroupKey(m.title) == loadedKey
-                    } ?: mdMatches.firstOrNull()
-                    if (bestMd != null) {
-                        val mdLoaded = MangaDexApi.fetchComicDetail(bestMd).let { c ->
-                            c.copy(chapters = sanitizeChapters(c.chapters))
+                val base = loaded
+                val candidates = coroutineScope {
+                    val sg = async {
+                        if (base.id.startsWith("sg_")) null else {
+                            val matches = aliases.flatMap { q ->
+                                withTimeoutOrNull(2200L) {
+                                    ShinigamiApi.searchComics(q, typeFilter = null, page = 1)
+                                }.orEmpty()
+                            }
+                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            if (best != null &&
+                                (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
+                            ) {
+                                withTimeoutOrNull(3000L) { ShinigamiApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
                         }
-                        if (mdLoaded.chapters.size > loaded.chapters.size) {
-                            loaded = loaded.copy(
-                                synopsis = loaded.synopsis.ifBlank { mdLoaded.synopsis },
-                                genres = if (mdLoaded.genres.size > loaded.genres.size) mdLoaded.genres else loaded.genres,
-                                chapters = mdLoaded.chapters
+                    }
+                    val md = async {
+                        if (base.id.startsWith("md_")) null else {
+                            val matches = aliases.flatMap { q ->
+                                withTimeoutOrNull(2500L) {
+                                    MangaDexApi.searchComics(q, typeFilter = null, page = 1)
+                                }.orEmpty()
+                            }
+                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            if (best != null) {
+                                withTimeoutOrNull(3000L) { MangaDexApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
+                        }
+                    }
+                    val wz = async {
+                        if (base.id.startsWith("wz_")) null else {
+                            val matches = aliases.flatMap { q ->
+                                withTimeoutOrNull(2200L) {
+                                    WurmzApi.searchComics(q, typeFilter = null)
+                                }.orEmpty()
+                            }
+                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            if (best != null &&
+                                (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
+                            ) {
+                                withTimeoutOrNull(3000L) { WurmzApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
+                        }
+                    }
+                    val umineko = async {
+                        if (base.id.startsWith("km_") ||
+                            !base.title.contains("Umineko", ignoreCase = true)
+                        ) null else {
+                            val matches = withTimeoutOrNull(2500L) {
+                                BacaKomikApi.searchComics("Umineko", base.type)
+                            }.orEmpty()
+                            val best = pickChapterSourceMatch(
+                                base.title,
+                                listOf(base.title, "Umineko no Naku Koro ni"),
+                                matches.filter { it.title.contains("Umineko", ignoreCase = true) }
                             )
+                            if (best != null) {
+                                withTimeoutOrNull(3000L) { KeiyoushiComicApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
                         }
                     }
+                    listOfNotNull(sg.await(), md.await(), wz.await(), umineko.await())
                 }
-                if (!loaded.id.startsWith("km_") && loaded.title.contains("Umineko", ignoreCase = true)) {
-                    val kmMatches = withTimeoutOrNull(2500L) { BacaKomikApi.searchComics("Umineko", loaded.type) }.orEmpty()
-                    val bestKm = kmMatches.firstOrNull()
-                    if (bestKm != null) {
-                        val kmLoaded = KeiyoushiComicApi.fetchComicDetail(bestKm).let { c ->
-                            c.copy(chapters = sanitizeChapters(c.chapters))
-                        }
-                        if (kmLoaded.chapters.size > loaded.chapters.size) {
-                            loaded = loaded.copy(
-                                synopsis = loaded.synopsis.ifBlank { kmLoaded.synopsis },
-                                genres = if (kmLoaded.genres.size > loaded.genres.size) kmLoaded.genres else loaded.genres,
-                                chapters = kmLoaded.chapters
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!loaded.id.startsWith("wz_") && !loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)) {
-                val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
-                val wurmzMatches = aliases.flatMap { q ->
-                    WurmzApi.searchComics(q, typeFilter = null)
-                }
-                val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
-                val bestWurmz = wurmzMatches.firstOrNull { w ->
-                    SearchAliasHelper.canonicalGroupKey(w.title) == loadedKey ||
-                        SearchAliasHelper.scoreTitleMatch(w.title, aliases) >= 820
-                }
-                if (bestWurmz != null && (bestWurmz.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
-                    val wurmzLoaded = WurmzApi.fetchComicDetail(bestWurmz).let { c ->
-                        c.copy(chapters = sanitizeChapters(c.chapters))
-                    }
-                    if (wurmzLoaded.chapters.size > loaded.chapters.size) {
-                        loaded = loaded.copy(
-                            synopsis = loaded.synopsis.ifBlank { wurmzLoaded.synopsis },
-                            genres = if (wurmzLoaded.genres.size > loaded.genres.size) wurmzLoaded.genres else loaded.genres,
-                            chapters = wurmzLoaded.chapters
-                        )
-                    }
+                val bestCandidate = candidates
+                    .filter { it.chapters.size > loaded.chapters.size }
+                    .maxByOrNull { it.chapters.size }
+                if (bestCandidate != null) {
+                    loaded = loaded.copy(
+                        synopsis = loaded.synopsis.ifBlank { bestCandidate.synopsis },
+                        genres = if (bestCandidate.genres.size > loaded.genres.size) {
+                            bestCandidate.genres
+                        } else loaded.genres,
+                        chapters = bestCandidate.chapters
+                    )
                 }
             }
 
@@ -704,7 +757,8 @@ object ComicRepository {
             comics = comics.map { if (it.id == comicId) loaded else it }
             if (loaded.chapters.isEmpty()) {
                 detailErrors[comicId] =
-                    "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
+                    (if (comicId.startsWith("ms_")) MangaSusukuApi.lastDetailError else null)
+                        ?: "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
             } else {
                 detailErrors.remove(comicId)
             }

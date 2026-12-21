@@ -52,6 +52,31 @@ class AgeGateTest {
     }
 
     @Test
+    fun `logout clears unlock`() {
+        assertTrue(AgeGate.setBirthDate(millisYearsAgo(25)))
+        assertTrue(AgeGate.isAdult())
+        AgeGate.clearOnLogout()
+        assertFalse(AgeGate.isAdult())
+        assertTrue(AgeGate.birthDate() == null)
+    }
+
+    @Test
+    fun `server birth date binds to its account only`() {
+        assertTrue(AgeGate.applyServerBirthDate("2000-01-01", "user-a"))
+        // No session in test: owner mismatch means invisible, locked.
+        assertFalse(AgeGate.isAdult())
+        assertFalse(AgeGate.applyServerBirthDate("bukan-tanggal", "user-a"))
+        assertFalse(AgeGate.applyServerBirthDate("2000-01-01", ""))
+    }
+
+    @Test
+    fun `adult item prefixes recognized`() {
+        assertTrue(AgeGate.isAdultItem("nh_123"))
+        assertTrue(AgeGate.isAdultItem("ms_slug"))
+        assertFalse(AgeGate.isAdultItem("ki_slug"))
+    }
+
+    @Test
     fun `future date rejected`() {
         val future = System.currentTimeMillis() + 86_400_000L * 365
         assertFalse(AgeGate.setBirthDate(future))
