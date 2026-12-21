@@ -161,6 +161,52 @@ class ReviewBTest {
     }
 
     @Test
+    fun `resume staging survives recovery and stages validated pages`() {
+        val comics = tmp.newFolder("comics-resume")
+        val comic = File(comics, "comic1").apply { mkdirs() }
+        val chapter = File(comic, "ch1").apply { mkdirs() }
+        File(chapter, "manifest.json").writeText("[\"page_000.jpg\"]")
+        // Deterministic staging bound to a page list: kept.
+        val staging = File(
+            comic, DownloadManager.stagingDirName("ch1")
+        ).apply { mkdirs() }
+        File(staging, "source.json").writeText("[\"https://x/1\"]")
+        File(staging, "page_000.jpg").writeBytes(ByteArray(32) { 1 })
+        // Unbound temp staging: dropped as before.
+        val junk = File(comic, "ch1.tmp-999").apply { mkdirs() }
+        DownloadManager.recoverInterruptedComicSwaps(comics)
+        assertTrue(staging.exists())
+        assertTrue(DownloadManager.isResumeStaging(staging))
+        assertFalse(junk.exists())
+        assertTrue(chapter.exists())
+
+        // stagePageFrom: validated staged page is reused as-is;
+        // previous copy only counts when bound to the page list.
+        val png = java.io.ByteArrayOutputStream().also { out ->
+            android.graphics.Bitmap.createBitmap(
+                4, 4, android.graphics.Bitmap.Config.ARGB_8888
+            ).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }.toByteArray()
+        val dir = tmp.newFolder("stage")
+        val staged = File(dir, "page_000.jpg").apply { writeBytes(png) }
+        val previous = File(dir, "prev.jpg").apply {
+            writeBytes(ByteArray(32) { 9 })
+        }
+        assertTrue(
+            DownloadManager.stagePageFrom(staged, previous, bound = false)
+        )
+        val empty = File(dir, "page_001.jpg")
+        val prevValid = File(dir, "prev1.jpg").apply { writeBytes(png) }
+        assertFalse(
+            DownloadManager.stagePageFrom(empty, prevValid, bound = false)
+        )
+        assertTrue(
+            DownloadManager.stagePageFrom(empty, prevValid, bound = true)
+        )
+        assertTrue(DownloadManager.isValidImageFile(empty))
+    }
+
+    @Test
     fun `lender numbering must agree with known chapters`() {
         val base = (1..10).map { ComicChapter(it, "Chapter $it", "/$it") }
         val same = (1..20).map { ComicChapter(it, "Chapter $it", "/$it") }

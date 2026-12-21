@@ -133,10 +133,11 @@ class DownloadWorkerTest {
     }
 
     @Test
-    fun `worker retries failed download until budget exhausted`() {
-        // Unknown novel with no postId/externalUrl: content resolves
-        // to null, the body returns false, worker must retry first
-        // and only fail once the attempt budget is spent.
+    fun `worker fails permanent download without retry`() {
+        // Unknown novel with no postId/externalUrl has no route to
+        // content: permanent, so even the first attempt fails
+        // terminally (with an error message) instead of retrying
+        // a chapter that can never arrive.
         val input = workDataOf(
             ChapterDownloadWorker.KEY_KIND to
                 ChapterDownloadWorker.KIND_NOVEL,
@@ -149,18 +150,149 @@ class DownloadWorkerTest {
         val first = TestListenableWorkerBuilder<ChapterDownloadWorker>(
             context
         ).setInputData(input).setRunAttemptCount(0).build()
-        assertTrue(
-            first.startWork().get() is ListenableWorker.Result.Retry
+        val result = first.startWork().get()
+        assertTrue(result is ListenableWorker.Result.Failure)
+        val error = (result as ListenableWorker.Result.Failure)
+            .outputData.getString(ChapterDownloadWorker.KEY_ERROR)
+        assertTrue(!error.isNullOrBlank())
+    }
+
+    @Test
+    fun `only transient failures retry within budget`() {
+        val transient =
+            DownloadManager.DownloadOutcome.TRANSIENT_FAILURE
+        val permanent =
+            DownloadManager.DownloadOutcome.PERMANENT_FAILURE
+        assertTrue(ChapterDownloadWorker.shouldRetry(transient, 0))
+        assertTrue(ChapterDownloadWorker.shouldRetry(transient, 1))
+        assertFalse(ChapterDownloadWorker.shouldRetry(transient, 2))
+        assertFalse(ChapterDownloadWorker.shouldRetry(permanent, 0))
+        assertFalse(
+            ChapterDownloadWorker.shouldRetry(
+                DownloadManager.DownloadOutcome.SUCCESS, 0
+            )
         )
-        val last = TestListenableWorkerBuilder<ChapterDownloadWorker>(
-            context
-        ).setInputData(input)
-            .setRunAttemptCount(ChapterDownloadWorker.MAX_ATTEMPTS - 1)
-            .build()
         assertTrue(
-            last.startWork().get() is ListenableWorker.Result.Failure
+            ChapterDownloadWorker.failureMessage(permanent, "Ch 1")
+                .contains("tidak dicoba ulang")
+        )
+        assertTrue(
+            ChapterDownloadWorker.failureMessage(transient, "Ch 1")
+                .contains("Cek koneksi")
         )
     }
+
+    @Test
+    fun `setForeground failure falls back instead of failing`() =
+        runBlocking {
+            assertTrue(
+                ChapterDownloadWorker.trySetForeground { }
+            )
+            assertFalse(
+                ChapterDownloadWorker.trySetForeground {
+                    throw IllegalStateException(
+                        "ForegroundServiceStartNotAllowed"
+                    )
+                }
+            )
+        }
+
+    @Test
+    fun `page failure classification permanent only for gone pages`() {
+        val permanent =
+            DownloadManager.DownloadOutcome.PERMANENT_FAILURE
+        val transient =
+            DownloadManager.DownloadOutcome.TRANSIENT_FAILURE
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 404"))
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 410"))
+        assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 500"))
+        assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 403"))
+        assertEquals(transient, DownloadManager.classifyPageFailure(null))
+    }
+
+    @Test
+    fun `observer reducer keeps key active beside old terminal work`() {
+        val key = "comic_x_ch1"
+        val old = java.util.UUID.randomUUID()
+        val fresh = java.util.UUID.randomUUID()
+        // Cancel -> re-download: old CANCELLED beside fresh
+        // RUNNING must not erase the running download.
+        val reduction = DownloadManager.reduceWorkSnapshots(
+            listOf(
+                DownloadManager.WorkSnapshot(
+                    key, old, WorkInfo.State.CANCELLED
+                ),
+                DownloadManager.WorkSnapshot(
+                    key, fresh, WorkInfo.State.RUNNING,
+                    done = 3, total = 10
+                )
+            ),
+            cancelling = emptySet()
+        )
+        assertEquals(0.3f, reduction.active[key]!!, 0.001f)
+        assertTrue(reduction.terminalKeys.isEmpty())
+        assertTrue(reduction.failed.isEmpty())
+
+        // Stale RUNNING after cancel must not resurrect.
+        val cancelling = DownloadManager.reduceWorkSnapshots(
+            listOf(
+                DownloadManager.WorkSnapshot(
+                    key, fresh, WorkInfo.State.RUNNING,
+                    done = 3, total = 10
+                )
+            ),
+            cancelling = setOf(key)
+        )
+        assertTrue(cancelling.active.isEmpty())
+        assertTrue(cancelling.terminalKeys.isEmpty())
+
+        // All terminal: failure surfaces once with its message.
+        val failed = DownloadManager.reduceWorkSnapshots(
+            listOf(
+                DownloadManager.WorkSnapshot(
+                    key, old, WorkInfo.State.FAILED,
+                    error = "Download gagal"
+                )
+            ),
+            cancelling = setOf(key)
+        )
+        assertEquals(setOf(key), failed.terminalKeys)
+        assertEquals("Download gagal", failed.failed.single().error)
+    }
+
+    @Test
+    fun `cancel then immediate redownload is not swallowed by KEEP`() =
+        runBlocking {
+            val chapter = ComicChapter(3, "Chapter 3", "/ch-race")
+            assertTrue(
+                DownloadManager.downloadComicChapter(
+                    "comic-race", chapter
+                )
+            )
+            val key = DownloadManager.comicWorkKey(
+                "comic-race", "/ch-race"
+            )
+            DownloadManager.cancelComicDownload("comic-race", "/ch-race")
+            // Immediate re-download while cancel is in flight.
+            assertTrue(
+                DownloadManager.downloadComicChapter(
+                    "comic-race", chapter
+                )
+            )
+            val deadline = System.currentTimeMillis() + 5_000
+            var live = false
+            while (!live && System.currentTimeMillis() < deadline) {
+                live = infosFor(key).any {
+                    it.state == WorkInfo.State.ENQUEUED ||
+                        it.state == WorkInfo.State.RUNNING ||
+                        it.state == WorkInfo.State.BLOCKED
+                }
+                if (!live) Thread.sleep(50)
+            }
+            assertTrue("re-download must stay queued", live)
+            assertTrue(DownloadManager.activeDownloads[key] == true)
+            DownloadManager.cancelComicDownload("comic-race", "/ch-race")
+        }
 
     @Test
     fun `notification id is stable per work and distinct across work`() {

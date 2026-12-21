@@ -29,7 +29,10 @@ import kotlinx.coroutines.CancellationException
  * [DownloadManager.runNovelDownload] / [DownloadManager.runComicDownload]
  * keep their staging/swap/validation integrity rules untouched.
  * This class only adds foreground progress notification, progress
- * data for the UI observer, and the retry decision.
+ * data for the UI observer, and the retry decision: transient
+ * failures retry with backoff, permanent failures stop at once,
+ * and a terminal failure posts a notification plus output data
+ * for the in-app message instead of failing silently.
  */
 class ChapterDownloadWorker(
     appContext: Context,
@@ -50,17 +53,30 @@ class ChapterDownloadWorker(
         NovelRepository.initGuestData()
 
         val title = inputData.getString(KEY_TITLE).orEmpty()
-        setForeground(createForegroundInfo(title, 0, 0))
+        // Android 12+: expedited quota exhausted + app in
+        // background makes setForeground throw
+        // ForegroundServiceStartNotAllowedException. That must
+        // not fail the download permanently: fall back to running
+        // without the foreground notification (WorkManager
+        // reschedules if the system stops us) and let the normal
+        // retry decision handle real failures.
+        val foreground = trySetForeground {
+            setForeground(createForegroundInfo(title, 0, 0))
+        }
         var lastDone = -1
         val onProgress: (Int, Int) -> Unit = { done, total ->
             if (done != lastDone) {
                 lastDone = done
                 setProgressAsync(progressData(done, total))
-                setForegroundAsync(createForegroundInfo(title, done, total))
+                if (foreground) {
+                    setForegroundAsync(
+                        createForegroundInfo(title, done, total)
+                    )
+                }
             }
         }
 
-        val ok = try {
+        val outcome = try {
             when (inputData.getString(KEY_KIND)) {
                 KIND_NOVEL -> DownloadManager.runNovelDownload(
                     novelId = inputData.getString(KEY_ID).orEmpty(),
@@ -84,21 +100,64 @@ class ChapterDownloadWorker(
                     ),
                     onProgress = onProgress
                 )
-                else -> false
+                else -> DownloadManager.DownloadOutcome
+                    .PERMANENT_FAILURE
             }
         } catch (ce: CancellationException) {
-            // Cancelled from the UI/notification: staging cleanup
-            // already ran in the body; let WorkManager record the
-            // cancellation instead of converting it to a retry.
+            // Cancelled from the UI/notification: validated
+            // staging pages stay for resume; let WorkManager
+            // record the cancellation instead of a retry.
             throw ce
         } catch (_: Exception) {
-            false
+            DownloadManager.DownloadOutcome.TRANSIENT_FAILURE
         }
         return when {
-            ok -> Result.success()
-            shouldRetry(runAttemptCount) -> Result.retry()
-            else -> Result.failure()
+            outcome == DownloadManager.DownloadOutcome.SUCCESS ->
+                Result.success()
+            shouldRetry(outcome, runAttemptCount) -> Result.retry()
+            else -> {
+                val message = failureMessage(outcome, title)
+                notifyFailure(message)
+                Result.failure(
+                    workDataOf(
+                        KEY_ERROR to message,
+                        KEY_TITLE to title
+                    )
+                )
+            }
         }
+    }
+
+    /** Terminal-failure notification; tap opens the app. */
+    private fun notifyFailure(message: String) {
+        ensureChannel(applicationContext)
+        val notificationId = failureNotificationIdFor(id)
+        val openApp = PendingIntent.getActivity(
+            applicationContext,
+            notificationId,
+            Intent(applicationContext, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(
+            applicationContext, CHANNEL_ID
+        )
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Download gagal")
+            .setContentText(message)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(message)
+            )
+            .setAutoCancel(true)
+            .setContentIntent(openApp)
+            .build()
+        runCatching {
+            applicationContext.getSystemService(
+                NotificationManager::class.java
+            )?.notify(notificationId, notification)
+        }
+        // No POST_NOTIFICATIONS grant: the observer still shows
+        // the message in Profil from the failure output data.
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
@@ -169,6 +228,9 @@ class ChapterDownloadWorker(
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
 
+        /** Terminal failure message in the failure output data. */
+        const val KEY_ERROR = "error"
+
         /** Total attempts including the first; backoff is on the request. */
         const val MAX_ATTEMPTS = 3
 
@@ -188,6 +250,51 @@ class ChapterDownloadWorker(
         /** Retry while attempts remain; [runAttemptCount] starts at 0. */
         internal fun shouldRetry(runAttemptCount: Int): Boolean =
             runAttemptCount < MAX_ATTEMPTS - 1
+
+        /** Only transient failures earn another attempt. */
+        internal fun shouldRetry(
+            outcome: DownloadManager.DownloadOutcome,
+            runAttemptCount: Int
+        ): Boolean =
+            outcome ==
+                DownloadManager.DownloadOutcome.TRANSIENT_FAILURE &&
+                shouldRetry(runAttemptCount)
+
+        internal fun failureMessage(
+            outcome: DownloadManager.DownloadOutcome,
+            title: String
+        ): String {
+            val name = title.ifBlank { "Chapter" }
+            return if (outcome ==
+                DownloadManager.DownloadOutcome.PERMANENT_FAILURE
+            ) {
+                "Download gagal: $name tidak tersedia dari " +
+                    "sumbernya, jadi tidak dicoba ulang."
+            } else {
+                "Download gagal: $name belum tersimpan. " +
+                    "Cek koneksi lalu coba lagi."
+            }
+        }
+
+        /** Distinct from the progress notification of the same work. */
+        internal fun failureNotificationIdFor(
+            workId: java.util.UUID
+        ): Int = notificationIdFor(workId) + 0x10000
+
+        /**
+         * Run [block] (setForeground) without letting its failure
+         * kill the download. Cancellation still propagates.
+         */
+        internal suspend fun trySetForeground(
+            block: suspend () -> Unit
+        ): Boolean = try {
+            block()
+            true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            false
+        }
 
         internal fun progressData(done: Int, total: Int): Data =
             workDataOf(KEY_DONE to done, KEY_TOTAL to total)

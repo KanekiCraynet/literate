@@ -630,8 +630,16 @@ object ResilientHttp {
     @Volatile var lastBytesFailure: String? = null
         private set
 
+    /**
+     * Bytes plus this request's own failure note. Callers that
+     * classify failures must use this, not [lastBytesFailure]:
+     * that field is shared by every image request and another
+     * fetch can overwrite it before it is read.
+     */
+    data class BytesResult(val bytes: ByteArray?, val failure: String?)
+
     fun getBytes(url: String, allowedHosts: Set<String>, referer: String? = null): ByteArray? =
-        getBytesInternal(url, referer) { isAllowedUrl(it, allowedHosts) }
+        getBytesInternal(url, referer) { isAllowedUrl(it, allowedHosts) }.bytes
 
     /**
      * Binary GET for hosts that cannot be allowlisted (provider image
@@ -649,7 +657,17 @@ object ResilientHttp {
         referer: String? = null,
         isCancelled: () -> Boolean = { false },
         registerCall: ((Call) -> Unit)? = null
-    ): ByteArray? =
+    ): ByteArray? = getBytesPublicResult(
+        url, referer, isCancelled, registerCall
+    ).bytes
+
+    /** [getBytesPublic] with this request's failure note attached. */
+    fun getBytesPublicResult(
+        url: String,
+        referer: String? = null,
+        isCancelled: () -> Boolean = { false },
+        registerCall: ((Call) -> Unit)? = null
+    ): BytesResult =
         getBytesInternal(url, referer, client, isCancelled, registerCall) {
             isPublicHttpsUrl(it)
         }
@@ -663,13 +681,13 @@ object ResilientHttp {
         registerCall: ((Call) -> Unit)? = null
     ): ByteArray? = getBytesInternal(
         url, referer, fetchClient, isCancelled, registerCall
-    ) { isPublicHttpsUrl(it) }
+    ) { isPublicHttpsUrl(it) }.bytes
 
     private fun getBytesInternal(
         url: String,
         referer: String?,
         isUrlAllowed: (String) -> Boolean
-    ): ByteArray? = getBytesInternal(
+    ): BytesResult = getBytesInternal(
         url, referer, client, { false }, null, isUrlAllowed
     )
 
@@ -678,7 +696,7 @@ object ResilientHttp {
         referer: String?,
         fetchClient: OkHttpClient,
         isUrlAllowed: (String) -> Boolean
-    ): ByteArray? = getBytesInternal(
+    ): BytesResult = getBytesInternal(
         url, referer, fetchClient, { false }, null, isUrlAllowed
     )
 
@@ -689,19 +707,22 @@ object ResilientHttp {
         isCancelled: () -> Boolean,
         registerCall: ((Call) -> Unit)?,
         isUrlAllowed: (String) -> Boolean
-    ): ByteArray? {
+    ): BytesResult {
         if (currentEnvironment().needsCaptiveSignIn) {
             lastBytesFailure = "CAPTIVE_PORTAL"
             recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
-            return null
+            return BytesResult(null, "CAPTIVE_PORTAL")
         }
+        var failure: String? = null
         repeat(2) { attempt ->
-            if (isCancelled()) return null
+            if (isCancelled()) return BytesResult(null, failure)
             var current = url
             var hops = 0
             while (true) {
-                if (isCancelled()) return null
-                if (!isUrlAllowed(current)) return null
+                if (isCancelled()) return BytesResult(null, failure)
+                if (!isUrlAllowed(current)) {
+                    return BytesResult(null, failure ?: "URL_NOT_ALLOWED")
+                }
                 val call = fetchClient.newCall(
                     Request.Builder().url(current)
                         .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
@@ -713,25 +734,31 @@ object ResilientHttp {
                 val response = try {
                     call.execute()
                 } catch (e: IOException) {
-                    val failure = failureFor(current, e)
-                    lastBytesFailure = "$failure ${e.javaClass.simpleName}"
-                    recordFailure(failure, current)
+                    val kind = failureFor(current, e)
+                    failure = "$kind ${e.javaClass.simpleName}"
+                    lastBytesFailure = failure
+                    recordFailure(kind, current)
                     break
                 }
                 var redirected = false
                 val bytes = response.use { resp ->
                     if (resp.code in 300..399) {
                         val location = resp.header("Location")
-                        if (location.isNullOrBlank() || hops >= 5) return null
+                        if (location.isNullOrBlank() || hops >= 5) {
+                            return BytesResult(null, "HTTP ${resp.code}")
+                        }
                         hops++
                         redirected = true
                         current = try {
                             java.net.URL(java.net.URL(current), location).toString()
-                        } catch (_: Exception) { return null }
+                        } catch (_: Exception) {
+                            return BytesResult(null, "HTTP ${resp.code}")
+                        }
                         return@use null
                     }
                     if (resp.code !in 200..299) {
-                        lastBytesFailure = "HTTP ${resp.code}"
+                        failure = "HTTP ${resp.code}"
+                        lastBytesFailure = failure
                         recordFailure(FetchFailure.HTTP, current, resp.code)
                         return@use null
                     }
@@ -749,13 +776,17 @@ object ResilientHttp {
                             }
                             out.toByteArray()
                         }
-                    } catch (_: IOException) { null }
+                    } catch (e: IOException) {
+                        failure = "NETWORK ${e.javaClass.simpleName}"
+                        lastBytesFailure = failure
+                        null
+                    }
                 }
-                if (bytes != null) return bytes
+                if (bytes != null) return BytesResult(bytes, null)
                 if (!redirected) break
             }
             if (attempt == 0) Thread.sleep(350)
         }
-        return null
+        return BytesResult(null, failure)
     }
 }
