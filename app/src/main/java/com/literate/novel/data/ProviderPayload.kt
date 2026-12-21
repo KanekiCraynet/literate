@@ -44,7 +44,18 @@ internal object ProviderPayload {
         "502 bad gateway",
         "503 service unavailable",
         "504 gateway time-out",
-        "504 gateway timeout"
+        "504 gateway timeout",
+        // Error pages that carry the site chrome (and therefore
+        // the parser marker) but no content: a 404/403/rate-limit
+        // page used to pass isHtml on its footer marker alone and
+        // cache as an empty catalog for the full TTL.
+        "404 not found",
+        "page not found",
+        "403 forbidden",
+        "access denied",
+        "too many requests",
+        "rate limit exceeded",
+        "under maintenance"
     )
 
     fun isErrorPage(raw: String): Boolean {
@@ -56,9 +67,38 @@ internal object ProviderPayload {
         return ERROR_HEAD_MARKERS.any { head.contains(it) }
     }
 
+    /**
+     * Error envelope riding along with (or instead of) the payload
+     * key: success=false, a non-empty error field, or a WordPress
+     * REST error (code + message + data.status >= 400). An error
+     * response that still carries a data key used to validate and
+     * cache as a genuine empty result (21 Dec 2026 re-check:
+     * validation was shape-only). error=null / error="" is how
+     * several providers spell success and stays valid.
+     */
+    internal fun hasErrorEnvelope(obj: JSONObject): Boolean {
+        if (obj.has("success") && !obj.optBoolean("success", true)) {
+            return true
+        }
+        if (obj.has("error") && !obj.isNull("error")) {
+            val error = obj.opt("error")
+            val nonEmpty = when (error) {
+                is String -> error.isNotBlank()
+                is JSONObject -> error.length() > 0
+                is JSONArray -> error.length() > 0
+                is Boolean -> error
+                else -> true
+            }
+            if (nonEmpty) return true
+        }
+        val status = obj.optJSONObject("data")?.optInt("status", 0) ?: 0
+        return status >= 400 && obj.has("code") && obj.has("message")
+    }
+
     /** JSON object carrying at least one of [anyKeys] (any value). */
     fun isJsonObject(raw: String, vararg anyKeys: String): Boolean {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        if (hasErrorEnvelope(obj)) return false
         if (anyKeys.isEmpty()) return true
         return anyKeys.any { obj.has(it) && !obj.isNull(it) }
     }
@@ -70,13 +110,27 @@ internal object ProviderPayload {
     /** JSON object where at least one of [anyKeys] holds an array. */
     fun isJsonArrayField(raw: String, vararg anyKeys: String): Boolean {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
-        return anyKeys.any { obj.optJSONArray(it) != null }
+        if (hasErrorEnvelope(obj)) return false
+        return anyKeys.any { key ->
+            val arr = obj.optJSONArray(key)
+            // An array of nothing but nulls is a broken payload,
+            // not a genuine result list; [] stays valid.
+            arr != null &&
+                (arr.length() == 0 ||
+                    (0 until arr.length()).any { !arr.isNull(it) })
+        }
     }
 
     /** JSON object where at least one of [anyKeys] holds an object. */
     fun isJsonObjectField(raw: String, vararg anyKeys: String): Boolean {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
-        return anyKeys.any { obj.optJSONObject(it) != null }
+        if (hasErrorEnvelope(obj)) return false
+        // An empty payload object carries no detail/episodes;
+        // caching it locks the empty state in for the TTL.
+        return anyKeys.any {
+            val field = obj.optJSONObject(it)
+            field != null && field.length() > 0
+        }
     }
 
     /**
@@ -119,6 +173,15 @@ internal object ProviderPayload {
         val trimmed = raw.trim()
         if (trimmed.length < minLength) return false
         val lower = trimmed.lowercase()
-        return !lower.startsWith("<!doctype") && !lower.startsWith("<html")
+        if (lower.startsWith("<!doctype") || lower.startsWith("<html")) {
+            return false
+        }
+        // A JSON error envelope is not chapter/translation text,
+        // however long its message is.
+        if (trimmed.startsWith("{")) {
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+            if (obj != null && hasErrorEnvelope(obj)) return false
+        }
+        return true
     }
 }

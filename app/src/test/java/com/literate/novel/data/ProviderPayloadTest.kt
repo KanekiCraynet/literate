@@ -130,4 +130,121 @@ class ProviderPayloadTest {
             "</div></body></html>"
         assertTrue(ProviderPayload.isErrorPage(challenge))
     }
+
+    @Test
+    fun `error envelope rejects even with payload key present`() {
+        // Shape-only validation cached these as empty results.
+        assertFalse(
+            ProviderPayload.isJsonArrayField(
+                """{"success":false,"data":[]}""", "data"
+            )
+        )
+        assertFalse(
+            ProviderPayload.isJsonArrayField(
+                """{"error":"rate limited","data":[]}""", "data"
+            )
+        )
+        assertFalse(
+            ProviderPayload.isJsonObjectField(
+                """{"error":{"code":429},"data":{"title":"x"}}""", "data"
+            )
+        )
+        assertFalse(
+            ProviderPayload.isJsonObject(
+                """{"code":"rest_no_route","message":"No route","data":{"status":404}}""",
+                "data"
+            )
+        )
+        // error=null / error="" is how providers spell success.
+        assertTrue(
+            ProviderPayload.isJsonArrayField(
+                """{"error":null,"data":[]}""", "data"
+            )
+        )
+        assertTrue(
+            ProviderPayload.isJsonArrayField(
+                """{"error":"","data":[{"id":1}]}""", "data"
+            )
+        )
+        assertTrue(
+            ProviderPayload.isJsonArrayField(
+                """{"result":"ok","data":[]}""", "data"
+            )
+        )
+    }
+
+    @Test
+    fun `null-only array and empty object are not payloads`() {
+        assertFalse(
+            ProviderPayload.isJsonArrayField(
+                """{"data":[null,null]}""", "data"
+            )
+        )
+        assertTrue(
+            ProviderPayload.isJsonArrayField(
+                """{"data":[null,{"id":1}]}""", "data"
+            )
+        )
+        assertFalse(
+            ProviderPayload.isJsonObjectField(
+                """{"data":{}}""", "data"
+            )
+        )
+    }
+
+    @Test
+    fun `error page with site chrome is not a catalog page`() {
+        val notFound = "<!DOCTYPE html><html><head>" +
+            "<title>404 Not Found</title></head><body>" +
+            "<footer>komiku</footer>" + "y".repeat(300) +
+            "</body></html>"
+        assertFalse(ProviderPayload.isHtml(notFound, "komiku"))
+        val rateLimited = "<!DOCTYPE html><html><head>" +
+            "<title>Too Many Requests</title></head><body>" +
+            "y".repeat(300) + "</body></html>"
+        assertFalse(ProviderPayload.isHtml(rateLimited))
+    }
+
+    @Test
+    fun `json error envelope is not chapter text`() {
+        assertFalse(
+            ProviderPayload.isText(
+                """{"error":"chapter unavailable, try again later"}"""
+            )
+        )
+        assertFalse(
+            ProviderPayload.isText(
+                """{"success":false,"message":"gone"}"""
+            )
+        )
+        // Dialogue that merely starts with a brace stays text.
+        assertTrue(ProviderPayload.isText("{Dia} membuka pintu."))
+    }
+
+    @Test
+    fun `stale cache fallback is age bounded`() {
+        val hour = 60L * 60 * 1000
+        // Fresh within TTL either way.
+        assertTrue(LiterateCache.apiCacheServable(23 * hour, false))
+        assertTrue(LiterateCache.apiCacheServable(23 * hour, true))
+        // Past TTL: only the stale-if-error path serves it.
+        assertFalse(LiterateCache.apiCacheServable(25 * hour, false))
+        assertTrue(LiterateCache.apiCacheServable(25 * hour, true))
+        assertTrue(
+            LiterateCache.apiCacheServable(
+                LiterateCache.MAX_STALE_MS, true
+            )
+        )
+        // Past the stale bound: never served, fetch error surfaces.
+        assertFalse(
+            LiterateCache.apiCacheServable(
+                LiterateCache.MAX_STALE_MS + 1, true
+            )
+        )
+        assertFalse(
+            LiterateCache.apiCacheServable(365 * 24 * hour, true)
+        )
+        // Clock moved backwards: fresh, not mass eviction.
+        assertTrue(LiterateCache.apiCacheServable(-hour, false))
+    }
 }
