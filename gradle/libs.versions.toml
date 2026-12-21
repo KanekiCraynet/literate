@@ -14,7 +14,7 @@ credentials = "1.3.0"
 googleid = "1.1.1"
 playServicesAuth = "21.2.0"
 junit = "4.13.2"
-robolectric = "4.14.1"
+robolectric = "4.16.1" # first line with SDK 36 support (4.14 caps at 35); SDK 36 tests need JDK 21, which CI/InstaBox already use
 androidxTestCore = "1.6.1"
 work = "2.9.1"
 
