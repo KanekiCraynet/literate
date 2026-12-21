@@ -155,6 +155,10 @@ update public.user_settings
 -- and writes are restricted to the owner's folder.
 -- ---------------------------------------------------------------------------
 
+do $$
+begin
+  if to_regclass('storage.buckets') is not null and to_regclass('storage.objects') is not null then
+    execute $storage$
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'profile-media', 'profile-media', true,
@@ -205,6 +209,9 @@ create policy profile_media_delete_own
     bucket_id = 'profile-media'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
+$storage$;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- Signup provisioning: the client sends username metadata with a leading
