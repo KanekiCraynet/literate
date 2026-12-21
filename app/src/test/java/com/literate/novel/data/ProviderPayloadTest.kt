@@ -255,6 +255,17 @@ class ProviderPayloadTest {
     fun `stale entry past bound is evicted on read, translation kept`() {
         val context = ApplicationProvider
             .getApplicationContext<android.content.Context>()
+        // LiterateCache binds its dirs once per process; another
+        // test class may have bound them to a different sandbox.
+        // Rebind to this context so the files below are the ones
+        // the cache actually reads and writes.
+        for (field in listOf(
+            "rootDir", "imagesDir", "apiDir", "coverMapFile"
+        )) {
+            LiterateCache.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(LiterateCache, null)
+        }
         LiterateCache.init(context)
         LiterateCache.onGateUnlocked()
         fun cacheFile(key: String): java.io.File {
