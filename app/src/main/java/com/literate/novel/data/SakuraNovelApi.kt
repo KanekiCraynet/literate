@@ -1,5 +1,7 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.FetchResult
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,11 @@ object SakuraNovelApi {
     private const val POSTS_ENDPOINT = "https://sakuranovel.id/wp-json/wp/v2/posts"
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+    private fun httpGet(url: String): FetchResult = ResilientHttp.getText(
+        url, setOf("sakuranovel.id"),
+        mapOf("Accept" to "application/json", "User-Agent" to USER_AGENT)
+    )
+
     suspend fun fetchNovels(
         page: Int = 1,
         perPage: Int = 20,
@@ -42,15 +49,8 @@ object SakuraNovelApi {
             parseCachedSeriPayload(cached, page)?.let { return@withContext it }
         }
 
-        // Fixed host (sakuranovel.id); the safe connection re-validates
-        // every redirect hop instead of following blindly.
-        val conn = SafeHttps.openSafeHttpsConnection(requestUrl) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 8000
-            c.readTimeout = 10000
-            c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", USER_AGENT)
-        } ?: run {
+        val fetch = httpGet(requestUrl)
+        if (fetch.body == null) run {
             LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
                 parseCachedSeriPayload(stale, page)?.let { return@withContext it }
             }
@@ -58,18 +58,9 @@ object SakuraNovelApi {
         }
 
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-
-                LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
-                    parseCachedSeriPayload(stale, page)?.let { return@withContext it }
-                }
-                return@withContext SakuraPageResult(emptyList(), false, 0)
-            }
-
-            val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
-            val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
-            val text = conn.inputStream.use { it.readCappedText() }
+            val total = fetch.headers["x-wp-total"]?.toIntOrNull() ?: 0
+            val totalPages = fetch.headers["x-wp-totalpages"]?.toIntOrNull() ?: 1
+            val text = fetch.body.orEmpty()
             if (text.isBlank()) {
                 return@withContext SakuraPageResult(emptyList(), false, total)
             }
@@ -90,8 +81,6 @@ object SakuraNovelApi {
                 parseCachedSeriPayload(stale, page)?.let { return@withContext it }
             }
             SakuraPageResult(emptyList(), false, 0)
-        } finally {
-            conn.disconnect()
         }
     }
 
@@ -174,30 +163,17 @@ object SakuraNovelApi {
             parseCachedChaptersPayload(cached, page, perPage)?.let { return@withContext it }
         }
 
-        // Fixed host (sakuranovel.id); the safe connection re-validates
-        // every redirect hop instead of following blindly.
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 10000
-            c.readTimeout = 14000
-            c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", USER_AGENT)
-        } ?: run {
+        val fetch = httpGet(url)
+        if (fetch.body == null) run {
             LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
                 parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
             }
             return@withContext SakuraChaptersPageResult(emptyList(), false, 0)
         }
         try {
-            if (conn.responseCode !in 200..299) {
-                LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
-                    parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
-                }
-                return@withContext SakuraChaptersPageResult(emptyList(), false, 0)
-            }
-            val total = conn.getHeaderField("X-WP-Total")?.toIntOrNull() ?: 0
-            val totalPages = conn.getHeaderField("X-WP-TotalPages")?.toIntOrNull() ?: 1
-            val text = conn.inputStream.use { it.readCappedText() }
+            val total = fetch.headers["x-wp-total"]?.toIntOrNull() ?: 0
+            val totalPages = fetch.headers["x-wp-totalpages"]?.toIntOrNull() ?: 1
+            val text = fetch.body.orEmpty()
             if (text.isBlank()) {
                 return@withContext SakuraChaptersPageResult(emptyList(), false, total)
             }
@@ -215,8 +191,6 @@ object SakuraNovelApi {
                 parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
             }
             SakuraChaptersPageResult(emptyList(), false, 0)
-        } finally {
-            conn.disconnect()
         }
     }
 
@@ -283,18 +257,8 @@ object SakuraNovelApi {
         }
 
         val url = "$POSTS_ENDPOINT?include=$postId&_fields=id,title,content"
-        // Fixed host (sakuranovel.id); the safe connection re-validates
-        // every redirect hop instead of following blindly.
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 10000
-            c.readTimeout = 14000
-            c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", USER_AGENT)
-        } ?: return@withContext null
+        val text = httpGet(url).body ?: return@withContext null
         try {
-            if (conn.responseCode !in 200..299) return@withContext null
-            val text = conn.inputStream.use { it.readCappedText() }
             if (text.isBlank()) return@withContext null
             val arr = JSONArray(text)
             val postObj = arr.optJSONObject(0) ?: return@withContext null
@@ -308,8 +272,6 @@ object SakuraNovelApi {
             throw ce
         } catch (_: Exception) {
             null
-        } finally {
-            conn.disconnect()
         }
     }
 

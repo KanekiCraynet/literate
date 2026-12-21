@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,29 +26,11 @@ object AkashicRecordsApi {
 
     private fun httpGetJson(url: String, allowedHosts: Set<String> = WP_API_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 10000
-            c.readTimeout = 15000
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", "application/json")
-        } ?: return null
-        return try {
-            val code = conn.responseCode
-            if (code in 200..299) {
-                conn.inputStream.use { it.readCappedText() }
-            } else {
-                android.util.Log.d("LITERATE_NET", "WP API HTTP $code for ${sanitizeUrlForLog(url)}")
-                null
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            android.util.Log.d("LITERATE_NET", "WP API ERR for ${sanitizeUrlForLog(url)}: ${e.javaClass.simpleName}: ${e.message}")
-            null
-        } finally {
-            conn.disconnect()
+        val result = ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json"))
+        if (result.body == null) {
+            android.util.Log.d("LITERATE_NET", "WP API ${result.failure} ${result.httpCode} for ${sanitizeUrlForLog(url)}")
         }
+        return result.body
     }
 
     suspend fun fetchChaptersForNovel(novelId: String): List<ChapterItem> = withContext(Dispatchers.IO) {

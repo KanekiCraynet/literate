@@ -2,7 +2,9 @@ package com.literate.novel.core.network
 
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
 import java.net.InetAddress
@@ -17,7 +19,8 @@ data class FetchResult(
     val body: String?,
     val httpCode: Int = 0,
     val failure: FetchFailure? = null,
-    val finalUrl: String = ""
+    val finalUrl: String = "",
+    val headers: Map<String, String> = emptyMap()
 ) {
     val ok: Boolean get() = body != null && failure == null
     fun describe(source: String): String = when (failure) {
@@ -139,7 +142,12 @@ object ResilientHttp {
         return last
     }
 
-    fun getText(url: String, allowedHosts: Set<String>): FetchResult = withRetry { _ ->
+    fun getText(
+        url: String,
+        allowedHosts: Set<String>,
+        headers: Map<String, String> = emptyMap(),
+        liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null
+    ): FetchResult = withRetry { _ ->
         var current = url
         var hops = 0
         while (true) {
@@ -147,12 +155,15 @@ object ResilientHttp {
                 return@withRetry FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = current)
             }
             val response = try {
-                client.newCall(
+                val call = client.newCall(
                     Request.Builder().url(current)
-                        .header("Accept", "application/json, text/html")
-                        .header("User-Agent", "Literate/1.3 (github.com/KanekiCraynet/literate)")
+                        .header("Accept", headers["Accept"] ?: "application/json, text/html")
+                        .header("User-Agent", headers["User-Agent"] ?: "Literate/1.3 (github.com/KanekiCraynet/literate)")
+                        .apply { headers.forEach { (k, v) -> if (k != "Accept" && k != "User-Agent") header(k, v) } }
                         .build()
-                ).execute()
+                )
+                liveCall?.set(call)
+                call.execute()
             } catch (e: IOException) {
                 return@withRetry FetchResult(null, failure = classify(e), finalUrl = current)
             }
@@ -196,10 +207,114 @@ object ResilientHttp {
                 if (looksLikeBlockPage(body)) {
                     return@withRetry FetchResult(null, resp.code, FetchFailure.BLOCK_PAGE, current)
                 }
-                return@withRetry FetchResult(body, resp.code, null, current)
+                return@withRetry FetchResult(body, resp.code, null, current, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
             }
         }
         @Suppress("UNREACHABLE_CODE")
         FetchResult(null, failure = FetchFailure.NETWORK)
+    }
+
+    /** Binary variant for image CDNs on an allowlisted host: same DoH
+     *  fallback and retry, body capped at 10 MB. Returns null on any
+     *  failure so callers keep their existing fallback path. */
+    /** POST variant (JSON body) with the same DoH fallback; no retry,
+     *  the caller decides whether repeating the POST is safe. */
+    fun postText(url: String, allowedHosts: Set<String>, jsonBody: String, headers: Map<String, String> = emptyMap()): FetchResult {
+        if (!isAllowedUrl(url, allowedHosts)) return FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = url)
+        val response = try {
+            client.newCall(
+                Request.Builder().url(url)
+                    .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("Accept", headers["Accept"] ?: "application/json, text/html")
+                    .header("User-Agent", headers["User-Agent"] ?: "Literate/1.3 (github.com/KanekiCraynet/literate)")
+                    .apply { headers.forEach { (k, v) -> if (k != "Accept" && k != "User-Agent") header(k, v) } }
+                    .build()
+            ).execute()
+        } catch (e: IOException) {
+            return FetchResult(null, failure = classify(e), finalUrl = url)
+        }
+        return response.use { resp ->
+            val body = try {
+                resp.body?.byteStream()?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n == -1) break
+                        total += n
+                        if (total > 10L * 1024 * 1024) throw IOException("body too large")
+                        out.write(buf, 0, n)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                }
+            } catch (e: IOException) {
+                return@use FetchResult(null, resp.code, classify(e), url)
+            }
+            if (resp.code !in 200..299) FetchResult(null, resp.code, FetchFailure.HTTP, url)
+            else if (body.isNullOrBlank()) FetchResult(null, resp.code, FetchFailure.EMPTY, url)
+            else FetchResult(body, resp.code, null, url, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
+        }
+    }
+
+    @Volatile var lastBytesFailure: String? = null
+        private set
+
+    fun getBytes(url: String, allowedHosts: Set<String>, referer: String? = null): ByteArray? {
+        repeat(2) { attempt ->
+            var current = url
+            var hops = 0
+            while (true) {
+                if (!isAllowedUrl(current, allowedHosts)) return null
+                val response = try {
+                    client.newCall(
+                        Request.Builder().url(current)
+                            .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                            .apply { if (referer != null) header("Referer", referer) }
+                            .build()
+                    ).execute()
+                } catch (e: IOException) {
+                    lastBytesFailure = "${classify(e)} ${e.javaClass.simpleName}"
+                    break
+                }
+                var redirected = false
+                val bytes = response.use { resp ->
+                    if (resp.code in 300..399) {
+                        val location = resp.header("Location")
+                        if (location.isNullOrBlank() || hops >= 5) return null
+                        hops++
+                        redirected = true
+                        current = try {
+                            java.net.URL(java.net.URL(current), location).toString()
+                        } catch (_: Exception) { return null }
+                        return@use null
+                    }
+                    if (resp.code !in 200..299) {
+                        lastBytesFailure = "HTTP ${resp.code}"
+                        return@use null
+                    }
+                    try {
+                        resp.body?.byteStream()?.use { stream ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = stream.read(buf)
+                                if (n == -1) break
+                                total += n
+                                if (total > 10L * 1024 * 1024) throw IOException("body too large")
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                    } catch (_: IOException) { null }
+                }
+                if (bytes != null) return bytes
+                if (!redirected) break
+            }
+            if (attempt == 0) Thread.sleep(350)
+        }
+        return null
     }
 }

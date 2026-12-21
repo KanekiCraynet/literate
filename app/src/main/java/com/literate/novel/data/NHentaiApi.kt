@@ -1,7 +1,6 @@
 package com.literate.novel.data
 
-import com.literate.novel.core.network.SafeHttps
-import kotlinx.coroutines.CancellationException
+import com.literate.novel.core.network.ResilientHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -18,29 +17,28 @@ import java.net.URLEncoder
  */
 object NHentaiApi {
     private const val API_BASE = "https://nhentai.net/api/v2"
-    private const val THUMB_BASE = "https://t1.nhentai.net"
-    private const val IMAGE_BASE = "https://i1.nhentai.net"
-    private const val USER_AGENT = "Literate/1.3 (github.com/KanekiCraynet/literate)"
+    // CDN shards verified live 21 Dec 2026: i1-i4 / t1-t4 answer,
+    // i5/t5 do not resolve. Spreading pages and covers across shards
+    // avoids the per-host connection queue that made reader pages load
+    // one slow lane at a time.
+    internal val IMAGE_HOSTS = listOf("i1", "i2", "i3", "i4")
+    internal val THUMB_HOSTS = listOf("t1", "t2", "t3", "t4")
+    private val apiHosts = setOf("nhentai.net")
 
+    internal fun imageUrl(path: String, index: Int): String =
+        "https://${IMAGE_HOSTS[Math.floorMod(index, IMAGE_HOSTS.size)]}.nhentai.net/${path.trimStart('/')}"
+
+    internal fun thumbUrl(path: String, seed: String): String =
+        "https://${THUMB_HOSTS[Math.floorMod(seed.hashCode(), THUMB_HOSTS.size)]}.nhentai.net/${path.trimStart('/')}"
+
+    // ResilientHttp: system DNS first, DoH fallback when the ISP blocks
+    // nhentai.net resolution, bounded retry on transient failures.
+    // The old SafeHttps path had neither, so a blocked/slow resolver
+    // stalled detail for the full 9s+14s timeouts with no fallback.
     private fun httpGetJson(url: String): JSONObject? {
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 14000
-            c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", USER_AGENT)
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                JSONObject(conn.inputStream.use { it.readCappedText() })
-            } else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        val result = ResilientHttp.getText(url, apiHosts)
+        val body = result.body ?: return null
+        return runCatching { JSONObject(body) }.getOrNull()
     }
 
     private fun cachedJson(cacheKey: String, url: String): JSONObject? {
@@ -91,7 +89,7 @@ object NHentaiApi {
                     title = title,
                     type = ComicType.MANGA,
                     path = "https://nhentai.net/g/$id/",
-                    coverUrl = if (thumb.startsWith("http")) thumb else "$THUMB_BASE/$thumb",
+                    coverUrl = if (thumb.startsWith("http")) thumb else thumbUrl(thumb, id),
                     status = "Completed",
                     genres = listOf("18+"),
                     synopsis = "",
@@ -123,7 +121,7 @@ object NHentaiApi {
 
         val coverPath = json.optJSONObject("cover")?.optString("path").orEmpty()
         comic.copy(
-            coverUrl = if (coverPath.isNotBlank()) "$THUMB_BASE/$coverPath" else comic.coverUrl,
+            coverUrl = if (coverPath.isNotBlank()) thumbUrl(coverPath, id) else comic.coverUrl,
             genres = parsedGenres,
             chapters = listOf(
                 ComicChapter(number = 1, title = "Chapter 1", path = "nh_ch_$id")
@@ -140,7 +138,7 @@ object NHentaiApi {
         val result = ArrayList<String>()
         for (i in 0 until pages.length()) {
             val path = pages.optJSONObject(i)?.optString("path")?.trim().orEmpty()
-            if (path.isNotBlank()) result.add("$IMAGE_BASE/$path")
+            if (path.isNotBlank()) result.add(imageUrl(path, i))
         }
         result
     }

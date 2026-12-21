@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -66,24 +67,7 @@ object ScribdApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 10000
-            c.readTimeout = 15000
-            c.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-            )
-            c.setRequestProperty("Accept", "*/*")
-        } ?: return null
-        return try {
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.use { it.readCappedText() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        return ResilientHttp.getText(url, allowedHosts, mapOf("Accept" to "*/*")).body
     }
 
     private fun getPageJsonpUrls(docId: String): Map<Int, String> {
@@ -293,19 +277,9 @@ object ScribdApi {
         // accepted (the caller also filters on "scribdassets.com/", which
         // is a substring match and must not be trusted on its own).
         if (!isAllowedHost(url, ASSET_HOSTS)) return false
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 8000
-            c.readTimeout = 10000
-            c.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-            )
-        } ?: return false
+        val bytes = ResilientHttp.getBytes(url, ASSET_HOSTS) ?: return false
         return try {
-            if (conn.responseCode !in 200..299) return false
             val opts = BitmapFactory.Options().apply { inSampleSize = 16 }
-            val bytes = conn.inputStream.use { it.readCappedBytes() }
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return false
             try {
                 val w = bmp.width
@@ -327,8 +301,6 @@ object ScribdApi {
             }
         } catch (_: Exception) {
             false
-        } finally {
-            conn.disconnect()
         }
     }
 

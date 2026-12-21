@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import com.literate.novel.data.source.ComicSourceRegistry
 import kotlinx.coroutines.CancellationException
@@ -16,25 +17,7 @@ object KeiyoushiComicApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 14000
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            c.setRequestProperty("Referer", "$WEB_BASE/")
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { it.readCappedText() }
-            } else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        return ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html,application/xhtml+xml", "Referer" to "$WEB_BASE/")).body
     }
 
     suspend fun fetchCatalog(
