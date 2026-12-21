@@ -3,115 +3,209 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Literate — Baca Novel & Komik di Android</title>
+<title>Literate — Baca Novel &amp; Komik di Android</title>
 <meta name="description" content="Literate adalah aplikasi Android untuk membaca novel, light novel, manga, manhwa, manhua, dan webtoon, dengan terjemahan Bahasa Indonesia, mode offline, dan sinkronisasi koleksi.">
 <link rel="icon" href="assets/icon.png">
 <style>
-:root{--bg:#0b0e13;--panel:#131922;--line:#232d3d;--text:#e8edf4;--muted:#9aa7ba;--accent:#38bdf8;--accent2:#818cf8}
+:root{
+ --ink:#07090c; --ink2:#0d1117; --paper:#ece7dd; --dim:#a49d8f; --faint:#6d675c;
+ --line:#262b33; --accent:#4cc3ff; --accent-ink:#04121d;
+ --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;
+ --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
 *{box-sizing:border-box;margin:0}
-body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6}
-.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
-header{display:flex;align-items:center;gap:12px;padding:20px 0}
-header img{width:44px;height:44px;border-radius:11px}
-header b{font-size:20px;letter-spacing:.14em}
-header nav{margin-left:auto;display:flex;gap:18px}
-header a{color:var(--muted);text-decoration:none;font-size:15px}
-header a:hover{color:var(--text)}
-.hero{padding:56px 0 40px;text-align:center}
-.hero .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:4px 14px;color:var(--muted);font-size:13px;margin-bottom:22px}
-.hero h1{font-size:clamp(34px,7vw,58px);line-height:1.12;font-weight:800}
-.hero h1 span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero p{color:var(--muted);font-size:clamp(16px,2.6vw,19px);max-width:640px;margin:20px auto 32px}
-.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
-.btn{display:inline-block;padding:14px 28px;border-radius:14px;font-weight:700;text-decoration:none;font-size:16px}
-.btn-main{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#081018}
-.btn-ghost{border:1px solid var(--line);color:var(--text)}
-.hero small{display:block;margin-top:16px;color:var(--muted);font-size:13.5px}
-.hero small a{color:var(--accent)}
-section{padding:44px 0}
-h2{font-size:clamp(24px,4.5vw,32px);margin-bottom:8px}
-.sub{color:var(--muted);margin-bottom:28px;max-width:620px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px}
-.card h3{font-size:17px;margin-bottom:8px}
-.card p{color:var(--muted);font-size:15px}
-.sources{display:flex;flex-wrap:wrap;gap:10px}
-.chip{border:1px solid var(--line);border-radius:999px;padding:6px 16px;font-size:14px;color:var(--muted)}
-.download{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:32px 26px;text-align:center}
-.download p{color:var(--muted);max-width:560px;margin:10px auto 24px}
-.variants{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:18px}
-.variants a{color:var(--muted);font-size:14px}
-footer{border-top:1px solid var(--line);padding:28px 0 40px;color:var(--muted);font-size:14px;display:flex;gap:18px;flex-wrap:wrap}
-footer a{color:var(--muted)}
-@media(max-width:560px){header nav a:first-child{display:none}.hero{padding-top:36px}}
+html{scroll-behavior:smooth}
+body{background:var(--ink);color:var(--paper);font-family:var(--sans);line-height:1.65;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+::selection{background:var(--accent);color:var(--accent-ink)}
+header{display:flex;align-items:baseline;gap:14px;padding:26px 0 18px;border-bottom:1px solid var(--line)}
+header img{width:34px;height:34px;border-radius:8px;align-self:center}
+.wordmark{font-family:var(--serif);font-size:26px;font-weight:700}
+.wordmark em{font-style:normal;color:var(--accent)}
+.edition{color:var(--faint);font-size:13px}
+header nav{margin-left:auto;display:flex;gap:26px;font-size:14.5px}
+header nav a{color:var(--dim);text-decoration:none}
+header nav a:hover{color:var(--paper)}
+.hero{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:56px;padding:72px 0 64px;align-items:start}
+.kicker{color:var(--accent);font-size:13px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;margin-bottom:22px}
+h1{font-family:var(--serif);font-weight:700;font-size:clamp(44px,6.4vw,84px);line-height:1.02;letter-spacing:-.015em}
+h1 .thin{display:block;font-weight:400;font-style:italic;color:var(--dim);font-size:.62em;line-height:1.15;margin-top:10px}
+.lede{color:var(--dim);font-size:18px;max-width:34em;margin:28px 0 36px}
+.lede strong{color:var(--paper);font-weight:600}
+.cta{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.btn{display:inline-block;padding:15px 30px;font-weight:700;font-size:16px;text-decoration:none;border-radius:4px}
+.btn-main{background:var(--accent);color:var(--accent-ink)}
+.btn-main:hover{background:#74d0ff}
+.btn-line{border:1px solid var(--line);color:var(--paper)}
+.btn-line:hover{border-color:var(--dim)}
+.hero-note{color:var(--faint);font-size:13.5px;margin-top:18px;max-width:36em}
+.hero-note a{color:var(--accent)}
+.shelf{padding-top:8px}
+.shelf figure{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.shelf img{width:100%;aspect-ratio:3/4.2;object-fit:cover;border-radius:3px;display:block;background:var(--ink2)}
+.shelf img:nth-child(2){transform:translateY(26px)}
+.shelf img:nth-child(3){transform:translateY(52px)}
+.shelf figcaption{grid-column:1/-1;margin-top:64px;color:var(--faint);font-size:13px;border-top:1px solid var(--line);padding-top:12px}
+.shelf figcaption b{color:var(--dim);font-weight:600}
+section{padding:64px 0;border-top:1px solid var(--line)}
+.sec-head{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;margin-bottom:44px;align-items:baseline}
+h2{font-family:var(--serif);font-size:clamp(30px,4vw,44px);font-weight:700;line-height:1.1;letter-spacing:-.01em}
+.sec-head p{color:var(--dim);font-size:16.5px;max-width:36em}
+.toc{list-style:none}
+.toc li{display:grid;grid-template-columns:64px minmax(0,4fr) minmax(0,7fr);gap:28px;padding:26px 0;border-top:1px solid var(--line);align-items:baseline}
+.toc li:last-child{border-bottom:1px solid var(--line)}
+.toc .no{font-family:var(--serif);font-style:italic;color:var(--accent);font-size:20px}
+.toc h3{font-family:var(--serif);font-size:23px;font-weight:700;line-height:1.25}
+.toc p{color:var(--dim);font-size:15.5px;max-width:42em}
+.index{display:grid;grid-template-columns:repeat(3,1fr);gap:0 56px}
+.index div{border-top:1px solid var(--line);padding:18px 0 22px}
+.index h3{font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin-bottom:12px}
+.index ul{list-style:none}
+.index li{font-family:var(--serif);font-size:19px;padding:3px 0}
+.index li span{color:var(--faint);font-family:var(--sans);font-size:13px;margin-left:8px}
+.dl-rows{border-top:1px solid var(--line)}
+.dl-row{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr) auto;gap:28px;align-items:center;padding:24px 0;border-bottom:1px solid var(--line)}
+.dl-row h3{font-family:var(--serif);font-size:22px;font-weight:700}
+.dl-row h3 .tag{font-family:var(--sans);font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-left:10px;vertical-align:2px}
+.dl-row p{color:var(--dim);font-size:14.5px}
+.dl-note{color:var(--faint);font-size:14px;margin-top:20px;max-width:52em}
+.dl-note a{color:var(--accent)}
+footer{border-top:1px solid var(--line);padding:34px 0 52px;display:flex;gap:28px;flex-wrap:wrap;align-items:baseline;color:var(--faint);font-size:14px}
+footer .wordmark{font-size:20px;color:var(--paper)}
+footer nav{margin-left:auto;display:flex;gap:24px}
+footer a{color:var(--dim);text-decoration:none}
+footer a:hover{color:var(--paper)}
+@media(max-width:860px){
+ .hero{grid-template-columns:1fr;gap:44px;padding:48px 0 52px}
+ .sec-head{grid-template-columns:1fr;gap:14px}
+ .toc li{grid-template-columns:44px 1fr;gap:6px 18px}
+ .toc p{grid-column:2}
+ .index{grid-template-columns:1fr}
+ .dl-row{grid-template-columns:1fr auto;gap:8px 20px}
+ .dl-row p{grid-column:1}
+ .dl-row .btn{grid-row:1/3;grid-column:2}
+ .edition{display:none}
+ header nav{gap:18px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <header>
-  <img src="assets/icon.png" alt="Ikon Literate">
-  <b>LITERATE</b>
+  <img src="assets/icon.png" alt="Ikon Literate" width="34" height="34">
+  <span class="wordmark">Literate<em>.</em></span>
+  <span class="edition">Edisi Android · v1.3.14</span>
   <nav>
-    <a href="#fitur">Fitur</a>
+    <a href="#isi">Isi</a>
+    <a href="#sumber">Sumber</a>
     <a href="#unduh">Unduh</a>
     <a href="https://github.com/KanekiCraynet/literate">GitHub</a>
   </nav>
 </header>
 
 <div class="hero">
-  <span class="badge">v1.3.14 · Android 7.0+</span>
-  <h1>Novel & komik,<br><span>satu aplikasi baca.</span></h1>
-  <p>Literate mengumpulkan katalog novel, light novel, manga, manhwa, manhua, dan webtoon dari banyak sumber, menerjemahkan chapter ke Bahasa Indonesia, dan menyimpan progres bacamu, online maupun offline.</p>
-  <div class="cta">
-    <a class="btn btn-main" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-armeabi-v7a.apk">Unduh APK</a>
-    <a class="btn btn-ghost" href="https://github.com/KanekiCraynet/literate">Lihat di GitHub</a>
+  <div>
+    <p class="kicker">Novel · Light novel · Manga · Manhwa · Manhua · Webtoon</p>
+    <h1>Satu rak untuk semua bacaanmu.<span class="thin">Diterjemahkan, tersimpan, lanjut kapan saja.</span></h1>
+    <p class="lede">Literate mengumpulkan katalog dari <strong>banyak sumber</strong> ke satu aplikasi Android, menerjemahkan chapter ke <strong>Bahasa Indonesia</strong>, dan mencatat progres bacamu per chapter, online maupun offline.</p>
+    <div class="cta">
+      <a class="btn btn-main" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-armeabi-v7a.apk">Unduh APK v1.3.14</a>
+      <a class="btn btn-line" href="https://github.com/KanekiCraynet/literate">Kode sumber</a>
+    </div>
+    <p class="hero-note">Gratis dan open source (Apache-2.0), Android 7.0 ke atas. Tombol di atas untuk HP 32-bit; HP 64-bit dan universal ada di <a href="#unduh">bagian unduh</a>.</p>
   </div>
-  <small>Gratis dan open source (Apache-2.0). Tombol di atas untuk HP 32-bit; varian lain di <a href="#unduh">bagian unduh</a>.</small>
+  <div class="shelf">
+    <figure>
+      <img src="assets/covers/lotm.jpg" alt="Sampul Lord of the Mysteries" width="360" height="480" fetchpriority="high">
+      <img src="assets/covers/orv.jpg" alt="Sampul Omniscient Reader" width="360" height="509">
+      <img src="assets/covers/sololeveling.jpg" alt="Sampul Solo Leveling" width="352" height="520">
+      <figcaption><b>Dari rak bawaan aplikasi.</b> Sampul seri populer yang sudah ada di katalog Literate sejak pertama dibuka.</figcaption>
+    </figure>
+  </div>
 </div>
 
-<section id="fitur">
-  <h2>Dibuat untuk dibaca lama</h2>
-  <p class="sub">Bukan sekadar penampil chapter. Progres, koleksi, dan terjemahan diatur supaya kamu tinggal lanjut membaca.</p>
-  <div class="grid">
-    <div class="card"><h3>Reader novel & komik</h3><p>Chapter menyambung tanpa putus, posisi scroll dipulihkan, font bisa diganti. Progres tercatat per chapter dan seri ditandai selesai saat chapter terakhir tamat.</p></div>
-    <div class="card"><h3>Terjemahan Indonesia</h3><p>Chapter diterjemahkan ke Bahasa Indonesia langsung di perangkat dengan ML Kit, plus jalur cloud untuk hasil instan saat online.</p></div>
-    <div class="card"><h3>Mode offline</h3><p>Unduh chapter novel dan komik ke penyimpanan lokal, baca tanpa koneksi. Folder unduhan bisa kamu pilih sendiri.</p></div>
-    <div class="card"><h3>Koleksi tersinkron</h3><p>Masuk dengan Google atau email untuk menyinkronkan koleksi, progres, dan profil antar perangkat. Tanpa akun pun bisa, mode tamu tetap penuh.</p></div>
-    <div class="card"><h3>Gerak usia 18+</h3><p>Sumber dewasa terkunci sampai tanggal lahir terverifikasi di server. Katalog, pencarian, dan reader menghormati gerbangnya.</p></div>
-    <div class="card"><h3>Update bertanda tangan</h3><p>Aplikasi memeriksa GitHub Releases dan hanya memasang APK yang nama paket dan sertifikat tanda tangannya cocok dengan yang terpasang.</p></div>
+<section id="isi">
+  <div class="sec-head">
+    <h2>Daftar isi</h2>
+    <p>Bukan sekadar penampil chapter. Progres, koleksi, dan terjemahan diatur supaya kamu tinggal lanjut membaca dari halaman terakhir.</p>
   </div>
+  <ol class="toc">
+    <li><span class="no">01</span><h3>Reader novel &amp; komik</h3><p>Chapter menyambung tanpa putus, posisi scroll dipulihkan, font bisa diganti. Progres tercatat per chapter dan seri ditandai selesai saat chapter terakhir tamat.</p></li>
+    <li><span class="no">02</span><h3>Terjemahan Indonesia</h3><p>Chapter diterjemahkan ke Bahasa Indonesia langsung di perangkat dengan ML Kit, plus jalur cloud untuk hasil instan saat online.</p></li>
+    <li><span class="no">03</span><h3>Mode offline</h3><p>Unduh chapter novel dan komik ke penyimpanan lokal, baca tanpa koneksi. Folder unduhan bisa kamu pilih sendiri.</p></li>
+    <li><span class="no">04</span><h3>Koleksi tersinkron</h3><p>Masuk dengan Google atau email untuk menyinkronkan koleksi, progres, dan profil antar perangkat. Tanpa akun pun bisa, mode tamu tetap penuh.</p></li>
+    <li><span class="no">05</span><h3>Gerbang usia 18+</h3><p>Sumber dewasa terkunci sampai tanggal lahir terverifikasi di server. Katalog, pencarian, dan reader menghormati gerbangnya.</p></li>
+    <li><span class="no">06</span><h3>Update bertanda tangan</h3><p>Aplikasi memeriksa GitHub Releases dan hanya memasang APK yang nama paket dan sertifikat tanda tangannya cocok dengan yang terpasang.</p></li>
+  </ol>
 </section>
 
-<section>
-  <h2>Sumber katalog</h2>
-  <p class="sub">Katalog digabung dari banyak sumber dan diperbarui berkala. Ketersediaan tiap sumber mengikuti situs asalnya.</p>
-  <div class="sources">
-    <span class="chip">KomikIndo</span><span class="chip">Shinigami</span><span class="chip">Kiryuu</span>
-    <span class="chip">Ikiru</span><span class="chip">BacaKomik</span><span class="chip">MangaPill</span>
-    <span class="chip">WeebCentral</span><span class="chip">Webtoons ID</span><span class="chip">Wurmz</span>
-    <span class="chip">SakuraNovel</span><span class="chip">NovelFire</span><span class="chip">Syosetsu</span>
-    <span class="chip">AkashicRecords</span><span class="chip">ZeroKaito</span><span class="chip">Umineko</span>
+<section id="sumber">
+  <div class="sec-head">
+    <h2>Indeks sumber</h2>
+    <p>Katalog digabung dari sumber-sumber berikut dan diperbarui berkala. Ketersediaan tiap sumber mengikuti situs asalnya.</p>
   </div>
-</section>
-
-<section id="unduh">
-  <div class="download">
-    <h2>Unduh Literate v1.3.14</h2>
-    <p>Pilih varian sesuai HP kamu. Ragu? Ambil universal, ukurannya lebih besar tapi jalan di semua arsitektur. Semua APK ditandatangani kunci rilis yang sama.</p>
-    <a class="btn btn-main" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14.apk">APK Universal</a>
-    <div class="variants">
-      <a href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-armeabi-v7a.apk">32-bit (armeabi-v7a)</a>
-      <a href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-arm64-v8a.apk">64-bit (arm64-v8a)</a>
-      <a href="https://github.com/KanekiCraynet/literate/releases/latest">Semua rilis</a>
+  <div class="index">
+    <div>
+      <h3>Komik</h3>
+      <ul>
+        <li>KomikIndo</li><li>Shinigami</li><li>Kiryuu</li><li>Ikiru</li>
+        <li>BacaKomik</li><li>MangaPill</li><li>WeebCentral</li>
+        <li>Webtoons ID</li><li>Wurmz</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Novel</h3>
+      <ul>
+        <li>SakuraNovel</li><li>NovelFire</li><li>Syosetsu</li>
+        <li>AkashicRecords</li><li>ZeroKaito</li><li>Umineko</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Catatan</h3>
+      <ul>
+        <li>Sumber dewasa<span>terkunci gerbang 18+</span></li>
+        <li>Katalog gabungan<span>diurutkan dari update terbaru</span></li>
+        <li>Cache lokal<span>katalog tampil seketika</span></li>
+      </ul>
     </div>
   </div>
 </section>
 
+<section id="unduh">
+  <div class="sec-head">
+    <h2>Unduh edisi terbaru</h2>
+    <p>Versi 1.3.14, dirilis dari GitHub Releases. Pilih varian sesuai arsitektur HP-mu; kalau ragu, ambil universal.</p>
+  </div>
+  <div class="dl-rows">
+    <div class="dl-row">
+      <h3>armeabi-v7a<span class="tag">HP 32-bit</span></h3>
+      <p>Untuk HP lama 32-bit, misalnya Galaxy A10s.</p>
+      <a class="btn btn-main" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-armeabi-v7a.apk">Unduh</a>
+    </div>
+    <div class="dl-row">
+      <h3>arm64-v8a<span class="tag">HP 64-bit</span></h3>
+      <p>Untuk kebanyakan HP Android keluaran 2018 ke atas.</p>
+      <a class="btn btn-line" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-arm64-v8a.apk">Unduh</a>
+    </div>
+    <div class="dl-row">
+      <h3>Universal</h3>
+      <p>Satu berkas untuk semua arsitektur, ukuran paling besar.</p>
+      <a class="btn btn-line" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14.apk">Unduh</a>
+    </div>
+  </div>
+  <p class="dl-note">Semua varian ditandatangani kunci rilis yang sama dan bisa diverifikasi lewat <a href="https://github.com/KanekiCraynet/literate/releases/tag/v1.3.14">halaman rilis v1.3.14</a>, termasuk berkas SHA256SUMS. Memasang APK dari luar Play Store butuh izin instal dari browser atau file manager.</p>
+</section>
+
 <footer>
-  <span>© 2026 Literate · Apache-2.0</span>
-  <a href="privacy.html">Kebijakan Privasi</a>
-  <a href="https://github.com/KanekiCraynet/literate">GitHub</a>
-  <span>Konten berasal dari sumber pihak ketiga; hak cipta milik pemiliknya masing-masing.</span>
+  <span class="wordmark">Literate<em>.</em></span>
+  <span>Open source, Apache-2.0.</span>
+  <nav>
+    <a href="https://github.com/KanekiCraynet/literate">GitHub</a>
+    <a href="https://github.com/KanekiCraynet/literate/releases">Rilis</a>
+    <a href="privacy.html">Kebijakan privasi</a>
+  </nav>
 </footer>
 </div>
 </body>
