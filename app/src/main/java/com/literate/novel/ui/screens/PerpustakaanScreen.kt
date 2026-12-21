@@ -34,6 +34,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.data.ComicItem
+import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.Novel
 import com.literate.novel.ui.components.CollectionGridItem
 import com.literate.novel.ui.components.LiterateIcons
@@ -111,6 +112,34 @@ fun PerpustakaanScreen(
                 fontSize = 13.sp
             )
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // Local cap dropped oldest entries: say so, with a
+        // dismiss, instead of losing progress/meta silently.
+        GuestStorage.capDropNotice?.let { notice ->
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CardDark,
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = notice,
+                            color = TextPrimary,
+                            fontSize = 13.sp
+                        )
+                        TextButton(
+                            onClick = {
+                                GuestStorage.dismissCapDropNotice()
+                            }
+                        ) {
+                            Text("Mengerti")
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
         }
 
         item {

@@ -3,6 +3,7 @@ package com.literate.novel.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -127,5 +128,35 @@ class GuestStorageCapsTest {
         val again = GuestStorage.loadBookmarkedComicMetas()
         assertEquals(150, again.size)
         assertEquals("m1", again.first().id)
+    }
+
+    @Test
+    fun `cap drop is announced, persisted, and dismissible`() {
+        // Under the cap: no notice.
+        GuestStorage.replaceAllComicProgress(
+            (1..10).map { entry("c$it", it.toLong()) }
+        )
+        assertNull(GuestStorage.capDropNotice)
+
+        // Past the cap: oldest dropped AND the user is told.
+        GuestStorage.replaceAllComicProgress(
+            (1..505).map { entry("c$it", it.toLong()) }
+        )
+        assertEquals(500, GuestStorage.loadAllComicProgress().size)
+        val notice = GuestStorage.capDropNotice
+        assertTrue(notice != null && notice.contains("5 progres"))
+
+        // Meta cap announces too.
+        GuestStorage.dismissCapDropNotice()
+        assertNull(GuestStorage.capDropNotice)
+        GuestStorage.saveBookmarkedComicMetas(
+            (1..1003).map { meta("m$it") }
+        )
+        assertEquals(1000, GuestStorage.loadBookmarkedComicMetas().size)
+        assertTrue(
+            GuestStorage.capDropNotice?.contains("3 data komik") == true
+        )
+        GuestStorage.dismissCapDropNotice()
+        assertNull(GuestStorage.capDropNotice)
     }
 }
