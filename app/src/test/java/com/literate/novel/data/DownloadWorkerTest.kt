@@ -476,10 +476,10 @@ class DownloadWorkerTest {
                 DownloadCancelReceiver.ACTION_CANCEL_DOWNLOAD
             ).putExtra(DownloadCancelReceiver.EXTRA_WORK_KEY, key)
             DownloadCancelReceiver().onReceive(context, intent)
-            assertTrue(
-                "notification cancel must mark the key cancelling",
-                DownloadManager.isCancelling(key)
-            )
+            // No isCancelling assertion here: the observer may
+            // clear the marker on the terminal snapshot before
+            // this line runs. The re-download below is the
+            // behavior the marker exists for.
             assertFalse(DownloadManager.activeDownloads[key] == true)
 
             // Immediate re-download: REPLACE, not swallowed by KEEP.

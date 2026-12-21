@@ -26,7 +26,20 @@ class DownloadCancelReceiver : BroadcastReceiver() {
         // broadcast; DownloadManager needs its context (and the
         // observer) before it can cancel anything.
         DownloadManager.init(context)
-        DownloadManager.cancelWorkKey(key)
+        val operation = DownloadManager.cancelWorkKey(key)
+        if (operation != null) {
+            // Keep the process alive until WorkManager commits
+            // the cancellation: onReceive returning lets the
+            // system stop a process whose worker is in retry
+            // backoff (no foreground service then), and the
+            // keyed work would resume despite the Batal tap.
+            val pending = goAsync()
+            operation.result.addListener(
+                { pending.finish() },
+                androidx.core.content.ContextCompat
+                    .getMainExecutor(context)
+            )
+        }
     }
 
     companion object {

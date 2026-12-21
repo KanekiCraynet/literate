@@ -688,18 +688,22 @@ object DownloadManager {
      * KEEP and the observer could resurrect the stale RUNNING
      * state (21 Dec 2026 re-check).
      */
-    internal fun cancelWorkKey(key: String) {
-        val ctx = appContext ?: return
+    internal fun cancelWorkKey(
+        key: String
+    ): androidx.work.Operation? {
+        val ctx = appContext ?: return null
         // Mark before cancelling: the observer may still deliver
         // a RUNNING snapshot, and an immediate re-download must
         // REPLACE instead of being kept-away (see enqueue).
         cancellingKeys += key
-        WorkManager.getInstance(ctx).cancelUniqueWork(key)
+        val operation =
+            WorkManager.getInstance(ctx).cancelUniqueWork(key)
         // Clear optimistically; the observer confirms on CANCELLED.
         // A worker mid-swap keeps its integrity guarantees: staging
         // is discarded, any previous good copy stays untouched.
         activeDownloads.remove(key)
         downloadProgress.remove(key)
+        return operation
     }
 
     private suspend fun scanExistingDownloads() {
