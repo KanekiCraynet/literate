@@ -297,7 +297,12 @@ object LiterateCache {
     fun writeTextAtomically(file: File, text: String): Boolean =
         writeFileAtomically(file, text.toByteArray(Charsets.UTF_8))
 
-    fun getBitmapFromRam(key: String): Bitmap? = ramImages.get(key)
+    fun getBitmapFromRam(key: String): Bitmap? =
+        // Read side of the gate-lock purge: deletion is async,
+        // so adult entries must stop being served the moment the
+        // purge starts, not when the files happen to be gone.
+        if (adultWriteBlocked(isAdultImageKey(key))) null
+        else ramImages.get(key)
 
     @Suppress("DEPRECATION")
     fun trimMemory(level: Int) {
@@ -314,6 +319,7 @@ object LiterateCache {
     }
 
     fun getBitmapFromDisk(key: String): Bitmap? {
+        if (adultWriteBlocked(isAdultImageKey(key))) return null
         ramImages.get(key)?.let { return it }
         val dir = imagesDir ?: return null
         val file = File(dir, "${md5(key)}.jpg")
@@ -387,7 +393,9 @@ object LiterateCache {
     }
 
     fun getCachedCoverUrl(titleKey: String): String? =
-        coverUrlMap[titleKey]?.takeIf { it.isNotBlank() }
+        coverUrlMap[titleKey]?.takeIf {
+            it.isNotBlank() && !adultWriteBlocked(isAdultImageKey(it))
+        }
 
     fun putCachedCoverUrl(titleKey: String, url: String) {
         if (url.isBlank()) return
@@ -427,6 +435,10 @@ object LiterateCache {
     }
 
     fun getCachedApiResponse(cacheKey: String, allowExpired: Boolean = false): String? {
+        // Adult entries stop being served as soon as a gate-lock
+        // purge starts; the async file deletion catching up must
+        // not be a window where a locked session reads them.
+        if (adultWriteBlocked(isAdultApiCacheKey(cacheKey))) return null
         val dir = apiDir ?: return null
         val file = File(dir, "${md5(cacheKey)}.json")
         if (!file.exists()) return null
@@ -554,7 +566,17 @@ object LiterateCache {
         clearAll()
     }
 
+    /**
+     * Test seam: when set, clearAll runs this before deleting
+     * anything, so a test can hold the async purge open and
+     * prove adult reads are blocked while files still exist.
+     * Always null in production.
+     */
+    @Volatile
+    internal var clearAllBarrierForTest: (() -> Unit)? = null
+
     fun clearAll() {
+        clearAllBarrierForTest?.invoke()
         ramImages.evictAll()
         coverUrlMap.clear()
         try {
