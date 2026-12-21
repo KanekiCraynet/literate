@@ -1,6 +1,7 @@
 package com.literate.novel.data
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -246,5 +247,70 @@ class ProviderPayloadTest {
         )
         // Clock moved backwards: fresh, not mass eviction.
         assertTrue(LiterateCache.apiCacheServable(-hour, false))
+    }
+
+    @Test
+    fun `stale entry past bound is evicted on read, translation kept`() {
+        val context = ApplicationProvider
+            .getApplicationContext<android.content.Context>()
+        LiterateCache.init(context)
+        LiterateCache.onGateUnlocked()
+        fun cacheFile(key: String): java.io.File {
+            val md5 = java.security.MessageDigest.getInstance("MD5")
+                .digest(key.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            return java.io.File(
+                context.cacheDir, "literate_cache/api/$md5.json"
+            )
+        }
+        val day = 24L * 60 * 60 * 1000
+        val old = System.currentTimeMillis() - 8 * day
+
+        // Provider entry 8 days old: stale read evicts it.
+        LiterateCache.putCachedApiResponse(
+            "stale_provider_probe", "{\"data\":[]}"
+        )
+        assertTrue(cacheFile("stale_provider_probe").setLastModified(old))
+        assertNull(
+            LiterateCache.getValidatedApiResponse(
+                "stale_provider_probe", allowExpired = true
+            ) { true }
+        )
+        assertFalse(cacheFile("stale_provider_probe").exists())
+
+        // Within the bound, a failed fetch still serves stale.
+        LiterateCache.putCachedApiResponse(
+            "stale_provider_probe", "{\"data\":[1]}"
+        )
+        val twoDays = System.currentTimeMillis() - 2 * day
+        assertTrue(
+            cacheFile("stale_provider_probe").setLastModified(twoDays)
+        )
+        assertEquals(
+            "{\"data\":[1]}",
+            LiterateCache.cachedApiResponse(
+                "stale_provider_probe", { true }
+            ) { null }
+        )
+
+        // Completed translation 8 days old: kept and served.
+        LiterateCache.putCachedApiResponse(
+            "tr_id_v6_probe", "terjemahan selesai"
+        )
+        assertTrue(cacheFile("tr_id_v6_probe").setLastModified(old))
+        assertEquals(
+            "terjemahan selesai",
+            LiterateCache.getValidatedApiResponse(
+                "tr_id_v6_probe", allowExpired = true
+            ) { ProviderPayload.isText(it) }
+        )
+        assertEquals(
+            LiterateCache.MAX_STALE_TRANSLATION_MS,
+            LiterateCache.maxStaleMsFor("tr_id_v6_probe")
+        )
+        assertEquals(
+            LiterateCache.MAX_STALE_MS,
+            LiterateCache.maxStaleMsFor("stale_provider_probe")
+        )
     }
 }
