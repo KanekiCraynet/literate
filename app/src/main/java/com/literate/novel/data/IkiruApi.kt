@@ -38,19 +38,23 @@ object IkiruApi {
         // so the ref always points at the hop in flight. Same pattern as
         // KiryuuApi (PR #69 review).
         return suspendCancellableCoroutine { cont ->
-            // Cancellation abandons the daemon fetch thread; its result is dropped.
+            val liveCall = java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>(null)
+            cont.invokeOnCancellation { liveCall.get()?.cancel() }
             Thread {
-                val result = blockingHttpGet(url)
+                val result = blockingHttpGet(url, liveCall)
                 if (cont.isActive) cont.resume(result)
             }.apply { isDaemon = true }.start()
         }
     }
 
-    private fun blockingHttpGet(url: String): String? =
-        ResilientHttp.getText(
-            url, ALLOWED_HOSTS,
-            mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html", "Referer" to "$BASE/")
-        ).body
+    private fun blockingHttpGet(
+        url: String,
+        liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>
+    ): String? = ResilientHttp.getText(
+        url, ALLOWED_HOSTS,
+        mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html", "Referer" to "$BASE/"),
+        liveCall
+    ).body
 
     /**
      * [marker] must appear in a genuine Ikiru page of this kind. A 2xx body

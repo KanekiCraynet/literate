@@ -41,19 +41,23 @@ object KiryuuApi {
         // live connection on cancellation; configure runs per redirect hop,
         // so the ref always points at the hop in flight.
         return suspendCancellableCoroutine { cont ->
-            // Cancellation abandons the daemon fetch thread; its result is dropped.
+            val liveCall = java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>(null)
+            cont.invokeOnCancellation { liveCall.get()?.cancel() }
             Thread {
-                val result = blockingHttpGet(url)
+                val result = blockingHttpGet(url, liveCall)
                 if (cont.isActive) cont.resume(result)
             }.apply { isDaemon = true }.start()
         }
     }
 
-    private fun blockingHttpGet(url: String): String? =
-        ResilientHttp.getText(
-            url, ALLOWED_HOSTS,
-            mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json,text/html", "Referer" to "$BASE/")
-        ).body
+    private fun blockingHttpGet(
+        url: String,
+        liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>
+    ): String? = ResilientHttp.getText(
+        url, ALLOWED_HOSTS,
+        mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json,text/html", "Referer" to "$BASE/"),
+        liveCall
+    ).body
 
     private suspend fun cachedText(cacheKey: String, url: String): String? {
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { return it }

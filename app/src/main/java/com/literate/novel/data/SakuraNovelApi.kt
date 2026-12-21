@@ -58,8 +58,8 @@ object SakuraNovelApi {
         }
 
         try {
-            val total = fetch.headers["X-WP-Total"]?.toIntOrNull() ?: 0
-            val totalPages = fetch.headers["X-WP-TotalPages"]?.toIntOrNull() ?: 1
+            val total = fetch.headers["x-wp-total"]?.toIntOrNull() ?: 0
+            val totalPages = fetch.headers["x-wp-totalpages"]?.toIntOrNull() ?: 1
             val text = fetch.body.orEmpty()
             if (text.isBlank()) {
                 return@withContext SakuraPageResult(emptyList(), false, total)
@@ -171,8 +171,8 @@ object SakuraNovelApi {
             return@withContext SakuraChaptersPageResult(emptyList(), false, 0)
         }
         try {
-            val total = fetch.headers["X-WP-Total"]?.toIntOrNull() ?: 0
-            val totalPages = fetch.headers["X-WP-TotalPages"]?.toIntOrNull() ?: 1
+            val total = fetch.headers["x-wp-total"]?.toIntOrNull() ?: 0
+            val totalPages = fetch.headers["x-wp-totalpages"]?.toIntOrNull() ?: 1
             val text = fetch.body.orEmpty()
             if (text.isBlank()) {
                 return@withContext SakuraChaptersPageResult(emptyList(), false, total)

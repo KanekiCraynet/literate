@@ -142,7 +142,12 @@ object ResilientHttp {
         return last
     }
 
-    fun getText(url: String, allowedHosts: Set<String>, headers: Map<String, String> = emptyMap()): FetchResult = withRetry { _ ->
+    fun getText(
+        url: String,
+        allowedHosts: Set<String>,
+        headers: Map<String, String> = emptyMap(),
+        liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null
+    ): FetchResult = withRetry { _ ->
         var current = url
         var hops = 0
         while (true) {
@@ -150,13 +155,15 @@ object ResilientHttp {
                 return@withRetry FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = current)
             }
             val response = try {
-                client.newCall(
+                val call = client.newCall(
                     Request.Builder().url(current)
                         .header("Accept", headers["Accept"] ?: "application/json, text/html")
                         .header("User-Agent", headers["User-Agent"] ?: "Literate/1.3 (github.com/KanekiCraynet/literate)")
                         .apply { headers.forEach { (k, v) -> if (k != "Accept" && k != "User-Agent") header(k, v) } }
                         .build()
-                ).execute()
+                )
+                liveCall?.set(call)
+                call.execute()
             } catch (e: IOException) {
                 return@withRetry FetchResult(null, failure = classify(e), finalUrl = current)
             }
@@ -200,7 +207,7 @@ object ResilientHttp {
                 if (looksLikeBlockPage(body)) {
                     return@withRetry FetchResult(null, resp.code, FetchFailure.BLOCK_PAGE, current)
                 }
-                return@withRetry FetchResult(body, resp.code, null, current, resp.headers.toMap())
+                return@withRetry FetchResult(body, resp.code, null, current, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
             }
         }
         @Suppress("UNREACHABLE_CODE")
@@ -246,7 +253,7 @@ object ResilientHttp {
             }
             if (resp.code !in 200..299) FetchResult(null, resp.code, FetchFailure.HTTP, url)
             else if (body.isNullOrBlank()) FetchResult(null, resp.code, FetchFailure.EMPTY, url)
-            else FetchResult(body, resp.code, null, url, resp.headers.toMap())
+            else FetchResult(body, resp.code, null, url, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
         }
     }
 
