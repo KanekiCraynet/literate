@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 // Dependabot: same buildscript forces as the root build.gradle.kts.
 // The app project's buildscript classpath resolves separately from
@@ -157,6 +158,18 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric loads app classes through its sandbox
+            // classloader, which the JaCoCo agent skips by default:
+            // every Robolectric-covered line measured as uncovered
+            // (LiterateCache/SyosetsuApi read 0% while their tests
+            // passed). includeNoLocationClasses is the documented
+            // Robolectric+JaCoCo configuration.
+            it.extensions.configure<JacocoTaskExtension> {
+                isIncludeNoLocationClasses = true
+                excludes = listOf("jdk.internal.*")
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -351,8 +364,18 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
 }
 
-// Coverage gate (ratchet): loose floor over unit-tested logic; raise the
-// minimum as coverage grows, never lower it to make a PR pass.
+// Coverage gate (ratchet): floor over unit-tested logic, set below the
+// measured coverage so normal code churn cannot flake it, but close
+// enough that deleting tests or landing a large untested module fails.
+// Measured 22 Dec 2026 after the Robolectric/JaCoCo fix in testOptions:
+// LINE 20.97%, BRANCH 15.99% (the earlier 12.57%/9.52% CI figure
+// undercounted every Robolectric-covered line).
+// Ratchet rule: when a PR raises measured coverage by >= 1 point, raise
+// the floor by about half the gain in the same PR; never lower the
+// floor to make a PR pass — add tests or split the change instead.
+// Compose screens/dialogs and Activity glue dominate the uncovered
+// lines and need instrumented tests (none yet); the floor therefore
+// tracks the JVM/Robolectric-testable share, not a vanity target.
 val coverageExcludes = listOf(
     "**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/Manifest*.*",
     "**/*Test*.*", "android/**/*.*"
@@ -383,7 +406,12 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
             limit {
                 counter = "LINE"
                 value = "COVEREDRATIO"
-                minimum = "0.03".toBigDecimal()
+                minimum = "0.19".toBigDecimal()
+            }
+            limit {
+                counter = "BRANCH"
+                value = "COVEREDRATIO"
+                minimum = "0.14".toBigDecimal()
             }
         }
     }
