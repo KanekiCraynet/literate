@@ -278,7 +278,8 @@ object ComicRepository {
             ) continue
             SupabaseSync.pushReadingProgress(
                 "comic", local.comicId, local.effectivePosition,
-                local.totalChapters, clientUpdatedAtMs = local.updatedAt
+                local.totalChapters, clientUpdatedAtMs = local.updatedAt,
+                isConvergenceRepush = true
             )
         }
 

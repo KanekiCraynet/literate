@@ -1745,7 +1745,8 @@ object NovelRepository {
             ) continue
             SupabaseSync.pushReadingProgress(
                 "novel", id, local.currentChapter, local.totalChapters,
-                clientUpdatedAtMs = local.updatedAtMs
+                clientUpdatedAtMs = local.updatedAtMs,
+                isConvergenceRepush = true
             )
         }
         savedProgress.clear()

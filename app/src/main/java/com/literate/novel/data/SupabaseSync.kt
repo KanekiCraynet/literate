@@ -194,6 +194,48 @@ internal fun cloudProgressWins(
     else -> cloudUpdatedAtMs >= localUpdatedAtMs
 }
 
+/**
+ * Version stamp for a cloud progress row. New clients write the
+ * client stamp to last_read_at in the same upsert that fires the
+ * server updated_at trigger, so the two agree within clock skew.
+ * Legacy rows are the trap: last_read_at defaulted to now() at
+ * insert and old clients never updated it, so it reads as the
+ * row's creation time while updated_at tracks the latest write.
+ * A last_read_at far behind updated_at is therefore legacy (or a
+ * badly skewed clock) and updated_at wins; otherwise the client
+ * stamp wins so our own push echoes back as a tie.
+ */
+internal fun cloudProgressStampMs(lastReadAtMs: Long, updatedAtMs: Long): Long =
+    when {
+        lastReadAtMs <= 0L -> updatedAtMs
+        updatedAtMs <= 0L -> lastReadAtMs
+        lastReadAtMs >= updatedAtMs - LEGACY_STAMP_TOLERANCE_MS -> lastReadAtMs
+        else -> updatedAtMs
+    }
+
+internal const val LEGACY_STAMP_TOLERANCE_MS = 5 * 60 * 1000L
+
+/**
+ * Throttles convergence re-pushes (local winner re-sent after a
+ * pull) per item+stamp: if that push keeps failing, every pull
+ * would otherwise re-trigger it and reset the poll backoff.
+ */
+internal class ConvergenceRepushGuard(private val minIntervalMs: Long) {
+    private val lastAttemptMs = HashMap<String, Long>()
+
+    @Synchronized
+    fun shouldAttempt(key: String, stampMs: Long, nowMs: Long): Boolean {
+        val guardKey = "$key@$stampMs"
+        val last = lastAttemptMs[guardKey] ?: 0L
+        if (nowMs - last < minIntervalMs) return false
+        lastAttemptMs[guardKey] = nowMs
+        return true
+    }
+
+    @Synchronized
+    fun clear() = lastAttemptMs.clear()
+}
+
 /** Merge novel progress per item; local-only rows survive a pull. */
 internal fun mergeNovelProgress(
     local: Map<String, ReadingProgress>,
@@ -300,6 +342,7 @@ object SupabaseSync {
     private val syncErrors = SyncErrorTracker()
     private val failedWrites = FailedWriteRetries()
     private val pendingProgress = PendingProgressWrites()
+    private val convergenceRepushGuard = ConvergenceRepushGuard(5 * 60 * 1000L)
     private val progressPushJobs = HashMap<String, kotlinx.coroutines.Job>()
 
     fun clearSyncError() {
@@ -318,6 +361,7 @@ object SupabaseSync {
             progressPushJobs.clear()
         }
         pendingProgress.clear()
+        convergenceRepushGuard.clear()
         lastSyncError = syncErrors.clear()
     }
 
@@ -1845,6 +1889,7 @@ object SupabaseSync {
         pausePollingForProgressWrite()
         val uid = currentUserId()
         scope.launch {
+            var deleted = false
             try {
                 val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
                 val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
@@ -1853,7 +1898,7 @@ object SupabaseSync {
                     url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
                     bearer = currentAccessToken()
                 )
-                recordSyncResult(
+                deleted = recordSyncResult(
                     "Hapus progres cloud", code, body,
                     key = key, generation = generation
                 )
@@ -1863,7 +1908,14 @@ object SupabaseSync {
                     generation = generation
                 )
             } finally {
-                pendingProgress.clearIfCurrent(key, generation)
+                // On failure the cloud row still exists and the
+                // delete stays in failedWrites for retry: keep the
+                // marker so pulls do not resurrect the progress
+                // meanwhile. A newer local write (push) or the
+                // retry's own marker replaces it.
+                if (deleted && pendingProgress.clearIfCurrent(key, generation)) {
+                    lastProgressSnapshot = ""
+                }
                 pausePollingForProgressWrite()
             }
         }
@@ -1876,10 +1928,15 @@ object SupabaseSync {
         totalChapters: Int,
         scrollItemIndex: Int = 0,
         scrollOffset: Int = 0,
-        clientUpdatedAtMs: Long = System.currentTimeMillis()
+        clientUpdatedAtMs: Long = System.currentTimeMillis(),
+        isConvergenceRepush: Boolean = false
     ) {
         if (!hasSession) return
         val key = "progress:$itemType:$itemId"
+        if (isConvergenceRepush && !convergenceRepushGuard.shouldAttempt(
+                key, clientUpdatedAtMs, System.currentTimeMillis()
+            )
+        ) return
         val generation = failedWrites.register(key) {
             pushReadingProgress(
                 itemType, itemId, currentChapter, totalChapters,
@@ -1932,6 +1989,12 @@ object SupabaseSync {
                 // newer write's marker or extend the pause for it;
                 // clearIfCurrent scopes both to this generation.
                 if (pendingProgress.clearIfCurrent(key, generation)) {
+                    // A poll during the pending window may have
+                    // cached a cloud snapshot it was not allowed
+                    // to apply; without invalidation the unchanged
+                    // snapshot would skip the merge forever and a
+                    // newer cloud row would stay hidden.
+                    lastProgressSnapshot = ""
                     pausePollingForProgressWrite()
                 }
                 synchronized(progressPushJobs) {
@@ -2287,10 +2350,9 @@ object SupabaseSync {
                 // server updated_at. Stamping entries with now()
                 // here made every pull look newer than any local
                 // write, which is how progress was lost wholesale.
-                val cloudUpdatedAtMs = parseCloudTimestampMs(
-                    obj.optString("last_read_at", "")
-                ).takeIf { it > 0L } ?: parseCloudTimestampMs(
-                    obj.optString("updated_at", "")
+                val cloudUpdatedAtMs = cloudProgressStampMs(
+                    parseCloudTimestampMs(obj.optString("last_read_at", "")),
+                    parseCloudTimestampMs(obj.optString("updated_at", ""))
                 )
 
                 progSnap.append(itemType).append('|').append(itemId)

@@ -135,4 +135,45 @@ class SyncProgressMergeTest {
         pending.mark("progress:comic:sg_abc:def", generation = 1L, deleted = false)
         assertEquals(setOf("sg_abc:def"), pending.idsFor("comic", deleted = false))
     }
+
+    // Greptile PR #94 P1: legacy rows carry last_read_at = insert
+    // time (DB default, never updated by old clients); preferring it
+    // over updated_at misordered newer cloud progress as old.
+    @Test
+    fun `legacy cloud stamp falls back to server updated_at`() {
+        val day = 24 * 60 * 60 * 1000L
+        // Legacy: created long ago, written yesterday by old client.
+        assertEquals(
+            10 * day,
+            cloudProgressStampMs(lastReadAtMs = 1 * day, updatedAtMs = 10 * day)
+        )
+        // New client: stamps agree within skew, client stamp wins
+        // so our own push echoes back as a tie.
+        assertEquals(
+            10 * day,
+            cloudProgressStampMs(lastReadAtMs = 10 * day, updatedAtMs = 10 * day + 60_000L)
+        )
+        assertEquals(
+            10 * day + 60_000L,
+            cloudProgressStampMs(lastReadAtMs = 10 * day + 60_000L, updatedAtMs = 10 * day)
+        )
+        // Missing either side uses the other.
+        assertEquals(10 * day, cloudProgressStampMs(0L, 10 * day))
+        assertEquals(10 * day, cloudProgressStampMs(10 * day, 0L))
+        assertEquals(0L, cloudProgressStampMs(0L, 0L))
+    }
+
+    @Test
+    fun `convergence repush is throttled per item and stamp`() {
+        val guard = ConvergenceRepushGuard(minIntervalMs = 300_000L)
+        assertTrue(guard.shouldAttempt("progress:comic:a", 1_000L, nowMs = 10_000L))
+        // Same item+stamp inside the window: no hammering a failing push.
+        assertFalse(guard.shouldAttempt("progress:comic:a", 1_000L, nowMs = 20_000L))
+        // A newer local stamp is a different write: allowed.
+        assertTrue(guard.shouldAttempt("progress:comic:a", 2_000L, nowMs = 20_000L))
+        // Another item is independent.
+        assertTrue(guard.shouldAttempt("progress:comic:b", 1_000L, nowMs = 20_000L))
+        // After the window the same stamp may retry.
+        assertTrue(guard.shouldAttempt("progress:comic:a", 1_000L, nowMs = 310_000L))
+    }
 }

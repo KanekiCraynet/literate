@@ -162,6 +162,21 @@ object GuestStorage {
     }
 
     /**
+     * Pre-upgrade Room stamps are not read times: the old mirror
+     * stamped every novel with the moment of any full-map save, so
+     * untouched progress looked freshly read and could beat a newer
+     * cloud row in the per-item merge. Until the one-time flag is
+     * set, treat Room stamps as unknown (0); JSON stamps only exist
+     * if the new code wrote them, so they stay trusted.
+     */
+    internal fun sanitizeLegacyRoomStamps(
+        room: Map<String, ReadingProgress>,
+        stampsTrusted: Boolean
+    ): Map<String, ReadingProgress> =
+        if (stampsTrusted) room
+        else room.mapValues { (_, prog) -> prog.copy(updatedAtMs = 0L) }
+
+    /**
      * One-time legacy migration plus per-startup hydration: reconcile
      * Room against JSON, write the winner back to Room (full replace,
      * so deletions and the novel itemType label are repaired), then
@@ -192,19 +207,23 @@ object GuestStorage {
                 val legacy = !p.getBoolean("room_read_source_v1", false)
 
                 val progressDao = db.readingProgressDao()
-                val roomProgress = progressDao.getAll().associate {
-                    it.itemId to ReadingProgress(
-                        it.currentChapter, it.totalChapters, it.lastReadText,
-                        updatedAtMs = it.updatedAtMs
-                    )
-                }
+                val stampsTrusted = p.getBoolean("room_progress_stamps_v2", false)
+                val roomProgress = sanitizeLegacyRoomStamps(
+                    progressDao.getAll().associate {
+                        it.itemId to ReadingProgress(
+                            it.currentChapter, it.totalChapters, it.lastReadText,
+                            updatedAtMs = it.updatedAtMs
+                        )
+                    },
+                    stampsTrusted
+                )
                 val progressDirtyGen = p.getLong("room_progress_dirty_gen", 0L)
                 val progressJsonWins = legacy || progressDirtyGen > 0L ||
                     p.getBoolean("room_progress_dirty", false)
                 val progress = reconcileRoomState(
                     roomProgress, jsonProgress, progressJsonWins
                 )
-                if (progressJsonWins || progress != roomProgress) {
+                if (progressJsonWins || progress != roomProgress || !stampsTrusted) {
                     mirrorProgressToRoom(progressDao, progress)
                 }
 
@@ -233,6 +252,7 @@ object GuestStorage {
                 // hydration reconciled; a save that landed meanwhile
                 // set a newer marker its own mirror must clear.
                 val editor = p.edit()
+                    .putBoolean("room_progress_stamps_v2", true)
                     .putBoolean("room_read_source_v1", true)
                     .putBoolean("room_progress_imported", true)
                     .putBoolean("room_bookshelves_imported", true)
