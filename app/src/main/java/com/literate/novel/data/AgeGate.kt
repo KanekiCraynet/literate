@@ -51,10 +51,22 @@ object AgeGate {
     fun isAdultItem(itemId: String): Boolean =
         itemId.startsWith("nh_") || itemId.startsWith("ms_")
 
+    /**
+     * Delete adult caches (catalog rows + image/API cache) so a
+     * locked gate never inherits the previous adult session's
+     * covers or responses. Adult downloads stay on disk but are
+     * access-locked while locked (DownloadManager).
+     */
+    fun purgeAdultCaches() {
+        CatalogCache.purgeAdultAsync()
+        LiterateCache.purgeForGateLock()
+    }
+
     /** Logout removes the unlock entirely; next login re-reads server. */
     fun clearOnLogout() {
         prefs()?.edit()?.remove("birth_date")?.remove("birth_date_owner")?.apply()
         gateVersion++
+        purgeAdultCaches()
     }
 
     /**
@@ -68,6 +80,10 @@ object AgeGate {
         prefs()?.edit()?.putString("birth_date", clean)
             ?.putString("birth_date_owner", userId)?.apply()
         gateVersion++
+        // A server date that locks the gate (underage account)
+        // must not keep the previous session's adult caches.
+        if (isAdult()) LiterateCache.onGateUnlocked()
+        else purgeAdultCaches()
         return true
     }
 
@@ -80,6 +96,7 @@ object AgeGate {
         if (owner.isNotBlank()) return null
         p.edit().putString("birth_date_owner", userId).apply()
         gateVersion++
+        if (isAdult()) LiterateCache.onGateUnlocked()
         return date
     }
 
@@ -113,6 +130,8 @@ object AgeGate {
         )
         prefs()?.edit()?.putString("birth_date", iso)?.putString("birth_date_owner", currentOwnerId())?.apply()
         gateVersion++
+        if (isAdult()) LiterateCache.onGateUnlocked()
+        else purgeAdultCaches()
         return true
     }
 }

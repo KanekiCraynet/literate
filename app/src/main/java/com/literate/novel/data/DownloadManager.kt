@@ -187,6 +187,11 @@ object DownloadManager {
                             ?.forEach { export("novels/${novelDir.name}/${it.name}", it) }
                     }
                 File(root, "comics").listFiles()?.filter { it.isDirectory }
+                    // Locked gate: adult downloads are not copied
+                    // out to the user's folder either.
+                    ?.filter {
+                        !adultDownloadLocked(it.name, AgeGate.isAdult())
+                    }
                     ?.forEach { comicDir ->
                         comicDir.listFiles()
                             ?.filter { it.isDirectory && !isTempChapterDirName(it.name) }
@@ -229,7 +234,25 @@ object DownloadManager {
      * written under a unique name. The exported name/MIME follow
      * the real bytes (see [SafExport]).
      */
+    /**
+     * Adult export gate at the shared boundary: checked per
+     * file, so a logout mid-retry (or mid-download) stops adult
+     * pages copying out to a folder outside the age gate, even
+     * for directories accepted before the lock.
+     */
+    internal fun adultExportBlocked(
+        relativePath: String,
+        adultUnlocked: Boolean
+    ): Boolean {
+        val parts = relativePath.split('/')
+        return parts.size >= 2 && parts[0] == "comics" &&
+            adultDownloadLocked(parts[1], adultUnlocked)
+    }
+
     private fun exportToUserFolder(relativePath: String, source: File): ExportOutcome {
+        if (adultExportBlocked(relativePath, AgeGate.isAdult())) {
+            return ExportOutcome.SKIPPED
+        }
         val ctx = appContext ?: return ExportOutcome.SKIPPED
         val tree = exportTreeUri() ?: return ExportOutcome.SKIPPED
         return try {
@@ -881,8 +904,22 @@ object DownloadManager {
 
     private fun safeKey(id: String): String = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
 
+    /**
+     * Adult downloads are kept on disk across logout (they are
+     * user data, re-downloading costs data) but access is locked
+     * while the age gate is locked: not reported as downloaded,
+     * pages not served, export retry skips them. Unlocking the
+     * gate restores access without a re-download.
+     */
+    internal fun adultDownloadLocked(
+        comicId: String,
+        adultUnlocked: Boolean
+    ): Boolean = AgeGate.isAdultItem(comicId) && !adultUnlocked
+
     fun isComicChapterDownloaded(comicId: String, chapterKey: String): Boolean =
-        downloadedComicChapters[safeKey(comicId)]?.contains(safeKey(chapterKey)) == true
+        !adultDownloadLocked(comicId, AgeGate.isAdult()) &&
+            downloadedComicChapters[safeKey(comicId)]
+                ?.contains(safeKey(chapterKey)) == true
 
     fun isComicChapterDownloading(comicId: String, chapterKey: String): Boolean =
         activeDownloads["comic_${safeKey(comicId)}_${safeKey(chapterKey)}"] == true
@@ -943,6 +980,7 @@ object DownloadManager {
     }
 
     fun getDownloadedComicPages(comicId: String, chapterKey: String): List<String>? {
+        if (adultDownloadLocked(comicId, AgeGate.isAdult())) return null
         val root = downloadsRoot ?: return null
         val dir = File(root, "comics/${safeKey(comicId)}/${safeKey(chapterKey)}")
         val names = manifestPageNames(dir) ?: return null

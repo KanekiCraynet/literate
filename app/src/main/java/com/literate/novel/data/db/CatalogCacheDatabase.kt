@@ -46,6 +46,13 @@ interface CatalogCacheDao {
     @Query("DELETE FROM catalog_cache WHERE updatedAtMs < :cutoffMs")
     suspend fun deleteOlderThan(cutoffMs: Long)
 
+    /** Adult rows (nh_/ms_ prefixes) must not outlive a locked gate. */
+    @Query(
+        "DELETE FROM catalog_cache " +
+            "WHERE substr(itemId, 1, 3) IN ('nh_', 'ms_')"
+    )
+    suspend fun deleteAdultItems()
+
     /** Full replace for one catalog key, atomic. */
     @Transaction
     suspend fun replaceByKey(cacheKey: String, entities: List<CatalogCacheEntity>) {
