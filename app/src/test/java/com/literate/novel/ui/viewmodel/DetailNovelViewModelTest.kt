@@ -92,6 +92,7 @@ class DetailNovelViewModelTest {
             mutableListOf(),
         helpful: MutableList<Pair<String, String>> = mutableListOf(),
         downloads: MutableList<Int> = mutableListOf(),
+        cancels: MutableList<Int> = mutableListOf(),
         downloadOk: Boolean = true,
         download: (suspend (String, ChapterItem) -> Boolean)? = null,
         cached: String? = null,
@@ -109,6 +110,9 @@ class DetailNovelViewModelTest {
         downloadChapter = download ?: { _, chapter ->
             downloads += chapter.number
             downloadOk
+        },
+        cancelDownload = { _, chapterNumber ->
+            cancels += chapterNumber
         },
         cachedSynopsisTranslation = { cached },
         translateSynopsis = translate,
@@ -283,17 +287,24 @@ class DetailNovelViewModelTest {
     }
 
     @Test
-    fun `download skips downloaded and downloading, else messages`() {
+    fun `download skips downloaded, tap while downloading cancels`() {
         val downloads = mutableListOf<Int>()
-        val vm = viewModel(downloads = downloads)
+        val cancels = mutableListOf<Int>()
+        val vm = viewModel(downloads = downloads, cancels = cancels)
         vm.onEntry()
         vm.onDownloadChapter(ChapterItem(1, "Chapter 1"))
-        vm.onDownloadChapter(ChapterItem(2, "Chapter 2"))
         assertTrue(downloads.isEmpty())
+        assertTrue(cancels.isEmpty())
+        vm.onDownloadChapter(ChapterItem(2, "Chapter 2"))
+        assertEquals(listOf(2), cancels)
+        assertEquals(
+            "Download Chapter 2 dibatalkan",
+            vm.uiState.value.message?.text
+        )
         vm.onDownloadChapter(ChapterItem(3, "Chapter 3"))
         assertEquals(listOf(3), downloads)
         assertEquals(
-            "Chapter 3 berhasil diunduh!",
+            "Download Chapter 3 dimulai di latar belakang",
             vm.uiState.value.message?.text
         )
         val shownId = vm.uiState.value.message!!.id
@@ -309,7 +320,7 @@ class DetailNovelViewModelTest {
         vm.onEntry()
         vm.onDownloadChapter(ChapterItem(3, "Chapter 3"))
         assertEquals(
-            "Gagal mengunduh Chapter 3",
+            "Gagal memulai download Chapter 3",
             vm.uiState.value.message?.text
         )
     }

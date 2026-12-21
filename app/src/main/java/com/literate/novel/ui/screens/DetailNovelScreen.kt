@@ -516,8 +516,12 @@ fun DetailNovelScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = if (isDl) "Tersimpan offline · ${chapter.readTime}" else chapter.readTime,
-                                color = if (isDl) MintPrimary else TextMuted,
+                                text = when {
+                                    isDlNow -> "Mengunduh di latar belakang · ketuk ikon untuk batal"
+                                    isDl -> "Tersimpan offline · ${chapter.readTime}"
+                                    else -> chapter.readTime
+                                },
+                                color = if (isDl || isDlNow) MintPrimary else TextMuted,
                                 fontSize = 11.sp
                             )
                         }

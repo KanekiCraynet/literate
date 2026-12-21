@@ -269,6 +269,10 @@ class ReaderViewModel(
         { id, chapter ->
             DownloadManager.downloadNovelChapter(id, chapter)
         },
+    private val cancelDownload: (String, Int) -> Unit =
+        { id, chapterNumber ->
+            DownloadManager.cancelNovelDownload(id, chapterNumber)
+        },
     private val translateTitle: suspend (String, String) -> String =
         { text, cacheKey ->
             AutoTranslator.translateEnToId(text, cacheKey = cacheKey)
@@ -817,16 +821,22 @@ class ReaderViewModel(
         }
     }
 
-    /** Download the current chapter; no message, as before. */
+    /**
+     * Download the current chapter in the background; tapping again
+     * while it downloads cancels it. No message, as before.
+     */
     fun onDownloadCurrentChapterClick() {
         val state = _uiState.value
         val chapters = state.data.novel?.chaptersList.orEmpty()
         val chapter = chapters.getOrNull(
             readerChapterIndex(chapters, state.currentChapterNumber)
         ) ?: return
-        if (chapter.number in state.data.downloadedChapters ||
-            chapter.number in state.data.downloadingChapters
-        ) {
+        if (chapter.number in state.data.downloadingChapters) {
+            cancelDownload(novelId, chapter.number)
+            if (isActive) reload()
+            return
+        }
+        if (chapter.number in state.data.downloadedChapters) {
             return
         }
         // Downloads of different chapters run in parallel, as

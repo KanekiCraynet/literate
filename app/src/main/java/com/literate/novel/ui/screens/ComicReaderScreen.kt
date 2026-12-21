@@ -388,7 +388,11 @@ fun ComicReaderScreen(
                                 .padding(end = 6.dp)
                                 .size(32.dp)
                                 .clickable {
-                                    if (!isDl && !isDlNow) {
+                                    if (isDlNow) {
+                                        DownloadManager.cancelComicDownload(
+                                            comicId, dlTarget.path
+                                        )
+                                    } else if (!isDl) {
                                         scope.launch {
                                             DownloadManager.downloadComicChapter(comicId, dlTarget)
                                         }

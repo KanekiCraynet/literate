@@ -1,5 +1,6 @@
 package com.literate.novel.core.network
 
+import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
@@ -349,42 +350,75 @@ object ResilientHttp {
      * CDNs): same DoH fallback, retry, and 10 MB cap as [getBytes],
      * guarded by [isPublicHttpsUrl] on the start URL and every
      * redirect hop instead of an allowlist.
+     *
+     * [isCancelled] is checked before every attempt and redirect
+     * hop; [registerCall] receives each in-flight OkHttp [Call] so
+     * the caller can cancel the current socket read instead of
+     * waiting for the page to finish (chapter download cancel).
      */
-    fun getBytesPublic(url: String, referer: String? = null): ByteArray? =
-        getBytesInternal(url, referer) { isPublicHttpsUrl(it) }
+    fun getBytesPublic(
+        url: String,
+        referer: String? = null,
+        isCancelled: () -> Boolean = { false },
+        registerCall: ((Call) -> Unit)? = null
+    ): ByteArray? =
+        getBytesInternal(url, referer, client, isCancelled, registerCall) {
+            isPublicHttpsUrl(it)
+        }
 
     /** Test seam: same fetch loop on a caller-built client. */
     internal fun getBytesPublic(
         url: String,
         referer: String?,
-        fetchClient: OkHttpClient
-    ): ByteArray? = getBytesInternal(url, referer, fetchClient) { isPublicHttpsUrl(it) }
+        fetchClient: OkHttpClient,
+        isCancelled: () -> Boolean = { false },
+        registerCall: ((Call) -> Unit)? = null
+    ): ByteArray? = getBytesInternal(
+        url, referer, fetchClient, isCancelled, registerCall
+    ) { isPublicHttpsUrl(it) }
 
     private fun getBytesInternal(
         url: String,
         referer: String?,
         isUrlAllowed: (String) -> Boolean
-    ): ByteArray? = getBytesInternal(url, referer, client, isUrlAllowed)
+    ): ByteArray? = getBytesInternal(
+        url, referer, client, { false }, null, isUrlAllowed
+    )
 
     private fun getBytesInternal(
         url: String,
         referer: String?,
         fetchClient: OkHttpClient,
         isUrlAllowed: (String) -> Boolean
+    ): ByteArray? = getBytesInternal(
+        url, referer, fetchClient, { false }, null, isUrlAllowed
+    )
+
+    private fun getBytesInternal(
+        url: String,
+        referer: String?,
+        fetchClient: OkHttpClient,
+        isCancelled: () -> Boolean,
+        registerCall: ((Call) -> Unit)?,
+        isUrlAllowed: (String) -> Boolean
     ): ByteArray? {
         repeat(2) { attempt ->
+            if (isCancelled()) return null
             var current = url
             var hops = 0
             while (true) {
+                if (isCancelled()) return null
                 if (!isUrlAllowed(current)) return null
+                val call = fetchClient.newCall(
+                    Request.Builder().url(current)
+                        .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                        .apply { if (referer != null) header("Referer", referer) }
+                        .build()
+                )
+                registerCall?.invoke(call)
                 val response = try {
-                    fetchClient.newCall(
-                        Request.Builder().url(current)
-                            .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-                            .apply { if (referer != null) header("Referer", referer) }
-                            .build()
-                    ).execute()
+                    call.execute()
                 } catch (e: IOException) {
                     lastBytesFailure = "${classify(e)} ${e.javaClass.simpleName}"
                     break

@@ -12,11 +12,24 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import org.json.JSONArray
+import java.util.concurrent.TimeUnit
 import java.io.File
 
 object DownloadManager {
@@ -25,6 +38,23 @@ object DownloadManager {
     val downloadedNovelChapters = mutableStateMapOf<String, Set<Int>>()
     val downloadedComicChapters = mutableStateMapOf<String, Set<String>>()
     val activeDownloads = mutableStateMapOf<String, Boolean>()
+
+    /**
+     * Download progress per active key, 0f..1f; -1f while the total
+     * is unknown (novel chapter, or comic page list not fetched
+     * yet). Fed by the WorkManager observer in [init] from the
+     * worker's setProgress data, so it survives process death too.
+     */
+    val downloadProgress = mutableStateMapOf<String, Float>()
+
+    /** Tag on every chapter download work request. */
+    internal const val WORK_TAG = "literate_chapter_download"
+
+    internal fun novelWorkKey(novelId: String, chapterNumber: Int): String =
+        "novel_${safeKey(novelId)}_$chapterNumber"
+
+    internal fun comicWorkKey(comicId: String, chapterPath: String): String =
+        "comic_${safeKey(comicId)}_${safeKey(chapterPath)}"
 
     /**
      * Last SAF export failure, shown in Profil under the download
@@ -278,6 +308,153 @@ object DownloadManager {
             root.mkdirs()
             scanExistingDownloads()
         }
+        observeDownloadWork(context.applicationContext)
+    }
+
+    /**
+     * Mirror WorkManager state into [activeDownloads] /
+     * [downloadProgress]. WorkManager is the source of truth: it
+     * persists the queue across process death, so a download
+     * enqueued before a kill reappears here as active on the next
+     * launch and its spinner/cancel affordance comes back with it.
+     * Terminal states clear the entry; success rescans the disk so
+     * the downloaded marker lands even when the worker finished in
+     * a process the UI never saw.
+     */
+    private fun observeDownloadWork(context: Context) {
+        dmScope.launch {
+            // WorkInfos stay in the list after succeeding, so a
+            // plain "any SUCCEEDED" check would rescan the whole
+            // library on every later progress emission. Rescan
+            // only for work ids not seen succeeded before; the
+            // first emission after a restart still rescans once,
+            // which is what restores downloaded markers.
+            val knownSucceeded = mutableSetOf<java.util.UUID>()
+            runCatching {
+                WorkManager.getInstance(context)
+                    .getWorkInfosByTagFlow(WORK_TAG)
+                    .collect { infos ->
+                        withContext(Dispatchers.Main) {
+                            var succeeded = false
+                            for (info in infos) {
+                                val key = info.tags.firstOrNull {
+                                    it.startsWith("novel_") ||
+                                        it.startsWith("comic_")
+                                } ?: continue
+                                when (info.state) {
+                                    WorkInfo.State.ENQUEUED,
+                                    WorkInfo.State.RUNNING,
+                                    WorkInfo.State.BLOCKED -> {
+                                        activeDownloads[key] = true
+                                        val done = info.progress.getInt(
+                                            ChapterDownloadWorker.KEY_DONE, 0
+                                        )
+                                        val total = info.progress.getInt(
+                                            ChapterDownloadWorker.KEY_TOTAL, 0
+                                        )
+                                        downloadProgress[key] =
+                                            if (total > 0) {
+                                                done.toFloat() / total
+                                            } else {
+                                                -1f
+                                            }
+                                    }
+                                    WorkInfo.State.SUCCEEDED -> {
+                                        activeDownloads.remove(key)
+                                        downloadProgress.remove(key)
+                                        if (knownSucceeded.add(info.id)) {
+                                            succeeded = true
+                                        }
+                                    }
+                                    WorkInfo.State.FAILED,
+                                    WorkInfo.State.CANCELLED -> {
+                                        activeDownloads.remove(key)
+                                        downloadProgress.remove(key)
+                                    }
+                                }
+                            }
+                            knownSucceeded.retainAll(
+                                infos.map { it.id }.toSet()
+                            )
+                            if (succeeded) {
+                                dmScope.launch { scanExistingDownloads() }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    /**
+     * Build the unique work request for one chapter. KEEP policy at
+     * enqueue time (see [enqueueChapterDownload]) is what makes a
+     * second tap / second screen a no-op instead of a duplicate
+     * download of the same chapter. Expedited so it starts now and
+     * runs as a foreground service with a progress notification;
+     * when the expedited quota is exhausted it degrades to regular
+     * work instead of failing. Network constraint + exponential
+     * backoff: a dead connection retries instead of dying.
+     */
+    internal fun chapterWorkRequest(
+        key: String,
+        input: androidx.work.Data
+    ): OneTimeWorkRequest =
+        OneTimeWorkRequestBuilder<ChapterDownloadWorker>()
+            .setInputData(input)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            )
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS
+            )
+            .setExpedited(
+                OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST
+            )
+            .addTag(WORK_TAG)
+            .addTag(key)
+            .build()
+
+    /**
+     * Enqueue [request] as unique work named [key]. Returns false
+     * only when there is no context yet (download cannot start);
+     * an already-queued chapter returns true because the download
+     * the user asked for is already on its way.
+     */
+    private suspend fun enqueueChapterDownload(
+        key: String,
+        request: OneTimeWorkRequest
+    ): Boolean {
+        val ctx = appContext ?: return false
+        withContext(Dispatchers.Main) {
+            activeDownloads[key] = true
+            if (key !in downloadProgress) downloadProgress[key] = -1f
+        }
+        WorkManager.getInstance(ctx).enqueueUniqueWork(
+            key, ExistingWorkPolicy.KEEP, request
+        )
+        return true
+    }
+
+    /** Cancel a queued/running novel chapter download from the UI. */
+    fun cancelNovelDownload(novelId: String, chapterNumber: Int) {
+        cancelChapterDownload(novelWorkKey(novelId, chapterNumber))
+    }
+
+    /** Cancel a queued/running comic chapter download from the UI. */
+    fun cancelComicDownload(comicId: String, chapterPath: String) {
+        cancelChapterDownload(comicWorkKey(comicId, chapterPath))
+    }
+
+    private fun cancelChapterDownload(key: String) {
+        val ctx = appContext ?: return
+        WorkManager.getInstance(ctx).cancelUniqueWork(key)
+        // Clear optimistically; the observer confirms on CANCELLED.
+        // A worker mid-swap keeps its integrity guarantees: staging
+        // is discarded, any previous good copy stays untouched.
+        activeDownloads.remove(key)
+        downloadProgress.remove(key)
     }
 
     private suspend fun scanExistingDownloads() {
@@ -401,19 +578,55 @@ object DownloadManager {
         }
     }
 
+    /**
+     * Queue a novel chapter download on WorkManager: it runs in the
+     * background, survives process death, retries with backoff,
+     * and shows a progress notification. Returns true when the
+     * chapter is queued (or already was); completion lands in
+     * [downloadedNovelChapters] via the worker/observer, not here.
+     */
     suspend fun downloadNovelChapter(novelId: String, chapter: ChapterItem): Boolean {
+        val key = novelWorkKey(novelId, chapter.number)
+        return enqueueChapterDownload(
+            key,
+            chapterWorkRequest(
+                key,
+                workDataOf(
+                    ChapterDownloadWorker.KEY_KIND to
+                        ChapterDownloadWorker.KIND_NOVEL,
+                    ChapterDownloadWorker.KEY_ID to novelId,
+                    ChapterDownloadWorker.KEY_TITLE to chapter.title,
+                    ChapterDownloadWorker.KEY_NUMBER to chapter.number,
+                    ChapterDownloadWorker.KEY_POST_ID to
+                        (chapter.postId ?: -1),
+                    ChapterDownloadWorker.KEY_EXTERNAL_URL to
+                        (chapter.externalUrl ?: "")
+                )
+            )
+        )
+    }
+
+    /**
+     * The download itself, run by [ChapterDownloadWorker]. The
+     * staging/validation/export integrity rules are unchanged from
+     * the pre-WorkManager implementation. [onProgress] receives
+     * (done, total); a novel chapter is one unit, so it reports
+     * (0, 0) indeterminate then (1, 1).
+     */
+    internal suspend fun runNovelDownload(
+        novelId: String,
+        chapter: ChapterItem,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): Boolean {
         val sId = safeKey(novelId)
-        val key = "novel_${sId}_${chapter.number}"
-        val alreadyActive = withContext(Dispatchers.Main) {
-            if (activeDownloads[key] == true) true else {
-                activeDownloads[key] = true
-                false
-            }
-        }
-        if (alreadyActive) return false
+        val key = novelWorkKey(novelId, chapter.number)
+        withContext(Dispatchers.Main) { activeDownloads[key] = true }
+        onProgress(0, 0)
         return try {
             val content = NovelRepository.loadChapterContent(novelId, chapter)
             if (content.isNullOrBlank()) return false
+            // Cancelled while fetching: do not save/export.
+            currentCoroutineContext().ensureActive()
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
@@ -438,26 +651,22 @@ object DownloadManager {
                     downloadedNovelChapters[sId] = cur + chapter.number
                 }
             }
+            if (savedOk) onProgress(1, 1)
             savedOk
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            // IOException etc. must surface as a failed download (the
-            // caller shows the failure message), not crash the
-            // launching scope. Drop any partial file so the chapter
-            // is not later scanned as downloaded.
-            // The atomic write never touched a previous good copy,
-            // so there is nothing to clean up and the chapter stays
-            // marked downloaded if it already was.
+            // IOException etc. must surface as a failed download
+            // (the worker retries, then fails), not crash the
+            // worker. The atomic write never touched a previous
+            // good copy, so there is nothing to clean up and the
+            // chapter stays marked downloaded if it already was.
             false
-        } finally {
-            // NonCancellable: on a cancelled coroutine plain
-            // withContext throws before remove runs, leaking the
-            // active entry and blocking re-download all session.
-            withContext(NonCancellable + Dispatchers.Main) {
-                activeDownloads.remove(key)
-            }
         }
+        // activeDownloads cleanup is owned by the WorkManager
+        // observer on the terminal state: removing it here would
+        // hide a download that is only waiting out its retry
+        // backoff (ENQUEUED again) and block its cancel affordance.
     }
 
     fun deleteNovelChapterDownload(novelId: String, chapterNumber: Int) {
@@ -542,22 +751,69 @@ object DownloadManager {
         return files.map { "file://${it.absolutePath}" }
     }
 
+    /**
+     * Queue a comic chapter download on WorkManager (see
+     * [downloadNovelChapter]). Returns true when queued or already
+     * queued; completion lands in [downloadedComicChapters].
+     */
     suspend fun downloadComicChapter(comicId: String, chapter: ComicChapter): Boolean {
+        val key = comicWorkKey(comicId, chapter.path)
+        return enqueueChapterDownload(
+            key,
+            chapterWorkRequest(
+                key,
+                workDataOf(
+                    ChapterDownloadWorker.KEY_KIND to
+                        ChapterDownloadWorker.KIND_COMIC,
+                    ChapterDownloadWorker.KEY_ID to comicId,
+                    ChapterDownloadWorker.KEY_TITLE to chapter.title,
+                    ChapterDownloadWorker.KEY_NUMBER to chapter.number,
+                    ChapterDownloadWorker.KEY_PATH to chapter.path
+                )
+            )
+        )
+    }
+
+    /**
+     * The download itself, run by [ChapterDownloadWorker]. The
+     * staging/swap/validation integrity rules are unchanged from
+     * the pre-WorkManager implementation. [onProgress] receives
+     * (pages done, pages total) after each validated page.
+     */
+    internal suspend fun runComicDownload(
+        comicId: String,
+        chapter: ComicChapter,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): Boolean {
         val cId = safeKey(comicId)
         val chId = safeKey(chapter.path)
-        val dlKey = "comic_${cId}_$chId"
-        val alreadyActive = withContext(Dispatchers.Main) {
-            if (activeDownloads[dlKey] == true) true else {
-                activeDownloads[dlKey] = true
-                false
-            }
-        }
-        if (alreadyActive) return false
+        val dlKey = comicWorkKey(comicId, chapter.path)
+        withContext(Dispatchers.Main) { activeDownloads[dlKey] = true }
+        onProgress(0, 0)
         return try {
             val pageUrls = KeiyoushiComicApi.fetchChapterPages(chapter.path)
             if (pageUrls.isEmpty()) return false
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
+                // The page loop below is blocking (sync HTTP per
+                // page), so WorkManager cancellation cannot
+                // interrupt it by itself: check between pages,
+                // before the swap, and during export. Waste after
+                // a cancel is bounded to the page in flight;
+                // staging cleanup in finally discards the rest.
+                val jobContext = currentCoroutineContext()
+                // Cancel also aborts the page HTTP call in flight,
+                // not just the next loop iteration: ResilientHttp
+                // registers each OkHttp Call here and the job's
+                // cancellation handler cancels it, so a user cancel
+                // stops the socket read (and data spend) at once.
+                val inFlightCall =
+                    java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>()
+                val cancelHandle = jobContext.job.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        inFlightCall.get()?.cancel()
+                    }
+                }
                 val parent = File(root, "comics/$cId").apply { mkdirs() }
                 val dir = File(parent, chId)
                 // Build in a staging directory and swap only when
@@ -577,6 +833,7 @@ object DownloadManager {
                     val fileNames = JSONArray()
                     var complete = true
                     pageUrls.forEachIndexed { idx, imgUrl ->
+                        jobContext.ensureActive()
                         val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
                         val outFile = File(staging, fname)
                         val previous = File(dir, fname)
@@ -591,7 +848,17 @@ object DownloadManager {
                             // the reader image loader uses.
                             val bytes = if (ResilientHttp.isPublicHttpsUrl(imgUrl)) {
                                 ResilientHttp.getBytesPublic(
-                                    imgUrl, referer = imageRefererFor(imgUrl)
+                                    imgUrl,
+                                    referer = imageRefererFor(imgUrl),
+                                    isCancelled = {
+                                        !jobContext.job.isActive
+                                    },
+                                    registerCall = { call ->
+                                        inFlightCall.set(call)
+                                        if (!jobContext.job.isActive) {
+                                            call.cancel()
+                                        }
+                                    }
                                 )
                             } else null
                             val ok = bytes != null && isValidImageBytes(bytes) &&
@@ -603,6 +870,7 @@ object DownloadManager {
                         } else {
                             complete = false
                         }
+                        onProgress(idx + 1, pageUrls.size)
                     }
                     if (!complete || fileNames.length() != pageUrls.size) {
                         return@withContext false
@@ -616,6 +884,7 @@ object DownloadManager {
                     ) {
                         return@withContext false
                     }
+                    jobContext.ensureActive()
                     // Swap staging into place; keep the old copy
                     // until the new one is fully in position.
                     val trash = File(parent, "$chId.old-${System.nanoTime()}")
@@ -629,6 +898,7 @@ object DownloadManager {
                     var exportFailed = 0
                     var exportTotal = 0
                     for (i in 0 until fileNames.length()) {
+                        jobContext.ensureActive()
                         val fname = fileNames.optString(i)
                         when (exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))) {
                             ExportOutcome.FAILED -> { exportFailed++; exportTotal++ }
@@ -639,6 +909,7 @@ object DownloadManager {
                     if (exportTotal > 0) reportExport(exportFailed, exportTotal)
                     true
                 } finally {
+                    cancelHandle.dispose()
                     if (staging.exists()) staging.deleteRecursively()
                 }
             }
@@ -658,11 +929,9 @@ object DownloadManager {
             // crash; staging cleanup in finally left any previous
             // good copy intact.
             false
-        } finally {
-            withContext(NonCancellable + Dispatchers.Main) {
-                activeDownloads.remove(dlKey)
-            }
         }
+        // activeDownloads cleanup: observer-owned, as in
+        // runNovelDownload (retry backoff must stay visible).
     }
 
 }
