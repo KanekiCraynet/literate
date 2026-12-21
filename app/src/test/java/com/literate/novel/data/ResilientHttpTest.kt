@@ -6,6 +6,7 @@ import com.literate.novel.core.network.ResilientHttp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -144,6 +145,58 @@ class ResilientHttpTest {
             dohLookup = { listOf(public) }
         )
         assertEquals(listOf(public), viaDoh)
+    }
+
+    /** Fake transport: answers from a script, records requested URLs. */
+    private fun scriptedClient(
+        requested: MutableList<String>,
+        script: (String) -> Pair<Int, Map<String, String>>
+    ): okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+        .followRedirects(false)
+        .addInterceptor { chain ->
+            val url = chain.request().url.toString()
+            requested.add(url)
+            val (code, headers) = script(url)
+            val builder = okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(code)
+                .message("scripted")
+                .body((if (code in 200..299) "img-bytes" else "").toResponseBody(null))
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            builder.build()
+        }
+        .build()
+
+    @Test
+    fun `image fetch follows public redirect`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedClient(requested) { url ->
+            if (url.contains("cdn-a.example")) {
+                302 to mapOf("Location" to "https://cdn-b.example/cover.jpg")
+            } else {
+                200 to emptyMap()
+            }
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client
+        )
+        assertEquals("img-bytes", bytes?.toString(Charsets.UTF_8))
+        assertEquals(2, requested.size)
+    }
+
+    @Test
+    fun `image fetch rejects redirect to private address before connecting`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedClient(requested) {
+            302 to mapOf("Location" to "https://127.0.0.1/admin")
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client
+        )
+        assertEquals(null, bytes)
+        // The private hop is revalidated and never requested.
+        assertEquals(listOf("https://cdn-a.example/cover.jpg"), requested)
     }
 
     @Test

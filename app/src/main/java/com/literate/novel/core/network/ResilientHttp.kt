@@ -353,9 +353,23 @@ object ResilientHttp {
     fun getBytesPublic(url: String, referer: String? = null): ByteArray? =
         getBytesInternal(url, referer) { isPublicHttpsUrl(it) }
 
+    /** Test seam: same fetch loop on a caller-built client. */
+    internal fun getBytesPublic(
+        url: String,
+        referer: String?,
+        fetchClient: OkHttpClient
+    ): ByteArray? = getBytesInternal(url, referer, fetchClient) { isPublicHttpsUrl(it) }
+
     private fun getBytesInternal(
         url: String,
         referer: String?,
+        isUrlAllowed: (String) -> Boolean
+    ): ByteArray? = getBytesInternal(url, referer, client, isUrlAllowed)
+
+    private fun getBytesInternal(
+        url: String,
+        referer: String?,
+        fetchClient: OkHttpClient,
         isUrlAllowed: (String) -> Boolean
     ): ByteArray? {
         repeat(2) { attempt ->
@@ -364,7 +378,7 @@ object ResilientHttp {
             while (true) {
                 if (!isUrlAllowed(current)) return null
                 val response = try {
-                    client.newCall(
+                    fetchClient.newCall(
                         Request.Builder().url(current)
                             .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
                             .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
