@@ -127,7 +127,9 @@ fun ComicReaderScreen(
             )
         )
         val totalCh = chapters.size.coerceAtLeast(1)
-        val isLastAndFinished = activeChapterNumber >= totalCh &&
+        // Last by position in the list, never by provider number:
+        // chapter 50 of [50, 51, 53] is first, not finished.
+        val isLastAndFinished = activeIndex >= chapters.lastIndex &&
             (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
             (streamEntries.indexOfLast { it.chapterNumber == activeChapterNumber }.coerceAtLeast(0))
         ComicRepository.updateComicReadingProgress(
@@ -154,7 +156,7 @@ fun ComicReaderScreen(
                 latest = ComicRepository.loadDetailIfNeeded(comicId)
             }
             val chList = latest?.chapters.orEmpty()
-            val target = chList.find { it.number == currentChapterNumber } ?: chList.firstOrNull()
+            val target = ComicRepository.resolveComicChapter(chList, currentChapterNumber)
             if (target == null) {
                 loadError = true
                 return@LaunchedEffect
@@ -287,7 +289,7 @@ fun ComicReaderScreen(
 
     LaunchedEffect(comicId, activeChapterNumber, progressPercent, isLoadingPages, hasNext) {
         val totalCh = chapters.size.coerceAtLeast(1)
-        if (!isLoadingPages && !hasNext && progressPercent >= 100 && activeChapterNumber >= totalCh) {
+        if (!isLoadingPages && !hasNext && progressPercent >= 100) {
             ComicRepository.updateComicReadingProgress(
                 comic = comic,
                 currentChapter = activeChapterNumber,

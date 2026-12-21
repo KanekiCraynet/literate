@@ -52,7 +52,7 @@ begin
   if (select count(*) from public.profiles) <> 1 then
     raise exception 'alice must see exactly her own profile';
   end if;
-  if (select username from public.profiles) <> 'alice' then
+  if (select username from public.profiles) <> '@alice' then
     raise exception 'alice sees the wrong profile';
   end if;
   if (select count(*) from public.collections) <> 1 then

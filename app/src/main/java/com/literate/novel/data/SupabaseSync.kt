@@ -44,6 +44,33 @@ internal object SyncBackoff {
     }
 }
 
+/** Failures keyed by operation: one step succeeding must not hide
+ * another step's failure in the same sync (collections vs progress). */
+internal class SyncErrorTracker {
+    private val errors = LinkedHashMap<String, String>()
+
+    @Synchronized
+    fun recordError(key: String, message: String): String? {
+        errors[key] = message
+        return errors.values.firstOrNull()
+    }
+
+    @Synchronized
+    fun recordSuccess(key: String): String? {
+        errors.remove(key)
+        return errors.values.firstOrNull()
+    }
+
+    @Synchronized
+    fun clear(): String? {
+        errors.clear()
+        return null
+    }
+
+    @Synchronized
+    fun current(): String? = errors.values.firstOrNull()
+}
+
 object SupabaseSync {
     /** Max age of a pending OAuth state before the callback is rejected (10 minutes). */
     private const val OAUTH_STATE_MAX_AGE_MS = 10 * 60 * 1000L
@@ -67,40 +94,51 @@ object SupabaseSync {
      * Last cloud-sync failure, observable by the UI. Sync used to swallow
      * every error (empty catch, ignored HTTP codes), so a broken schema
      * or dead backend looked exactly like a successful sync. Set on any
-     * failed push/pull, cleared by the next successful one.
+     * failed push/pull. Errors are tracked per operation: a later
+     * step succeeding clears only its own failure, never another
+     * step's. Dismissed from Profil via [clearSyncError].
      */
     var lastSyncError by mutableStateOf<String?>(null)
         private set
     var lastSyncSuccessMs by mutableStateOf(0L)
         private set
+    private val syncErrors = SyncErrorTracker()
 
     fun clearSyncError() {
-        lastSyncError = null
+        lastSyncError = syncErrors.clear()
     }
 
-    private fun recordSyncSuccess() {
+    private fun recordSyncSuccess(op: String) {
         lastSyncSuccessMs = System.currentTimeMillis()
-        if (lastSyncError != null) lastSyncError = null
+        lastSyncError = syncErrors.recordSuccess(op)
     }
 
-    private fun recordSyncHttpError(op: String, code: Int, body: String) {
+    private fun recordSyncHttpError(op: String, code: Int, body: String, key: String = op) {
         val detail = parseErrorMessage(body)
-        lastSyncError = if (detail.isNullOrBlank()) "$op gagal ($code)" else "$op gagal ($code): $detail"
-        android.util.Log.w("SupabaseSync", lastSyncError ?: op)
+        val message =
+            if (detail.isNullOrBlank()) "$op gagal ($code)" else "$op gagal ($code): $detail"
+        lastSyncError = syncErrors.recordError(key, message)
+        android.util.Log.w("SupabaseSync", message)
     }
 
-    private fun recordSyncException(op: String, e: Exception) {
-        lastSyncError = "$op gagal: ${e.message ?: e.javaClass.simpleName}"
-        android.util.Log.w("SupabaseSync", lastSyncError ?: op, e)
+    private fun recordSyncException(op: String, e: Exception, key: String = op) {
+        val message = "$op gagal: ${e.message ?: e.javaClass.simpleName}"
+        lastSyncError = syncErrors.recordError(key, message)
+        android.util.Log.w("SupabaseSync", message, e)
     }
 
     /** Returns true when [code] is success (and records it), else records the error. */
-    private fun recordSyncResult(op: String, code: Int, body: String): Boolean =
+    private fun recordSyncResult(
+        op: String,
+        code: Int,
+        body: String,
+        key: String = op
+    ): Boolean =
         if (code in 200..299) {
-            recordSyncSuccess()
+            recordSyncSuccess(key)
             true
         } else {
-            recordSyncHttpError(op, code, body)
+            recordSyncHttpError(op, code, body, key)
             false
         }
 
@@ -1090,7 +1128,7 @@ object SupabaseSync {
         if (!hasSession) return
         scope.launch {
             pushProfileInternal(profile).onFailure { e ->
-                lastSyncError = "Sinkron profil gagal: ${e.message ?: e.javaClass.simpleName}"
+                recordSyncException("Sinkron profil", e as? Exception ?: Exception(e))
             }
         }
     }
@@ -1304,11 +1342,14 @@ object SupabaseSync {
                         lastIdentityRefreshMs = now
                     }
                     val snapshotBefore = lastCollectionsSnapshot + "|" + lastProgressSnapshot
-                    pullCloudCollectionsAndProgress(uid, token, forceApplyCollections = false)
+                    val pullOk = pullCloudCollectionsAndProgress(
+                        uid, token, forceApplyCollections = false
+                    )
                     changed = snapshotBefore != lastCollectionsSnapshot + "|" + lastProgressSnapshot
-                    // A successful pull clears lastSyncError; anything
-                    // left standing is this cycle's failure.
-                    failed = lastSyncError != null
+                    // This cycle's combined result decides backoff;
+                    // a standing error from another operation must
+                    // not mark a healthy pull as failed (or vice versa).
+                    failed = !pullOk
                 }
                 pollDelayMs = SyncBackoff.nextDelayMs(pollDelayMs, changed, failed)
                 kotlinx.coroutines.delay(pollDelayMs)
@@ -1350,13 +1391,16 @@ object SupabaseSync {
                         url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
                         bearer = token
                     )
-                    recordSyncResult("Hapus koleksi cloud", cCode, cBody)
+                    recordSyncResult("Hapus koleksi cloud", cCode, cBody, key = "collection:$itemType:$itemId")
                     val (rCode, rBody) = requestJson(
                         method = "DELETE",
                         url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
                         bearer = token
                     )
-                    recordSyncResult("Hapus progres cloud", rCode, rBody)
+                    recordSyncResult(
+                        "Hapus progres cloud", rCode, rBody,
+                        key = "progress:$itemType:$itemId"
+                    )
                 } else {
                     val payload = JSONObject().apply {
                         put("user_id", uid)
@@ -1374,12 +1418,12 @@ object SupabaseSync {
                         prefer = "resolution=merge-duplicates",
                         body = payload.toString()
                     )
-                    recordSyncResult("Sinkron koleksi", code, body)
+                    recordSyncResult("Sinkron koleksi", code, body, key = "collection:$itemType:$itemId")
                 }
                 lastCollectionsSnapshot = ""
                 pollDelayMs = SyncBackoff.INITIAL_MS
             } catch (e: Exception) {
-                recordSyncException("Sinkron koleksi", e)
+                recordSyncException("Sinkron koleksi", e, key = "collection:$itemType:$itemId")
             }
         }
     }
@@ -1419,7 +1463,7 @@ object SupabaseSync {
                         }
                     }.awaitAll().firstOrNull { it.first !in 200..299 }?.let { (code, body) ->
                         recordSyncHttpError("Sinkron urutan koleksi", code, body)
-                    } ?: recordSyncSuccess()
+                    } ?: recordSyncSuccess("Sinkron urutan koleksi")
                 }
                 lastCollectionsSnapshot = ""
                 pollDelayMs = SyncBackoff.INITIAL_MS
@@ -1448,9 +1492,14 @@ object SupabaseSync {
                     url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
                     bearer = currentAccessToken()
                 )
-                recordSyncResult("Hapus progres cloud", code, body)
+                recordSyncResult(
+                    "Hapus progres cloud", code, body,
+                    key = "progress:$itemType:$itemId"
+                )
             } catch (e: Exception) {
-                recordSyncException("Hapus progres cloud", e)
+                recordSyncException(
+                    "Hapus progres cloud", e, key = "progress:$itemType:$itemId"
+                )
             }
         }
     }
@@ -1484,9 +1533,14 @@ object SupabaseSync {
                     prefer = "resolution=merge-duplicates",
                     body = payload.toString()
                 )
-                recordSyncResult("Sinkron progres baca", code, body)
+                recordSyncResult(
+                    "Sinkron progres baca", code, body,
+                    key = "progress:$itemType:$itemId"
+                )
             } catch (e: Exception) {
-                recordSyncException("Sinkron progres baca", e)
+                recordSyncException(
+                    "Sinkron progres baca", e, key = "progress:$itemType:$itemId"
+                )
             }
         }
     }
@@ -1624,7 +1678,7 @@ object SupabaseSync {
                     }
                     pullCloudSettings(uid, token)
                     pullCloudCollectionsAndProgress(uid, token)
-                    recordSyncSuccess()
+                    recordSyncSuccess("Tarik profil cloud")
                     return hasCustomUsername
                 }
             } else {
@@ -1690,7 +1744,7 @@ object SupabaseSync {
             withContext(Dispatchers.Main) {
                 NovelRepository.applyCloudSettings(app, notif, priv)
             }
-            recordSyncSuccess()
+            recordSyncSuccess("Tarik pengaturan cloud")
         } catch (e: Exception) {
             recordSyncException("Tarik pengaturan cloud", e)
         }
@@ -1700,7 +1754,7 @@ object SupabaseSync {
         uid: String,
         token: String,
         forceApply: Boolean = false
-    ): List<ComicItem> {
+    ): Pair<List<ComicItem>, Boolean> {
         val comicItems = mutableListOf<ComicItem>()
         try {
             val (cCode, cBody) = requestJson(
@@ -1710,7 +1764,7 @@ object SupabaseSync {
             )
             if (cCode !in 200..299) {
                 recordSyncHttpError("Tarik koleksi cloud", cCode, cBody)
-                return comicItems
+                return comicItems to false
             }
 
             val novelItems = mutableListOf<Triple<String, String, String>>()
@@ -1760,8 +1814,8 @@ object SupabaseSync {
 
             val snapshot = snapshotBuilder.toString()
             if (!forceApply && snapshot == lastCollectionsSnapshot) {
-                recordSyncSuccess()
-                return comicItems
+                recordSyncSuccess("Tarik koleksi cloud")
+                return comicItems to true
             }
             lastCollectionsSnapshot = snapshot
 
@@ -1783,20 +1837,24 @@ object SupabaseSync {
                 ComicRepository.applyCloudCollections(comicItems, comicShelves)
                 collectionOrderVersion++
             }
-            recordSyncSuccess()
+            recordSyncSuccess("Tarik koleksi cloud")
+            return comicItems to true
         } catch (e: Exception) {
             recordSyncException("Tarik koleksi cloud", e)
         }
-        return comicItems
+        return comicItems to false
     }
 
     private suspend fun pullCloudCollectionsAndProgress(
         uid: String,
         token: String,
         forceApplyCollections: Boolean = true
-    ) {
+    ): Boolean {
+        var collectionsOk = false
         try {
-            val comicItems = syncCollectionsFromCloudInternal(uid, token, forceApply = forceApplyCollections)
+            val (comicItems, ok) =
+                syncCollectionsFromCloudInternal(uid, token, forceApply = forceApplyCollections)
+            collectionsOk = ok
 
             val (rCode, rBody) = requestJson(
                 method = "GET",
@@ -1805,7 +1863,7 @@ object SupabaseSync {
             )
             if (rCode !in 200..299) {
                 recordSyncHttpError("Tarik progres cloud", rCode, rBody)
-                return
+                return false
             }
 
             val novelProgress = mutableMapOf<String, ReadingProgress>()
@@ -1837,7 +1895,10 @@ object SupabaseSync {
                             comicId = itemId,
                             title = matchedComic?.title ?: itemId,
                             coverUrl = matchedComic?.coverUrl ?: "",
+                            // Cloud current_chapter is positional for
+                            // comics; identity is restored locally.
                             currentChapter = curCh,
+                            currentPosition = curCh,
                             totalChapters = totCh,
                             path = matchedComic?.path ?: "",
                             updatedAt = System.currentTimeMillis()
@@ -1848,8 +1909,8 @@ object SupabaseSync {
 
             val snapStr = progSnap.toString()
             if (!forceApplyCollections && snapStr == lastProgressSnapshot) {
-                recordSyncSuccess()
-                return
+                recordSyncSuccess("Tarik progres cloud")
+                return collectionsOk
             }
             lastProgressSnapshot = snapStr
 
@@ -1858,10 +1919,12 @@ object SupabaseSync {
                 ComicRepository.applyCloudReadingProgress(comicProgress)
                 collectionOrderVersion++
             }
-            recordSyncSuccess()
+            recordSyncSuccess("Tarik progres cloud")
+            return collectionsOk
         } catch (e: Exception) {
             recordSyncException("Tarik progres cloud", e)
         }
+        return false
     }
 
     private fun pushProfileInternal(profile: UserProfile): Result<Unit> {
@@ -1933,7 +1996,7 @@ object SupabaseSync {
                 recordSyncHttpError("Sinkron profil", code, body)
                 Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal menyimpan profil ($code)"))
             } else {
-                recordSyncSuccess()
+                recordSyncSuccess("Sinkron profil")
                 Result.success(Unit)
             }
         } catch (e: Exception) {

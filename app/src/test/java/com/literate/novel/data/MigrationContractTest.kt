@@ -79,6 +79,24 @@ class MigrationContractTest {
     }
 
     @Test
+    fun `backfill preserves edit order for dedupe`() {
+        val sql = migrationSql()
+        for (table in listOf("collections", "reading_progress")) {
+            val disable = sql.indexOf(
+                "alter table public.$table disable trigger ${table}_set_updated_at"
+            )
+            val backfill = sql.indexOf("update public.$table\n  set item_id")
+            val dedupe = sql.indexOf("delete from public.$table")
+            val enable = sql.indexOf(
+                "alter table public.$table enable trigger ${table}_set_updated_at"
+            )
+            assertTrue("$table disable before backfill", disable in 0 until backfill)
+            assertTrue("$table dedupe after backfill", backfill < dedupe)
+            assertTrue("$table enable after dedupe", dedupe < enable)
+        }
+    }
+
+    @Test
     fun `migration is idempotent by construction`() {
         val sql = migrationSql()
         // Re-runnable guards on the destructive/creating statements.

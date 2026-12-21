@@ -63,10 +63,11 @@ object SyosetsuApi {
     private suspend fun translateNovelTitles(novels: List<Novel>, cachePrefix: String): List<Novel> {
         if (novels.isEmpty()) return novels
         val joined = novels.joinToString("\n\n") { it.title }
-        val tr = kotlinx.coroutines.withTimeoutOrNull(4500L) {
-            AutoTranslator.translateEnToId(joined, cacheKey = "nt_$cachePrefix")
+        val result = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+            AutoTranslator.translateEnToIdResult(joined, cacheKey = "nt_$cachePrefix")
         } ?: return novels
-        val lines = tr.split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotBlank() }
+        if (!result.complete) return novels
+        val lines = result.text.split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotBlank() }
         if (lines.size != novels.size) return novels
         return novels.mapIndexed { idx, n -> n.copy(title = lines[idx], originalTitle = n.title) }
     }
@@ -176,14 +177,17 @@ object SyosetsuApi {
         var complete = true
         for ((cIdx, chunk) in chunks.withIndex()) {
             val joined = chunk.joinToString("\n\n") { it.title }
-            val tr = kotlinx.coroutines.withTimeoutOrNull(8000L) {
-                AutoTranslator.translateEnToId(joined, cacheKey = "syo_cht_v3_${cleanCode}_p${page}_$cIdx")
+            val result = kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                AutoTranslator.translateEnToIdResult(
+                    joined, cacheKey = "syo_cht_v3_${cleanCode}_p${page}_$cIdx"
+                )
             }
+            val tr = result?.text
             val lines = tr?.split(Regex("""\n+"""))?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
             // A chunk that timed out or lost lines leaves source
             // titles in place: usable now, but never cached as the
             // finished translation (it would block every retry).
-            if (lines.size != chunk.size || tr == joined) complete = false
+            if (result?.complete != true || lines.size != chunk.size || tr == joined) complete = false
             for (i in chunk.indices) {
                 translatedTitles.add(lines.getOrNull(i) ?: chunk[i].title)
             }

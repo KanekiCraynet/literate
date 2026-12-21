@@ -47,6 +47,26 @@ class SyncBackoffTest {
     }
 
     @Test
+    fun `one sync step succeeding does not hide another step failure`() {
+        val tracker = SyncErrorTracker()
+        tracker.recordError("Tarik koleksi cloud", "koleksi gagal")
+        // Progress step succeeds: collections error must stand.
+        assertEquals(
+            "koleksi gagal", tracker.recordSuccess("Tarik progres cloud")
+        )
+        assertEquals("koleksi gagal", tracker.current())
+        // Its own success clears it.
+        assertEquals(null, tracker.recordSuccess("Tarik koleksi cloud"))
+        // Delete collection fails, delete progress succeeds.
+        tracker.recordError("collection:comic:x", "hapus koleksi gagal")
+        assertEquals(
+            "hapus koleksi gagal", tracker.recordSuccess("progress:comic:x")
+        )
+        assertEquals(null, tracker.clear())
+        assertEquals(null, tracker.current())
+    }
+
+    @Test
     fun `interval never drops below initial`() {
         assertTrue(
             SyncBackoff.nextDelayMs(0L, changed = false, failed = false) >= SyncBackoff.INITIAL_MS

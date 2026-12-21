@@ -75,6 +75,92 @@ class ReviewBTest {
     }
 
     @Test
+    fun `chapter identity separate from progress position`() {
+        val chapters = ComicRepository.sanitizeChapters(
+            listOf(50, 51, 53).map {
+                ComicChapter(number = 0, title = "Chapter $it", path = "/$it")
+            }
+        )
+        assertEquals(listOf(50, 51, 53), chapters.map { it.number })
+        assertEquals(listOf(1, 2, 3), chapters.map { it.position })
+        // Opening chapter 50 is position 1 of 3, never 3 of 3 finished.
+        assertEquals(
+            1 to 3,
+            ComicRepository.comicProgressPosition(chapters, 50, chapters.size)
+        )
+        assertEquals(
+            3 to 3,
+            ComicRepository.comicProgressPosition(chapters, 53, chapters.size)
+        )
+        assertEquals(51, ComicRepository.resolveComicChapter(chapters, 51)?.number)
+        // Cloud/legacy positional resume resolves by position.
+        assertEquals(51, ComicRepository.resolveComicChapter(chapters, 2)?.number)
+        val entry = GuestStorage.ComicProgressEntry(
+            comicId = "c", title = "t", coverUrl = "",
+            currentChapter = 50, currentPosition = 1, totalChapters = 3,
+            path = "", updatedAt = 0L
+        )
+        assertEquals(1, entry.effectivePosition)
+    }
+
+    @Test
+    fun `token bucket waits for capacity instead of dropping`() {
+        val bucket = AutoTranslator.TokenBucket(capacity = 2.0, refillPerSecond = 20.0)
+        val t0 = System.currentTimeMillis()
+        assertTrue(bucket.tryAcquire(t0))
+        assertTrue(bucket.tryAcquire(t0))
+        assertTrue(bucket.millisUntilAvailable(t0) in 1..50)
+        // acquire must wait for the refill, not fail immediately.
+        val waited = kotlinx.coroutines.runBlocking { bucket.acquire(maxWaitMs = 2_000) }
+        assertTrue(waited)
+        // Bounded: a bucket that cannot refill in time gives up.
+        val slow = AutoTranslator.TokenBucket(capacity = 1.0, refillPerSecond = 0.01)
+        assertTrue(slow.tryAcquire())
+        val gaveUp = kotlinx.coroutines.runBlocking { slow.acquire(maxWaitMs = 50) }
+        assertFalse(gaveUp)
+    }
+
+    @Test
+    fun `interrupted download swap recovers old chapter`() {
+        val comics = tmp.newFolder("comics")
+        val comic = File(comics, "comic1").apply { mkdirs() }
+        // Killed after dir -> .old, before staging -> dir.
+        val old = File(comic, "ch1.old-200").apply { mkdirs() }
+        File(old, "manifest.json").writeText("[\"page_000.jpg\"]")
+        File(old, "page_000.jpg").writeBytes(ByteArray(32) { 1 })
+        val staging = File(comic, "ch1.tmp-300").apply { mkdirs() }
+        File(staging, "page_000.jpg").writeBytes(ByteArray(32) { 2 })
+        DownloadManager.recoverInterruptedComicSwaps(comics)
+        assertTrue(File(comic, "ch1/manifest.json").isFile)
+        assertFalse(old.exists())
+        assertFalse(staging.exists())
+        assertTrue(DownloadManager.isTempChapterDirName("ch1.old-200"))
+        assertFalse(DownloadManager.isTempChapterDirName("ch1"))
+
+        // Swap completed, kill before trash delete: temp dropped,
+        // live chapter untouched.
+        val trash = File(comic, "ch1.old-400").apply { mkdirs() }
+        File(trash, "manifest.json").writeText("[\"page_000.jpg\"]")
+        DownloadManager.recoverInterruptedComicSwaps(comics)
+        assertFalse(trash.exists())
+        assertTrue(File(comic, "ch1/manifest.json").isFile)
+
+        // Fully written staging with no old copy is promoted;
+        // incomplete staging is dropped; active downloads untouched.
+        val comic2 = File(comics, "comic2").apply { mkdirs() }
+        val full = File(comic2, "ch9.tmp-100").apply { mkdirs() }
+        File(full, "manifest.json").writeText("[\"page_000.jpg\"]")
+        File(full, "page_000.jpg").writeBytes(ByteArray(32) { 3 })
+        val partial = File(comic2, "ch10.tmp-100").apply { mkdirs() }
+        File(partial, "page_000.jpg").writeBytes(ByteArray(32) { 4 })
+        val active = File(comic2, "ch11.old-100").apply { mkdirs() }
+        DownloadManager.recoverInterruptedComicSwaps(comics) { _, ch -> ch == "ch11" }
+        assertTrue(File(comic2, "ch9/manifest.json").isFile)
+        assertFalse(partial.exists())
+        assertTrue(active.exists())
+    }
+
+    @Test
     fun `lender numbering must agree with known chapters`() {
         val base = (1..10).map { ComicChapter(it, "Chapter $it", "/$it") }
         val same = (1..20).map { ComicChapter(it, "Chapter $it", "/$it") }

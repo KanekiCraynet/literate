@@ -1904,7 +1904,7 @@ object NovelRepository {
         comicIds.forEach { cid ->
             val comic = ComicRepository.getComicById(cid) ?: return@forEach
             val shelfWeight = if (ComicRepository.getComicBookshelf(cid) != null) 2 else 0
-            val progressWeight = comicProgressById[cid]?.let { 2 + (it.currentChapter / 5).coerceAtMost(6) } ?: 0
+            val progressWeight = comicProgressById[cid]?.let { 2 + (it.effectivePosition / 5).coerceAtMost(6) } ?: 0
             val totalWeight = (shelfWeight + progressWeight).coerceAtLeast(1)
             comic.genres.forEach { addGenre(it, totalWeight) }
         }

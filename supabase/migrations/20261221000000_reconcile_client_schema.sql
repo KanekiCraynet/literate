@@ -64,6 +64,19 @@ $$;
 alter table public.collections
   add column if not exists item_id text;
 
+-- Preserve original updated_at: set_updated_at would stamp every
+-- backfilled row with now(), erasing edit order before the dedupe
+-- below picks the survivor by (updated_at, id).
+do $$
+begin
+  if exists (select 1 from pg_trigger
+             where tgname = 'collections_set_updated_at'
+               and tgrelid = 'public.collections'::regclass
+               and not tgisinternal) then
+    alter table public.collections disable trigger collections_set_updated_at;
+  end if;
+end $$;
+
 update public.collections
   set item_id = external_id
   where item_id is null and external_id is not null;
@@ -96,6 +109,16 @@ where c.user_id = d.user_id
   and c.item_id = d.item_id
   and (c.updated_at, c.id) < (d.updated_at, d.id);
 
+do $$
+begin
+  if exists (select 1 from pg_trigger
+             where tgname = 'collections_set_updated_at'
+               and tgrelid = 'public.collections'::regclass
+               and not tgisinternal) then
+    alter table public.collections enable trigger collections_set_updated_at;
+  end if;
+end $$;
+
 -- Required for the client's on_conflict=user_id,item_type,item_id upsert.
 create unique index if not exists collections_user_item_key
   on public.collections (user_id, item_type, item_id);
@@ -106,6 +129,19 @@ create unique index if not exists collections_user_item_key
 
 alter table public.reading_progress
   add column if not exists item_id text;
+
+-- Preserve original updated_at: set_updated_at would stamp every
+-- backfilled row with now(), erasing edit order before the dedupe
+-- below picks the survivor by (updated_at, id).
+do $$
+begin
+  if exists (select 1 from pg_trigger
+             where tgname = 'reading_progress_set_updated_at'
+               and tgrelid = 'public.reading_progress'::regclass
+               and not tgisinternal) then
+    alter table public.reading_progress disable trigger reading_progress_set_updated_at;
+  end if;
+end $$;
 
 update public.reading_progress
   set item_id = external_id
@@ -123,6 +159,16 @@ where c.user_id = d.user_id
   and c.item_id = d.item_id
   and (c.updated_at, c.id) < (d.updated_at, d.id);
 
+do $$
+begin
+  if exists (select 1 from pg_trigger
+             where tgname = 'reading_progress_set_updated_at'
+               and tgrelid = 'public.reading_progress'::regclass
+               and not tgisinternal) then
+    alter table public.reading_progress enable trigger reading_progress_set_updated_at;
+  end if;
+end $$;
+
 create unique index if not exists reading_progress_user_item_key
   on public.reading_progress (user_id, item_type, item_id);
 
@@ -134,6 +180,19 @@ alter table public.user_settings
   add column if not exists app_settings_json jsonb not null default '{}',
   add column if not exists notification_settings_json jsonb not null default '{}',
   add column if not exists privacy_settings_json jsonb not null default '{}';
+
+-- Preserve original updated_at: set_updated_at would stamp every
+-- backfilled row with now(), erasing edit order before the dedupe
+-- below picks the survivor by (updated_at, id).
+do $$
+begin
+  if exists (select 1 from pg_trigger
+             where tgname = 'user_settings_set_updated_at'
+               and tgrelid = 'public.user_settings'::regclass
+               and not tgisinternal) then
+    alter table public.user_settings disable trigger user_settings_set_updated_at;
+  end if;
+end $$;
 
 -- Carry over anything stored under the legacy column names.
 update public.user_settings
@@ -147,6 +206,16 @@ update public.user_settings
   set privacy_settings_json = privacy_settings
   where privacy_settings_json = '{}'::jsonb
     and privacy_settings <> '{}'::jsonb;
+
+do $$
+begin
+  if exists (select 1 from pg_trigger
+             where tgname = 'user_settings_set_updated_at'
+               and tgrelid = 'public.user_settings'::regclass
+               and not tgisinternal) then
+    alter table public.user_settings enable trigger user_settings_set_updated_at;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- Storage: profile-media bucket, per-user folder policies.

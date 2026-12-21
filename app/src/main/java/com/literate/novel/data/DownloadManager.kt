@@ -125,7 +125,8 @@ object DownloadManager {
                     }
                 File(root, "comics").listFiles()?.filter { it.isDirectory }
                     ?.forEach { comicDir ->
-                        comicDir.listFiles()?.filter { it.isDirectory }
+                        comicDir.listFiles()
+                            ?.filter { it.isDirectory && !isTempChapterDirName(it.name) }
                             ?.forEach { chapterDir ->
                                 val manifest = File(chapterDir, "manifest.json")
                                 if (!manifest.exists()) return@forEach
@@ -298,12 +299,16 @@ object DownloadManager {
         }
         val comicsDir = File(root, "comics")
         if (comicsDir.exists()) {
+            recoverInterruptedComicSwaps(comicsDir) { comicId, chapterId ->
+                activeDownloads["comic_${comicId}_$chapterId"] == true
+            }
             comicsDir.listFiles()?.filter { it.isDirectory }?.forEach { cd ->
                 val chIds = cd.listFiles()
                     ?.filter { dir ->
-                        dir.isDirectory && manifestPageNames(dir)?.all { name ->
-                            isValidImageFile(File(dir, name))
-                        } == true
+                        dir.isDirectory && !isTempChapterDirName(dir.name) &&
+                            manifestPageNames(dir)?.all { name ->
+                                isValidImageFile(File(dir, name))
+                            } == true
                     }
                     ?.map { it.name }
                     ?.toSet()
@@ -314,6 +319,68 @@ object DownloadManager {
         withContext(Dispatchers.Main) {
             downloadedNovelChapters.putAll(foundNovels)
             downloadedComicChapters.putAll(foundComics)
+        }
+    }
+
+    private val tempChapterDirRegex = Regex("""^(.+)\.(old|tmp)-(\d+)$""")
+
+    internal fun isTempChapterDirName(name: String): Boolean =
+        tempChapterDirRegex.matches(name)
+
+    /**
+     * Startup recovery for a comic download swap killed mid-flight.
+     * The swap renames dir -> `<ch>.old-<ts>`, then staging -> dir,
+     * then deletes the old copy; a kill between renames stranded the
+     * only good copy under the temp name, invisible to the reader.
+     * Restore the newest old copy when the chapter dir is missing,
+     * promote a fully-written staging dir (valid manifest, all pages
+     * present) the same way, and drop temp dirs whose chapter is
+     * already in place. Chapters with a live download are untouched.
+     */
+    internal fun recoverInterruptedComicSwaps(
+        comicsDir: File,
+        isActive: (comicId: String, chapterId: String) -> Boolean = { _, _ -> false }
+    ) {
+        comicsDir.listFiles()?.filter { it.isDirectory }?.forEach { comicDir ->
+            val temps = comicDir.listFiles()
+                ?.filter { it.isDirectory && isTempChapterDirName(it.name) }
+                .orEmpty()
+            if (temps.isEmpty()) return@forEach
+            val byChapter = temps.groupBy {
+                tempChapterDirRegex.find(it.name)!!.groupValues[1]
+            }
+            for ((chapterId, dirs) in byChapter) {
+                if (isActive(comicDir.name, chapterId)) continue
+                val target = File(comicDir, chapterId)
+                if (!target.exists()) {
+                    val sorted = dirs.sortedByDescending {
+                        tempChapterDirRegex.find(it.name)!!.groupValues[3]
+                            .toLongOrNull() ?: 0L
+                    }
+                    // Prefer a restorable old copy; a staging dir is
+                    // only promoted when its manifest proves it was
+                    // fully written before the kill.
+                    val candidate = sorted.firstOrNull {
+                        it.name.contains(".old-")
+                    } ?: sorted.firstOrNull { staging ->
+                        manifestPageNames(staging)?.all { name ->
+                            File(staging, name).let { f -> f.isFile && f.length() > 0 }
+                        } == true
+                    }
+                    if (candidate != null) {
+                        if (candidate.renameTo(target)) {
+                            dirs.filter { it != candidate }
+                                .forEach { it.deleteRecursively() }
+                        }
+                        // Rename failed: keep every copy for the next
+                        // startup instead of deleting the only one.
+                        continue
+                    }
+                }
+                // Chapter already in place (or only incomplete
+                // staging): temp dirs must not linger as phantoms.
+                dirs.forEach { it.deleteRecursively() }
+            }
         }
     }
 

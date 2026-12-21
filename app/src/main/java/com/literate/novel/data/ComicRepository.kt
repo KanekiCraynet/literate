@@ -87,24 +87,28 @@ object ComicRepository {
         totalChapters: Int,
         isChapterFinished: Boolean
     ) {
-        val safeTotal = totalChapters.coerceAtLeast(1)
-        val safeCur = currentChapter.coerceIn(1, safeTotal)
+        // currentChapter is the provider identity (e.g. 50); progress
+        // percent/completion/cloud use its position (e.g. 1 of 3).
+        val (position, safeTotal) = comicProgressPosition(
+            comic.chapters, currentChapter, totalChapters
+        )
         GuestStorage.saveComicProgressEntry(
             GuestStorage.ComicProgressEntry(
                 comicId = comic.id,
                 title = comic.title,
                 coverUrl = comic.coverUrl,
-                currentChapter = safeCur,
+                currentChapter = currentChapter,
+                currentPosition = position,
                 totalChapters = safeTotal,
                 path = comic.path,
                 updatedAt = System.currentTimeMillis()
             )
         )
-        SupabaseSync.pushReadingProgress("comic", comic.id, safeCur, safeTotal)
+        SupabaseSync.pushReadingProgress("comic", comic.id, position, safeTotal)
 
         val currentShelf = getComicBookshelf(comic.id)
         if (currentShelf != null) {
-            val isLastChapter = safeCur >= safeTotal
+            val isLastChapter = position >= safeTotal
             val newShelf = when {
                 isLastChapter && isChapterFinished -> BookshelfType.READ
                 currentShelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
@@ -215,10 +219,22 @@ object ComicRepository {
                 toResolve.add(entry.comicId)
             }
 
+            // Cloud rows carry position, not provider identity. Keep
+            // the local identity when it still matches that position;
+            // otherwise resolve it from loaded chapters if possible.
+            val cloudPosition = entry.effectivePosition
+            val identity = when {
+                prev != null && prev.effectivePosition == cloudPosition ->
+                    prev.currentChapter
+                else -> mem?.chapters?.getOrNull(cloudPosition - 1)?.number
+                    ?: entry.currentChapter
+            }
             val fixed = entry.copy(
                 title = cleanTitle,
                 coverUrl = cover,
-                path = path
+                path = path,
+                currentChapter = identity,
+                currentPosition = cloudPosition
             )
             ensureComicRegistered(fixed)
             fixed
@@ -685,7 +701,9 @@ object ComicRepository {
     }
 
     fun sanitizeChapters(list: List<ComicChapter>): List<ComicChapter> {
-        if (list.size < 3) return list
+        if (list.size < 3) {
+            return list.mapIndexed { idx, ch -> ch.copy(position = idx + 1) }
+        }
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
             .sortedBy { it.second ?: Double.MAX_VALUE }
         // Keep the provider's real chapter numbers when they parse
@@ -699,11 +717,44 @@ object ComicRepository {
             parsed.distinct().size == parsed.size &&
             parsed.all { it == it.toInt().toDouble() && it >= 0 }
         return if (usable) {
-            keyed.map { (ch, num) -> ch.copy(number = num!!.toInt()) }
+            keyed.mapIndexed { idx, (ch, num) ->
+                ch.copy(number = num!!.toInt(), position = idx + 1)
+            }
         } else {
-            keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
+            keyed.mapIndexed { idx, (ch, _) ->
+                ch.copy(number = idx + 1, position = idx + 1)
+            }
         }
     }
+
+    /**
+     * Positional (1..size) progress for a chapter identity. Returns
+     * position to total; identity is never clamped into the total.
+     * Unknown identity / no chapter list falls back to treating
+     * [chapterNumber] as a legacy positional value.
+     */
+    internal fun comicProgressPosition(
+        chapters: List<ComicChapter>,
+        chapterNumber: Int,
+        totalChapters: Int
+    ): Pair<Int, Int> {
+        val total = maxOf(totalChapters, chapters.size).coerceAtLeast(1)
+        val idx = chapters.indexOfFirst { it.number == chapterNumber }
+        val position = when {
+            idx >= 0 -> chapters[idx].position.takeIf { it in 1..total } ?: (idx + 1)
+            else -> chapterNumber.coerceIn(1, total)
+        }
+        return position to total
+    }
+
+    /** Resolve a reader entry point: identity first, else position. */
+    internal fun resolveComicChapter(
+        chapters: List<ComicChapter>,
+        chapterNumberOrPosition: Int
+    ): ComicChapter? =
+        chapters.firstOrNull { it.number == chapterNumberOrPosition }
+            ?: chapters.getOrNull(chapterNumberOrPosition - 1)
+            ?: chapters.firstOrNull()
 
     /**
      * A lending source's chapter list must agree with the chapters
@@ -902,12 +953,12 @@ object ComicRepository {
                 if (isOngoing) {
                     val prevProg = GuestStorage.loadAllComicProgress().find { it.comicId == comicId }
                     val newTotal = loaded.chapters.size
-                    if (prevProg != null && (newTotal > prevProg.totalChapters || prevProg.currentChapter < newTotal)) {
+                    if (prevProg != null && (newTotal > prevProg.totalChapters || prevProg.effectivePosition < newTotal)) {
                         updateComicBookshelf(loaded, BookshelfType.CURRENTLY_READING)
                         GuestStorage.saveComicProgressEntry(
                             prevProg.copy(totalChapters = newTotal, updatedAt = System.currentTimeMillis())
                         )
-                        SupabaseSync.pushReadingProgress("comic", comicId, prevProg.currentChapter, newTotal)
+                        SupabaseSync.pushReadingProgress("comic", comicId, prevProg.effectivePosition, newTotal)
                     }
                 }
             }

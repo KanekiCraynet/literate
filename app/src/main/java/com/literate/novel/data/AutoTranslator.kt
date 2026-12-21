@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -40,12 +41,42 @@ object AutoTranslator {
 
         @Synchronized
         fun tryAcquire(nowMs: Long = System.currentTimeMillis()): Boolean {
-            val elapsed = (nowMs - lastRefillMs).coerceAtLeast(0L)
-            tokens = (tokens + elapsed / 1000.0 * refillPerSecond).coerceAtMost(capacity)
-            lastRefillMs = nowMs
+            refill(nowMs)
             if (tokens < 1.0) return false
             tokens -= 1.0
             return true
+        }
+
+        /** Milliseconds until one token is available (0 = now). */
+        @Synchronized
+        fun millisUntilAvailable(nowMs: Long = System.currentTimeMillis()): Long {
+            refill(nowMs)
+            if (tokens >= 1.0) return 0L
+            if (refillPerSecond <= 0.0) return Long.MAX_VALUE
+            return kotlin.math.ceil((1.0 - tokens) / refillPerSecond * 1000.0).toLong()
+        }
+
+        private fun refill(nowMs: Long) {
+            val elapsed = (nowMs - lastRefillMs).coerceAtLeast(0L)
+            tokens = (tokens + elapsed / 1000.0 * refillPerSecond).coerceAtMost(capacity)
+            lastRefillMs = nowMs
+        }
+
+        /**
+         * Wait for capacity instead of dropping the batch. Large
+         * chapter batches only fit clients5 (2 starting tokens), so
+         * deny-and-drop silently left later batches untranslated.
+         * Bounded so a caller timeout/fallback still applies.
+         */
+        suspend fun acquire(maxWaitMs: Long = 30_000L): Boolean {
+            val deadline = System.currentTimeMillis() + maxWaitMs
+            while (true) {
+                if (tryAcquire()) return true
+                val wait = millisUntilAvailable()
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0 || wait > remaining) return false
+                delay(wait.coerceAtLeast(10L))
+            }
         }
     }
 
@@ -127,10 +158,21 @@ object AutoTranslator {
         text: String,
         cacheKey: String? = null,
         onPartial: ((String) -> Unit)? = null
-    ): String =
+    ): String = translateEnToIdResult(text, cacheKey, onPartial).text
+
+    /**
+     * Same as [translateEnToId] but completeness is visible: callers
+     * that cache under their own key (Syosetsu title pages) must not
+     * store a partial result as finished.
+     */
+    internal suspend fun translateEnToIdResult(
+        text: String,
+        cacheKey: String? = null,
+        onPartial: ((String) -> Unit)? = null
+    ): Translated =
         withContext(Dispatchers.IO) {
             val trimmed = text.trim()
-            if (trimmed.isBlank()) return@withContext text
+            if (trimmed.isBlank()) return@withContext Translated(text, complete = true)
 
             // The cache key is bound to the exact source text: a
             // caller key alone (novel+chapter) served the old
@@ -140,7 +182,7 @@ object AutoTranslator {
             }
             if (fullCacheKey != null) {
                 LiterateCache.getCachedApiResponse(fullCacheKey, allowExpired = true)?.let {
-                    if (it.isNotBlank()) return@withContext it
+                    if (it.isNotBlank()) return@withContext Translated(it, complete = true)
                 }
             }
             // Only a fully translated result may be cached. A partial
@@ -155,17 +197,26 @@ object AutoTranslator {
             val srcLang = detectSourceLang(trimmed)
 
             val gtxOut = translateGtxProgressive(trimmed, onPartial)
-            if (gtxOut != null) {
+            if (gtxOut != null && gtxOut.complete) {
                 ensureActive()
                 cacheIfComplete(gtxOut)
-                return@withContext gtxOut.text
+                return@withContext gtxOut
             }
 
+            // A partial online result must not short-circuit the
+            // on-device engine: try ML Kit for the whole text and
+            // keep whichever is complete (else the better partial).
             val mlKitOut = translateViaMlKit(trimmed, srcLang, onPartial)
             if (mlKitOut != null) {
                 ensureActive()
                 cacheIfComplete(mlKitOut)
-                return@withContext mlKitOut.text
+                if (mlKitOut.complete || gtxOut == null) {
+                    return@withContext mlKitOut
+                }
+            }
+            if (gtxOut != null) {
+                ensureActive()
+                return@withContext gtxOut
             }
 
             val useGtx = System.currentTimeMillis() >= gtxCooldownUntil.get()
@@ -220,10 +271,12 @@ object AutoTranslator {
             val joined = translatedBatches.joinToString("\n\n") { it.text }
             val result = joined.ifBlank { text }
             ensureActive()
-            cacheIfComplete(
-                Translated(result, translatedBatches.all { it.complete } && joined.isNotBlank())
+            val out = Translated(
+                result,
+                translatedBatches.all { it.complete } && joined.isNotBlank()
             )
-            result
+            cacheIfComplete(out)
+            out
         }
 
     private suspend fun translateGtxProgressive(
@@ -300,7 +353,7 @@ object AutoTranslator {
         }
     }
 
-    private fun translateFastOnline(chunk: String, isCjk: Boolean): String? {
+    private suspend fun translateFastOnline(chunk: String, isCjk: Boolean): String? {
         val gtxSafe = if (isCjk) chunk.length <= 1000 else chunk.length <= 2000
         if (gtxSafe && System.currentTimeMillis() >= gtxCooldownUntil.get()) {
             translateViaGtx(chunk)?.let { return it }
@@ -311,8 +364,8 @@ object AutoTranslator {
         return null
     }
 
-    private fun translateViaClients5Post(chunk: String): String? {
-        if (!clients5Bucket.tryAcquire()) return null
+    private suspend fun translateViaClients5Post(chunk: String): String? {
+        if (!clients5Bucket.acquire()) return null
         val body = ("q=" + URLEncoder.encode(chunk, "UTF-8")).toByteArray(Charsets.UTF_8)
         // Fixed host; the safe connection re-validates every redirect hop.
         val conn = SafeHttps.openSafeHttpsConnection(
@@ -455,7 +508,7 @@ object AutoTranslator {
         }
     }
 
-    private fun translateBatchWithFallback(chunk: String, srcLang: String): Translated {
+    private suspend fun translateBatchWithFallback(chunk: String, srcLang: String): Translated {
         if (System.currentTimeMillis() >= gtxCooldownUntil.get() && chunk.length <= 1050) {
             translateViaGtx(chunk)?.let { return Translated(it, complete = it != chunk) }
         }
@@ -489,8 +542,8 @@ object AutoTranslator {
         return Translated(chunk, complete = false)
     }
 
-    private fun translateViaGtx(chunk: String): String? {
-        if (!gtxBucket.tryAcquire()) return null
+    private suspend fun translateViaGtx(chunk: String): String? {
+        if (!gtxBucket.acquire()) return null
         val enc = URLEncoder.encode(chunk, "UTF-8")
         // Fixed host; the safe connection re-validates every redirect hop.
         val conn = SafeHttps.openSafeHttpsConnection("$GTX_URL$enc") { c ->
@@ -530,8 +583,8 @@ object AutoTranslator {
         }
     }
 
-    private fun translateViaMyMemory(chunk: String, srcLang: String): String? {
-        if (!myMemoryBucket.tryAcquire()) return null
+    private suspend fun translateViaMyMemory(chunk: String, srcLang: String): String? {
+        if (!myMemoryBucket.acquire()) return null
         val encQ = URLEncoder.encode(chunk, "UTF-8")
         val encPair = URLEncoder.encode("$srcLang|id", "UTF-8")
         // Fixed host; the safe connection re-validates every redirect hop.

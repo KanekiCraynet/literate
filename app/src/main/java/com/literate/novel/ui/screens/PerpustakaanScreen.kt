@@ -226,7 +226,7 @@ fun PerpustakaanScreen(
             }
             items(comicProgressList.size, key = { "cp_${comicProgressList[it].comicId}" }) { idx ->
                 val entry = comicProgressList[idx]
-                val pct = ((entry.currentChapter.toFloat() / entry.totalChapters.coerceAtLeast(1)) * 100).toInt().coerceIn(0, 100)
+                val pct = ((entry.effectivePosition.toFloat() / entry.totalChapters.coerceAtLeast(1)) * 100).toInt().coerceIn(0, 100)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -290,13 +290,13 @@ fun PerpustakaanScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Ch. ${entry.currentChapter} / ${entry.totalChapters} · $pct%",
+                                    text = "Ch. ${entry.currentChapter} · ${entry.effectivePosition}/${entry.totalChapters} · $pct%",
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 LinearProgressIndicator(
-                                    progress = { (entry.currentChapter.toFloat() / entry.totalChapters.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                    progress = { (entry.effectivePosition.toFloat() / entry.totalChapters.coerceAtLeast(1)).coerceIn(0f, 1f) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(4.dp)

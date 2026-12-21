@@ -1031,11 +1031,19 @@ object GuestStorage {
         val comicId: String,
         val title: String,
         val coverUrl: String,
+        /** Provider chapter identity (resume/display), e.g. 50. */
         val currentChapter: Int,
         val totalChapters: Int,
         val path: String,
-        val updatedAt: Long
-    )
+        val updatedAt: Long,
+        /** 1-based position in the chapter list; 0 = legacy row. */
+        val currentPosition: Int = 0
+    ) {
+        /** Position for percent/completion; legacy rows were positional. */
+        val effectivePosition: Int
+            get() = currentPosition.takeIf { it > 0 }
+                ?: currentChapter.coerceIn(1, totalChapters.coerceAtLeast(1))
+    }
 
     fun saveComicProgressEntry(entry: ComicProgressEntry) {
         val p = prefs ?: return
@@ -1049,6 +1057,7 @@ object GuestStorage {
                     put("title", e.title)
                     put("coverUrl", e.coverUrl)
                     put("currentChapter", e.currentChapter)
+                    put("currentPosition", e.currentPosition)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -1068,6 +1077,7 @@ object GuestStorage {
                     put("title", e.title)
                     put("coverUrl", e.coverUrl)
                     put("currentChapter", e.currentChapter)
+                    put("currentPosition", e.currentPosition)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -1088,6 +1098,7 @@ object GuestStorage {
                     put("title", e.title)
                     put("coverUrl", e.coverUrl)
                     put("currentChapter", e.currentChapter)
+                    put("currentPosition", e.currentPosition)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -1113,6 +1124,7 @@ object GuestStorage {
                         title = title,
                         coverUrl = obj.optString("coverUrl", ""),
                         currentChapter = obj.optInt("currentChapter", 1),
+                        currentPosition = obj.optInt("currentPosition", 0),
                         totalChapters = obj.optInt("totalChapters", 1).coerceAtLeast(1),
                         path = obj.optString("path", ""),
                         updatedAt = obj.optLong("updatedAt", 0L)
