@@ -219,12 +219,12 @@ object SafeHttps {
         allowedHosts: Set<String>? = null,
         configure: (HttpURLConnection) -> Unit = {},
         writeBody: ((HttpURLConnection) -> Unit)? = null
-    ): HttpURLConnection? = openSafeHttpsConnection(
+    ): HttpURLConnection? = openSafeHttpsConnectionWithFactory(
         startUrl, allowedHosts, configure, writeBody
     ) { url -> URL(url).openConnection() as HttpURLConnection }
 
     /** Test seam: same redirect loop on caller-built connections. */
-    internal fun openSafeHttpsConnection(
+    internal fun openSafeHttpsConnectionWithFactory(
         startUrl: String,
         allowedHosts: Set<String>? = null,
         configure: (HttpURLConnection) -> Unit = {},

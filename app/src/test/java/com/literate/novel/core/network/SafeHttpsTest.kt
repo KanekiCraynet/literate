@@ -163,7 +163,7 @@ class SafeHttpsTest {
     @Test
     fun `cross-host redirect strips credentials and downgrades post`() {
         val created = mutableListOf<FakeConnection>()
-        val conn = SafeHttps.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
             "https://8.8.8.8/rest/v1/profiles",
             configure = ::credentialedConfigure,
             writeBody = { it.outputStream.use { out -> out.write(1) } },
@@ -191,7 +191,7 @@ class SafeHttpsTest {
     @Test
     fun `cross-port redirect strips credentials`() {
         val created = mutableListOf<FakeConnection>()
-        val conn = SafeHttps.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
             "https://8.8.8.8/a",
             configure = ::credentialedConfigure,
             connectionFactory = fakeFactory(
@@ -207,7 +207,7 @@ class SafeHttpsTest {
     @Test
     fun `same-origin redirect keeps credentials`() {
         val created = mutableListOf<FakeConnection>()
-        val conn = SafeHttps.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
             "https://8.8.8.8/a",
             configure = ::credentialedConfigure,
             writeBody = { it.outputStream.use { out -> out.write(1) } },
@@ -228,7 +228,7 @@ class SafeHttpsTest {
     @Test
     fun `credentials stay stripped when chain returns to origin`() {
         val created = mutableListOf<FakeConnection>()
-        val conn = SafeHttps.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
             "https://8.8.8.8/a",
             configure = { c ->
                 c.setRequestProperty("Authorization", "Bearer secret-token")
@@ -255,7 +255,7 @@ class SafeHttpsTest {
             "https://2130706433/internal"
         ).forEach { target ->
             val created = mutableListOf<FakeConnection>()
-            val conn = SafeHttps.openSafeHttpsConnection(
+            val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
                 "https://8.8.8.8/a",
                 configure = ::credentialedConfigure,
                 connectionFactory = fakeFactory(
@@ -271,7 +271,7 @@ class SafeHttpsTest {
     @Test
     fun `307 with body fails instead of resending bodyless`() {
         val created = mutableListOf<FakeConnection>()
-        val conn = SafeHttps.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
             "https://8.8.8.8/a",
             configure = ::credentialedConfigure,
             writeBody = { it.outputStream.use { out -> out.write(1) } },
@@ -287,7 +287,7 @@ class SafeHttpsTest {
     @Test
     fun `redirect loop is capped`() {
         val created = mutableListOf<FakeConnection>()
-        val conn = SafeHttps.openSafeHttpsConnection(
+        val conn = SafeHttps.openSafeHttpsConnectionWithFactory(
             "https://8.8.8.8/a",
             connectionFactory = fakeFactory(
                 mapOf("https://8.8.8.8/a" to (302 to "https://8.8.8.8/a")),
