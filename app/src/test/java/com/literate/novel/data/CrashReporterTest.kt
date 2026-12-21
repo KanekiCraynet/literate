@@ -225,7 +225,7 @@ class CrashReporterTest {
         val dirty = "headers: Cookie: session=abc123; theme=dark\n" +
             "Set-Cookie: refresh=xyz789; Path=/; HttpOnly\n" +
             "Authorization: Basic dXNlcjpwYXNzd29yZA==\n" +
-            "Authorization: Bearer <redacted>" +
+            "Authorization: Bearer <redacted>\n" +
             "retry with Basic dXNlcjpwYXNz and Bearer <redacted>"
         val clean = CrashReporter.sanitize(dirty)
         assertFalse(clean.contains("abc123"))
