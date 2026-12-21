@@ -1030,6 +1030,18 @@ object SupabaseSync {
             val localSessionId = GuestStorage.loadActiveDeviceSessionId().trim()
             if (isClaimingSession) return
             val inClaimGrace = (System.currentTimeMillis() - lastClaimedSessionMs) < 15_000L
+            if (!inClaimGrace && pendingClaimId.isNotBlank() &&
+                System.currentTimeMillis() - lastClaimedSessionMs >= 60_000L
+            ) {
+                // A login claim whose PUT failed or whose response
+                // was lost: reconcile it before adopting or
+                // rejecting the cloud id, or the previous device
+                // stays signed in sharing this id (Greptile P1).
+                // Retrying the same pending id is idempotent and
+                // reaches logout?scope=others once it lands.
+                claimActiveDeviceSession(token, forceNew = false)
+                return
+            }
             if (!inClaimGrace) {
                 when (sessionGuard.observe(
                     cloudSessionId, localSessionId,
@@ -1106,12 +1118,13 @@ object SupabaseSync {
     private fun scheduleSessionRecheck() {
         if (!sessionRecheckScheduled.compareAndSet(false, true)) return
         scope.launch {
-            try {
-                kotlinx.coroutines.delay(SessionGuard.CONFIRM_MS + 5_000L)
-                if (hasSession) refreshAuthIdentitiesInternal(currentAccessToken())
-            } finally {
-                sessionRecheckScheduled.set(false)
-            }
+            kotlinx.coroutines.delay(SessionGuard.CONFIRM_MS + 5_000L)
+            // Clear before running: if this check sees a different
+            // foreign id and starts a new confirm window, its own
+            // scheduleSessionRecheck call must not be dropped
+            // (Greptile P2).
+            sessionRecheckScheduled.set(false)
+            if (hasSession) refreshAuthIdentitiesInternal(currentAccessToken())
         }
     }
 
