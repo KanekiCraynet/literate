@@ -89,7 +89,7 @@ class PullPaginationTest {
     @Test
     fun `defaults page at 500 with a 10000 row cap`() {
         assertEquals(500, PullPagination.PAGE_SIZE)
-        assertEquals(10_000, PullPagination.MAX_ROWS)
+        assertEquals(50_000, PullPagination.MAX_ROWS)
     }
 
     @Test
@@ -133,6 +133,15 @@ class PullPaginationTest {
         assertEquals(
             "https://example.com/c.jpg",
             PullFieldCaps.coverUrl("https://example.com/c.jpg")
+        )
+        // Emoji at the boundary: 999 chars + one emoji is
+        // exactly 1,000 code points and must survive whole;
+        // one more char cuts after the emoji, never inside it.
+        val emojiTitle = "t".repeat(999) + "\uD83D\uDE00"
+        assertEquals(emojiTitle, PullFieldCaps.title(emojiTitle))
+        assertEquals(
+            emojiTitle,
+            PullFieldCaps.title(emojiTitle + "x")
         )
         assertEquals(
             "",

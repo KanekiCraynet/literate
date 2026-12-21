@@ -123,7 +123,8 @@ class MigrationContractTest {
         // with re-upsert of an existing row allowed at the cap.
         assertTrue(sql.contains("collections_row_cap"))
         assertTrue(sql.contains("reading_progress_row_cap"))
-        assertTrue(sql.contains("limit 10000"))
+        assertTrue(sql.contains("limit 50000"))
+        assertTrue(sql.contains("pg_advisory_xact_lock"))
         assertTrue(sql.contains("catalog_cache_prune_expired"))
     }
 }

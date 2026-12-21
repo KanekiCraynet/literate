@@ -62,7 +62,7 @@ internal object SyncBackoff {
  */
 internal object PullPagination {
     const val PAGE_SIZE = 500
-    const val MAX_ROWS = 10_000
+    const val MAX_ROWS = 50_000
 
     /**
      * Collects pages via [fetch] (afterId, limit) until a short
@@ -105,13 +105,26 @@ internal object PullFieldCaps {
     const val MAX_TITLE_LENGTH = 1000
     const val MAX_COVER_URL_LENGTH = 4096
 
-    fun itemIdOrNull(raw: String): String? =
-        raw.takeIf { it.isNotBlank() && it.length <= MAX_ITEM_ID_LENGTH }
+    // The server caps count Unicode code points
+    // (char_length), Kotlin length counts UTF-16 units:
+    // measuring or cutting by length would split a surrogate
+    // pair at the boundary and store a broken title.
+    private fun codePoints(raw: String): Int =
+        raw.codePointCount(0, raw.length)
 
-    fun title(raw: String): String = raw.take(MAX_TITLE_LENGTH)
+    fun itemIdOrNull(raw: String): String? =
+        raw.takeIf {
+            it.isNotBlank() && codePoints(it) <= MAX_ITEM_ID_LENGTH
+        }
+
+    fun title(raw: String): String =
+        if (codePoints(raw) <= MAX_TITLE_LENGTH) raw
+        else raw.substring(
+            0, raw.offsetByCodePoints(0, MAX_TITLE_LENGTH)
+        )
 
     fun coverUrl(raw: String): String =
-        if (raw.length <= MAX_COVER_URL_LENGTH) raw else ""
+        if (codePoints(raw) <= MAX_COVER_URL_LENGTH) raw else ""
 }
 
 /** Mirrors the profiles name/display_name cap in the size-cap

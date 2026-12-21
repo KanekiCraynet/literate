@@ -16,10 +16,15 @@
 --      catalog_cache rows are deleted (disposable cache).
 --   2. VALIDATEs every size-cap constraint, so the caps bind
 --      existing rows too, not only new writes.
---   3. Caps collections and reading_progress at 10,000 rows per
+--   3. Caps collections and reading_progress at 50,000 rows per
 --      user (the client pull MAX_ROWS), enforced on insert of a
---      genuinely new row; re-upserting an existing row at the
---      cap still works, so sync never breaks at the limit.
+--      genuinely new row under a per-user advisory lock, so
+--      overlapping inserts cannot both pass the count check;
+--      re-upserting an existing row at the cap still works, so
+--      sync never breaks at the limit. Accounts already past
+--      the cap keep their 50,000 newest rows: the rest could
+--      never sync anyway (every pull failed whole), and keeping
+--      them would leave the account permanently unsyncable.
 --   4. catalog_cache deletes its expired rows on insert, so the
 --      table cannot grow without bound between writer runs.
 --
@@ -27,40 +32,53 @@
 
 -- ---------------------------------------------------------------------------
 -- 1. Cleanup of cap-violating legacy rows
+--
+-- One UPDATE per table fixing every capped field at once:
+-- NOT VALID constraints still reject an UPDATE that leaves the
+-- row violating another cap, so field-by-field updates can fail
+-- on a row with two violations.
 -- ---------------------------------------------------------------------------
 
 update public.profiles set
   display_name = left(display_name, 200),
-  name = left(name, 200)
+  name = left(name, 200),
+  email = case when char_length(email) > 320 then null else email end,
+  avatar_path = case
+    when char_length(avatar_path) > 1024 then null else avatar_path end,
+  banner_path = case
+    when char_length(banner_path) > 1024 then null else banner_path end,
+  -- Inline data-URL fallback is a compressed 320/720px JPEG, far
+  -- under 1 MiB; anything larger is not a client-written avatar.
+  avatar_url = case
+    when char_length(avatar_url) > 1048576 then null else avatar_url end,
+  banner_url = case
+    when char_length(banner_url) > 1048576 then null else banner_url end,
+  favorite_genres = case
+    when pg_column_size(favorite_genres) > 8192 then '{}'
+    else favorite_genres end,
+  profile_music_json = case
+    when pg_column_size(profile_music_json) > 16384 then null
+    else profile_music_json end
 where char_length(display_name) > 200
-   or char_length(name) > 200;
-
-update public.profiles set email = null
-where char_length(email) > 320;
-
-update public.profiles set avatar_path = null
-where char_length(avatar_path) > 1024;
-update public.profiles set banner_path = null
-where char_length(banner_path) > 1024;
--- Inline data-URL fallback is a compressed 320/720px JPEG, far
--- under 1 MiB; anything larger is not a client-written avatar.
-update public.profiles set avatar_url = null
-where char_length(avatar_url) > 1048576;
-update public.profiles set banner_url = null
-where char_length(banner_url) > 1048576;
-update public.profiles set favorite_genres = '{}'
-where pg_column_size(favorite_genres) > 8192;
-update public.profiles set profile_music_json = null
-where pg_column_size(profile_music_json) > 16384;
+   or char_length(name) > 200
+   or char_length(email) > 320
+   or char_length(avatar_path) > 1024
+   or char_length(banner_path) > 1024
+   or char_length(avatar_url) > 1048576
+   or char_length(banner_url) > 1048576
+   or pg_column_size(favorite_genres) > 8192
+   or pg_column_size(profile_music_json) > 16384;
 
 delete from public.collections
 where char_length(source) > 512
    or char_length(external_id) > 512
    or char_length(item_id) > 512;
-update public.collections set title = left(title, 1000)
-where char_length(title) > 1000;
-update public.collections set cover_url = null
-where char_length(cover_url) > 4096;
+update public.collections set
+  title = left(title, 1000),
+  cover_url = case
+    when char_length(cover_url) > 4096 then null else cover_url end
+where char_length(title) > 1000
+   or char_length(cover_url) > 4096;
 
 delete from public.reading_progress
 where char_length(source) > 512
@@ -72,18 +90,31 @@ update public.reading_progress set
 where current_chapter > 1000000
    or total_chapters > 1000000;
 
-update public.user_settings set app_settings = '{}'
-where pg_column_size(app_settings) > 32768;
-update public.user_settings set notification_settings = '{}'
-where pg_column_size(notification_settings) > 32768;
-update public.user_settings set privacy_settings = '{}'
-where pg_column_size(privacy_settings) > 32768;
-update public.user_settings set app_settings_json = '{}'
-where pg_column_size(app_settings_json) > 32768;
-update public.user_settings set notification_settings_json = '{}'
-where pg_column_size(notification_settings_json) > 32768;
-update public.user_settings set privacy_settings_json = '{}'
-where pg_column_size(privacy_settings_json) > 32768;
+update public.user_settings set
+  app_settings = case
+    when pg_column_size(app_settings) > 32768 then '{}'
+    else app_settings end,
+  notification_settings = case
+    when pg_column_size(notification_settings) > 32768 then '{}'
+    else notification_settings end,
+  privacy_settings = case
+    when pg_column_size(privacy_settings) > 32768 then '{}'
+    else privacy_settings end,
+  app_settings_json = case
+    when pg_column_size(app_settings_json) > 32768 then '{}'
+    else app_settings_json end,
+  notification_settings_json = case
+    when pg_column_size(notification_settings_json) > 32768 then '{}'
+    else notification_settings_json end,
+  privacy_settings_json = case
+    when pg_column_size(privacy_settings_json) > 32768 then '{}'
+    else privacy_settings_json end
+where pg_column_size(app_settings) > 32768
+   or pg_column_size(notification_settings) > 32768
+   or pg_column_size(privacy_settings) > 32768
+   or pg_column_size(app_settings_json) > 32768
+   or pg_column_size(notification_settings_json) > 32768
+   or pg_column_size(privacy_settings_json) > 32768;
 
 delete from public.catalog_cache
 where expires_at <= now()
@@ -94,6 +125,28 @@ where expires_at <= now()
 delete from public.username_login_throttle
 where char_length(username) > 64
    or char_length(ip) > 64;
+
+-- Over-cap accounts: keep the 50,000 newest rows per user.
+delete from public.collections c
+where c.id in (
+  select id from (
+    select id, row_number() over (
+      partition by user_id order by updated_at desc, id desc
+    ) as rn
+    from public.collections
+  ) ranked
+  where rn > 50000
+);
+delete from public.reading_progress c
+where c.id in (
+  select id from (
+    select id, row_number() over (
+      partition by user_id order by updated_at desc, id desc
+    ) as rn
+    from public.reading_progress
+  ) ranked
+  where rn > 50000
+);
 
 -- ---------------------------------------------------------------------------
 -- 2. Validate every size-cap constraint
@@ -152,7 +205,7 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- 3. Per-user row caps (10,000 = client pull MAX_ROWS)
+-- 3. Per-user row caps (50,000 = client pull MAX_ROWS)
 -- ---------------------------------------------------------------------------
 
 create or replace function public.enforce_user_row_cap()
@@ -164,6 +217,13 @@ as $$
 declare
   existing_count bigint;
 begin
+  -- Serialize inserts per (table, user) for the rest of the
+  -- transaction: without it, two overlapping inserts at 49,999
+  -- rows both count 49,999, both pass, and the account lands
+  -- over the cap with every pull failing whole.
+  perform pg_advisory_xact_lock(
+    hashtextextended(tg_table_name || ':' || new.user_id::text, 0)
+  );
   -- Re-upsert of an existing row is not growth: sync at the cap
   -- must keep working.
   if tg_table_name = 'collections' then
@@ -178,7 +238,7 @@ begin
     select count(*) into existing_count from (
       select 1 from public.collections
       where user_id = new.user_id
-      limit 10000
+      limit 50000
     ) capped;
   else
     if exists (
@@ -192,11 +252,11 @@ begin
     select count(*) into existing_count from (
       select 1 from public.reading_progress
       where user_id = new.user_id
-      limit 10000
+      limit 50000
     ) capped;
   end if;
-  if existing_count >= 10000 then
-    raise exception 'row cap exceeded for % (max 10000 per user)',
+  if existing_count >= 50000 then
+    raise exception 'row cap exceeded for % (max 50000 per user)',
       tg_table_name
       using errcode = 'check_violation';
   end if;
