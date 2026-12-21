@@ -32,6 +32,42 @@ class ChapterIdentityTest {
     }
 
     @Test
+    fun `different episode never lends chapters`() {
+        val candidates = listOf(
+            item("bk_1", "Umineko no Naku Koro ni Episode 1"),
+            item("bk_8", "Umineko no Naku Koro ni Episode 8")
+        )
+        assertEquals(
+            "bk_8",
+            ComicRepository.pickChapterSourceMatch(
+                "Umineko no Naku Koro ni Episode 8",
+                listOf("Umineko no Naku Koro ni"),
+                candidates
+            )?.id
+        )
+        assertNull(
+            ComicRepository.pickChapterSourceMatch(
+                "Umineko no Naku Koro ni Episode 8",
+                listOf("Umineko no Naku Koro ni"),
+                listOf(candidates[0])
+            )
+        )
+    }
+
+    @Test
+    fun `unrelated detail cannot match itself`() {
+        // Returned detail Solo Leveling with alternativeTitle Solo
+        // Leveling must not satisfy a Tower of God request: trusted
+        // aliases come only from the requested title.
+        assertNull(
+            ComicRepository.pickChapterSourceMatch(
+                "Tower of God", listOf("Tower of God"),
+                listOf(item("ms_x", "Solo Leveling"))
+            )
+        )
+    }
+
+    @Test
     fun `umineko candidate must be umineko`() {
         val candidates = listOf(item("bk_1", "Higurashi no Naku Koro ni"))
         assertNull(

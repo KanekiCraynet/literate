@@ -54,12 +54,51 @@ object ResilientHttp {
             .build()
     }
 
+    internal fun isPublicAddress(addr: InetAddress): Boolean =
+        !addr.isLoopbackAddress && !addr.isLinkLocalAddress &&
+            !addr.isSiteLocalAddress && !addr.isAnyLocalAddress &&
+            !addr.isMulticastAddress
+
+    /** System DNS first, DoH when it fails; private answers are dropped
+     *  either way so a blocked/rebinding resolver cannot steer the
+     *  allowlisted host to a local address. */
+    internal fun lookupPublic(
+        hostname: String,
+        system: (String) -> List<InetAddress>,
+        dohLookup: (String) -> List<InetAddress>
+    ): List<InetAddress> {
+        val systemResult = try { system(hostname) } catch (e: UnknownHostException) { emptyList() }
+        val public = systemResult.filter { isPublicAddress(it) }
+        if (public.isNotEmpty()) return public
+        val dohResult = dohLookup(hostname).filter { isPublicAddress(it) }
+        if (dohResult.isEmpty()) throw UnknownHostException(hostname)
+        return dohResult
+    }
+
     internal val fallbackDns = object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> = try {
-            Dns.SYSTEM.lookup(hostname)
-        } catch (e: UnknownHostException) {
-            doh.lookup(hostname)
+        override fun lookup(hostname: String): List<InetAddress> =
+            lookupPublic(hostname, { Dns.SYSTEM.lookup(it) }, { doh.lookup(it) })
+    }
+
+    /** Allowlist + https + literal-IP check only. Hostnames are NOT
+     *  resolved here: system DNS may be the blocked part, and resolving
+     *  up front would fail before the DoH fallback in [fallbackDns]. */
+    internal fun isAllowedUrl(url: String, allowedHosts: Set<String>): Boolean {
+        val u = try { java.net.URL(url) } catch (_: Exception) { return false }
+        if (!u.protocol.equals("https", ignoreCase = true)) return false
+        val host = u.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
+        val allowed = allowedHosts.any { a ->
+            if (a.startsWith("*.")) host == a.drop(2) || host.endsWith(".${a.drop(2)}")
+            else host == a
         }
+        if (!allowed) return false
+        val bare = host.removePrefix("[").removeSuffix("]")
+        val isIpLiteral = bare.all { it.isDigit() || it == '.' } || bare.contains(':')
+        if (isIpLiteral) {
+            val addr = try { InetAddress.getByName(bare) } catch (_: Exception) { return false }
+            return isPublicAddress(addr)
+        }
+        return true
     }
 
     private val client: OkHttpClient by lazy {
@@ -104,14 +143,7 @@ object ResilientHttp {
         var current = url
         var hops = 0
         while (true) {
-            val host = try {
-                java.net.URL(current).host?.lowercase()
-            } catch (_: Exception) { null }
-            if (host == null || allowedHosts.none { a ->
-                    if (a.startsWith("*.")) host == a.drop(2) || host.endsWith(".${a.drop(2)}")
-                    else host == a
-                } || !SafeHttps.isSafeExternalHttpsUrl(current)
-            ) {
+            if (!isAllowedUrl(current, allowedHosts)) {
                 return@withRetry FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = current)
             }
             val response = try {

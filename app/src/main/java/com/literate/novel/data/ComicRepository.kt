@@ -115,6 +115,13 @@ object ComicRepository {
     fun clearLocalCollections() {
         comicBookshelves = emptyMap()
         comicLookup.clear()
+        // Account change: adult items and their loaded chapters must not
+        // survive into the guest/next account, and the catalog must not
+        // early-return as fresh with the previous account's list.
+        comics = comics.filterNot { AgeGate.isAdultItem(it.id) }
+            .map { it.copy(chapters = emptyList()) }
+        lastCatalogAtMs = 0L
+        lastQueryKey = ""
         GuestStorage.saveComicBookshelves(emptyMap())
     }
 
@@ -237,8 +244,10 @@ object ComicRepository {
     private val detailErrors = mutableStateMapOf<String, String>()
     fun detailError(comicId: String): String? = detailErrors[comicId]
 
-    fun getComicById(id: String): ComicItem? =
-        comics.find { it.id == id } ?: comicLookup[id]
+    fun getComicById(id: String): ComicItem? {
+        if (AgeGate.isAdultItem(id) && !AgeGate.isAdult()) return null
+        return comics.find { it.id == id } ?: comicLookup[id]
+    }
 
     fun registerComics(items: List<ComicItem>) {
         for (c in items) comicLookup[c.id] = c
@@ -598,10 +607,29 @@ object ComicRepository {
         candidates: List<ComicItem>
     ): ComicItem? {
         val loadedKey = SearchAliasHelper.canonicalGroupKey(loadedTitle)
+        val loadedParts = partNumbers(loadedTitle)
         return candidates.firstOrNull { c ->
-            SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
-                SearchAliasHelper.scoreTitleMatch(c.title, aliases) >= 820
+            val candidateParts = partNumbers(c.title)
+            // Episode/season/part numbers must agree when both sides
+            // state them: Episode 1 never lends chapters to Episode 8,
+            // even when an episode-free alias scores high.
+            val partsAgree = loadedParts.all { (kind, num) ->
+                candidateParts[kind]?.let { it == num } ?: true
+            } && candidateParts.all { (kind, num) ->
+                loadedParts[kind]?.let { it == num } ?: true
+            }
+            partsAgree && (SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
+                SearchAliasHelper.scoreTitleMatch(c.title, aliases) >= 820)
         }
+    }
+
+    internal fun partNumbers(title: String): Map<String, Int> {
+        val out = mutableMapOf<String, Int>()
+        for (kind in listOf("episode", "season", "part", "chapter")) {
+            Regex("""(?i)\b$kind\s*(\d+)""").find(title)?.groupValues?.get(1)
+                ?.toIntOrNull()?.let { out[kind] = it }
+        }
+        return out
     }
 
     suspend fun loadDetailIfNeeded(comicId: String): ComicItem? {

@@ -139,12 +139,17 @@ object MangaSusukuApi {
         val detailTitle = json.optString("title")
         val altTitles = json.optString("alternativeTitle")
             .split("/").map { it.trim() }.filter { it.isNotBlank() }
-        val identityOk = ComicRepository.pickChapterSourceMatch(
-            comic.title, listOf(comic.title) + altTitles,
-            listOf(comic.copy(title = detailTitle))
-        ) != null || altTitles.any {
-            SearchAliasHelper.canonicalGroupKey(it) ==
-                SearchAliasHelper.canonicalGroupKey(comic.title)
+        // Trusted aliases come only from the requested comic. The
+        // returned detail's own alternative titles are candidates to
+        // check, never trusted aliases, or any wrong detail could
+        // match itself.
+        val trusted = listOf(comic.title) +
+            SearchAliasHelper.getCuratedAliases(comic.title)
+        val returnedTitles = listOf(detailTitle) + altTitles
+        val identityOk = returnedTitles.any { returned ->
+            ComicRepository.pickChapterSourceMatch(
+                comic.title, trusted, listOf(comic.copy(title = returned))
+            ) != null
         }
         if (!identityOk) {
             lastDetailError = "Detail MangaSusuku tidak cocok dengan judul ini."
