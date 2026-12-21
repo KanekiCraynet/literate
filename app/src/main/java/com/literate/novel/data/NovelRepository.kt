@@ -18,6 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 object NovelRepository {
 
+    var novels by mutableStateOf(
+        bundledInitialNovels + ZeroKaitoApi.getCoreCatalog()
+    )
         private set
 
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
