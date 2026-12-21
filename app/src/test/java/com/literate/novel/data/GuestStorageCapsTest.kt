@@ -22,6 +22,14 @@ class GuestStorageCapsTest {
         context.getSharedPreferences(
             "literate_guest_storage_v1", Context.MODE_PRIVATE
         ).edit().clear().commit()
+        // GuestStorage caches its prefs statically; another test
+        // class may have bound it to a different sandbox. Rebind
+        // to this context so the clear above is the one read.
+        for (field in listOf("prefs", "appContext", "appFilesDir")) {
+            GuestStorage.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(GuestStorage, null)
+        }
         GuestStorage.init(context)
     }
 
