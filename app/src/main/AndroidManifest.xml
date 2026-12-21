@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Catalogs, chapters, sync, and the in-app updater are network
+         features; there is no offline-only mode to fall back to. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Play policy risk if ever published there: REQUEST_INSTALL_PACKAGES
          is restricted to apps whose core purpose is installing packages.
@@ -10,30 +12,28 @@
          Removing it would break self-update; revisit only for a Play
          build, which would drop the updater instead. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Chapter-download progress and scheduled reading reminders;
+         requested at launch only while app notifications are on, and
+         again from the notification settings screen. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Re-arm notification alarms after reboot (they do not
          survive it); see LiterateBootReceiver. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- ResilientHttp reads validated/captive-portal state to tell a
+         dead network apart from a blocked provider host. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- WorkManager expedited chapter downloads run as a dataSync
          foreground service; Android 14 (targetSdk 34) requires the
          type-specific permission alongside the base one. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <!-- Downloads/backups in user storage. Modern Android scopes these:
-         media images on 13+, legacy storage only up to its last version. -->
-    <!-- Play policy risk if ever published there: READ_MEDIA_IMAGES
-         needs a core photo/media use case; the photo picker is the
-         Play-preferred path. Kept for now (avatar/banner picking);
-         migrating those pickers to PickVisualMedia would let this
-         permission and its runtime request be removed entirely. -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+    <!-- No media/storage permission on purpose: avatar/banner/font
+         picking uses SAF OpenDocument and the download folder uses
+         OpenDocumentTree, so the system picker grants per-file/tree
+         access. App-specific external files (PrivasiScreen export)
+         need no permission either. READ_MEDIA_IMAGES and the legacy
+         storage permissions were removed with their launch-time
+         runtime request; do not re-add them for SAF flows. -->
 
     <application
         android:name=".LiterateApplication"

@@ -576,7 +576,17 @@ object SupabaseSync {
     ): Boolean {
         val previousUid = currentUserId()
         val saved = GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
-        if (saved && previousUid != userId) clearAccountSyncState()
+        if (saved && previousUid != userId) {
+            clearAccountSyncState()
+            // Switching accounts without logout locks the gate
+            // (birth date owner mismatch) until the new account's
+            // date loads; adult caches from the old account go
+            // now. Guest -> account keeps them: a guest unlock
+            // may still bind to the account.
+            if (previousUid.isNotBlank() && !AgeGate.isAdult()) {
+                AgeGate.purgeAdultCaches()
+            }
+        }
         return saved
     }
 

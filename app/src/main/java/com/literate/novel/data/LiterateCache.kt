@@ -27,6 +27,44 @@ object LiterateCache {
     )
     private val diskWriteCounter = java.util.concurrent.atomic.AtomicInteger(0)
 
+    /**
+     * Set by a gate-lock purge, cleared when the gate unlocks.
+     * Requests from the adult session can finish after the purge
+     * deleted the cache; without this their responses/covers
+     * would write adult entries straight back for the next
+     * session. Non-adult writes are unaffected.
+     */
+    @Volatile
+    private var adultWritesBlocked = false
+
+    /** Bumped by every purge; queued disk writes from before it abort. */
+    private val purgeGeneration =
+        java.util.concurrent.atomic.AtomicInteger(0)
+
+    internal fun isAdultApiCacheKey(cacheKey: String): Boolean =
+        cacheKey.startsWith("nhentai_") ||
+            cacheKey.startsWith("sanka_mangasusuku_")
+
+    internal fun isAdultImageKey(key: String): Boolean =
+        key.contains("nhentai.net") || key.contains("mangasusuku")
+
+    private fun adultWriteBlocked(isAdult: Boolean): Boolean {
+        if (!isAdult || !adultWritesBlocked) return false
+        // A minor who turns 18 while the process stays alive
+        // unlocks by date alone, with no transition call: the
+        // live gate state wins over the stale block flag.
+        if (AgeGate.isAdult()) {
+            adultWritesBlocked = false
+            return false
+        }
+        return true
+    }
+
+    /** Gate unlocked again: adult cache writes may resume. */
+    fun onGateUnlocked() {
+        adultWritesBlocked = false
+    }
+
     private var appContext: Context? = null
     private var rootDir: File? = null
     private var imagesDir: File? = null
@@ -216,13 +254,20 @@ object LiterateCache {
     }
 
     fun putRamOnly(key: String, bitmap: Bitmap) {
+        if (adultWriteBlocked(isAdultImageKey(key))) return
         ramImages.put(key, bitmap)
     }
 
     fun putBitmap(key: String, bitmap: Bitmap) {
+        if (adultWriteBlocked(isAdultImageKey(key))) return
         ramImages.put(key, bitmap)
         val dir = imagesDir ?: return
+        val generation = purgeGeneration.get()
         cacheScope.launch {
+            // Queued before a gate-lock purge: the file must not
+            // reappear after the purge deleted the cache. Covers
+            // adult covers whose host is not recognizable as such.
+            if (generation != purgeGeneration.get()) return@launch
             try {
                 if (!dir.exists()) dir.mkdirs()
                 val file = File(dir, "${md5(key)}.jpg")
@@ -264,6 +309,7 @@ object LiterateCache {
 
     fun putCachedCoverUrl(titleKey: String, url: String) {
         if (url.isBlank()) return
+        if (adultWriteBlocked(isAdultImageKey(url))) return
         coverUrlMap[titleKey] = url
         saveCoverUrlMapToDisk()
     }
@@ -312,6 +358,7 @@ object LiterateCache {
     }
 
     fun putCachedApiResponse(cacheKey: String, jsonText: String) {
+        if (adultWriteBlocked(isAdultApiCacheKey(cacheKey))) return
         val dir = apiDir ?: return
         writeTextAtomically(File(dir, "${md5(cacheKey)}.json"), jsonText)
     }
@@ -387,6 +434,30 @@ object LiterateCache {
             bytes < 1024 * 1024 -> String.format("%.1f KB", bytes / 1024.0)
             else -> String.format("%.2f MB", bytes / (1024.0 * 1024.0))
         }
+    }
+
+    /**
+     * Logout / gate lock purge. Image and API cache files are
+     * named by hash of their URL/key, so adult entries cannot be
+     * told apart from the rest on disk; the whole disposable
+     * cache goes instead of leaving adult covers/responses
+     * behind for the next account. Downloads are user data and
+     * are NOT touched here (adult downloads are access-locked
+     * in DownloadManager while the gate is locked).
+     */
+    fun purgeForGateLock() {
+        // Block first, delete second: a write landing between
+        // the two would survive the delete.
+        adultWritesBlocked = true
+        purgeGeneration.incrementAndGet()
+        cacheScope.launch { clearAll() }
+    }
+
+    /** Synchronous variant for tests. */
+    internal fun purgeForGateLockNow() {
+        adultWritesBlocked = true
+        purgeGeneration.incrementAndGet()
+        clearAll()
     }
 
     fun clearAll() {
