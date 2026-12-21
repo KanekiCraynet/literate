@@ -3,6 +3,7 @@ package com.literate.novel.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -127,5 +128,63 @@ class GuestStorageCapsTest {
         val again = GuestStorage.loadBookmarkedComicMetas()
         assertEquals(150, again.size)
         assertEquals("m1", again.first().id)
+    }
+
+    @Test
+    fun `cap drop is announced, persisted, and dismissible`() {
+        // Under the cap: no notice.
+        GuestStorage.replaceAllComicProgress(
+            (1..10).map { entry("c$it", it.toLong()) }
+        )
+        assertNull(GuestStorage.capDropNotice)
+
+        // Past the cap: oldest dropped AND the user is told.
+        GuestStorage.replaceAllComicProgress(
+            (1..505).map { entry("c$it", it.toLong()) }
+        )
+        assertEquals(500, GuestStorage.loadAllComicProgress().size)
+        val notice = GuestStorage.capDropNotice
+        assertTrue(notice != null && notice.contains("5 progres"))
+
+        // Meta cap announces too, without replacing the
+        // still-undismissed progress warning.
+        GuestStorage.saveBookmarkedComicMetas(
+            (1..1003).map { meta("m$it") }
+        )
+        assertEquals(1000, GuestStorage.loadBookmarkedComicMetas().size)
+        val both = GuestStorage.capDropNotice
+        assertTrue(both?.contains("5 progres") == true)
+        assertTrue(both?.contains("3 data komik") == true)
+
+        // Restart: notice is read back from prefs.
+        val context = ApplicationProvider
+            .getApplicationContext<Context>()
+        for (field in listOf("prefs", "appContext", "appFilesDir")) {
+            GuestStorage.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(GuestStorage, null)
+        }
+        GuestStorage.init(context)
+        assertTrue(
+            GuestStorage.capDropNotice?.contains("5 progres") == true
+        )
+
+        // Dismissal also survives restart.
+        GuestStorage.dismissCapDropNotice()
+        for (field in listOf("prefs", "appContext", "appFilesDir")) {
+            GuestStorage.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(GuestStorage, null)
+        }
+        GuestStorage.init(context)
+        assertNull(GuestStorage.capDropNotice)
+
+        // Account change clears a pending warning.
+        GuestStorage.replaceAllComicProgress(
+            (1..502).map { entry("x$it", it.toLong()) }
+        )
+        assertTrue(GuestStorage.capDropNotice != null)
+        GuestStorage.clearAccountLocalData()
+        assertNull(GuestStorage.capDropNotice)
     }
 }
