@@ -14,6 +14,12 @@ class LiterateApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         CrashReporter.install(base)
-        ResilientHttp.init(base)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Not attachBaseContext: applicationContext is not assigned
+        // yet there, so network checks would read a null context.
+        ResilientHttp.init(this)
     }
 }

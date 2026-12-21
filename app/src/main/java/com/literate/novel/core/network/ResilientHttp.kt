@@ -72,7 +72,7 @@ object ResilientHttp {
     @Volatile private var appContext: Context? = null
 
     fun init(context: Context) {
-        appContext = context.applicationContext
+        appContext = context.applicationContext ?: context
     }
 
     internal fun currentEnvironment(): NetworkEnvironment {
@@ -132,7 +132,8 @@ object ResilientHttp {
     internal data class LastFailure(
         val failure: FetchFailure,
         val host: String,
-        val atMs: Long
+        val atMs: Long,
+        val httpCode: Int = 0
     )
 
     @Volatile internal var lastFailure: LastFailure? = null
@@ -141,15 +142,30 @@ object ResilientHttp {
     private val privateDnsBlockedHosts =
         java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    internal fun recordFailure(failure: FetchFailure, url: String) {
+    internal fun recordFailure(failure: FetchFailure, url: String, httpCode: Int = 0) {
         val host = try { java.net.URL(url).host.orEmpty() } catch (_: Exception) { "" }
-        lastFailure = LastFailure(failure, host, System.currentTimeMillis())
+        lastFailure = LastFailure(failure, host, System.currentTimeMillis(), httpCode)
     }
 
-    internal fun recentFailureDescription(source: String, maxAgeMs: Long = 60_000): String? {
+    /** Stage description for a failure recorded during [sinceMs]..now.
+     *  Scoped to the caller's load window and to network-stage
+     *  failures, so an unrelated cover HTTP error cannot become a
+     *  detail page's explanation. */
+    internal fun recentFailureDescription(
+        source: String,
+        sinceMs: Long,
+        maxAgeMs: Long = 60_000
+    ): String? {
         val last = lastFailure ?: return null
+        if (last.atMs < sinceMs) return null
         if (System.currentTimeMillis() - last.atMs > maxAgeMs) return null
-        return FetchResult(null, failure = last.failure).describe(source)
+        if (last.failure !in setOf(
+                FetchFailure.DNS, FetchFailure.PRIVATE_DNS,
+                FetchFailure.CAPTIVE_PORTAL, FetchFailure.TLS,
+                FetchFailure.TIMEOUT, FetchFailure.BLOCK_PAGE
+            )
+        ) return null
+        return FetchResult(null, last.httpCode, last.failure).describe(source)
     }
 
     internal fun failureFor(url: String, e: IOException): FetchFailure {
@@ -460,7 +476,7 @@ object ResilientHttp {
                     return@withRetry FetchResult(null, resp.code, classify(e), current)
                 }
                 if (resp.code !in 200..299) {
-                    recordFailure(FetchFailure.HTTP, current)
+                    recordFailure(FetchFailure.HTTP, current, resp.code)
                     return@withRetry FetchResult(null, resp.code, FetchFailure.HTTP, current)
                 }
                 if (body.isNullOrBlank()) {
@@ -633,7 +649,7 @@ object ResilientHttp {
                     }
                     if (resp.code !in 200..299) {
                         lastBytesFailure = "HTTP ${resp.code}"
-                        recordFailure(FetchFailure.HTTP, current)
+                        recordFailure(FetchFailure.HTTP, current, resp.code)
                         return@use null
                     }
                     try {

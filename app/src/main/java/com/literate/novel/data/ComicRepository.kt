@@ -855,6 +855,7 @@ object ComicRepository {
         if (loadingDetails[comicId] == true) return current
 
         loadingDetails[comicId] = true
+        val detailLoadStartedMs = System.currentTimeMillis()
         return try {
             var loaded = KeiyoushiComicApi.fetchComicDetail(current).let { c ->
                 c.copy(chapters = sanitizeChapters(c.chapters))
@@ -994,7 +995,7 @@ object ComicRepository {
                 detailErrors[comicId] =
                     (if (comicId.startsWith("ms_")) MangaSusukuApi.lastDetailError else null)
                         ?: com.literate.novel.core.network.ResilientHttp
-                            .recentFailureDescription("sumber chapter")
+                            .recentFailureDescription("sumber chapter", detailLoadStartedMs)
                         ?: "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
             } else {
                 detailErrors.remove(comicId)
