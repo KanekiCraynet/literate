@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -323,7 +324,10 @@ class ProviderPayloadTest {
         assertEquals(
             LiterateCache.MAX_STALE_MS,
             LiterateCache.maxStaleMsFor("stale_provider_probe")
+        )
+    }
 
+    @Test
     fun `detail cache keys get the six hour ttl`() {
         val hour = 60L * 60 * 1000
         assertEquals(
