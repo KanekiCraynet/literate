@@ -69,6 +69,49 @@ internal class SyncErrorTracker {
 
     @Synchronized
     fun current(): String? = errors.values.firstOrNull()
+
+    @Synchronized
+    fun keys(): Set<String> = errors.keys.toSet()
+}
+
+/**
+ * Resend actions for failed cloud writes, keyed like [SyncErrorTracker].
+ * The Profil retry button used to only re-pull, so a failed profile /
+ * settings / shelf / progress write was never sent again and its error
+ * key could never clear. Each push registers its resend; success for
+ * that key drops it; retry runs every standing action once.
+ */
+internal class FailedWriteRetries {
+    private val actions = LinkedHashMap<String, () -> Unit>()
+
+    @Synchronized
+    fun register(key: String, action: () -> Unit) {
+        actions[key] = action
+    }
+
+    @Synchronized
+    fun recordSuccess(key: String) {
+        actions.remove(key)
+    }
+
+    /** Standing actions, deduped by identity (one write, several keys). */
+    @Synchronized
+    fun takeAll(): List<() -> Unit> {
+        val seen = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<() -> Unit, Boolean>()
+        )
+        val result = actions.values.filter { seen.add(it) }
+        actions.clear()
+        return result
+    }
+
+    @Synchronized
+    fun clear() {
+        actions.clear()
+    }
+
+    @Synchronized
+    fun keys(): Set<String> = actions.keys.toSet()
 }
 
 object SupabaseSync {
@@ -103,17 +146,56 @@ object SupabaseSync {
     var lastSyncSuccessMs by mutableStateOf(0L)
         private set
     private val syncErrors = SyncErrorTracker()
+    private val failedWrites = FailedWriteRetries()
 
     fun clearSyncError() {
+        failedWrites.clear()
         lastSyncError = syncErrors.clear()
+    }
+
+    /** Account-specific sync state must not survive sign-out or a
+     * different account signing in on this device. */
+    private fun clearAccountSyncState() {
+        failedWrites.clear()
+        lastSyncError = syncErrors.clear()
+    }
+
+    /**
+     * Profil retry: resend every failed write, then re-pull so failed
+     * reads retry too. Resends re-register themselves, so a write
+     * that fails again stays retryable and keeps its error key.
+     */
+    fun retrySync() {
+        if (!hasSession || !isConfigured) return
+        val uid = currentUserId()
+        val resends = failedWrites.takeAll()
+        // Never resend one account's writes under another session.
+        resends.forEach { if (currentUserId() == uid) it() }
+        if (resends.isEmpty()) {
+            refreshCollectionsNow()
+        } else {
+            // Let the resends land before pulling, or the pull would
+            // re-apply stale cloud state over the local changes.
+            syncPauseUntilMs = maxOf(
+                syncPauseUntilMs, System.currentTimeMillis() + 8_000L
+            )
+            scope.launch {
+                kotlinx.coroutines.delay(8_100L)
+                refreshCollectionsNow()
+            }
+        }
     }
 
     private fun recordSyncSuccess(op: String) {
         lastSyncSuccessMs = System.currentTimeMillis()
+        failedWrites.recordSuccess(op)
         lastSyncError = syncErrors.recordSuccess(op)
     }
 
     private fun recordSyncHttpError(op: String, code: Int, body: String, key: String = op) {
+        // In-flight work finishing after sign-out must not resurrect
+        // the previous account's warning on the guest profile.
+        if (!hasSession) return
         val detail = parseErrorMessage(body)
         val message =
             if (detail.isNullOrBlank()) "$op gagal ($code)" else "$op gagal ($code): $detail"
@@ -122,6 +204,7 @@ object SupabaseSync {
     }
 
     private fun recordSyncException(op: String, e: Exception, key: String = op) {
+        if (!hasSession) return
         val message = "$op gagal: ${e.message ?: e.javaClass.simpleName}"
         lastSyncError = syncErrors.recordError(key, message)
         android.util.Log.w("SupabaseSync", message, e)
@@ -213,6 +296,23 @@ object SupabaseSync {
 
     private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
+    /**
+     * Save a login/signup session, dropping the previous account's
+     * sync errors and failed-write retries when the uid changes
+     * (including guest -> account). Token refresh keeps the same
+     * uid and does not go through here.
+     */
+    private fun saveSessionForAccount(
+        accessToken: String,
+        refreshToken: String,
+        userId: String
+    ): Boolean {
+        val previousUid = currentUserId()
+        val saved = GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
+        if (saved && previousUid != userId) clearAccountSyncState()
+        return saved
+    }
+
     private fun currentAccessToken(): String = GuestStorage.loadSupabaseAccessToken()
     private fun currentUserId(): String = GuestStorage.loadSupabaseUserId().trim().takeIf { uuidRegex.matches(it) } ?: ""
 
@@ -222,6 +322,7 @@ object SupabaseSync {
     /** Mirror the locked birth date to the profile row; server trigger locks it. */
     fun syncBirthDate(isoDate: String) {
         if (!hasSession) return
+        failedWrites.register("Sinkron tanggal lahir") { syncBirthDate(isoDate) }
         scope.launch {
             try {
                 val (code, body) = requestJson(
@@ -390,7 +491,7 @@ object SupabaseSync {
             val refreshToken = json.optString("refresh_token", "")
             val userId = userObj.optString("id", "")
             if (accessToken.isNotBlank() && userId.isNotBlank()) {
-                if (!GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)) {
+                if (!saveSessionForAccount(accessToken, refreshToken, userId)) {
                     return@withContext Result.failure(
                         IllegalStateException("Akun berhasil dibuat, tetapi sesi gagal disimpan di perangkat. Silakan masuk dengan akun Anda.")
                     )
@@ -470,7 +571,7 @@ object SupabaseSync {
                 return@withContext Result.failure(IllegalStateException("Sesi login tidak valid"))
             }
 
-            if (!GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)) {
+            if (!saveSessionForAccount(accessToken, refreshToken, userId)) {
                 return@withContext Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
             }
             claimActiveDeviceSession(accessToken)
@@ -880,7 +981,7 @@ object SupabaseSync {
         val fullName = meta?.optString("full_name")?.ifBlank { meta.optString("name") }
             ?: email.substringBefore("@").ifBlank { "Reader" }
 
-        if (!GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)) {
+        if (!saveSessionForAccount(accessToken, refreshToken, userId)) {
             return Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
         }
         claimActiveDeviceSession(accessToken)
@@ -1108,6 +1209,7 @@ object SupabaseSync {
 
     fun signOut() {
         val token = currentAccessToken()
+        clearAccountSyncState()
         AgeGate.clearOnLogout()
         GuestStorage.clearSupabaseSession()
         if (!isConfigured || token.isBlank()) return
@@ -1126,6 +1228,7 @@ object SupabaseSync {
 
     fun pushProfile(profile: UserProfile) {
         if (!hasSession) return
+        failedWrites.register("Sinkron profil") { pushProfile(profile) }
         scope.launch {
             pushProfileInternal(profile).onFailure { e ->
                 recordSyncException("Sinkron profil", e as? Exception ?: Exception(e))
@@ -1135,6 +1238,9 @@ object SupabaseSync {
 
     fun pushProfileMedia(isAvatar: Boolean, localPath: String) {
         if (!hasSession) return
+        failedWrites.register("Sinkron media profil") {
+            pushProfileMedia(isAvatar, localPath)
+        }
         scope.launch {
             try {
                 val uid = currentUserId()
@@ -1172,6 +1278,12 @@ object SupabaseSync {
                                 val b64 = android.util.Base64.encodeToString(compressed, android.util.Base64.NO_WRAP)
                                 finalUrl = "data:image/jpeg;base64,$b64"
                             } else {
+                                recordSyncException(
+                                    "Sinkron media profil",
+                                    IllegalStateException(
+                                        "Upload media gagal dan gambar tidak bisa dikompresi"
+                                    )
+                                )
                                 return@launch
                             }
                         }
@@ -1377,6 +1489,14 @@ object SupabaseSync {
         sortOrder: Int = 0
     ) {
         if (!hasSession) return
+        // One resend covers both delete keys (collection + progress).
+        val resend: () -> Unit = {
+            pushCollectionItem(itemType, itemId, title, coverUrl, bookshelf, sortOrder)
+        }
+        failedWrites.register("collection:$itemType:$itemId", resend)
+        if (bookshelf == null) {
+            failedWrites.register("progress:$itemType:$itemId", resend)
+        }
         syncPauseUntilMs = System.currentTimeMillis() + 2000L
         scope.launch {
             try {
@@ -1434,6 +1554,9 @@ object SupabaseSync {
     fun pushCollectionOrder(orderedKeys: List<String>) {
         lastLocalOrderEditMs = System.currentTimeMillis()
         if (!hasSession || !isConfigured) return
+        failedWrites.register("Sinkron urutan koleksi") {
+            pushCollectionOrder(orderedKeys)
+        }
         syncPauseUntilMs = System.currentTimeMillis() + 8000L
         scope.launch {
             try {
@@ -1482,6 +1605,9 @@ object SupabaseSync {
     fun deleteReadingProgress(itemType: String, itemId: String) {
         collectionOrderVersion++
         if (!hasSession) return
+        failedWrites.register("progress:$itemType:$itemId") {
+            deleteReadingProgress(itemType, itemId)
+        }
         val uid = currentUserId() ?: return
         scope.launch {
             try {
@@ -1513,6 +1639,12 @@ object SupabaseSync {
         scrollOffset: Int = 0
     ) {
         if (!hasSession) return
+        failedWrites.register("progress:$itemType:$itemId") {
+            pushReadingProgress(
+                itemType, itemId, currentChapter, totalChapters,
+                scrollItemIndex, scrollOffset
+            )
+        }
         scope.launch {
             try {
                 val uid = currentUserId()
@@ -1551,6 +1683,9 @@ object SupabaseSync {
         privacySettings: PrivacySettings
     ) {
         if (!hasSession) return
+        failedWrites.register("Sinkron pengaturan") {
+            pushSettings(appSettings, notificationSettings, privacySettings)
+        }
         scope.launch {
             try {
                 val uid = currentUserId()
@@ -1896,9 +2031,11 @@ object SupabaseSync {
                             title = matchedComic?.title ?: itemId,
                             coverUrl = matchedComic?.coverUrl ?: "",
                             // Cloud current_chapter is positional for
-                            // comics; identity is restored locally.
-                            currentChapter = curCh,
+                            // comics; identity is restored locally,
+                            // never stored as the position.
+                            currentChapter = 0,
                             currentPosition = curCh,
+                            identityResolved = false,
                             totalChapters = totCh,
                             path = matchedComic?.path ?: "",
                             updatedAt = System.currentTimeMillis()

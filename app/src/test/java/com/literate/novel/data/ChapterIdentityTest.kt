@@ -1,7 +1,9 @@
 package com.literate.novel.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChapterIdentityTest {
@@ -77,5 +79,59 @@ class ChapterIdentityTest {
                 candidates.filter { it.title.contains("Umineko", ignoreCase = true) }
             )
         )
+    }
+
+    // Greptile PR #84 round 2 P1: cloud position 3 of [3, 7, 9] is
+    // chapter 9; storing it as currentChapter opened chapter 3.
+    @Test
+    fun `unresolved cloud position resumes by position not identity`() {
+        val chapters = listOf(3, 7, 9).map { ComicChapter(it, "Chapter $it", "/$it") }
+        assertEquals(
+            9,
+            ComicRepository.resolveResumeChapter(chapters, 3, isPosition = true)?.number
+        )
+        assertEquals(
+            3,
+            ComicRepository.resolveResumeChapter(chapters, 3, isPosition = false)?.number
+        )
+        // No chapters loaded yet: identity stays unresolved, never
+        // the position masquerading as an identity.
+        assertEquals(
+            0 to false,
+            ComicRepository.cloudProgressIdentity(null, emptyList(), cloudPosition = 3)
+        )
+        // Chapters loaded: position converts to identity.
+        assertEquals(
+            9 to true,
+            ComicRepository.cloudProgressIdentity(null, chapters, cloudPosition = 3)
+        )
+        // A resolved local identity at the same position is kept.
+        val prev = GuestStorage.ComicProgressEntry(
+            comicId = "c", title = "t", coverUrl = "",
+            currentChapter = 9, currentPosition = 3, totalChapters = 3,
+            path = "", updatedAt = 0L, identityResolved = true
+        )
+        assertEquals(
+            9 to true,
+            ComicRepository.cloudProgressIdentity(prev, emptyList(), cloudPosition = 3)
+        )
+        // An unresolved local row is not reused as an identity.
+        val unresolved = prev.copy(currentChapter = 0, identityResolved = false)
+        assertTrue(unresolved.resumeIsPosition)
+        assertEquals(3, unresolved.resumeChapterOrPosition)
+        assertEquals(3, unresolved.displayChapter)
+        assertEquals(
+            0 to false,
+            ComicRepository.cloudProgressIdentity(
+                unresolved, emptyList(), cloudPosition = 3
+            )
+        )
+        // Legacy rows (position in currentChapter, no position field)
+        // also resume positionally.
+        val legacy = prev.copy(currentChapter = 3, currentPosition = 0)
+        assertTrue(legacy.resumeIsPosition)
+        assertEquals(3, legacy.resumeChapterOrPosition)
+        assertFalse(prev.resumeIsPosition)
+        assertEquals(9, prev.resumeChapterOrPosition)
     }
 }

@@ -65,7 +65,10 @@ private sealed class ComicStreamEntry(
 fun ComicReaderScreen(
     comicId: String,
     initialChapterNumber: Int,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    // True when initialChapterNumber is an unresolved cloud
+    // position, not a provider identity (see ComicProgressEntry).
+    initialChapterIsPosition: Boolean = false
 ) {
     var isFullscreen by remember { mutableStateOf(com.literate.novel.data.NovelRepository.appSettings.fullscreenReader) }
     SystemBarsFullscreenEffect(isFullscreen && com.literate.novel.data.NovelRepository.appSettings.fullscreenReader)
@@ -84,6 +87,13 @@ fun ComicReaderScreen(
 
     var currentChapterNumber by remember(comicId, initialChapterNumber) {
         mutableStateOf(initialChapterNumber.coerceAtLeast(1))
+    }
+    // Consumed by the first chapter load; later navigation sets
+    // currentChapterNumber to real identities.
+    var resumePosition by remember(comicId, initialChapterNumber) {
+        mutableStateOf(
+            if (initialChapterIsPosition) initialChapterNumber.coerceAtLeast(1) else 0
+        )
     }
     var streamEntries by remember(comicId, currentChapterNumber) {
         mutableStateOf<List<ComicStreamEntry>>(emptyList())
@@ -156,7 +166,15 @@ fun ComicReaderScreen(
                 latest = ComicRepository.loadDetailIfNeeded(comicId)
             }
             val chList = latest?.chapters.orEmpty()
-            val target = ComicRepository.resolveComicChapter(chList, currentChapterNumber)
+            val target = if (resumePosition > 0) {
+                // Consume only on a real resolve: a failed chapter
+                // load must retry positionally, not identity-first.
+                ComicRepository.resolveResumeChapter(
+                    chList, resumePosition, isPosition = true
+                ).also { if (it != null) resumePosition = 0 }
+            } else {
+                ComicRepository.resolveComicChapter(chList, currentChapterNumber)
+            }
             if (target == null) {
                 loadError = true
                 return@LaunchedEffect

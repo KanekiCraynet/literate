@@ -561,7 +561,8 @@ fun ProfilScreen(
 
         // Cloud sync failures must reach the user: profile, shelves,
         // or progress that never reached the cloud used to fail
-        // silently. Retry re-pulls; dismiss clears the standing error.
+        // silently. Retry resends failed writes and re-pulls;
+        // dismiss clears the standing error.
         SupabaseSync.lastSyncError?.let { syncError ->
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -590,7 +591,7 @@ fun ProfilScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
-                                    onClick = { SupabaseSync.refreshCollectionsNow() },
+                                    onClick = { SupabaseSync.retrySync() },
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text("Coba sinkron lagi", fontSize = 12.sp)

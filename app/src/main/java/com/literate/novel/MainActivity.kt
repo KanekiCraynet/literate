@@ -180,7 +180,9 @@ fun LiterateApp(
     var detailComicId by remember { mutableStateOf<String?>(null) }
     var selectedJelajahGenre by remember { mutableStateOf("Semua") }
     var readingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var comicReadingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var comicReadingTarget by remember {
+        mutableStateOf<Triple<String, Int, Boolean>?>(null)
+    }
 
     val tabs = remember { NavigationTab.entries }
     val pagerState = rememberPagerState(initialPage = tabs.indexOf(currentTab).coerceAtLeast(0)) { tabs.size }
@@ -207,6 +209,7 @@ fun LiterateApp(
         ComicReaderScreen(
             comicId = activeComicReading.first,
             initialChapterNumber = activeComicReading.second,
+            initialChapterIsPosition = activeComicReading.third,
             onBackClick = { comicReadingTarget = null }
         )
         return
@@ -642,8 +645,8 @@ fun LiterateApp(
                                 },
                                 onManageSavedClick = { showMessage("Daftar bacaan tersimpan") },
                                 onComicClick = { cid -> detailComicId = cid },
-                                onReadComicChapter = { cid, chNum ->
-                                    comicReadingTarget = cid to chNum
+                                onReadComicChapter = { cid, chNum, isPosition ->
+                                    comicReadingTarget = Triple(cid, chNum, isPosition)
                                 }
                             )
                         }
@@ -873,7 +876,7 @@ fun LiterateApp(
                                             globalSearchQuery = ""
                                             globalSearchScope = "Semua"
                                         }
-                                        comicReadingTarget = cid to chNum
+                                        comicReadingTarget = Triple(cid, chNum, false)
                                     },
                                     onBookmarkClick = { comic ->
                                         when (ComicRepository.getComicBookshelf(comic.id)) {

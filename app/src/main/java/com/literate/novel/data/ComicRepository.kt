@@ -222,19 +222,20 @@ object ComicRepository {
             // Cloud rows carry position, not provider identity. Keep
             // the local identity when it still matches that position;
             // otherwise resolve it from loaded chapters if possible.
+            // Unresolved stays separate (identity 0 + flag): storing
+            // the position as currentChapter made resume treat it as
+            // an identity (position 3 of [3, 7, 9] opened chapter 3).
             val cloudPosition = entry.effectivePosition
-            val identity = when {
-                prev != null && prev.effectivePosition == cloudPosition ->
-                    prev.currentChapter
-                else -> mem?.chapters?.getOrNull(cloudPosition - 1)?.number
-                    ?: entry.currentChapter
-            }
+            val (identity, resolved) = cloudProgressIdentity(
+                prev, mem?.chapters.orEmpty(), cloudPosition
+            )
             val fixed = entry.copy(
                 title = cleanTitle,
                 coverUrl = cover,
                 path = path,
                 currentChapter = identity,
-                currentPosition = cloudPosition
+                currentPosition = cloudPosition,
+                identityResolved = resolved
             )
             ensureComicRegistered(fixed)
             fixed
@@ -757,6 +758,38 @@ object ComicRepository {
             ?: chapters.firstOrNull()
 
     /**
+     * Resume resolve with the kind known: an unresolved cloud
+     * position must resolve by position only, never identity-first.
+     */
+    internal fun resolveResumeChapter(
+        chapters: List<ComicChapter>,
+        chapterOrPosition: Int,
+        isPosition: Boolean
+    ): ComicChapter? =
+        if (isPosition) {
+            chapters.getOrNull(chapterOrPosition - 1) ?: chapters.firstOrNull()
+        } else {
+            resolveComicChapter(chapters, chapterOrPosition)
+        }
+
+    /**
+     * Identity for a cloud position: the local identity when it
+     * still matches, else the loaded chapter at that position,
+     * else unresolved (0 to false) until chapters load.
+     */
+    internal fun cloudProgressIdentity(
+        prev: GuestStorage.ComicProgressEntry?,
+        chapters: List<ComicChapter>,
+        cloudPosition: Int
+    ): Pair<Int, Boolean> = when {
+        prev != null && !prev.resumeIsPosition &&
+            prev.effectivePosition == cloudPosition ->
+            prev.currentChapter to true
+        else -> chapters.getOrNull(cloudPosition - 1)?.number
+            ?.let { it to true } ?: (0 to false)
+    }
+
+    /**
      * A lending source's chapter list must agree with the chapters
      * already known: same work by title is not enough when its
      * numbering covers a different range (split parts, restarted
@@ -939,6 +972,24 @@ object ComicRepository {
 
             comicLookup[comicId] = loaded
             comics = comics.map { if (it.id == comicId) loaded else it }
+            if (loaded.chapters.isNotEmpty()) {
+                // Chapters are known now: convert an unresolved cloud
+                // position into its identity for display/resume.
+                val stored = GuestStorage.loadAllComicProgress()
+                    .find { it.comicId == comicId }
+                if (stored != null && stored.resumeIsPosition) {
+                    loaded.chapters.getOrNull(stored.effectivePosition - 1)
+                        ?.let { ch ->
+                            GuestStorage.saveComicProgressEntry(
+                                stored.copy(
+                                    currentChapter = ch.number,
+                                    currentPosition = stored.effectivePosition,
+                                    identityResolved = true
+                                )
+                            )
+                        }
+                }
+            }
             if (loaded.chapters.isEmpty()) {
                 detailErrors[comicId] =
                     (if (comicId.startsWith("ms_")) MangaSusukuApi.lastDetailError else null)

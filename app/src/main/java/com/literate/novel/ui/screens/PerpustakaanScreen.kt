@@ -54,7 +54,7 @@ fun PerpustakaanScreen(
     onBookmarkClick: (Novel) -> Unit = {},
     onManageSavedClick: () -> Unit = {},
     onComicClick: (String) -> Unit = {},
-    onReadComicChapter: (String, Int) -> Unit = { _, _ -> }
+    onReadComicChapter: (String, Int, Boolean) -> Unit = { _, _, _ -> }
 ) {
     val viewModel: PerpustakaanViewModel = viewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -258,7 +258,11 @@ fun PerpustakaanScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable {
                                     viewModel.onComicOpened(entry)
-                                    onReadComicChapter(entry.comicId, entry.currentChapter)
+                                    onReadComicChapter(
+                                        entry.comicId,
+                                        entry.resumeChapterOrPosition,
+                                        entry.resumeIsPosition
+                                    )
                                 }
                             )
                         }
@@ -290,7 +294,7 @@ fun PerpustakaanScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Ch. ${entry.currentChapter} · ${entry.effectivePosition}/${entry.totalChapters} · $pct%",
+                                    text = "Ch. ${entry.displayChapter} · ${entry.effectivePosition}/${entry.totalChapters} · $pct%",
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )
