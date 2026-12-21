@@ -312,6 +312,17 @@ class CrashReporterTest {
         assertFalse(basic.contains("alice"))
         assertFalse(basic.contains("s3cret-password"))
         assertTrue(basic.contains("Basic [redacted]"))
+        // Empty user, spaces in password, and a long password:
+        // no tail may survive.
+        val basicEdge = CrashReporter.sanitize(
+            "auth Basic :s3cret-password\n" +
+                "auth Basic alice:correct horse battery staple\n" +
+                "auth Basic bob:" + "x".repeat(300)
+        )
+        assertFalse(basicEdge.contains("s3cret-password"))
+        assertFalse(basicEdge.contains("correct horse"))
+        assertFalse(basicEdge.contains("battery staple"))
+        assertFalse(basicEdge.contains("x".repeat(50)))
 
         // Hyphenless UUID user id.
         val uuid = CrashReporter.sanitize(

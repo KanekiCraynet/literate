@@ -248,8 +248,13 @@ object CrashReporter {
     // Unencoded Basic credentials (user:password) as they appear
     // in exception text quoting a request: the base64 pattern
     // above stops at the colon and would leave the password.
+    // The password may be empty-user, contain spaces, or run
+    // long, so once a colon shows in the first token the rest
+    // of the line is treated as credential: losing the tail of
+    // one log line costs less than leaking a password into a
+    // shareable report.
     private val BASIC_PLAIN =
-        Regex("""(?i)\b(Basic)\s+[^\s:]{1,64}:[^\s]{1,128}""")
+        Regex("""(?i)\b(Basic)\s+[^\s:]*:[^\r\n]*""")
     // Token parameters in a bare query/fragment string (a full URL is
     // already replaced above). Neighbouring parameters survive.
     private val QUERY_SECRET = Regex(
