@@ -54,8 +54,8 @@ object ResilientHttp {
             .build()
     }
 
-    internal val fallbackDns = Dns { hostname ->
-        try {
+    internal val fallbackDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> = try {
             Dns.SYSTEM.lookup(hostname)
         } catch (e: UnknownHostException) {
             doh.lookup(hostname)
@@ -86,7 +86,7 @@ object ResilientHttp {
     }
 
     /** Retry only transient failures: timeout, network, HTTP 5xx/429. */
-    internal fun <T> withRetry(attempts: Int = 3, block: (Int) -> FetchResult): FetchResult {
+    internal fun withRetry(attempts: Int = 3, block: (Int) -> FetchResult): FetchResult {
         var last: FetchResult = FetchResult(null, failure = FetchFailure.NETWORK)
         for (i in 0 until attempts) {
             last = block(i)

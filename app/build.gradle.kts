@@ -298,10 +298,11 @@ dependencies {
     // versions; OkHttp 4.12.0 was built against Okio 3.6.0.
     constraints {
         implementation("com.squareup.okhttp3:okhttp:4.12.0")
-        implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
         implementation("com.squareup.okio:okio:3.6.0")
     }
 
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.lifecycle.runtime.ktx)
