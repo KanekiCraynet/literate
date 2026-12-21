@@ -164,7 +164,12 @@ fun ComicReaderScreen(
             var resolved = offlinePages ?: withTimeoutOrNull(18_000L) {
                 KeiyoushiComicApi.fetchChapterPages(target.path)
             }.orEmpty()
-            if (resolved.any { it.contains("yuucdn.net", ignoreCase = true) }) {
+            // BacaKomik chapters keep their own pages: the KomikIndo
+            // lookup below guesses by title + positional chapter
+            // number, which is not a verified cross-provider mapping.
+            if (!target.path.contains("bacakomik.", ignoreCase = true) &&
+                resolved.any { it.contains("yuucdn.net", ignoreCase = true) }
+            ) {
                 val slug = com.literate.novel.data.SearchAliasHelper.normalize(latest?.title ?: comic.title).replace(" ", "-")
                 val numStr = target.number.toString()
                 val padded = numStr.padStart(2, '0')
@@ -218,7 +223,9 @@ fun ComicReaderScreen(
                             var nextPages = offline ?: withTimeoutOrNull(18_000L) {
                                 KeiyoushiComicApi.fetchChapterPages(nextCh.path)
                             }.orEmpty()
-                            if (nextPages.any { it.contains("yuucdn.net", ignoreCase = true) }) {
+                            if (!nextCh.path.contains("bacakomik.", ignoreCase = true) &&
+                                nextPages.any { it.contains("yuucdn.net", ignoreCase = true) }
+                            ) {
                                 val slug = com.literate.novel.data.SearchAliasHelper.normalize(comic.title).replace(" ", "-")
                                 val numStr = nextCh.number.toString()
                                 val padded = numStr.padStart(2, '0')

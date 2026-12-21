@@ -425,8 +425,53 @@ fun ComicDetailScreen(
 ) {
     BackHandler(onBack = onBackClick)
 
-    val comic = ComicRepository.getComicById(comicId) ?: ComicRepository.comics.first()
     val scope = rememberCoroutineScope()
+    // Never fall back to another comic: an unknown id (empty catalog,
+    // stale deep link) shows a not-found state instead of crashing on
+    // comics.first() or rendering the wrong title.
+    val comic = ComicRepository.getComicById(comicId)
+    if (comic == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BgDark)
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "Komik tidak ditemukan.",
+                color = TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = ComicRepository.detailError(comicId)
+                    ?: "Katalog belum termuat atau komik sudah tidak tersedia.",
+                color = TextMuted,
+                fontSize = 13.sp
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = {
+                scope.launch {
+                    ComicRepository.loadCatalog(
+                        typeFilter = null,
+                        query = "",
+                        forceRefresh = true
+                    )
+                    ComicRepository.loadDetailIfNeeded(comicId)
+                }
+            }) {
+                Text("Coba Lagi")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(onClick = onBackClick) {
+                Text("Kembali")
+            }
+        }
+        return
+    }
     val savedProgress = remember(comicId, comic.chapters.size) {
         com.literate.novel.data.GuestStorage.loadComicScrollPosition(comicId)
     }

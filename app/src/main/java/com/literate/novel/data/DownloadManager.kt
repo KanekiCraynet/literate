@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -162,6 +163,7 @@ object DownloadManager {
             }
         }
         if (alreadyActive) return false
+        var saveStarted = false
         return try {
             val content = NovelRepository.loadChapterContent(novelId, chapter)
             if (content.isNullOrBlank()) return false
@@ -169,6 +171,7 @@ object DownloadManager {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
+                saveStarted = true
                 out.writeText(content, Charsets.UTF_8)
                 exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
                 true
@@ -180,6 +183,25 @@ object DownloadManager {
                 }
             }
             savedOk
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // IOException etc. must surface as a failed download (the
+            // caller shows the failure message), not crash the
+            // launching scope. Drop any partial file so the chapter
+            // is not later scanned as downloaded.
+            if (saveStarted) {
+                downloadsRoot?.let { root ->
+                    runCatching {
+                        File(root, "novels/$sId/ch_${chapter.number}.txt").delete()
+                    }
+                }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    val cur = downloadedNovelChapters[sId].orEmpty()
+                    downloadedNovelChapters[sId] = cur - chapter.number
+                }
+            }
+            false
         } finally {
             // NonCancellable: on a cancelled coroutine plain
             // withContext throws before remove runs, leaking the
@@ -237,12 +259,29 @@ object DownloadManager {
             }
         }
         if (alreadyActive) return false
+        var saveStarted = false
         return try {
             val pageUrls = KeiyoushiComicApi.fetchChapterPages(chapter.path)
             if (pageUrls.isEmpty()) return false
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
+                saveStarted = true
                 val dir = File(root, "comics/$cId/$chId").apply { mkdirs() }
+                // Bind reusable page files to the exact page list they
+                // came from: if this attempt's list differs from the
+                // stored one (or none was stored), prior files cannot
+                // be trusted by position and are fetched again.
+                val sourceFile = File(dir, "source.json")
+                val sourceJson = JSONArray(pageUrls).toString()
+                val bound = runCatching {
+                    sourceFile.readText(Charsets.UTF_8)
+                }.getOrNull() == sourceJson
+                if (!bound) {
+                    dir.listFiles()
+                        ?.filter { it.name.startsWith("page_") }
+                        ?.forEach { it.delete() }
+                    sourceFile.writeText(sourceJson, Charsets.UTF_8)
+                }
                 val fileNames = JSONArray()
                 pageUrls.forEachIndexed { idx, imgUrl ->
                     if (!SafeHttps.isSafeExternalHttpsUrl(imgUrl)) return@forEachIndexed
@@ -269,20 +308,36 @@ object DownloadManager {
                                 c.setRequestProperty("Referer", "https://mangapill.com/")
                             }
                         } ?: return@forEachIndexed
+                        // Write via a temp file + rename so a failed
+                        // write (e.g. storage full) never leaves a
+                        // nonempty truncated page a retry would count
+                        // as complete.
+                        val tmpFile = File(dir, "$fname.tmp")
                         try {
                             if (conn.responseCode in 200..299) {
                                 val bytes = conn.inputStream.use { it.readCappedBytes() }
-                                outFile.writeBytes(bytes)
+                                tmpFile.writeBytes(bytes)
+                                if (outFile.exists() && outFile.length() == 0L) {
+                                    outFile.delete()
+                                }
+                                if (!tmpFile.renameTo(outFile)) tmpFile.delete()
                             }
                         } finally {
                             conn.disconnect()
+                            if (tmpFile.exists()) tmpFile.delete()
                         }
                     }
                     if (outFile.exists() && outFile.length() > 0) {
                         fileNames.put(fname)
                     }
                 }
-                if (fileNames.length() == 0) return@withContext false
+                // Partial downloads are failures: only a chapter with
+                // every page on disk gets a manifest (the downloaded
+                // marker). Pages already fetched stay for the retry.
+                if (fileNames.length() != pageUrls.size) {
+                    runCatching { File(dir, "manifest.json").delete() }
+                    return@withContext false
+                }
                 File(dir, "manifest.json").writeText(fileNames.toString(), Charsets.UTF_8)
                 for (i in 0 until fileNames.length()) {
                     val fname = fileNames.optString(i)
@@ -290,13 +345,34 @@ object DownloadManager {
                 }
                 true
             }
-            if (savedOk) {
-                withContext(Dispatchers.Main) {
-                    val cur = downloadedComicChapters[cId].orEmpty()
-                    downloadedComicChapters[cId] = cur + chId
+            withContext(Dispatchers.Main) {
+                val cur = downloadedComicChapters[cId].orEmpty()
+                downloadedComicChapters[cId] = when {
+                    savedOk -> cur + chId
+                    saveStarted -> cur - chId
+                    else -> cur
                 }
             }
             savedOk
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // IOException etc. must surface as a failed download (the
+            // caller shows the failure message), not crash the
+            // launching scope, and must not leave the chapter marked
+            // downloaded.
+            if (saveStarted) {
+                downloadsRoot?.let { root ->
+                    runCatching {
+                        File(root, "comics/$cId/$chId/manifest.json").delete()
+                    }
+                }
+                withContext(NonCancellable + Dispatchers.Main) {
+                    val cur = downloadedComicChapters[cId].orEmpty()
+                    downloadedComicChapters[cId] = cur - chId
+                }
+            }
+            false
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
                 activeDownloads.remove(dlKey)
