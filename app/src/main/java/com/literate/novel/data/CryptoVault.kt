@@ -1,6 +1,7 @@
 package com.literate.novel.data
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
@@ -48,19 +49,40 @@ object CryptoVault {
         return keyGen.generateKey()
     }
 
+    /**
+     * True only when [error] (or a cause) proves the AndroidKeyStore
+     * master key is permanently invalidated, e.g. after a lock-screen
+     * credential change invalidates it. That is the one case where
+     * deleting and regenerating the key loses nothing: ciphertexts
+     * under the old key can never be decrypted again anyway. Every
+     * other failure (keystore busy/unavailable, provider hiccup, IO)
+     * may be transient, and deleting the key then would permanently
+     * orphan every stored token and the cloud key.
+     */
+    internal fun isPermanentlyInvalidated(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .any { it is KeyPermanentlyInvalidatedException }
+
     fun encryptLocal(plaintext: String): String {
         if (plaintext.isEmpty()) return ""
         return try {
             encryptWithLocalKey(plaintext)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (!isPermanentlyInvalidated(e)) {
+                // Possibly transient: keep the master key untouched and
+                // fail closed. "" is the same "absent" signal
+                // decryptLocal returns on failure, and every caller
+                // treats "" as "no value stored". A later call can
+                // still succeed with the same key.
+                android.util.Log.w("CryptoVault", "encryptLocal failed; value not stored")
+                return ""
+            }
             try {
                 val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
                 ks.deleteEntry(LOCAL_KEY_ALIAS)
                 encryptWithLocalKey(plaintext)
             } catch (_: Exception) {
-                // Fail closed: never persist the secret in plaintext. "" is the
-                // same "absent" signal decryptLocal already returns on failure,
-                // and every caller treats "" as "no value stored".
+                // Fail closed: never persist the secret in plaintext.
                 android.util.Log.w("CryptoVault", "encryptLocal failed; value not stored")
                 ""
             }
