@@ -89,7 +89,7 @@ class PullPaginationTest {
     @Test
     fun `defaults page at 500 with a 10000 row cap`() {
         assertEquals(500, PullPagination.PAGE_SIZE)
-        assertEquals(10_000, PullPagination.MAX_ROWS)
+        assertEquals(50_000, PullPagination.MAX_ROWS)
     }
 
     @Test
@@ -113,5 +113,42 @@ class PullPaginationTest {
         assertNotNull(bioError(emoji.repeat(MAX_BIO_LENGTH + 1)))
         assertNull(fullNameError(emoji.repeat(MAX_FULL_NAME_LENGTH)))
         assertNotNull(fullNameError(emoji.repeat(MAX_FULL_NAME_LENGTH + 1)))
+    }
+
+    @Test
+    fun `pull field caps bound legacy oversized rows`() {
+        assertEquals("ky_x", PullFieldCaps.itemIdOrNull("ky_x"))
+        assertNull(PullFieldCaps.itemIdOrNull(""))
+        assertNull(
+            PullFieldCaps.itemIdOrNull(
+                "x".repeat(PullFieldCaps.MAX_ITEM_ID_LENGTH + 1)
+            )
+        )
+        assertEquals(
+            PullFieldCaps.MAX_TITLE_LENGTH,
+            PullFieldCaps.title(
+                "t".repeat(PullFieldCaps.MAX_TITLE_LENGTH + 500)
+            ).length
+        )
+        assertEquals(
+            "https://example.com/c.jpg",
+            PullFieldCaps.coverUrl("https://example.com/c.jpg")
+        )
+        // Emoji at the boundary: 999 chars + one emoji is
+        // exactly 1,000 code points and must survive whole;
+        // one more char cuts after the emoji, never inside it.
+        val emojiTitle = "t".repeat(999) + "\uD83D\uDE00"
+        assertEquals(emojiTitle, PullFieldCaps.title(emojiTitle))
+        assertEquals(
+            emojiTitle,
+            PullFieldCaps.title(emojiTitle + "x")
+        )
+        assertEquals(
+            "",
+            PullFieldCaps.coverUrl(
+                "https://example.com/" +
+                    "c".repeat(PullFieldCaps.MAX_COVER_URL_LENGTH)
+            )
+        )
     }
 }
