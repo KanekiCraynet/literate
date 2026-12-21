@@ -277,4 +277,58 @@ class CrashReporterTest {
         assertTrue(kept, kept.contains("access_token=" + marker))
         assertTrue(kept.contains("next=/home"))
     }
+
+    @Test
+    fun `sanitizer scrubs edge forms from the re-check`() {
+        // +62 with no separators at all.
+        val phone = CrashReporter.sanitize(
+            "otp sent to +6281234567890 failed"
+        )
+        assertFalse(phone.contains("6281234567890"))
+        assertTrue(phone.contains("[phone]"))
+        // Short +code stays readable.
+        assertTrue(
+            CrashReporter.sanitize("code +123").contains("+123")
+        )
+
+        // session=/session_id=/cookie=/csrf pairs.
+        val session = CrashReporter.sanitize(
+            "session=abc123session session_id=def456session " +
+                "cookie=ghi789cookie csrf_token=jkl012csrf"
+        )
+        assertFalse(session.contains("abc123session"))
+        assertFalse(session.contains("def456session"))
+        assertFalse(session.contains("ghi789cookie"))
+        assertFalse(session.contains("jkl012csrf"))
+        val quoted = CrashReporter.sanitize(
+            "{\"session\":\"quoted-session-value\"}"
+        )
+        assertFalse(quoted.contains("quoted-session-value"))
+
+        // Unencoded Basic user:password: password must not survive.
+        val basic = CrashReporter.sanitize(
+            "auth Basic alice:s3cret-password failed"
+        )
+        assertFalse(basic.contains("alice"))
+        assertFalse(basic.contains("s3cret-password"))
+        assertTrue(basic.contains("Basic [redacted]"))
+        // Empty user, spaces in password, and a long password:
+        // no tail may survive.
+        val basicEdge = CrashReporter.sanitize(
+            "auth Basic :s3cret-password\n" +
+                "auth Basic alice:correct horse battery staple\n" +
+                "auth Basic bob:" + "x".repeat(300)
+        )
+        assertFalse(basicEdge.contains("s3cret-password"))
+        assertFalse(basicEdge.contains("correct horse"))
+        assertFalse(basicEdge.contains("battery staple"))
+        assertFalse(basicEdge.contains("x".repeat(50)))
+
+        // Hyphenless UUID user id.
+        val uuid = CrashReporter.sanitize(
+            "user 550e8400e29b41d4a716446655440000 crashed"
+        )
+        assertFalse(uuid.contains("550e8400e29b41d4a716446655440000"))
+        assertTrue(uuid.contains("[uuid]"))
+    }
 }
