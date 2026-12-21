@@ -15,6 +15,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
@@ -203,17 +204,38 @@ object ResilientHttp {
     // 30 s), and system/DoH on separate pools so saturated system
     // lookups can never starve the DoH fallback that exists exactly
     // for when system DNS is broken.
-    internal fun newDnsExecutor(name: String, maxThreads: Int): ThreadPoolExecutor =
-        ThreadPoolExecutor(
-            0, maxThreads, 30, TimeUnit.SECONDS, SynchronousQueue(),
-            { r -> Thread(r, name).apply { isDaemon = true } },
-            ThreadPoolExecutor.AbortPolicy()
-        )
+    internal fun newDnsExecutor(
+        name: String,
+        maxThreads: Int,
+        queueCapacity: Int = 0
+    ): ThreadPoolExecutor {
+        val factory = { r: Runnable -> Thread(r, name).apply { isDaemon = true } }
+        if (queueCapacity <= 0) {
+            // Reject-fast: a saturated system pool falls through to
+            // DoH at once instead of queueing behind stuck lookups.
+            return ThreadPoolExecutor(
+                0, maxThreads, 30, TimeUnit.SECONDS, SynchronousQueue(),
+                factory, ThreadPoolExecutor.AbortPolicy()
+            )
+        }
+        // Queueing pool (DoH): bursts beyond the thread cap wait for
+        // capacity inside their deadline instead of being dropped.
+        // Core == max so tasks spawn threads before queueing;
+        // allowCoreThreadTimeOut lets idle threads still die.
+        return ThreadPoolExecutor(
+            maxThreads, maxThreads, 30, TimeUnit.SECONDS,
+            ArrayBlockingQueue(queueCapacity),
+            factory, ThreadPoolExecutor.AbortPolicy()
+        ).apply { allowCoreThreadTimeOut(true) }
+    }
 
     private const val DOH_MIN_SLICE_MS = 1_000L
 
     private val systemDnsExecutor = newDnsExecutor("literate-dns-system", 32)
-    private val dohDnsExecutor = newDnsExecutor("literate-dns-doh", 16)
+    // DoH is the last resort: queue bursts (cover + search can pass
+    // 16 concurrent lookups) rather than reject them outright.
+    private val dohDnsExecutor =
+        newDnsExecutor("literate-dns-doh", 16, queueCapacity = 64)
 
     private fun <T> withDeadline(
         deadlineNanos: Long,

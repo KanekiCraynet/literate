@@ -440,4 +440,39 @@ class ResilientHttpTest {
             exec.shutdownNow()
         }
     }
+
+    @Test
+    fun `busy doh pool queues burst instead of dropping it`() {
+        // Greptile P1 on PR #90: SynchronousQueue rejected DoH work
+        // the moment all threads were busy, failing requests with
+        // deadline left. The queueing DoH pool waits for capacity.
+        val public = InetAddress.getByName("93.184.216.34")
+        val release = java.util.concurrent.CountDownLatch(1)
+        val startedLatch = java.util.concurrent.CountDownLatch(1)
+        val systemExec = ResilientHttp.newDnsExecutor("test-system-q", 2)
+        val dohExec = ResilientHttp.newDnsExecutor("test-doh-q", 1, queueCapacity = 4)
+        try {
+            dohExec.submit {
+                startedLatch.countDown()
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            assertTrue(startedLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            Thread { Thread.sleep(300); release.countDown() }.start()
+            val result = ResilientHttp.lookupPublic(
+                "blocked.example",
+                system = { throw UnknownHostException(it) },
+                dohLookups = listOf({ listOf(public) }),
+                allowPublicDoh = true,
+                deadlineMs = 3_000,
+                systemBudgetMs = 300,
+                systemExecutor = systemExec,
+                dohExecutor = dohExec
+            )
+            assertEquals(listOf(public), result)
+        } finally {
+            release.countDown()
+            systemExec.shutdownNow()
+            dohExec.shutdownNow()
+        }
+    }
 }
