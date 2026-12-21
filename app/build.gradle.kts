@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 // Dependabot: same buildscript forces as the root build.gradle.kts.
 // The app project's buildscript classpath resolves separately from
@@ -157,6 +158,18 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric loads app classes through its sandbox
+            // classloader, which the JaCoCo agent skips by default:
+            // every Robolectric-covered line measured as uncovered
+            // (LiterateCache/SyosetsuApi read 0% while their tests
+            // passed). includeNoLocationClasses is the documented
+            // Robolectric+JaCoCo configuration.
+            it.extensions.configure<JacocoTaskExtension> {
+                isIncludeNoLocationClasses = true
+                excludes = listOf("jdk.internal.*")
+            }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
