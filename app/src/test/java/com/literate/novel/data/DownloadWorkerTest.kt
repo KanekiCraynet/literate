@@ -10,7 +10,11 @@ import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,9 +37,20 @@ class DownloadWorkerTest {
 
     @Before
     fun setUp() {
+        // DownloadManager hops to Dispatchers.Main to mutate the
+        // snapshot maps; under Robolectric's paused main looper a
+        // runBlocking test on the main thread would deadlock
+        // waiting for a Main dispatch that can never run. An
+        // unconfined Main executes those hops inline instead.
+        Dispatchers.setMain(Dispatchers.Unconfined)
         context = ApplicationProvider.getApplicationContext()
         WorkManagerTestInitHelper.initializeTestWorkManager(context)
         DownloadManager.init(context)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
     }
 
     private fun infosFor(key: String): List<WorkInfo> =
