@@ -194,7 +194,8 @@ object GuestStorage {
                 val progressDao = db.readingProgressDao()
                 val roomProgress = progressDao.getAll().associate {
                     it.itemId to ReadingProgress(
-                        it.currentChapter, it.totalChapters, it.lastReadText
+                        it.currentChapter, it.totalChapters, it.lastReadText,
+                        updatedAtMs = it.updatedAtMs
                     )
                 }
                 val progressDirtyGen = p.getLong("room_progress_dirty_gen", 0L)
@@ -286,7 +287,9 @@ object GuestStorage {
         dao: com.literate.novel.data.db.ReadingProgressDao,
         map: Map<String, ReadingProgress>
     ) {
-        val now = System.currentTimeMillis()
+        // Preserve each item's own stamp: stamping every row with
+        // now() made untouched legacy progress look freshly written,
+        // which would win per-item merges against newer cloud rows.
         dao.replaceAll(map.map { (id, prog) ->
             ReadingProgressEntity(
                 itemId = id,
@@ -294,7 +297,7 @@ object GuestStorage {
                 currentChapter = prog.currentChapter,
                 totalChapters = prog.totalChapters,
                 lastReadText = prog.lastReadText,
-                updatedAtMs = now
+                updatedAtMs = prog.updatedAtMs
             )
         })
     }
@@ -736,6 +739,7 @@ object GuestStorage {
                     put("currentChapter", prog.currentChapter)
                     put("totalChapters", prog.totalChapters)
                     put("lastReadText", prog.lastReadText)
+                    put("updatedAtMs", prog.updatedAtMs)
                 }
             )
         }
@@ -764,7 +768,8 @@ object GuestStorage {
                 result[id] = ReadingProgress(
                     currentChapter = item.optInt("currentChapter", 1),
                     totalChapters = item.optInt("totalChapters", 1),
-                    lastReadText = item.optString("lastReadText", "Terakhir dibaca")
+                    lastReadText = item.optString("lastReadText", "Terakhir dibaca"),
+                    updatedAtMs = item.optLong("updatedAtMs", 0L)
                 )
             }
         } catch (_: Exception) {
