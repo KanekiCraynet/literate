@@ -668,15 +668,27 @@ object DownloadManager {
 
     /** Cancel a queued/running novel chapter download from the UI. */
     fun cancelNovelDownload(novelId: String, chapterNumber: Int) {
-        cancelChapterDownload(novelWorkKey(novelId, chapterNumber))
+        cancelWorkKey(novelWorkKey(novelId, chapterNumber))
     }
 
     /** Cancel a queued/running comic chapter download from the UI. */
     fun cancelComicDownload(comicId: String, chapterPath: String) {
-        cancelChapterDownload(comicWorkKey(comicId, chapterPath))
+        cancelWorkKey(comicWorkKey(comicId, chapterPath))
     }
 
-    private fun cancelChapterDownload(key: String) {
+    /** True while [key]'s cancel is still in flight (see [cancellingKeys]). */
+    internal fun isCancelling(key: String): Boolean = key in cancellingKeys
+
+    /**
+     * Cancel by work key: the one path every cancel affordance
+     * (UI button, notification Batal) must take, because it marks
+     * [cancellingKeys] before cancelling. WorkManager's own
+     * createCancelPendingIntent bypassed the mark, so an immediate
+     * re-download after a notification cancel was swallowed by
+     * KEEP and the observer could resurrect the stale RUNNING
+     * state (21 Dec 2026 re-check).
+     */
+    internal fun cancelWorkKey(key: String) {
         val ctx = appContext ?: return
         // Mark before cancelling: the observer may still deliver
         // a RUNNING snapshot, and an immediate re-download must
@@ -1141,6 +1153,11 @@ object DownloadManager {
     ): DownloadOutcome =
         if (lastBytesFailure == "HTTP 404" ||
             lastBytesFailure == "HTTP 410" ||
+            // Malformed/overlong page URL and legal takedown do
+            // not heal by retrying the same request either.
+            lastBytesFailure == "HTTP 400" ||
+            lastBytesFailure == "HTTP 414" ||
+            lastBytesFailure == "HTTP 451" ||
             // A page past the 10 MB cap will never fit it;
             // retrying re-downloads 10 MB per attempt for nothing.
             lastBytesFailure == "BODY_TOO_LARGE"
@@ -1256,7 +1273,7 @@ object DownloadManager {
                     val fileNames = JSONArray()
                     var complete = true
                     var sawPermanent = false
-                    pageUrls.forEachIndexed { idx, imgUrl ->
+                    for ((idx, imgUrl) in pageUrls.withIndex()) {
                         jobContext.ensureActive()
                         val fname =
                             "page_${idx.toString().padStart(3, '0')}.jpg"
@@ -1317,6 +1334,12 @@ object DownloadManager {
                             complete = false
                         }
                         onProgress(idx + 1, pageUrls.size)
+                        // A permanently gone page means the chapter
+                        // can never complete: stop here instead of
+                        // spending metered data on the remaining
+                        // pages of a download already known to fail
+                        // terminally (21 Dec 2026 re-check).
+                        if (sawPermanent) break
                     }
                     if (!complete || fileNames.length() != pageUrls.size) {
                         // Staging keeps its validated pages. Any

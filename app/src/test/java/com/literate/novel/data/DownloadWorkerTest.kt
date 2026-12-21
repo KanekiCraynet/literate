@@ -207,6 +207,11 @@ class DownloadWorkerTest {
         assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 410"))
         assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 500"))
         assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 403"))
+        // Malformed/overlong URL and legal takedown never heal.
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 400"))
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 414"))
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 451"))
+        assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 429"))
         assertEquals(transient, DownloadManager.classifyPageFailure(null))
         // Over-cap page never fits: permanent, no 10 MB re-downloads.
         assertEquals(
@@ -452,4 +457,44 @@ class DownloadWorkerTest {
             0, indeterminate.getInt(ChapterDownloadWorker.KEY_TOTAL, -1)
         )
     }
+
+    @Test
+    fun `notification cancel marks cancelling and redownload replaces`() =
+        runBlocking {
+            val chapter = ComicChapter(9, "Chapter 9", "/ch-9")
+            assertTrue(
+                DownloadManager.downloadComicChapter(
+                    "comic-notif-cancel", chapter
+                )
+            )
+            val key = DownloadManager.comicWorkKey(
+                "comic-notif-cancel", "/ch-9"
+            )
+            // The notification Batal path: receiver, not
+            // WorkManager's createCancelPendingIntent.
+            val intent = android.content.Intent(
+                DownloadCancelReceiver.ACTION_CANCEL_DOWNLOAD
+            ).putExtra(DownloadCancelReceiver.EXTRA_WORK_KEY, key)
+            DownloadCancelReceiver().onReceive(context, intent)
+            assertTrue(
+                "notification cancel must mark the key cancelling",
+                DownloadManager.isCancelling(key)
+            )
+            assertFalse(DownloadManager.activeDownloads[key] == true)
+
+            // Immediate re-download: REPLACE, not swallowed by KEEP.
+            assertTrue(
+                DownloadManager.downloadComicChapter(
+                    "comic-notif-cancel", chapter
+                )
+            )
+            assertFalse(DownloadManager.isCancelling(key))
+            val deadline = System.currentTimeMillis() + 5_000
+            var live = infosFor(key).any { !it.state.isFinished }
+            while (!live && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50)
+                live = infosFor(key).any { !it.state.isFinished }
+            }
+            assertTrue("re-download must be queued", live)
+        }
 }
