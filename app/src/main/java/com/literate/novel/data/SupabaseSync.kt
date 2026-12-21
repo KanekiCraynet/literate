@@ -103,6 +103,16 @@ internal fun fullNameError(fullName: String): String? =
         null
     }
 
+/** Mirrors the profiles.bio cap (initial schema) for profile edits. */
+internal const val MAX_BIO_LENGTH = 500
+
+internal fun bioError(bio: String): String? =
+    if (bio.trim().length > MAX_BIO_LENGTH) {
+        "Bio terlalu panjang (maksimal $MAX_BIO_LENGTH karakter)."
+    } else {
+        null
+    }
+
 /** Failures keyed by operation: one step succeeding must not hide
  * another step's failure in the same sync (collections vs progress). */
 internal class SyncErrorTracker {

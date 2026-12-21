@@ -98,4 +98,10 @@ class PullPaginationTest {
         assertNull(fullNameError("  " + "a".repeat(MAX_FULL_NAME_LENGTH) + "  "))
         assertNotNull(fullNameError("a".repeat(MAX_FULL_NAME_LENGTH + 1)))
     }
+
+    @Test
+    fun `bio cap matches the database constraint`() {
+        assertNull(bioError("a".repeat(MAX_BIO_LENGTH)))
+        assertNotNull(bioError("a".repeat(MAX_BIO_LENGTH + 1)))
+    }
 }
