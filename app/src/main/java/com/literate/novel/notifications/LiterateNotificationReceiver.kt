@@ -27,7 +27,10 @@ class LiterateNotificationReceiver : BroadcastReceiver() {
         LiterateCache.init(appCtx)
 
         val settings = GuestStorage.loadNotificationSettings()
-        LiterateNotificationScheduler.syncSchedule(appCtx, settings)
+        LiterateNotificationScheduler.syncSchedule(
+            appCtx, settings,
+            chapterFired = action == ACTION_CHECK_NEW_CHAPTERS
+        )
 
         if (!settings.appNotification ||
             LiterateNotificationManager.isInQuietTime(settings) ||

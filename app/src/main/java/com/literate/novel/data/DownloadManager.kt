@@ -158,8 +158,10 @@ object DownloadManager {
      * Re-copy every internal download into the export folder. This is
      * the recovery path for a failed export: the chapter stays marked
      * downloaded (its internal copy is fine), so re-downloading is
-     * blocked by the UI guards and cannot retry the copy. Overwrite
-     * semantics make the retry idempotent. Returns true when every
+     * blocked by the UI guards and cannot retry the copy. A
+     * byte-identical copy already in the folder counts as exported,
+     * which makes the retry idempotent without overwriting anything.
+     * Returns true when every
      * file copied (or no folder is set).
      */
     suspend fun retryExports(): Boolean {
@@ -220,9 +222,12 @@ object DownloadManager {
      * copy stays as the reader's working copy, so a revoked folder
      * grant never fails the download itself — but the failure is
      * reported via [reportExport] instead of swallowed. An existing
-     * export of the same file is overwritten in place (provider
-     * duplicates from older versions are removed), and the exported
-     * name/MIME follow the real bytes (see [SafExport]).
+     * child is never overwritten or deleted: a byte-identical copy
+     * (same name, provider-renamed duplicate, or old-extension
+     * export) already counts as exported, and a same-named file
+     * with different content keeps its name while this copy is
+     * written under a unique name. The exported name/MIME follow
+     * the real bytes (see [SafExport]).
      */
     private fun exportToUserFolder(relativePath: String, source: File): ExportOutcome {
         val ctx = appContext ?: return ExportOutcome.SKIPPED
@@ -232,7 +237,8 @@ object DownloadManager {
             var parentDocId = DocumentsContract.getTreeDocumentId(tree)
             val parts = relativePath.split('/')
 
-            fun childrenOf(docId: String): List<Pair<String, String>> {
+            // (documentId, displayName, mimeType)
+            fun childrenOf(docId: String): List<Triple<String, String, String>> {
                 val childrenUri =
                     DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
                 // A null cursor is a provider failure, not an empty
@@ -241,7 +247,8 @@ object DownloadManager {
                     childrenUri,
                     arrayOf(
                         DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
                     ),
                     null, null, null
                 ) ?: throw IllegalStateException("SAF query returned no cursor")
@@ -249,14 +256,37 @@ object DownloadManager {
                     buildList {
                         while (it.moveToNext()) {
                             val id = it.getString(0) ?: continue
-                            add(id to (it.getString(1) ?: ""))
+                            add(Triple(id, it.getString(1) ?: "", it.getString(2) ?: ""))
                         }
                     }
                 }
             }
 
+            // Stable directory mapping: when a user file occupies a
+            // required folder name, the provider creates e.g.
+            // "comics (1)" instead. Remembering that document id per
+            // tree+path keeps every page and every retry in the same
+            // folder instead of minting "comics (2)", "(3)", ...
+            val dirPrefs = ctx.getSharedPreferences(
+                "literate_downloads", Context.MODE_PRIVATE
+            )
+            var dirPath = ""
             for (dir in parts.dropLast(1)) {
-                val existing = childrenOf(parentDocId).firstOrNull { it.second == dir }
+                dirPath = if (dirPath.isEmpty()) dir else "$dirPath/$dir"
+                val mapKey = "export_dir:${tree.toString().hashCode()}:$dirPath"
+                val children = childrenOf(parentDocId)
+                val dirs = children.filter {
+                    it.third == DocumentsContract.Document.MIME_TYPE_DIR
+                }
+                // Only a real directory can be descended into; a
+                // user file with the same name is left alone.
+                // Preference: exact name, then the remembered
+                // provider-renamed directory, then any renamed
+                // variant (mapping lost, e.g. prefs cleared).
+                val existing = dirs.firstOrNull { it.second == dir }
+                    ?: dirs.firstOrNull { it.first == dirPrefs.getString(mapKey, null) }
+                    ?: dirs.filter { SafExport.isDuplicateName(it.second, dir) }
+                        .minByOrNull { it.second }
                 parentDocId = existing?.first ?: run {
                     val parentUri =
                         DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
@@ -265,6 +295,7 @@ object DownloadManager {
                     ) ?: throw IllegalStateException("SAF createDocument(dir) returned null")
                     DocumentsContract.getDocumentId(created)
                 }
+                dirPrefs.edit().putString(mapKey, parentDocId).apply()
             }
 
             val header = source.inputStream().use { input ->
@@ -276,42 +307,41 @@ object DownloadManager {
             val displayName = SafExport.displayName(parts.last(), format)
 
             val siblings = childrenOf(parentDocId)
-            val sameName = siblings.filter { it.second == displayName }
-            // Earlier exports of this file under a provider-renamed
-            // " (1)" name or the old blanket .jpg extension. Only a
-            // byte-identical copy is deleted: a same-named file the
-            // user edited or kept themselves is never touched.
-            val staleCopies = sameName.drop(1) + siblings.filter {
-                SafExport.isSameBaseExport(it.second, displayName)
+                .filter { it.third != DocumentsContract.Document.MIME_TYPE_DIR }
+            // A byte-identical copy under the target name, a
+            // provider-renamed duplicate, or the old blanket-.jpg
+            // name already is this export: nothing to write, and
+            // nothing of the user's is touched. Content is compared,
+            // never assumed from the name alone.
+            val candidates = siblings.filter {
+                it.second == displayName ||
+                    SafExport.isSameBaseExport(it.second, displayName)
             }
-            var cleanupFailed = false
-            staleCopies.forEach { (docId, _) ->
+            val alreadyExported = candidates.any { (docId, _, _) ->
                 val docUri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
-                val identical = runCatching {
+                runCatching {
                     resolver.openInputStream(docUri)?.use { input ->
                         source.inputStream().use { expected ->
                             SafExport.streamsEqual(input, expected)
                         }
                     } ?: false
                 }.getOrDefault(false)
-                if (identical) {
-                    val deleted = runCatching {
-                        DocumentsContract.deleteDocument(resolver, docUri)
-                    }.getOrDefault(false)
-                    if (!deleted) cleanupFailed = true
-                }
             }
-            val doc = sameName.firstOrNull()?.let { (docId, _) ->
-                DocumentsContract.buildDocumentUriUsingTree(tree, docId)
-            } ?: run {
-                val parentUri =
-                    DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
-                DocumentsContract.createDocument(
-                    resolver, parentUri, format.mimeType, displayName
-                ) ?: throw IllegalStateException("SAF createDocument(file) returned null")
-            }
-            // "wt" truncates: plain "w" appends on some providers,
-            // which would corrupt an overwritten export.
+            if (alreadyExported) return ExportOutcome.SUCCESS
+
+            // Same name but different content (or unreadable): that
+            // file is not proven ours, so it is never overwritten.
+            // Write under the first free unique name instead.
+            val targetName = SafExport.uniqueName(
+                displayName, siblings.map { it.second }
+            )
+            val parentUri =
+                DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
+            val doc = DocumentsContract.createDocument(
+                resolver, parentUri, format.mimeType, targetName
+            ) ?: throw IllegalStateException("SAF createDocument(file) returned null")
+            // "wt" truncates the just-created empty document: plain
+            // "w" appends on some providers.
             val out = resolver.openOutputStream(doc, "wt")
                 ?: throw IllegalStateException("SAF openOutputStream returned null")
             val written = out.use { stream ->
@@ -320,10 +350,7 @@ object DownloadManager {
             check(written == source.length()) {
                 "SAF export wrote $written of ${source.length()} bytes"
             }
-            // A byte-identical duplicate that could not be deleted
-            // means the export is not clean yet; surface it instead
-            // of clearing the error state.
-            if (cleanupFailed) ExportOutcome.FAILED else ExportOutcome.SUCCESS
+            ExportOutcome.SUCCESS
         } catch (e: Exception) {
             android.util.Log.w("LITERATE_SAF", "export $relativePath failed", e)
             ExportOutcome.FAILED
