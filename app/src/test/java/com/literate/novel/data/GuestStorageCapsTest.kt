@@ -146,17 +146,45 @@ class GuestStorageCapsTest {
         val notice = GuestStorage.capDropNotice
         assertTrue(notice != null && notice.contains("5 progres"))
 
-        // Meta cap announces too.
-        GuestStorage.dismissCapDropNotice()
-        assertNull(GuestStorage.capDropNotice)
+        // Meta cap announces too, without replacing the
+        // still-undismissed progress warning.
         GuestStorage.saveBookmarkedComicMetas(
             (1..1003).map { meta("m$it") }
         )
         assertEquals(1000, GuestStorage.loadBookmarkedComicMetas().size)
+        val both = GuestStorage.capDropNotice
+        assertTrue(both?.contains("5 progres") == true)
+        assertTrue(both?.contains("3 data komik") == true)
+
+        // Restart: notice is read back from prefs.
+        val context = ApplicationProvider
+            .getApplicationContext<Context>()
+        for (field in listOf("prefs", "appContext", "appFilesDir")) {
+            GuestStorage.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(GuestStorage, null)
+        }
+        GuestStorage.init(context)
         assertTrue(
-            GuestStorage.capDropNotice?.contains("3 data komik") == true
+            GuestStorage.capDropNotice?.contains("5 progres") == true
         )
+
+        // Dismissal also survives restart.
         GuestStorage.dismissCapDropNotice()
+        for (field in listOf("prefs", "appContext", "appFilesDir")) {
+            GuestStorage.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(GuestStorage, null)
+        }
+        GuestStorage.init(context)
+        assertNull(GuestStorage.capDropNotice)
+
+        // Account change clears a pending warning.
+        GuestStorage.replaceAllComicProgress(
+            (1..502).map { entry("x$it", it.toLong()) }
+        )
+        assertTrue(GuestStorage.capDropNotice != null)
+        GuestStorage.clearAccountLocalData()
         assertNull(GuestStorage.capDropNotice)
     }
 }
