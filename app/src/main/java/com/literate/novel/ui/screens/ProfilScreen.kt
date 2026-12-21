@@ -1,6 +1,7 @@
 package com.literate.novel.ui.screens
 
 import com.literate.novel.data.SupabaseSync
+import kotlinx.coroutines.launch
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -640,43 +642,7 @@ fun ProfilScreen(
         }
 
         item {
-            var exportFolder by remember { mutableStateOf(DownloadManager.exportTreeUri()?.toString()) }
-            val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-                androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
-            ) { uri ->
-                if (uri != null) {
-                    DownloadManager.setExportTree(uri)
-                    exportFolder = uri.toString()
-                }
-            }
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                SectionHeader(title = "Folder Download")
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = if (exportFolder == null) {
-                        "Belum dipilih. Download hanya tersimpan di dalam aplikasi."
-                    } else {
-                        "Download juga disalin ke folder pilihanmu dan bisa dibuka dari file manager."
-                    },
-                    color = TextMuted,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    modifier = Modifier.clickable { folderPicker.launch(null) },
-                    color = CardDark,
-                    shape = RoundedCornerShape(8.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                ) {
-                    Text(
-                        text = if (exportFolder == null) "Pilih folder download" else "Ganti folder download",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            }
+            DownloadFolderSection()
             Spacer(modifier = Modifier.height(22.dp))
         }
 
@@ -838,6 +804,84 @@ fun ProfilScreen(
     }
 }
 
+
+/**
+ * Download-folder settings, shared by the signed-in profile and the
+ * guest prompt: guests can download too, so the folder choice, export
+ * errors, and the retry action must not hide behind sign-in.
+ */
+@Composable
+private fun DownloadFolderSection() {
+    var exportFolder by remember { mutableStateOf(DownloadManager.exportTreeUri()?.toString()) }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null && DownloadManager.setExportTree(uri)) {
+            exportFolder = uri.toString()
+        }
+    }
+    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        SectionHeader(title = "Folder Download")
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = if (exportFolder == null) {
+                "Belum dipilih. Download hanya tersimpan di dalam aplikasi."
+            } else {
+                "Download juga disalin ke folder pilihanmu dan bisa dibuka dari file manager."
+            },
+            color = TextMuted,
+            fontSize = 12.sp
+        )
+        DownloadManager.exportError?.let { error ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = error,
+                color = Color(0xFFFF8A80),
+                fontSize = 12.sp
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.clickable { folderPicker.launch(null) },
+            color = CardDark,
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = if (exportFolder == null) "Pilih folder download" else "Ganti folder download",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+        if (exportFolder != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            Surface(
+                modifier = Modifier.clickable(enabled = !DownloadManager.isRetryingExport) {
+                    scope.launch { DownloadManager.retryExports() }
+                },
+                color = CardDark,
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+            ) {
+                Text(
+                    text = if (DownloadManager.isRetryingExport) {
+                        "Menyalin ulang..."
+                    } else {
+                        "Salin ulang semua download ke folder ini"
+                    },
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun GuestProfilePrompt(
     onSignInClick: () -> Unit,
@@ -869,7 +913,7 @@ private fun GuestProfilePrompt(
             }
         } else {
             Column(
-                modifier = Modifier.widthIn(max = 280.dp),
+                modifier = Modifier.widthIn(max = 280.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -914,6 +958,8 @@ private fun GuestProfilePrompt(
                 ) {
                     Text("Sign Up", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
+                Spacer(modifier = Modifier.height(20.dp))
+                DownloadFolderSection()
             }
         }
     }
