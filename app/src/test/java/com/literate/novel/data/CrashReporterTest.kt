@@ -239,7 +239,7 @@ class CrashReporterTest {
         assertTrue(clean.contains("Set-Cookie: [redacted]"))
         assertTrue(clean.contains("Authorization: [redacted]"))
         assertTrue(clean.contains("Basic [redacted]"))
-        assertTrue(clean.contains("Bearer [redacted]"))
+        assertTrue(clean, clean.contains("Bearer [redacted]"))
     }
 
     @Test
@@ -257,7 +257,7 @@ class CrashReporterTest {
         assertFalse(clean.contains("sekrit456"))
         assertTrue(clean.contains("[uuid]"))
         assertTrue(clean.contains("[phone]"))
-        assertTrue(clean.contains("access_token=<redacted>"))
+        assertTrue(clean, clean.contains("access_token=<redacted>"))
         // Neighbouring query parameter, date, version and plain
         // numbers are not identifiers and survive.
         assertTrue(clean.contains("next=/home"))
