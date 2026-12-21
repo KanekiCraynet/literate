@@ -152,6 +152,17 @@ class LiterateCachePolicyTest {
     @Test
     fun `safe local media file stays inside app dirs`() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
+        // Robolectric reuses one sandbox for same-config test
+        // classes, so another class may have initialised the
+        // singleton with its own context; init() then no-ops and
+        // isSafeLocalMediaFile checks that stale context's dirs.
+        // Reset the two fields init() gates on, then init fresh.
+        for (field in listOf("appContext", "rootDir")) {
+            LiterateCache::class.java.getDeclaredField(field).apply {
+                isAccessible = true
+                set(LiterateCache, null)
+            }
+        }
         LiterateCache.init(ctx)
         assertTrue(
             LiterateCache.isSafeLocalMediaFile(File(ctx.filesDir, "cover.jpg"))
