@@ -92,6 +92,7 @@ object ComicRepository {
         val (position, safeTotal) = comicProgressPosition(
             comic.chapters, currentChapter, totalChapters
         )
+        val updatedAtMs = System.currentTimeMillis()
         GuestStorage.saveComicProgressEntry(
             GuestStorage.ComicProgressEntry(
                 comicId = comic.id,
@@ -101,10 +102,13 @@ object ComicRepository {
                 currentPosition = position,
                 totalChapters = safeTotal,
                 path = comic.path,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = updatedAtMs
             )
         )
-        SupabaseSync.pushReadingProgress("comic", comic.id, position, safeTotal)
+        SupabaseSync.pushReadingProgress(
+            "comic", comic.id, position, safeTotal,
+            clientUpdatedAtMs = updatedAtMs
+        )
 
         val currentShelf = getComicBookshelf(comic.id)
         if (currentShelf != null) {
@@ -197,8 +201,23 @@ object ComicRepository {
         val entries = if (AgeGate.isAdult()) rawEntries
             else rawEntries.filterNot { AgeGate.isAdultItem(it.comicId) }
         val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
+        // Per-item merge, never wholesale replace (21 Dec 2026
+        // review): a cloud row applies only when it is at least as
+        // new as the local entry and no local write/delete for the
+        // item is still in flight. Local-only progress (guest
+        // reading, adult items filtered out above while locked,
+        // a push that has not landed) survives the pull.
+        val pendingPushIds = SupabaseSync.pendingProgressPushIds("comic")
+        val pendingDeleteIds = SupabaseSync.pendingProgressDeleteIds("comic")
+        val cloudWinners = entries.filter { entry ->
+            entry.comicId !in pendingDeleteIds && cloudProgressWins(
+                existingById[entry.comicId]?.updatedAt ?: 0L,
+                entry.updatedAt,
+                entry.comicId in pendingPushIds
+            )
+        }
         val toResolve = ArrayList<String>()
-        val normalized = entries.map { entry ->
+        val normalized = cloudWinners.map { entry ->
             val prev = existingById[entry.comicId]
             val mem = getComicById(entry.comicId)
             val rawTitle = when {
@@ -240,7 +259,29 @@ object ComicRepository {
             ensureComicRegistered(fixed)
             fixed
         }
-        GuestStorage.replaceAllComicProgress(normalized)
+        val appliedIds = normalized.map { it.comicId }.toSet()
+        val keptLocal = existingById.values.filter {
+            it.comicId !in appliedIds && it.comicId !in pendingDeleteIds
+        }
+        val merged = (normalized + keptLocal)
+            .sortedByDescending { it.updatedAt }
+        GuestStorage.replaceAllComicProgress(merged)
+        // Local entry beat a cloud row on stamp but its push is not
+        // in flight (it failed, or predates login): re-push it so
+        // cloud converges instead of re-litigating every pull.
+        for (entry in entries) {
+            val local = existingById[entry.comicId] ?: continue
+            if (entry.comicId in appliedIds ||
+                entry.comicId in pendingPushIds ||
+                entry.comicId in pendingDeleteIds ||
+                local.updatedAt <= entry.updatedAt
+            ) continue
+            SupabaseSync.pushReadingProgress(
+                "comic", local.comicId, local.effectivePosition,
+                local.totalChapters, clientUpdatedAtMs = local.updatedAt,
+                isConvergenceRepush = true
+            )
+        }
 
         for (cid in toResolve.distinct()) {
             if (!resolvingMetaIds.add(cid)) continue
@@ -1009,10 +1050,14 @@ object ComicRepository {
                     val newTotal = loaded.chapters.size
                     if (prevProg != null && (newTotal > prevProg.totalChapters || prevProg.effectivePosition < newTotal)) {
                         updateComicBookshelf(loaded, BookshelfType.CURRENTLY_READING)
+                        val updatedAtMs = System.currentTimeMillis()
                         GuestStorage.saveComicProgressEntry(
-                            prevProg.copy(totalChapters = newTotal, updatedAt = System.currentTimeMillis())
+                            prevProg.copy(totalChapters = newTotal, updatedAt = updatedAtMs)
                         )
-                        SupabaseSync.pushReadingProgress("comic", comicId, prevProg.effectivePosition, newTotal)
+                        SupabaseSync.pushReadingProgress(
+                            "comic", comicId, prevProg.effectivePosition, newTotal,
+                            clientUpdatedAtMs = updatedAtMs
+                        )
                     }
                 }
             }

@@ -136,6 +136,197 @@ internal class FailedWriteRetries {
     fun keys(): Set<String> = actions.keys.toSet()
 }
 
+/**
+ * Parse a PostgREST timestamptz ("2026-12-21T10:00:00.123456+00:00",
+ * "...Z", optional fraction/offset) to epoch ms; 0 when absent or
+ * unparseable. Manual Calendar math: minSdk 24 predates java.time
+ * and SimpleDateFormat 'X' offset patterns are unreliable there.
+ */
+internal fun parseCloudTimestampMs(raw: String?): Long {
+    val text = raw?.trim().orEmpty()
+    if (text.isBlank() || text == "null") return 0L
+    val m = Regex(
+        """^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$"""
+    ).matchEntire(text) ?: return 0L
+    val g = m.groupValues
+    val fractionMs = g[7].padEnd(3, '0').take(3).toIntOrNull() ?: 0
+    val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(
+            g[1].toInt(), g[2].toInt() - 1, g[3].toInt(),
+            g[4].toInt(), g[5].toInt(), g[6].toInt()
+        )
+        set(java.util.Calendar.MILLISECOND, fractionMs)
+    }
+    var ms = cal.timeInMillis
+    val offset = g[8]
+    if (offset.isNotBlank() && offset != "Z") {
+        val sign = if (offset[0] == '-') -1 else 1
+        val digits = offset.drop(1).replace(":", "")
+        val offsetMs = (digits.take(2).toInt() * 60 + digits.drop(2).toInt()) * 60_000L
+        ms -= sign * offsetMs
+    }
+    return ms
+}
+
+/** Client version stamp written to reading_progress.last_read_at. */
+internal fun formatCloudTimestampMs(ms: Long): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(java.util.Date(ms))
+
+/**
+ * Per-item progress merge decision (21 Dec 2026 review: a pull used
+ * to replace local progress wholesale, so reading done while a push
+ * was still in flight on a slow network vanished). Cloud wins only
+ * when its stamp is at least the local stamp (tie = our own push
+ * echoed back) and no local write for the item is still queued or
+ * in flight. An unstamped cloud row (0) never beats stamped local
+ * progress; unstamped local progress yields to any cloud row.
+ */
+internal fun cloudProgressWins(
+    localUpdatedAtMs: Long,
+    cloudUpdatedAtMs: Long,
+    localWritePending: Boolean
+): Boolean = when {
+    localWritePending -> false
+    cloudUpdatedAtMs <= 0L -> localUpdatedAtMs <= 0L
+    else -> cloudUpdatedAtMs >= localUpdatedAtMs
+}
+
+/**
+ * Version stamp for a cloud progress row. New clients write the
+ * client stamp to last_read_at in the same upsert that fires the
+ * server updated_at trigger, so the two agree within clock skew.
+ * Legacy rows are the trap: last_read_at defaulted to now() at
+ * insert and old clients never updated it, so it reads as the
+ * row's creation time while updated_at tracks the latest write.
+ * A last_read_at far behind updated_at is therefore legacy (or a
+ * badly skewed clock) and updated_at wins; otherwise the client
+ * stamp wins so our own push echoes back as a tie.
+ */
+internal fun cloudProgressStampMs(lastReadAtMs: Long, updatedAtMs: Long): Long =
+    when {
+        lastReadAtMs <= 0L -> updatedAtMs
+        updatedAtMs <= 0L -> lastReadAtMs
+        lastReadAtMs >= updatedAtMs - LEGACY_STAMP_TOLERANCE_MS -> lastReadAtMs
+        else -> updatedAtMs
+    }
+
+internal const val LEGACY_STAMP_TOLERANCE_MS = 5 * 60 * 1000L
+
+/**
+ * Throttles convergence re-pushes (local winner re-sent after a
+ * pull) per item+stamp: if that push keeps failing, every pull
+ * would otherwise re-trigger it and reset the poll backoff.
+ */
+internal class ConvergenceRepushGuard(private val minIntervalMs: Long) {
+    private val lastAttemptMs = HashMap<String, Long>()
+
+    @Synchronized
+    fun shouldAttempt(key: String, stampMs: Long, nowMs: Long): Boolean {
+        val guardKey = "$key@$stampMs"
+        val last = lastAttemptMs[guardKey]
+        if (last != null && nowMs - last < minIntervalMs) return false
+        lastAttemptMs[guardKey] = nowMs
+        return true
+    }
+
+    @Synchronized
+    fun clear() = lastAttemptMs.clear()
+}
+
+/**
+ * A progress pull may only apply if no delete landed while its GET
+ * was in flight: the response predates the DELETE, so applying it
+ * resurrects the deleted item as local-only progress that later
+ * pulls then preserve. The epoch bumps on every successful delete.
+ */
+internal fun shouldApplyProgressPull(capturedEpoch: Long, currentEpoch: Long): Boolean =
+    capturedEpoch == currentEpoch
+
+/** Merge novel progress per item; local-only rows survive a pull. */
+internal fun mergeNovelProgress(
+    local: Map<String, ReadingProgress>,
+    cloud: Map<String, ReadingProgress>,
+    pendingPushIds: Set<String>,
+    pendingDeleteIds: Set<String>
+): Map<String, ReadingProgress> {
+    val merged = LinkedHashMap<String, ReadingProgress>()
+    for ((id, prog) in local) {
+        if (id !in pendingDeleteIds) merged[id] = prog
+    }
+    for ((id, cloudProg) in cloud) {
+        if (id in pendingDeleteIds) continue
+        val localProg = merged[id]
+        if (localProg == null || cloudProgressWins(
+                localProg.updatedAtMs, cloudProg.updatedAtMs,
+                id in pendingPushIds
+            )
+        ) {
+            merged[id] = cloudProg
+        }
+    }
+    return merged
+}
+
+/**
+ * Progress writes queued (debounced) or in flight, keyed like
+ * the failed-write registry ("progress:type:id"). A pull must not overwrite an item whose local write
+ * has not landed yet, nor resurrect one whose delete has not
+ * landed. Generations scope clearing: a superseded write finishing
+ * late must not clear the newer write's marker.
+ */
+internal class PendingProgressWrites {
+    data class Entry(val generation: Long, val deleted: Boolean, val failed: Boolean = false)
+
+    private val entries = HashMap<String, Entry>()
+
+    @Synchronized
+    fun mark(key: String, generation: Long, deleted: Boolean) {
+        entries[key] = Entry(generation, deleted)
+    }
+
+    @Synchronized
+    fun clearIfCurrent(key: String, generation: Long): Boolean {
+        if (entries[key]?.generation != generation) return false
+        entries.remove(key)
+        return true
+    }
+
+    @Synchronized
+    fun idsFor(itemType: String, deleted: Boolean): Set<String> {
+        // Keys are the failed-write keys: "progress:<type>:<id>".
+        val prefix = "progress:$itemType:"
+        return entries.entries
+            .filter { it.key.startsWith(prefix) && it.value.deleted == deleted }
+            .map { it.key.removePrefix(prefix) }
+            .toSet()
+    }
+
+    @Synchronized
+    fun clear() = entries.clear()
+
+    /** A delete that finished with failure: marker stays, but is
+     * now abandonable via clearFailedDeletes. */
+    @Synchronized
+    fun markDeleteFailed(key: String, generation: Long) {
+        val entry = entries[key] ?: return
+        if (entry.generation == generation && entry.deleted) {
+            entries[key] = entry.copy(failed = true)
+        }
+    }
+
+    /** Drop failed-delete markers only; running deletes and
+     * in-flight pushes keep theirs. */
+    @Synchronized
+    fun clearFailedDeletes(): Int {
+        val before = entries.size
+        entries.entries.removeAll { it.value.deleted && it.value.failed }
+        return before - entries.size
+    }
+}
+
 /** Avatar and banner update different columns: separate sync keys, so
  * one upload cannot replace or clear the other's retry and error. */
 internal fun profileMediaSyncOp(isAvatar: Boolean): String =
@@ -146,6 +337,10 @@ object SupabaseSync {
     private const val OAUTH_STATE_MAX_AGE_MS = 10 * 60 * 1000L
     /** Auth identities (linked Google etc.) are refreshed at most this often. */
     private const val IDENTITY_REFRESH_MS = 5 * 60 * 1000L
+    /** Progress pushes coalesce per item for this long before sending. */
+    private const val PROGRESS_PUSH_DEBOUNCE_MS = 700L
+    /** Polling pauses this long around a progress write (anti-poll). */
+    private const val PROGRESS_PUSH_PAUSE_MS = 2_000L
 
     var needsUsernameSetup by mutableStateOf(false)
         private set
@@ -174,9 +369,18 @@ object SupabaseSync {
         private set
     private val syncErrors = SyncErrorTracker()
     private val failedWrites = FailedWriteRetries()
+    private val pendingProgress = PendingProgressWrites()
+    private val convergenceRepushGuard = ConvergenceRepushGuard(5 * 60 * 1000L)
+    private val progressPushJobs = HashMap<String, kotlinx.coroutines.Job>()
 
     fun clearSyncError() {
         failedWrites.clear()
+        // Dismissing abandons failed deletes: their markers must go
+        // too, or the item stays hidden from every pull with no
+        // retry left to land the delete (Greptile PR #94). The
+        // cloud row may then reappear locally, which is the honest
+        // outcome of abandoning the delete.
+        if (pendingProgress.clearFailedDeletes() > 0) lastProgressSnapshot = ""
         lastSyncError = syncErrors.clear()
     }
 
@@ -184,8 +388,24 @@ object SupabaseSync {
      * different account signing in on this device. */
     private fun clearAccountSyncState() {
         failedWrites.clear()
+        // Queued progress pushes belong to the old account: cancel
+        // them so they cannot land under the next session.
+        synchronized(progressPushJobs) {
+            progressPushJobs.values.forEach { it.cancel() }
+            progressPushJobs.clear()
+        }
+        pendingProgress.clear()
+        convergenceRepushGuard.clear()
         lastSyncError = syncErrors.clear()
     }
+
+    /** Items whose local progress write has not landed yet. */
+    fun pendingProgressPushIds(itemType: String): Set<String> =
+        pendingProgress.idsFor(itemType, deleted = false)
+
+    /** Items whose local progress delete has not landed yet. */
+    fun pendingProgressDeleteIds(itemType: String): Set<String> =
+        pendingProgress.idsFor(itemType, deleted = true)
 
     /**
      * Profil retry: resend every failed write, then re-pull so failed
@@ -325,6 +545,8 @@ object SupabaseSync {
     private var lastCollectionsSnapshot: String = ""
     @Volatile
     private var lastProgressSnapshot: String = ""
+    @Volatile
+    private var progressDeleteEpoch: Long = 0L
     @Volatile
     private var realtimeSyncJob: kotlinx.coroutines.Job? = null
     /** Current adaptive poll interval; reset on foreground/local push. */
@@ -1676,14 +1898,34 @@ object SupabaseSync {
         collectionOrderVersion++
     }
 
+    /**
+     * Anti-poll pause after a progress write: collections already
+     * paused polling for 2s, progress did not, so a poll could pull
+     * the pre-push cloud row and overwrite the chapter just read.
+     * Never shorten an existing pause (retrySync sets a longer one).
+     */
+    private fun pausePollingForProgressWrite(extraMs: Long = 0L) {
+        syncPauseUntilMs = maxOf(
+            syncPauseUntilMs,
+            System.currentTimeMillis() + PROGRESS_PUSH_PAUSE_MS + extraMs
+        )
+    }
+
     fun deleteReadingProgress(itemType: String, itemId: String) {
         collectionOrderVersion++
+        val key = "progress:$itemType:$itemId"
+        // A debounced push for this item must not resurrect the row
+        // after the delete lands.
+        synchronized(progressPushJobs) { progressPushJobs.remove(key)?.cancel() }
         if (!hasSession) return
-        val generation = failedWrites.register("progress:$itemType:$itemId") {
+        val generation = failedWrites.register(key) {
             deleteReadingProgress(itemType, itemId)
         }
-        val uid = currentUserId() ?: return
+        pendingProgress.mark(key, generation, deleted = true)
+        pausePollingForProgressWrite()
+        val uid = currentUserId()
         scope.launch {
+            var deleted = false
             try {
                 val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
                 val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
@@ -1692,15 +1934,36 @@ object SupabaseSync {
                     url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
                     bearer = currentAccessToken()
                 )
-                recordSyncResult(
+                deleted = recordSyncResult(
                     "Hapus progres cloud", code, body,
-                    key = "progress:$itemType:$itemId", generation = generation
+                    key = key, generation = generation
                 )
             } catch (e: Exception) {
                 recordSyncException(
-                    "Hapus progres cloud", e, key = "progress:$itemType:$itemId",
+                    "Hapus progres cloud", e, key = key,
                     generation = generation
                 )
+            } finally {
+                // On failure the cloud row still exists and the
+                // delete stays in failedWrites for retry: keep the
+                // marker so pulls do not resurrect the progress
+                // meanwhile. A newer local write (push) or the
+                // retry's own marker replaces it.
+                if (deleted) {
+                    progressDeleteEpoch++
+                    if (pendingProgress.clearIfCurrent(key, generation)) {
+                        lastProgressSnapshot = ""
+                    }
+                } else if (!failedWrites.isCurrent(key, generation)) {
+                    // Dismissed while running: no retry stands, so
+                    // the marker must not block pulls forever.
+                    if (pendingProgress.clearIfCurrent(key, generation)) {
+                        lastProgressSnapshot = ""
+                    }
+                } else {
+                    pendingProgress.markDeleteFailed(key, generation)
+                }
+                pausePollingForProgressWrite()
             }
         }
     }
@@ -1711,16 +1974,32 @@ object SupabaseSync {
         currentChapter: Int,
         totalChapters: Int,
         scrollItemIndex: Int = 0,
-        scrollOffset: Int = 0
+        scrollOffset: Int = 0,
+        clientUpdatedAtMs: Long = System.currentTimeMillis(),
+        isConvergenceRepush: Boolean = false
     ) {
         if (!hasSession) return
-        val generation = failedWrites.register("progress:$itemType:$itemId") {
+        val key = "progress:$itemType:$itemId"
+        if (isConvergenceRepush && !convergenceRepushGuard.shouldAttempt(
+                key, clientUpdatedAtMs, System.currentTimeMillis()
+            )
+        ) return
+        val generation = failedWrites.register(key) {
             pushReadingProgress(
                 itemType, itemId, currentChapter, totalChapters,
-                scrollItemIndex, scrollOffset
+                scrollItemIndex, scrollOffset, clientUpdatedAtMs
             )
         }
-        scope.launch {
+        pendingProgress.mark(key, generation, deleted = false)
+        pausePollingForProgressWrite(PROGRESS_PUSH_DEBOUNCE_MS)
+        // Debounce per item: flipping chapters quickly used to fire
+        // one upsert per chapter, racing each other and the poll
+        // loop. Only the latest value is sent; the pending marker
+        // above protects it from pulls until it lands. A resend
+        // keeps the original client stamp, so a retry cannot pose
+        // as newer than a write from another device.
+        val job = scope.launch {
+            kotlinx.coroutines.delay(PROGRESS_PUSH_DEBOUNCE_MS)
             try {
                 val uid = currentUserId()
                 val token = currentAccessToken()
@@ -1732,6 +2011,7 @@ object SupabaseSync {
                     put("total_chapters", totalChapters)
                     put("scroll_item_index", scrollItemIndex)
                     put("scroll_offset", scrollOffset)
+                    put("last_read_at", formatCloudTimestampMs(clientUpdatedAtMs))
                 }
                 val (code, body) = requestJson(
                     method = "POST",
@@ -1742,14 +2022,37 @@ object SupabaseSync {
                 )
                 recordSyncResult(
                     "Sinkron progres baca", code, body,
-                    key = "progress:$itemType:$itemId", generation = generation
+                    key = key, generation = generation
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 recordSyncException(
-                    "Sinkron progres baca", e, key = "progress:$itemType:$itemId",
+                    "Sinkron progres baca", e, key = key,
                     generation = generation
                 )
+            } finally {
+                // A cancelled (superseded) job must not clear the
+                // newer write's marker or extend the pause for it;
+                // clearIfCurrent scopes both to this generation.
+                if (pendingProgress.clearIfCurrent(key, generation)) {
+                    // A poll during the pending window may have
+                    // cached a cloud snapshot it was not allowed
+                    // to apply; without invalidation the unchanged
+                    // snapshot would skip the merge forever and a
+                    // newer cloud row would stay hidden.
+                    lastProgressSnapshot = ""
+                    pausePollingForProgressWrite()
+                }
+                synchronized(progressPushJobs) {
+                    if (progressPushJobs[key]?.isActive != true) {
+                        progressPushJobs.remove(key)
+                    }
+                }
             }
+        }
+        synchronized(progressPushJobs) {
+            progressPushJobs.put(key, job)?.cancel()
         }
     }
 
@@ -2067,6 +2370,7 @@ object SupabaseSync {
                 syncCollectionsFromCloudInternal(uid, token, forceApply = forceApplyCollections)
             collectionsOk = ok
 
+            val pullEpoch = progressDeleteEpoch
             val (rCode, rBody) = requestJson(
                 method = "GET",
                 url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&select=*",
@@ -2089,15 +2393,26 @@ object SupabaseSync {
                 val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
                 val totCh = obj.optInt("total_chapters", 1).coerceAtLeast(curCh)
                 if (itemId.isBlank()) continue
+                // Client version stamp (last_read_at, written by
+                // pushReadingProgress); legacy rows only carry the
+                // server updated_at. Stamping entries with now()
+                // here made every pull look newer than any local
+                // write, which is how progress was lost wholesale.
+                val cloudUpdatedAtMs = cloudProgressStampMs(
+                    parseCloudTimestampMs(obj.optString("last_read_at", "")),
+                    parseCloudTimestampMs(obj.optString("updated_at", ""))
+                )
 
                 progSnap.append(itemType).append('|').append(itemId)
-                    .append('|').append(curCh).append('|').append(totCh).append(';')
+                    .append('|').append(curCh).append('|').append(totCh)
+                    .append('|').append(cloudUpdatedAtMs).append(';')
 
                 if (itemType == "novel") {
                     novelProgress[itemId] = ReadingProgress(
                         currentChapter = curCh,
                         totalChapters = totCh,
-                        lastReadText = "Chapter $curCh/$totCh"
+                        lastReadText = "Chapter $curCh/$totCh",
+                        updatedAtMs = cloudUpdatedAtMs
                     )
                 } else if (itemType == "comic") {
                     val matchedComic = comicItems.find { it.id == itemId }
@@ -2114,12 +2429,20 @@ object SupabaseSync {
                             identityResolved = false,
                             totalChapters = totCh,
                             path = matchedComic?.path ?: "",
-                            updatedAt = System.currentTimeMillis()
+                            updatedAt = cloudUpdatedAtMs
                         )
                     )
                 }
             }
 
+            if (!shouldApplyProgressPull(pullEpoch, progressDeleteEpoch)) {
+                // A delete landed while this GET was in flight; the
+                // response still carries the deleted row. Discard
+                // it without caching the snapshot: the next poll
+                // re-pulls the post-delete state.
+                recordSyncSuccess("Tarik progres cloud")
+                return collectionsOk
+            }
             val snapStr = progSnap.toString()
             if (!forceApplyCollections && snapStr == lastProgressSnapshot) {
                 recordSyncSuccess("Tarik progres cloud")
