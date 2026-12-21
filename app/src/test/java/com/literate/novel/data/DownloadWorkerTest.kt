@@ -374,6 +374,12 @@ class DownloadWorkerTest {
                 ChapterDownloadWorker.KEY_WORK_KEY to key
             )
             assertTrue(input.toByteArray().size < 10_240)
+            // Duplicate enqueue (KEEP) writes no second payload.
+            val filesBefore = payloadDir.listFiles()?.size ?: 0
+            assertTrue(
+                DownloadManager.downloadComicChapter("comic-huge", chapter)
+            )
+            assertEquals(filesBefore, payloadDir.listFiles()?.size ?: 0)
             DownloadManager.cancelComicDownload("comic-huge", hugePath)
         }
 

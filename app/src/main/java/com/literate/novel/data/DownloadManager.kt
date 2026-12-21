@@ -877,6 +877,27 @@ object DownloadManager {
         payload: DownloadWorkPayload
     ): Boolean {
         val ctx = appContext ?: return false
+        // Already queued (KEEP would discard this request): do
+        // not write a payload file no worker will ever delete.
+        // A cancelling key REPLACEs instead, so it still writes.
+        if (key !in cancellingKeys) {
+            val alreadyQueued = withContext(Dispatchers.IO) {
+                runCatching {
+                    WorkManager.getInstance(ctx)
+                        .getWorkInfosForUniqueWork(key).get()
+                        .any { !it.state.isFinished }
+                }.getOrDefault(false)
+            }
+            if (alreadyQueued) {
+                withContext(Dispatchers.Main) {
+                    activeDownloads[key] = true
+                    if (key !in downloadProgress) {
+                        downloadProgress[key] = -1f
+                    }
+                }
+                return true
+            }
+        }
         // Per-request payload file: a finishing worker deletes
         // only its own, never a re-enqueue's fresh payload.
         val payloadId = java.util.UUID.randomUUID().toString()
