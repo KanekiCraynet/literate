@@ -184,15 +184,17 @@ object SafeHttps {
         ).any { it in n }
     }
 
-    private fun originOf(rawUrl: String): String? = try {
-        val u = URL(rawUrl)
-        val host = u.host?.lowercase()?.removeSuffix(".")
-            ?.removePrefix("[")?.removeSuffix("]")
-            ?.takeIf { it.isNotBlank() } ?: return null
-        val port = if (u.port == -1) u.defaultPort else u.port
-        "${u.protocol.lowercase()}://$host:$port"
-    } catch (_: Exception) {
-        null
+    private fun originOf(rawUrl: String): String? {
+        return try {
+            val u = URL(rawUrl)
+            val host = u.host?.lowercase()?.removeSuffix(".")
+                ?.removePrefix("[")?.removeSuffix("]")
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val port = if (u.port == -1) u.defaultPort else u.port
+            "${u.protocol.lowercase()}://$host:$port"
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
