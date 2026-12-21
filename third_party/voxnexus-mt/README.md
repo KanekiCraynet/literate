@@ -15,8 +15,8 @@ against the release before copying):
   `libggml.so`, `libggml-base.so`, `libc++_shared.so` from `lib/`
 - armeabi-v7a: `libggml-cpu.so` from `lib/`
 - arm64-v8a: `libggml-cpu-android_*.so` backend variants from `bin/`
-  (ggml dlopen()s the best one for the phone at run time, which is why
-  the app extracts native libraries with useLegacyPackaging)
+  (ggml scores each variant against the CPU features and uses the
+  best one for the phone at run time)
 - `app/src/main/cpp/voxnexus-mt.h` from `include/`
 
 Not copied: `libllama-common.so` and `libllama-quantize-impl.so`
@@ -27,3 +27,40 @@ Requires Android 9 (API 28)+; armeabi-v7a needs NEON + VFPv4.
 To update: download the new release packages, verify SHA256SUMS,
 replace the files above, bump the version in this file and in
 VoxNexusEngine.kt.
+
+## Why all of these ship (decision, 21 Dec 2026 review)
+
+VoxNexus is the chosen main on-device translation module; the
+engine stays in the APK while wiring/download/benchmark on the
+Galaxy A10s (armeabi-v7a) are the gate for enabling it. Removing
+the .so files was considered and rejected by the owner.
+
+Size, measured 21 Dec 2026: armeabi-v7a 5,564,952 bytes total,
+arm64-v8a 12,995,056 bytes (per-ABI split APKs ship only their
+own set; the universal APK ships both). The seven arm64
+`libggml-cpu-android_*.so` variants are ~6.4 MB of the arm64 set.
+
+Strip/packaging assessment:
+
+- Every .so here is already stripped upstream: no `.symtab` and
+  no `.debug_*` sections in any file (checked with readelf), so
+  AGP symbol stripping has nothing left to remove.
+- `useLegacyPackaging = false` + `extractNativeLibs = false`:
+  libraries are stored uncompressed and page-aligned in the APK
+  and loaded in place. That costs APK bytes versus compression
+  but avoids extracting ~17 MB at install on low-end devices,
+  and there is no extracted directory — the JNI shim registers
+  the ggml-cpu backends by soname instead (see
+  `registerCpuBackends` in `app/src/main/cpp/voxnexus_jni.cpp`).
+- No ggml-cpu variant is dropped. The shim registers all seven
+  arm64 variants and ggml picks by CPU features; the three
+  same-size armv9 variants have distinct hashes (different
+  feature builds, not duplicates). Dropping the higher variants
+  would still run on the armv8.0 fallback but would silently
+  slow translation on armv8.2+/armv9 phones, and there is no
+  device benchmark proving that trade is safe. Revisit only
+  with per-variant benchmark numbers, not by size alone.
+
+`VoxNexusEngineTest` pins the exact .so set per ABI and that
+every ggml-cpu variant is registered in the JNI shim, so a
+library cannot silently disappear or be added unregistered.

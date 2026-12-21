@@ -12,6 +12,12 @@ import java.io.File
  * wiring and fallback land in later PRs. Requires Android 9 (API 28)+;
  * callers must gate on that and fall back below it.
  *
+ * The native libraries ship in the APK by owner decision (main
+ * translation module; A10s benchmark is the enable gate). They are
+ * already stripped upstream and no ggml-cpu variant is dropped
+ * without per-variant benchmark proof — see
+ * third_party/voxnexus-mt/README.md.
+ *
  * One instance wraps one native context. [translate] and [close] hold
  * the same instance lock, so closing waits for an active translation
  * and a double close cannot free the context twice. [open] calls are
