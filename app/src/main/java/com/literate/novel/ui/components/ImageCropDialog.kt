@@ -203,7 +203,7 @@ fun ImageCropDialog(
             ) {
                 Image(
                     bitmap = sourceBitmap.asImageBitmap(),
-                    contentDescription = null,
+                    contentDescription = "Foto yang akan dipotong",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()

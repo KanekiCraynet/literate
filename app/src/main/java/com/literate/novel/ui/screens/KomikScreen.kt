@@ -513,7 +513,7 @@ fun ComicDetailScreen(
             ) {
                 NetworkImage(
                     url = comic.coverUrl,
-                    contentDescription = null,
+                    contentDescription = "Sampul ${comic.title}",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     showPlaceholderText = false,

@@ -19,6 +19,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
@@ -447,6 +449,32 @@ object ImageCache {
     }
 }
 
+/**
+ * Reader pixel budget. Width alone was capped at 1600, so a tall
+ * webtoon page (1600x30000) decoded to ~192 MB ARGB and OOM-killed
+ * low-RAM phones; the slice rendering then copied it again. The
+ * sample size now also brings total pixels under [maxPixels]
+ * (RGB_565: ~2 bytes/px, so 8 MP ~= 16 MB per page bitmap).
+ */
+internal fun readerSampleSize(
+    width: Int,
+    height: Int,
+    maxWidth: Int,
+    maxPixels: Long
+): Int {
+    if (width <= 0 || height <= 0) return 1
+    var sample = 1
+    while (width / sample > maxWidth ||
+        (width / sample).toLong() * (height / sample) > maxPixels
+    ) {
+        sample *= 2
+    }
+    return sample
+}
+
+internal fun readerMaxPixels(): Long =
+    if (LiterateCache.isLowRamDeviceTier) 4L * 1024 * 1024 else 8L * 1024 * 1024
+
 private fun decodeDownsampledBitmap(
     bytes: ByteArray,
     reqMaxPx: Int = 800,
@@ -455,14 +483,18 @@ private fun decodeDownsampledBitmap(
     if (highRes) {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-        var sampleSize = 1
-
-        while (boundsOpts.outWidth / sampleSize > 1600) {
-            sampleSize *= 2
-        }
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
+        val sampleSize = readerSampleSize(
+            boundsOpts.outWidth, boundsOpts.outHeight,
+            maxWidth = 1600, maxPixels = readerMaxPixels()
+        )
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
-            inPreferredConfig = if (boundsOpts.outHeight > 4000) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            // Tall pages always RGB_565: half the bytes of ARGB_8888
+            // at no visible loss for comic art.
+            inPreferredConfig = if (boundsOpts.outHeight / sampleSize > 4000 ||
+                sampleSize > 1
+            ) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         }
         return try {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
@@ -479,6 +511,7 @@ private fun decodeDownsampledBitmap(
 
     val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+    if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
     var sampleSize = 1
     val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
     while (maxDim / sampleSize > reqMaxPx) {
@@ -514,16 +547,22 @@ private fun decodeDownsampledFile(
     if (!file.exists()) return null
     val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(filePath, boundsOpts)
+    if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
     var sampleSize = 1
     if (highRes) {
-        while (boundsOpts.outWidth / sampleSize > 1600) sampleSize *= 2
+        sampleSize = readerSampleSize(
+            boundsOpts.outWidth, boundsOpts.outHeight,
+            maxWidth = 1600, maxPixels = readerMaxPixels()
+        )
     } else {
         val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
         while (maxDim / sampleSize > reqMaxPx) sampleSize *= 2
     }
     val decodeOpts = BitmapFactory.Options().apply {
         inSampleSize = sampleSize
-        inPreferredConfig = if (highRes && boundsOpts.outHeight <= 4000) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+        inPreferredConfig = if (highRes && boundsOpts.outHeight / sampleSize <= 4000 &&
+            sampleSize == 1
+        ) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
     }
     return try {
         BitmapFactory.decodeFile(filePath, decodeOpts)
@@ -1035,6 +1074,11 @@ fun StarDisplay(
     starSize: Dp = 13.dp
 ) {
     Row(
+        // Stars are decorative individually; the rating value is
+        // announced once for the whole row.
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Rating $rating dari $maxStars"
+        },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {

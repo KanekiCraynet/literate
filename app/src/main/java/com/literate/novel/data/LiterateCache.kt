@@ -144,6 +144,39 @@ object LiterateCache {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    /** Collision-resistant key material (hashCode() keys collide). */
+    fun sha256Hex(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /**
+     * Write via a sibling temp file + rename so a crash or full disk
+     * mid-write never leaves a truncated file where a good copy (or a
+     * cache entry later served as valid) used to be.
+     */
+    fun writeFileAtomically(file: File, bytes: ByteArray): Boolean = try {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp-${System.nanoTime()}")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            if (tmp.renameTo(file)) true else {
+                // Some filesystems refuse rename over an existing file.
+                if (file.exists() && !file.delete()) false
+                else tmp.renameTo(file)
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    fun writeTextAtomically(file: File, text: String): Boolean =
+        writeFileAtomically(file, text.toByteArray(Charsets.UTF_8))
+
     fun getBitmapFromRam(key: String): Bitmap? = ramImages.get(key)
 
     @Suppress("DEPRECATION")
@@ -170,9 +203,13 @@ object LiterateCache {
             val opts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            BitmapFactory.decodeFile(file.absolutePath, opts)?.also {
-                ramImages.put(key, it)
-            }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (decoded == null) {
+                // Poisoned/truncated entry: evict so the network path
+                // can refill it instead of failing on disk forever.
+                runCatching { file.delete() }
+                null
+            } else decoded.also { ramImages.put(key, it) }
         } catch (_: Exception) {
             null
         }
@@ -190,8 +227,14 @@ object LiterateCache {
                 if (!dir.exists()) dir.mkdirs()
                 val file = File(dir, "${md5(key)}.jpg")
                 if (!file.exists() || file.length() == 0L) {
-                    FileOutputStream(file).use { out ->
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    val tmp = File(dir, "${file.name}.tmp-${System.nanoTime()}")
+                    try {
+                        FileOutputStream(tmp).use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                        }
+                        if (tmp.length() > 0 && !tmp.renameTo(file)) tmp.delete()
+                    } finally {
+                        if (tmp.exists()) tmp.delete()
                     }
                     if (diskWriteCounter.incrementAndGet() % 40 == 0) {
                         trimImageDiskCacheIfNeeded(dir)
@@ -250,7 +293,7 @@ object LiterateCache {
             for ((k, v) in coverUrlMap) {
                 json.put(k, v)
             }
-            file.writeText(json.toString(), Charsets.UTF_8)
+            writeTextAtomically(file, json.toString())
         } catch (_: Exception) {
         }
     }
@@ -270,12 +313,56 @@ object LiterateCache {
 
     fun putCachedApiResponse(cacheKey: String, jsonText: String) {
         val dir = apiDir ?: return
-        try {
-            val file = File(dir, "${md5(cacheKey)}.json")
-            file.writeText(jsonText, Charsets.UTF_8)
-        } catch (_: Exception) {
-        }
+        writeTextAtomically(File(dir, "${md5(cacheKey)}.json"), jsonText)
     }
+
+    fun removeCachedApiResponse(cacheKey: String) {
+        val dir = apiDir ?: return
+        runCatching { File(dir, "${md5(cacheKey)}.json").delete() }
+    }
+
+    /**
+     * Cache read that only serves entries passing [validate]. A
+     * poisoned entry (error page, truncated JSON, wrong work) is
+     * deleted instead of being served forever via allowExpired.
+     */
+    fun getValidatedApiResponse(
+        cacheKey: String,
+        allowExpired: Boolean = false,
+        validate: (String) -> Boolean
+    ): String? {
+        val raw = getCachedApiResponse(cacheKey, allowExpired) ?: return null
+        if (runCatching { validate(raw) }.getOrDefault(false)) return raw
+        removeCachedApiResponse(cacheKey)
+        return null
+    }
+
+    /** Store only responses that parse as the expected payload. */
+    fun putValidatedApiResponse(
+        cacheKey: String,
+        jsonText: String,
+        validate: (String) -> Boolean
+    ): Boolean {
+        if (!runCatching { validate(jsonText) }.getOrDefault(false)) return false
+        putCachedApiResponse(cacheKey, jsonText)
+        return true
+    }
+
+    /**
+     * Fresh-validated -> fetch -> store-if-valid -> stale-validated.
+     * The one cache pattern provider APIs should use: an unparseable
+     * response is never written, and a poisoned entry is evicted on
+     * read instead of shadowing the network forever.
+     */
+    fun cachedApiResponse(
+        cacheKey: String,
+        validate: (String) -> Boolean,
+        fetch: () -> String?
+    ): String? =
+        getValidatedApiResponse(cacheKey, allowExpired = false, validate)
+            ?: fetch()?.also { putValidatedApiResponse(cacheKey, it, validate) }
+                ?.takeIf { runCatching { validate(it) }.getOrDefault(false) }
+            ?: getValidatedApiResponse(cacheKey, allowExpired = true, validate)
 
     fun getTotalDiskCacheBytes(): Long {
         val dir = rootDir ?: return 0L

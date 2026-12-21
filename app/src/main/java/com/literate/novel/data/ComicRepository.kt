@@ -676,14 +676,52 @@ object ComicRepository {
         return out
     }
 
-    private fun chapterNum(title: String): Double? =
-        Regex("""(\d+(?:\.\d+)?)""").find(title)?.groupValues?.get(1)?.toDoubleOrNull()
+    internal fun chapterNum(title: String): Double? {
+        // Prefer the number attached to a chapter keyword: the first
+        // number in "Vol 2 Chapter 5" is the volume, not the chapter.
+        Regex("""(?i)\b(?:chapter|ch|episode|ep)\.?\s*(\d+(?:\.\d+)?)""")
+            .find(title)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+        return Regex("""(\d+(?:\.\d+)?)""").find(title)?.groupValues?.get(1)?.toDoubleOrNull()
+    }
 
     fun sanitizeChapters(list: List<ComicChapter>): List<ComicChapter> {
         if (list.size < 3) return list
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
             .sortedBy { it.second ?: Double.MAX_VALUE }
-        return keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
+        // Keep the provider's real chapter numbers when they parse
+        // uniquely: renumbering 1..N made chapter 10.5 / gaps /
+        // a list starting at chapter 50 indistinguishable from a
+        // different numbering scheme, and cross-provider chapter
+        // identity checks compared invented numbers. Only fall back
+        // to positional numbers when parsing is ambiguous.
+        val parsed = keyed.mapNotNull { it.second }
+        val usable = parsed.size == keyed.size &&
+            parsed.distinct().size == parsed.size &&
+            parsed.all { it == it.toInt().toDouble() && it >= 0 }
+        return if (usable) {
+            keyed.map { (ch, num) -> ch.copy(number = num!!.toInt()) }
+        } else {
+            keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
+        }
+    }
+
+    /**
+     * A lending source's chapter list must agree with the chapters
+     * already known: same work by title is not enough when its
+     * numbering covers a different range (split parts, restarted
+     * numbering). Empty base = nothing to contradict.
+     */
+    internal fun chapterNumbersAgree(
+        base: List<ComicChapter>,
+        candidate: List<ComicChapter>
+    ): Boolean {
+        if (base.isEmpty() || candidate.isEmpty()) return candidate.isNotEmpty()
+        val baseNums = base.map { it.number }.toSet()
+        val candNums = candidate.map { it.number }.toSet()
+        val overlap = baseNums.intersect(candNums).size
+        // Most known chapters must exist in the lender under the
+        // same number; a near-disjoint set is a different numbering.
+        return overlap >= (baseNums.size * 4 + 4) / 5
     }
 
     /**
@@ -694,7 +732,8 @@ object ComicRepository {
     internal fun pickChapterSourceMatch(
         loadedTitle: String,
         aliases: List<String>,
-        candidates: List<ComicItem>
+        candidates: List<ComicItem>,
+        loadedType: ComicType? = null
     ): ComicItem? {
         val loadedKey = SearchAliasHelper.canonicalGroupKey(loadedTitle)
         val loadedParts = partNumbers(loadedTitle)
@@ -708,7 +747,10 @@ object ComicRepository {
             } && candidateParts.all { (kind, num) ->
                 loadedParts[kind]?.let { it == num } ?: true
             }
-            partsAgree && (SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
+            // A manga never lends chapters to the manhwa/novel of
+            // the same name when both types are known.
+            (loadedType == null || c.type == loadedType) &&
+                partsAgree && (SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
                 SearchAliasHelper.scoreTitleMatch(c.title, aliases) >= 820)
         }
     }
@@ -750,7 +792,7 @@ object ComicRepository {
                                     ShinigamiApi.searchComics(q, typeFilter = null, page = 1)
                                 }.orEmpty()
                             }
-                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            val best = pickChapterSourceMatch(base.title, aliases, matches, base.type)
                             if (best != null &&
                                 (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
                             ) {
@@ -766,7 +808,7 @@ object ComicRepository {
                                     MangaDexApi.searchComics(q, typeFilter = null, page = 1)
                                 }.orEmpty()
                             }
-                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            val best = pickChapterSourceMatch(base.title, aliases, matches, base.type)
                             if (best != null) {
                                 withTimeoutOrNull(3000L) { MangaDexApi.fetchComicDetail(best) }
                                     ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
@@ -780,7 +822,7 @@ object ComicRepository {
                                     WurmzApi.searchComics(q, typeFilter = null)
                                 }.orEmpty()
                             }
-                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            val best = pickChapterSourceMatch(base.title, aliases, matches, base.type)
                             if (best != null &&
                                 (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
                             ) {
@@ -811,6 +853,7 @@ object ComicRepository {
                 }
                 val bestCandidate = candidates
                     .filter { it.chapters.size > loaded.chapters.size }
+                    .filter { chapterNumbersAgree(loaded.chapters, it.chapters) }
                     .maxByOrNull { it.chapters.size }
                 if (bestCandidate != null) {
                     loaded = loaded.copy(

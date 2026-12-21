@@ -23,6 +23,36 @@ object AutoTranslator {
     private const val MYMEMORY_URL =
         "https://api.mymemory.translated.net/get"
 
+    /** A translation plus whether every chunk actually translated. */
+    internal data class Translated(val text: String, val complete: Boolean)
+
+    /**
+     * Per-endpoint token bucket: free unofficial endpoints ban IPs
+     * that burst. Denied requests fall through to the next engine
+     * instead of hammering the endpoint into a long cooldown.
+     */
+    internal class TokenBucket(
+        private val capacity: Double,
+        private val refillPerSecond: Double
+    ) {
+        private var tokens = capacity
+        private var lastRefillMs = System.currentTimeMillis()
+
+        @Synchronized
+        fun tryAcquire(nowMs: Long = System.currentTimeMillis()): Boolean {
+            val elapsed = (nowMs - lastRefillMs).coerceAtLeast(0L)
+            tokens = (tokens + elapsed / 1000.0 * refillPerSecond).coerceAtMost(capacity)
+            lastRefillMs = nowMs
+            if (tokens < 1.0) return false
+            tokens -= 1.0
+            return true
+        }
+    }
+
+    private val gtxBucket = TokenBucket(capacity = 4.0, refillPerSecond = 2.0)
+    private val clients5Bucket = TokenBucket(capacity = 2.0, refillPerSecond = 1.0)
+    private val myMemoryBucket = TokenBucket(capacity = 2.0, refillPerSecond = 1.0)
+
     private val chunkSemaphore = Semaphore(4)
     private val mlKitSemaphore = Semaphore(3)
     private val gtxCooldownUntil = AtomicLong(0L)
@@ -65,13 +95,13 @@ object AutoTranslator {
         if (trimmed.isBlank()) return@withContext text
         val src = mlKitLang("en")
         if (mlKitReady[src] == true) {
-            translateViaMlKit(trimmed, "en")?.let { return@withContext it }
+            translateViaMlKit(trimmed, "en")?.let { return@withContext it.text }
         }
         val gtx = kotlinx.coroutines.withTimeoutOrNull(1800L) {
             translateGtxProgressive(trimmed, null)
         }
-        if (!gtx.isNullOrBlank()) return@withContext gtx
-        translateViaMlKit(trimmed, "en") ?: trimmed
+        if (gtx != null && gtx.text.isNotBlank()) return@withContext gtx.text
+        translateViaMlKit(trimmed, "en")?.text ?: trimmed
     }
 
     suspend fun warmupEnToIdModel() = withContext(Dispatchers.IO) {
@@ -102,9 +132,23 @@ object AutoTranslator {
             val trimmed = text.trim()
             if (trimmed.isBlank()) return@withContext text
 
-            if (!cacheKey.isNullOrBlank()) {
-                LiterateCache.getCachedApiResponse("tr_id_v5_$cacheKey", allowExpired = true)?.let {
+            // The cache key is bound to the exact source text: a
+            // caller key alone (novel+chapter) served the old
+            // translation forever after the source chapter changed.
+            val fullCacheKey = cacheKey?.takeIf { it.isNotBlank() }?.let {
+                "tr_id_v6_${it}_${LiterateCache.sha256Hex(trimmed)}"
+            }
+            if (fullCacheKey != null) {
+                LiterateCache.getCachedApiResponse(fullCacheKey, allowExpired = true)?.let {
                     if (it.isNotBlank()) return@withContext it
+                }
+            }
+            // Only a fully translated result may be cached. A partial
+            // result (some chunks fell back to the source language)
+            // is shown once, never stored as if complete.
+            fun cacheIfComplete(out: Translated) {
+                if (fullCacheKey != null && out.complete && out.text != trimmed) {
+                    LiterateCache.putCachedApiResponse(fullCacheKey, out.text)
                 }
             }
 
@@ -112,20 +156,16 @@ object AutoTranslator {
 
             val gtxOut = translateGtxProgressive(trimmed, onPartial)
             if (gtxOut != null) {
-                if (!cacheKey.isNullOrBlank() && gtxOut != text) {
-                    ensureActive()
-                    LiterateCache.putCachedApiResponse("tr_id_v5_$cacheKey", gtxOut)
-                }
-                return@withContext gtxOut
+                ensureActive()
+                cacheIfComplete(gtxOut)
+                return@withContext gtxOut.text
             }
 
             val mlKitOut = translateViaMlKit(trimmed, srcLang, onPartial)
             if (mlKitOut != null) {
-                if (!cacheKey.isNullOrBlank() && mlKitOut != text) {
-                    ensureActive()
-                    LiterateCache.putCachedApiResponse("tr_id_v5_$cacheKey", mlKitOut)
-                }
-                return@withContext mlKitOut
+                ensureActive()
+                cacheIfComplete(mlKitOut)
+                return@withContext mlKitOut.text
             }
 
             val useGtx = System.currentTimeMillis() >= gtxCooldownUntil.get()
@@ -177,18 +217,19 @@ object AutoTranslator {
                 }.awaitAll()
             }
 
-            val result = translatedBatches.joinToString("\n\n").ifBlank { text }
-            if (!cacheKey.isNullOrBlank() && result != text) {
-                ensureActive()
-                LiterateCache.putCachedApiResponse("tr_id_v4_$cacheKey", result)
-            }
+            val joined = translatedBatches.joinToString("\n\n") { it.text }
+            val result = joined.ifBlank { text }
+            ensureActive()
+            cacheIfComplete(
+                Translated(result, translatedBatches.all { it.complete } && joined.isNotBlank())
+            )
             result
         }
 
     private suspend fun translateGtxProgressive(
         text: String,
         onPartial: ((String) -> Unit)?
-    ): String? {
+    ): Translated? {
         val paragraphs = text.split(Regex("""\n{2,}""")).map { it.trim() }.filter { it.isNotBlank() }
         if (paragraphs.isEmpty()) return null
 
@@ -227,25 +268,35 @@ object AutoTranslator {
         return coroutineScope {
             val jobs = batches.mapIndexed { idx, b ->
                 async {
-                    if (idx in imgIndices) b
+                    if (idx in imgIndices) Translated(b, complete = true)
                     else chunkSemaphore.withPermit {
                         val res = translateFastOnline(b, isCjk)
-                        if (idx == 0) res else (res ?: b)
+                        when {
+                            res != null && res != b -> Translated(res, complete = true)
+                            // First chunk failing aborts to the next
+                            // engine; later chunks fall back to the
+                            // source text but mark the result partial
+                            // so it is never cached as complete.
+                            idx == 0 -> null
+                            else -> Translated(b, complete = false)
+                        }
                     }
                 }
             }
             val first = jobs[0].await() ?: return@coroutineScope null
             if (onPartial != null && jobs.size > 1) {
                 withContext(Dispatchers.Main) {
-                    onPartial(first)
+                    onPartial(first.text)
                 }
             }
-            val out = ArrayList<String>(jobs.size)
+            val out = ArrayList<Translated>(jobs.size)
             out.add(first)
             if (jobs.size > 1) {
-                out.addAll(jobs.drop(1).map { it.await() ?: "" })
+                out.addAll(jobs.drop(1).map { it.await() ?: Translated("", complete = false) })
             }
-            out.joinToString("\n\n").takeIf { it.isNotBlank() }
+            val joined = out.joinToString("\n\n") { it.text }
+            if (joined.isBlank()) null
+            else Translated(joined, out.all { it.complete })
         }
     }
 
@@ -261,6 +312,7 @@ object AutoTranslator {
     }
 
     private fun translateViaClients5Post(chunk: String): String? {
+        if (!clients5Bucket.tryAcquire()) return null
         val body = ("q=" + URLEncoder.encode(chunk, "UTF-8")).toByteArray(Charsets.UTF_8)
         // Fixed host; the safe connection re-validates every redirect hop.
         val conn = SafeHttps.openSafeHttpsConnection(
@@ -326,7 +378,7 @@ object AutoTranslator {
         text: String,
         srcLang: String,
         onPartial: ((String) -> Unit)? = null
-    ): String? {
+    ): Translated? {
         return try {
             val src = mlKitLang(srcLang)
             val translator = mlKitTranslators.getOrPut(src) {
@@ -361,7 +413,7 @@ object AutoTranslator {
             }
             if (mlCur.isNotEmpty()) mlBatches.add(mlCur.toString())
 
-            val out = ArrayList<String>(mlBatches.size)
+            val out = ArrayList<Translated>(mlBatches.size)
             var start = 0
             while (start < mlBatches.size) {
                 val windowSize = if (start == 0) 1 else 3
@@ -372,11 +424,12 @@ object AutoTranslator {
                         async {
                             mlKitSemaphore.withPermit {
                                 try {
-                                    translator.translate(batchText).awaitTask()
+                                    val out = translator.translate(batchText).awaitTask()
+                                    Translated(out, complete = out != batchText)
                                 } catch (ce: CancellationException) {
                                     throw ce
                                 } catch (_: Exception) {
-                                    batchText
+                                    Translated(batchText, complete = false)
                                 }
                             }
                         }
@@ -384,15 +437,16 @@ object AutoTranslator {
                 }
                 out.addAll(translatedSlice)
                 if (onPartial != null && end < mlBatches.size) {
-                    val partial = out.joinToString("\n\n")
+                    val partial = out.joinToString("\n\n") { it.text }
                     withContext(Dispatchers.Main) {
                         onPartial(partial)
                     }
                 }
                 start = end
             }
-            val joined = out.joinToString("\n\n")
-            if (joined.isBlank() || joined == paragraphs.joinToString("\n\n")) null else joined
+            val joined = out.joinToString("\n\n") { it.text }
+            if (joined.isBlank() || joined == paragraphs.joinToString("\n\n")) null
+            else Translated(joined, out.all { it.complete })
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Throwable) {
@@ -401,15 +455,16 @@ object AutoTranslator {
         }
     }
 
-    private fun translateBatchWithFallback(chunk: String, srcLang: String): String {
+    private fun translateBatchWithFallback(chunk: String, srcLang: String): Translated {
         if (System.currentTimeMillis() >= gtxCooldownUntil.get() && chunk.length <= 1050) {
-            translateViaGtx(chunk)?.let { return it }
+            translateViaGtx(chunk)?.let { return Translated(it, complete = it != chunk) }
         }
         if (chunk.length <= 450) {
-            translateViaMyMemory(chunk, srcLang)?.let { return it }
+            translateViaMyMemory(chunk, srcLang)?.let { return Translated(it, complete = it != chunk) }
         } else {
 
             val subOut = ArrayList<String>()
+            var subComplete = true
             var s = 0
             while (s < chunk.length) {
                 val e = (s + 420).coerceAtMost(chunk.length)
@@ -421,16 +476,21 @@ object AutoTranslator {
                 } else e
                 val sub = chunk.substring(s, cut).trim()
                 if (sub.isNotBlank()) {
-                    subOut.add(translateViaMyMemory(sub, srcLang) ?: sub)
+                    val tr = translateViaMyMemory(sub, srcLang)
+                    if (tr == null || tr == sub) subComplete = false
+                    subOut.add(tr ?: sub)
                 }
                 s = cut
             }
-            if (subOut.isNotEmpty()) return subOut.joinToString(" ")
+            if (subOut.isNotEmpty()) {
+                return Translated(subOut.joinToString(" "), complete = subComplete)
+            }
         }
-        return chunk
+        return Translated(chunk, complete = false)
     }
 
     private fun translateViaGtx(chunk: String): String? {
+        if (!gtxBucket.tryAcquire()) return null
         val enc = URLEncoder.encode(chunk, "UTF-8")
         // Fixed host; the safe connection re-validates every redirect hop.
         val conn = SafeHttps.openSafeHttpsConnection("$GTX_URL$enc") { c ->
@@ -471,6 +531,7 @@ object AutoTranslator {
     }
 
     private fun translateViaMyMemory(chunk: String, srcLang: String): String? {
+        if (!myMemoryBucket.tryAcquire()) return null
         val encQ = URLEncoder.encode(chunk, "UTF-8")
         val encPair = URLEncoder.encode("$srcLang|id", "UTF-8")
         // Fixed host; the safe connection re-validates every redirect hop.

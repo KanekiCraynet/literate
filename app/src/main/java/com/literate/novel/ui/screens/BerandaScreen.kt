@@ -75,7 +75,7 @@ fun BerandaScreen(
             ) {
                 NetworkImage(
                     url = spotlightNovel.coverUrl,
-                    contentDescription = null,
+                    contentDescription = "Sampul ${spotlightNovel.title}",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     showPlaceholderText = false,

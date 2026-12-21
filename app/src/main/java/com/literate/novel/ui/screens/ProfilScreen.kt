@@ -227,7 +227,7 @@ fun ProfilScreen(
                     if (bannerBitmap != null) {
                         Image(
                             bitmap = bannerBitmap,
-                            contentDescription = null,
+                            contentDescription = "Banner profil",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )

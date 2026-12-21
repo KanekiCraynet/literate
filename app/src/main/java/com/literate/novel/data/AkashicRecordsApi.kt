@@ -24,6 +24,21 @@ object AkashicRecordsApi {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+    // Payload validators: a response is only cached (and a cached
+    // entry only served) when it parses as what the caller expects.
+    // Error pages / truncated JSON used to be stored raw and then
+    // served forever through the allowExpired fallback.
+    internal fun isWpPostJson(raw: String): Boolean =
+        runCatching { JSONObject(raw).optString("content", "").isNotBlank() }
+            .getOrDefault(false)
+
+    internal fun isWpListJson(raw: String): Boolean =
+        runCatching { JSONObject(raw).optJSONArray("posts") != null }
+            .getOrDefault(false)
+
+    internal fun isDarkTranslationHtml(raw: String): Boolean =
+        raw.contains("class=\"entry-content")
+
     private fun httpGetJson(url: String, allowedHosts: Set<String> = WP_API_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
         val result = ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json"))
@@ -54,10 +69,9 @@ object AkashicRecordsApi {
     private suspend fun fetchKonoSubaVol1To17(): List<ChapterItem> {
         val cacheKey = "wp_cg_konosuba_dir_v1"
         val url = "$WP_API/cgtranslations.me/posts/slug:konosuba?fields=ID,title,content"
-        val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: return emptyList()
+        val raw = LiterateCache.cachedApiResponse(cacheKey, ::isWpPostJson) {
+            httpGetJson(url)
+        } ?: return emptyList()
 
         val contentHtml = try {
             JSONObject(raw).optString("content", "")
@@ -108,15 +122,11 @@ object AkashicRecordsApi {
     private suspend fun fetchOverlordWnAllChapters(): List<ChapterItem> = coroutineScope {
         val page1Task = async {
             val url = "$WP_API/frostfire10.wordpress.com/posts/?type=post&number=100&page=1&order=ASC&order_by=date&fields=ID,title,slug"
-            LiterateCache.getCachedApiResponse("wp_ff10_overlord_p1", allowExpired = false)
-                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse("wp_ff10_overlord_p1", it) }
-                ?: LiterateCache.getCachedApiResponse("wp_ff10_overlord_p1", allowExpired = true)
+            LiterateCache.cachedApiResponse("wp_ff10_overlord_p1", ::isWpListJson) { httpGetJson(url) }
         }
         val page2Task = async {
             val url = "$WP_API/frostfire10.wordpress.com/posts/?type=post&number=100&page=2&order=ASC&order_by=date&fields=ID,title,slug"
-            LiterateCache.getCachedApiResponse("wp_ff10_overlord_p2", allowExpired = false)
-                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse("wp_ff10_overlord_p2", it) }
-                ?: LiterateCache.getCachedApiResponse("wp_ff10_overlord_p2", allowExpired = true)
+            LiterateCache.cachedApiResponse("wp_ff10_overlord_p2", ::isWpListJson) { httpGetJson(url) }
         }
         val slugFilter = Regex("""^overlord-(?:first|second)-half-[a-z0-9-]+$""", RegexOption.IGNORE_CASE)
         val combined = parseWpList(page1Task.await(), "frostfire10.wordpress.com", slugFilter) +
@@ -127,10 +137,9 @@ object AkashicRecordsApi {
     private fun fetchDarkTranslation86Chapters(): List<ChapterItem> {
         val url = "https://darktranslation.com/novel/eighty-six-bahasa-indonesia/"
         val cacheKey = "dt_86_toc_v1"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGetJson(url, DARKTRANSLATION_HOSTS)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: return emptyList()
+        val html = LiterateCache.cachedApiResponse(cacheKey, ::isDarkTranslationHtml) {
+            httpGetJson(url, DARKTRANSLATION_HOSTS)
+        } ?: return emptyList()
 
         val start = html.indexOf("""class="entry-content""")
         if (start < 0) return emptyList()
@@ -182,10 +191,10 @@ object AkashicRecordsApi {
     }
 
     suspend fun fetchDarkTranslationChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
-        val cacheKey = "dt_body_v1_${chapterUrl.hashCode()}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGetJson(chapterUrl, DARKTRANSLATION_HOSTS)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: return@withContext null
+        val cacheKey = "dt_body_v2_${LiterateCache.sha256Hex(chapterUrl)}"
+        val html = LiterateCache.cachedApiResponse(cacheKey, ::isDarkTranslationHtml) {
+            httpGetJson(chapterUrl, DARKTRANSLATION_HOSTS)
+        } ?: return@withContext null
 
         val start = html.indexOf("""class="entry-content""")
         if (start < 0) return@withContext null
@@ -235,9 +244,9 @@ object AkashicRecordsApi {
     private suspend fun fetchAkashicAllVolumes(): List<ChapterItem> = coroutineScope {
         val cmPostsTask = async {
             val url = "$WP_API/crimsonmagic.me/posts/?type=post&search=akashic&number=100&order=ASC&order_by=date&fields=ID,title,slug"
-            val raw = LiterateCache.getCachedApiResponse("wp_cm_akashic_posts", allowExpired = false)
-                ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse("wp_cm_akashic_posts", it) }
-                ?: LiterateCache.getCachedApiResponse("wp_cm_akashic_posts", allowExpired = true)
+            val raw = LiterateCache.cachedApiResponse("wp_cm_akashic_posts", ::isWpListJson) {
+                httpGetJson(url)
+            }
             parseWpList(
                 raw = raw,
                 site = "crimsonmagic.me",
@@ -288,10 +297,9 @@ object AkashicRecordsApi {
     private fun fetchHigehiroChapters(): List<ChapterItem> {
         val url = "$WP_API/crimsonmagic.me/posts/?type=page&search=Shaved&number=100&order=ASC&order_by=date&fields=ID,title,slug"
         val cacheKey = "wp_cm_higehiro_v1"
-        val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: return emptyList()
+        val raw = LiterateCache.cachedApiResponse(cacheKey, ::isWpListJson) {
+            httpGetJson(url)
+        } ?: return emptyList()
         return parseWpList(raw, "crimsonmagic.me", Regex("""^jk-\d+-[a-z0-9-]+$""", RegexOption.IGNORE_CASE))
     }
 
@@ -300,9 +308,7 @@ object AkashicRecordsApi {
             async {
                 val url = "$WP_API/crimsonmagic.me/posts/?type=page&number=100&page=$page&order=ASC&order_by=date&fields=ID,title,slug"
                 val pKey = "${cacheKey}_p$page"
-                LiterateCache.getCachedApiResponse(pKey, allowExpired = false)
-                    ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(pKey, it) }
-                    ?: LiterateCache.getCachedApiResponse(pKey, allowExpired = true)
+                LiterateCache.cachedApiResponse(pKey, ::isWpListJson) { httpGetJson(url) }
             }
         }.awaitAll()
         val allPairs = ArrayList<Pair<String, String>>()
@@ -324,10 +330,9 @@ object AkashicRecordsApi {
     ): List<ChapterItem> {
         val url = "$WP_API/$site/posts/?category=$category&number=100&order=ASC&order_by=date&fields=ID,title,slug"
         val key = "wp_${site}_$category"
-        val raw = LiterateCache.getCachedApiResponse(key, allowExpired = false)
-            ?: httpGetJson(url)?.also { LiterateCache.putCachedApiResponse(key, it) }
-            ?: LiterateCache.getCachedApiResponse(key, allowExpired = true)
-            ?: return emptyList()
+        val raw = LiterateCache.cachedApiResponse(key, ::isWpListJson) {
+            httpGetJson(url)
+        } ?: return emptyList()
         return parseWpList(raw, site, slugFilter = null, excludeSlug = excludeSlug)
     }
 
@@ -367,10 +372,10 @@ object AkashicRecordsApi {
     }
 
     suspend fun fetchChapterContent(apiUrl: String): String? = withContext(Dispatchers.IO) {
-        val cacheKey = "wp_post_body_v2_${apiUrl.hashCode()}"
-        val rawJson = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGetJson(apiUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: return@withContext null
+        val cacheKey = "wp_post_body_v3_${LiterateCache.sha256Hex(apiUrl)}"
+        val rawJson = LiterateCache.cachedApiResponse(cacheKey, ::isWpPostJson) {
+            httpGetJson(apiUrl)
+        } ?: return@withContext null
 
         val contentHtml = try {
             JSONObject(rawJson).optString("content", "")
