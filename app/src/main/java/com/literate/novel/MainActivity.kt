@@ -110,10 +110,15 @@ class MainActivity : ComponentActivity() {
             // avatar/banner/font picking and the download folder go
             // through SAF (OpenDocument/OpenDocumentTree), which grants
             // per-file/tree access without a media/storage permission.
+            // RequestMultiplePermissions with a single entry, not
+            // RequestPermission: dismissing the prompt returns an
+            // empty map here, while the single contract reports
+            // false — which would persist a dismissal as an opt-out
+            // and cancel the reminder alarms.
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (!granted) {
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { results ->
+                if (results[android.Manifest.permission.POST_NOTIFICATIONS] == false) {
                     // Persist the opt-out so settings, scheduler, and the
                     // next launch all agree the user declined.
                     val updated = NovelRepository.notificationSettings.copy(appNotification = false)
@@ -129,7 +134,7 @@ class MainActivity : ComponentActivity() {
                     android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
                     notificationPermissionLauncher.launch(
-                        android.Manifest.permission.POST_NOTIFICATIONS
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)
                     )
                 }
             }
