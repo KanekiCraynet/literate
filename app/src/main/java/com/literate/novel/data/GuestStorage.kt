@@ -11,6 +11,7 @@ import com.literate.novel.data.db.ReadingProgressEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 
 data class SavedUserReview(
@@ -94,7 +95,7 @@ object GuestStorage {
         SupervisorJob() +
             java.util.concurrent.Executors.newSingleThreadExecutor { r ->
                 Thread(r, "literate-room-writer").apply { isDaemon = true }
-            }.let { kotlinx.coroutines.asCoroutineDispatcher(it) }
+            }.asCoroutineDispatcher()
     )
 
     // Guards cache + generation updates so hydration cannot pass its
