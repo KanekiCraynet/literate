@@ -185,39 +185,58 @@ object SupabaseSync {
     private var isClaimingSession: Boolean = false
     @Volatile
     private var lastClaimedSessionMs: Long = 0L
+    private val sessionGuard = SessionGuard()
+    private val claimLock = Any()
+    /** Claim id whose PUT has not landed yet; retries reuse it so a
+     * lost response cannot leave local and cloud ids diverged. */
     @Volatile
-    private var sessionMismatchCount: Int = 0
+    private var pendingClaimId: String = ""
+    private val identityCheckRunning =
+        java.util.concurrent.atomic.AtomicBoolean(false)
+    private val sessionRecheckScheduled =
+        java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private fun claimActiveDeviceSession(token: String) {
+    private fun claimActiveDeviceSession(token: String, forceNew: Boolean = true) {
         if (token.isBlank()) return
-        isClaimingSession = true
-        lastClaimedSessionMs = System.currentTimeMillis()
-        sessionMismatchCount = 0
-        val newSessionId = java.util.UUID.randomUUID().toString()
-        try {
-            val payload = JSONObject().apply {
-                put("data", JSONObject().apply {
-                    put("active_session_id", newSessionId)
-                })
+        // Serialized: parallel claims each minted a UUID and the
+        // local save order could differ from the PUT order, leaving
+        // local != cloud and kicking our own session.
+        synchronized(claimLock) {
+            isClaimingSession = true
+            lastClaimedSessionMs = System.currentTimeMillis()
+            sessionGuard.reset()
+            val newSessionId = if (!forceNew && pendingClaimId.isNotBlank()) {
+                pendingClaimId
+            } else {
+                java.util.UUID.randomUUID().toString()
             }
-            val (code, _) = requestJson(
-                method = "PUT",
-                url = "$baseUrl/auth/v1/user",
-                bearer = token,
-                body = payload.toString()
-            )
-            if (code in 200..299) {
-                GuestStorage.saveActiveDeviceSessionId(newSessionId)
-                lastClaimedSessionMs = System.currentTimeMillis()
-                requestJson(
-                    method = "POST",
-                    url = "$baseUrl/auth/v1/logout?scope=others",
-                    bearer = token
+            pendingClaimId = newSessionId
+            try {
+                val payload = JSONObject().apply {
+                    put("data", JSONObject().apply {
+                        put("active_session_id", newSessionId)
+                    })
+                }
+                val (code, _) = requestJson(
+                    method = "PUT",
+                    url = "$baseUrl/auth/v1/user",
+                    bearer = token,
+                    body = payload.toString()
                 )
+                if (code in 200..299) {
+                    GuestStorage.saveActiveDeviceSessionId(newSessionId)
+                    pendingClaimId = ""
+                    lastClaimedSessionMs = System.currentTimeMillis()
+                    requestJson(
+                        method = "POST",
+                        url = "$baseUrl/auth/v1/logout?scope=others",
+                        bearer = token
+                    )
+                }
+            } catch (_: Exception) {
+            } finally {
+                isClaimingSession = false
             }
-        } catch (_: Exception) {
-        } finally {
-            isClaimingSession = false
         }
     }
 
@@ -985,20 +1004,24 @@ object SupabaseSync {
 
     private suspend fun refreshAuthIdentitiesInternal(token: String) {
         if (token.isBlank()) return
+        // One check at a time: foreground return starts the poll
+        // loop and an immediate refresh together, and parallel
+        // checks used to count one transient mismatch twice.
+        if (!identityCheckRunning.compareAndSet(false, true)) return
         try {
             val (code, body) = requestJson(
                 method = "GET",
                 url = "$baseUrl/auth/v1/user",
                 bearer = token
             )
-            if (code == 401 || code == 403) {
-                GuestStorage.saveActiveDeviceSessionId("")
-                withContext(Dispatchers.Main) {
-                    NovelRepository.signOut()
-                    sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
-                }
-                return
-            }
+            // 401 here means the access token expired and the
+            // refresh attempt inside requestJson did not produce a
+            // usable token. That is transient (network, 5xx, rate
+            // limit) unless the refresh grant itself was rejected,
+            // which refreshAccessTokenSync already handles as a
+            // revoked session. Never kick on this alone: after a
+            // night idle this path logged the user out on any
+            // flaky network.
             if (code !in 200..299) return
             val userObj = JSONObject(body)
             val authEmail = userObj.optString("email", "").trim()
@@ -1007,21 +1030,34 @@ object SupabaseSync {
             val localSessionId = GuestStorage.loadActiveDeviceSessionId().trim()
             if (isClaimingSession) return
             val inClaimGrace = (System.currentTimeMillis() - lastClaimedSessionMs) < 15_000L
-            if (!inClaimGrace && cloudSessionId.isNotBlank() && localSessionId.isNotBlank() && cloudSessionId != localSessionId) {
-                sessionMismatchCount++
-                if (sessionMismatchCount >= 2) {
-                    sessionMismatchCount = 0
-                    GuestStorage.saveActiveDeviceSessionId("")
-                    withContext(Dispatchers.Main) {
-                        NovelRepository.signOut()
-                        sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+            if (!inClaimGrace) {
+                when (sessionGuard.observe(
+                    cloudSessionId, localSessionId,
+                    System.currentTimeMillis()
+                )) {
+                    SessionGuard.Decision.KICK -> {
+                        GuestStorage.saveActiveDeviceSessionId("")
+                        withContext(Dispatchers.Main) {
+                            NovelRepository.signOut()
+                            sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+                        }
+                        return
                     }
-                    return
-                }
-            } else {
-                sessionMismatchCount = 0
-                if (localSessionId.isBlank()) {
-                    claimActiveDeviceSession(token)
+                    SessionGuard.Decision.ADOPT_CLOUD ->
+                        GuestStorage.saveActiveDeviceSessionId(cloudSessionId)
+                    SessionGuard.Decision.KEEP -> {
+                        if (cloudSessionId.isBlank() && localSessionId.isBlank()) {
+                            claimActiveDeviceSession(token, forceNew = false)
+                        } else if (cloudSessionId.isNotBlank() &&
+                            localSessionId.isNotBlank() &&
+                            cloudSessionId != localSessionId
+                        ) {
+                            // First sighting of a foreign id: recheck
+                            // after the confirm window instead of
+                            // waiting for the next poll cycle.
+                            scheduleSessionRecheck()
+                        }
+                    }
                 }
             }
             val identities = userObj.optJSONArray("identities")
@@ -1059,6 +1095,23 @@ object SupabaseSync {
                 }
             }
         } catch (_: Exception) {
+        } finally {
+            identityCheckRunning.set(false)
+        }
+    }
+
+    /** Recheck a first-seen foreign session id once the guard's
+     * confirm window has passed; a real foreign login is then
+     * kicked without waiting for the next poll cycle. */
+    private fun scheduleSessionRecheck() {
+        if (!sessionRecheckScheduled.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                kotlinx.coroutines.delay(SessionGuard.CONFIRM_MS + 5_000L)
+                if (hasSession) refreshAuthIdentitiesInternal(currentAccessToken())
+            } finally {
+                sessionRecheckScheduled.set(false)
+            }
         }
     }
 
@@ -2342,11 +2395,15 @@ object SupabaseSync {
                     prefer = null,
                     body = body
                 )
-                if (code == 400 || code == 401 || code == 403) {
+                if (refreshFailureIsRevoked(code, resp)) {
+                    // The grant itself is invalid: session revoked
+                    // or refresh token rotated away. Transient
+                    // failures (network, 429, 5xx, WAF 403) fall
+                    // through and keep the session for the next try.
                     GuestStorage.saveActiveDeviceSessionId("")
                     scope.launch(Dispatchers.Main) {
                         NovelRepository.signOut()
-                        sessionKickedMessage = "Akun Anda telah masuk di perangkat lain. Perangkat ini otomatis keluar."
+                        sessionKickedMessage = "Sesi berakhir. Silakan masuk lagi."
                     }
                     return null
                 }

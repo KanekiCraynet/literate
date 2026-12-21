@@ -436,3 +436,85 @@ internal class PendingProgressWrites {
  * one upload cannot replace or clear the other's retry and error. */
 internal fun profileMediaSyncOp(isAvatar: Boolean): String =
     if (isAvatar) "Sinkron avatar profil" else "Sinkron banner profil"
+
+/**
+ * Single-active-session guard (22 Dec 2026 auto-logout report).
+ *
+ * The old check kicked after any two mismatch observations. That
+ * fired on the user's own session: foreground return starts both
+ * the poll loop and an immediate refresh, so two parallel checks
+ * counted the same transient mismatch twice; and a claim whose
+ * local save raced another claim left local != cloud permanently.
+ * A mismatch now only kicks when the SAME foreign session id is
+ * still there after [CONFIRM_MS], so parallel duplicates and
+ * claim races resolve instead of logging the user out. A blank
+ * local id with a valid token adopts the cloud id: the token
+ * would already be revoked if another device had claimed and
+ * logged out others, so blank local means our own id was lost
+ * (update, process death), not a foreign login.
+ */
+internal class SessionGuard {
+    enum class Decision { KEEP, ADOPT_CLOUD, KICK }
+
+    private var mismatchCloudId: String = ""
+    private var firstMismatchMs: Long = 0L
+
+    @Synchronized
+    fun observe(cloudId: String, localId: String, nowMs: Long): Decision {
+        val cloud = cloudId.trim()
+        val local = localId.trim()
+        if (cloud.isBlank()) {
+            reset()
+            return Decision.KEEP
+        }
+        if (local.isBlank()) {
+            reset()
+            return Decision.ADOPT_CLOUD
+        }
+        if (cloud == local) {
+            reset()
+            return Decision.KEEP
+        }
+        if (cloud != mismatchCloudId) {
+            mismatchCloudId = cloud
+            firstMismatchMs = nowMs
+            return Decision.KEEP
+        }
+        if (nowMs - firstMismatchMs >= CONFIRM_MS) {
+            reset()
+            return Decision.KICK
+        }
+        return Decision.KEEP
+    }
+
+    @Synchronized
+    fun reset() {
+        mismatchCloudId = ""
+        firstMismatchMs = 0L
+    }
+
+    companion object {
+        /** Foreign id must persist this long before it proves a
+         * login on another device. */
+        const val CONFIRM_MS = 60_000L
+    }
+}
+
+/**
+ * A refresh-token failure only proves the session is revoked when
+ * the auth server says the grant itself is invalid. Network loss
+ * (code 0), rate limits, 5xx and WAF 403s are transient: after a
+ * night idle the access token is expired, the first request 401s,
+ * and treating a transient refresh failure as a foreign login
+ * logged the user out on flaky networks (22 Dec 2026 report).
+ */
+internal fun refreshFailureIsRevoked(code: Int, body: String): Boolean {
+    if (code != 400 && code != 401) return false
+    val text = body.lowercase()
+    return "invalid_grant" in text ||
+        "refresh_token_not_found" in text ||
+        "refresh token not found" in text ||
+        "session_not_found" in text ||
+        "session not found" in text ||
+        "invalid refresh token" in text
+}
