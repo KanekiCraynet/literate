@@ -297,6 +297,15 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// Both Room databases declare exportSchema = true, but without a
+// schemaLocation the compiler only warns and writes nothing, so no
+// schema JSON ever landed in the repo and migrations could not be
+// tested against the exported schema. Export into app/schemas and
+// commit the JSON: a schema change must show up as a diff there.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     // ML Kit Translate 17.0.3 (latest) still depends on OkHttp 3.0.0 /
     // Okio 1.6.0, both with known CVEs (GHSA-3cqm-mf7h-prrj,
