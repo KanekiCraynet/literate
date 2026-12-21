@@ -1,11 +1,15 @@
 package com.literate.novel.data
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.security.InvalidKeyException
+import java.security.KeyStoreException
+import java.security.ProviderException
 
 /**
  * Regression tests for the fail-closed local vault (21 Dec 2026 review):
@@ -54,5 +58,35 @@ class CryptoVaultTest {
         assertFalse(CryptoVault.isLocalCiphertext("enc:v1:AAAA"))
         assertFalse(CryptoVault.isLocalCiphertext("loc:v2:AAAA"))
         assertFalse(CryptoVault.isLocalCiphertext(""))
+    }
+
+    @Test
+    fun `only proven permanent invalidation allows key regeneration`() {
+        assertTrue(
+            CryptoVault.isPermanentlyInvalidated(
+                KeyPermanentlyInvalidatedException("lock screen changed")
+            )
+        )
+        // Cipher init wraps the cause; the chain still proves it.
+        assertTrue(
+            CryptoVault.isPermanentlyInvalidated(
+                ProviderException(
+                    "init failed",
+                    InvalidKeyException(KeyPermanentlyInvalidatedException())
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `transient keystore failures never count as permanent`() {
+        assertFalse(CryptoVault.isPermanentlyInvalidated(KeyStoreException("busy")))
+        assertFalse(CryptoVault.isPermanentlyInvalidated(ProviderException("hiccup")))
+        assertFalse(CryptoVault.isPermanentlyInvalidated(InvalidKeyException("other")))
+        assertFalse(
+            CryptoVault.isPermanentlyInvalidated(
+                RuntimeException("wrap", KeyStoreException("unavailable"))
+            )
+        )
     }
 }
