@@ -52,7 +52,26 @@ class ChapterDownloadWorker(
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
 
-        val title = inputData.getString(KEY_TITLE).orEmpty()
+        // Payload (title/path/URL) lives in a file: input Data
+        // carries only kind + work key, because Data caps at
+        // 10 KB and a long title/path used to crash the enqueue.
+        // Work queued before this change still carries the old
+        // fields in input Data; fall back to those.
+        val payloadId = inputData.getString(KEY_PAYLOAD_ID).orEmpty()
+        val payload = payloadId.takeIf { it.isNotBlank() }?.let {
+            DownloadWorkPayloadStore.read(applicationContext, it)
+        } ?: DownloadWorkPayload(
+            kind = inputData.getString(KEY_KIND).orEmpty(),
+            id = inputData.getString(KEY_ID).orEmpty(),
+            title = inputData.getString(KEY_TITLE).orEmpty(),
+            number = inputData.getInt(KEY_NUMBER, 0),
+            postId = inputData.getInt(KEY_POST_ID, -1)
+                .takeIf { it >= 0 },
+            externalUrl = inputData.getString(KEY_EXTERNAL_URL)
+                ?.takeIf { it.isNotBlank() },
+            path = inputData.getString(KEY_PATH).orEmpty()
+        )
+        val title = payload.title.take(MAX_TITLE_LENGTH)
         // Android 12+: expedited quota exhausted + app in
         // background makes setForeground throw
         // ForegroundServiceStartNotAllowedException. That must
@@ -77,26 +96,23 @@ class ChapterDownloadWorker(
         }
 
         val outcome = try {
-            when (inputData.getString(KEY_KIND)) {
+            when (payload.kind) {
                 KIND_NOVEL -> DownloadManager.runNovelDownload(
-                    novelId = inputData.getString(KEY_ID).orEmpty(),
+                    novelId = payload.id,
                     chapter = ChapterItem(
-                        number = inputData.getInt(KEY_NUMBER, 0),
-                        title = title,
-                        postId = inputData.getInt(KEY_POST_ID, -1)
-                            .takeIf { it >= 0 },
-                        externalUrl = inputData
-                            .getString(KEY_EXTERNAL_URL)
-                            ?.takeIf { it.isNotBlank() }
+                        number = payload.number,
+                        title = payload.title,
+                        postId = payload.postId,
+                        externalUrl = payload.externalUrl
                     ),
                     onProgress = onProgress
                 )
                 KIND_COMIC -> DownloadManager.runComicDownload(
-                    comicId = inputData.getString(KEY_ID).orEmpty(),
+                    comicId = payload.id,
                     chapter = ComicChapter(
-                        number = inputData.getInt(KEY_NUMBER, 0),
-                        title = title,
-                        path = inputData.getString(KEY_PATH).orEmpty()
+                        number = payload.number,
+                        title = payload.title,
+                        path = payload.path
                     ),
                     onProgress = onProgress
                 )
@@ -110,6 +126,18 @@ class ChapterDownloadWorker(
             throw ce
         } catch (_: Exception) {
             DownloadManager.DownloadOutcome.TRANSIENT_FAILURE
+        }
+        // Payload file lives until a terminal outcome; a retry
+        // still needs it. Cancellation keeps it too (the next
+        // enqueue of the same key overwrites, prune bounds rest).
+        if (outcome == DownloadManager.DownloadOutcome.SUCCESS ||
+            !shouldRetry(outcome, runAttemptCount)
+        ) {
+            if (payloadId.isNotBlank()) {
+                DownloadWorkPayloadStore.delete(
+                    applicationContext, payloadId
+                )
+            }
         }
         return when {
             outcome == DownloadManager.DownloadOutcome.SUCCESS ->
@@ -162,7 +190,15 @@ class ChapterDownloadWorker(
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
         createForegroundInfo(
-            inputData.getString(KEY_TITLE).orEmpty(), 0, 0
+            (inputData.getString(KEY_PAYLOAD_ID)
+                ?.takeIf { it.isNotBlank() }
+                ?.let {
+                    DownloadWorkPayloadStore.read(applicationContext, it)
+                        ?.title
+                }
+                ?: inputData.getString(KEY_TITLE).orEmpty())
+                .take(MAX_TITLE_LENGTH),
+            0, 0
         )
 
     private fun createForegroundInfo(
@@ -217,6 +253,12 @@ class ChapterDownloadWorker(
         const val KIND_COMIC = "comic"
 
         const val KEY_KIND = "kind"
+        /** Small bounded key for observer/cancel matching. */
+        const val KEY_WORK_KEY = "work_key"
+        /** Per-request payload file id (UUID). */
+        const val KEY_PAYLOAD_ID = "payload_id"
+        // Legacy input keys, read only for work queued before the
+        // payload-file change; never written anymore.
         const val KEY_ID = "id"
         const val KEY_TITLE = "title"
         const val KEY_NUMBER = "number"
@@ -235,17 +277,23 @@ class ChapterDownloadWorker(
         const val MAX_ATTEMPTS = 3
 
         private const val CHANNEL_ID = "literate_downloads"
-        private const val NOTIFICATION_ID_BASE = 4201
+
+        /** Notification/output titles stay bounded. */
+        internal const val MAX_TITLE_LENGTH = 200
 
         /**
          * Stable per-work notification id: parallel chapter
          * downloads must not overwrite each other's progress
          * notification (and its chapter-specific cancel action).
          * Derived from the work UUID, so retries of the same
-         * request keep the same notification.
+         * request keep the same notification. Full 30-bit hash
+         * space (the old 16-bit mask collided constantly) offset
+         * clear of the app's fixed notification ids (1001-1004).
          */
         internal fun notificationIdFor(workId: java.util.UUID): Int =
-            NOTIFICATION_ID_BASE + (workId.hashCode() and 0xFFFF)
+            NOTIFICATION_ID_OFFSET + (workId.hashCode() and 0x3FFF_FFFF)
+
+        private const val NOTIFICATION_ID_OFFSET = 100_000
 
         /** Retry while attempts remain; [runAttemptCount] starts at 0. */
         internal fun shouldRetry(runAttemptCount: Int): Boolean =
@@ -279,7 +327,8 @@ class ChapterDownloadWorker(
         /** Distinct from the progress notification of the same work. */
         internal fun failureNotificationIdFor(
             workId: java.util.UUID
-        ): Int = notificationIdFor(workId) + 0x10000
+        ): Int = NOTIFICATION_ID_OFFSET +
+            ((workId.hashCode() xor 0x2A2A_2A2A) and 0x3FFF_FFFF)
 
         /**
          * Run [block] (setForeground) without letting its failure

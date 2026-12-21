@@ -64,6 +64,66 @@ class ResilientHttpTest {
     }
 
     @Test
+    fun `too large body is not retried`() {
+        var calls = 0
+        val sleeps = mutableListOf<Long>()
+        val result = ResilientHttp.withRetry(sleeper = { sleeps.add(it) }) {
+            calls++
+            FetchResult(null, 200, FetchFailure.TOO_LARGE)
+        }
+        assertEquals(FetchFailure.TOO_LARGE, result.failure)
+        assertEquals(1, calls)
+        assertTrue(sleeps.isEmpty())
+    }
+
+    @Test
+    fun `429 waits at least retry-after`() {
+        var calls = 0
+        val sleeps = mutableListOf<Long>()
+        val result = ResilientHttp.withRetry(sleeper = { sleeps.add(it) }) {
+            calls++
+            if (calls < 2) {
+                FetchResult(
+                    null, 429, FetchFailure.HTTP,
+                    headers = mapOf("retry-after" to "2")
+                )
+            } else FetchResult("ok", 200)
+        }
+        assertTrue(result.ok)
+        assertEquals(listOf(2000L), sleeps)
+    }
+
+    @Test
+    fun `429 with retry-after past cap is not retried early`() {
+        var calls = 0
+        val result = ResilientHttp.withRetry(sleeper = { }) {
+            calls++
+            FetchResult(
+                null, 429, FetchFailure.HTTP,
+                headers = mapOf("retry-after" to "3600")
+            )
+        }
+        assertEquals(429, result.httpCode)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `retry-after parses delta seconds and http date`() {
+        assertEquals(5000L, ResilientHttp.retryAfterMs("5"))
+        assertEquals(null, ResilientHttp.retryAfterMs(null))
+        assertEquals(null, ResilientHttp.retryAfterMs("nonsense"))
+        val now = java.text.SimpleDateFormat(
+            "EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US
+        ).parse("Wed, 21 Oct 2015 07:28:00 GMT")!!.time
+        assertEquals(
+            60_000L,
+            ResilientHttp.retryAfterMs(
+                "Wed, 21 Oct 2015 07:29:00 GMT", nowMs = now
+            )
+        )
+    }
+
+    @Test
     fun `allowlisted hostname allowed without system resolution`() {
         // ISP-blocked DNS: validation must not resolve the hostname,
         // or the DoH fallback never runs.
@@ -238,6 +298,71 @@ class ResilientHttpTest {
         // The exact call that ran was handed to the caller, which
         // is what lets a download cancel abort the socket read.
         assertEquals(true, registered?.isExecuted())
+    }
+
+    /** Scripted transport with caller-chosen body per request. */
+    private fun scriptedBodyClient(
+        requested: MutableList<String>,
+        script: (Int) -> Triple<Int, Map<String, String>, String>
+    ): okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+        .followRedirects(false)
+        .addInterceptor { chain ->
+            requested.add(chain.request().url.toString())
+            val (code, headers, body) = script(requested.size)
+            val builder = okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(code)
+                .message("scripted")
+                .body(body.toResponseBody(null))
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            builder.build()
+        }
+        .build()
+
+    @Test
+    fun `image fetch 404 is not retried`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedBodyClient(requested) {
+            Triple(404, emptyMap(), "")
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/gone.jpg", null, client
+        )
+        assertEquals(null, bytes)
+        assertEquals(1, requested.size)
+    }
+
+    @Test
+    fun `image fetch 429 honours retry-after then succeeds`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedBodyClient(requested) { attempt ->
+            if (attempt == 1) {
+                Triple(429, mapOf("Retry-After" to "0"), "")
+            } else {
+                Triple(200, emptyMap(), "img-bytes")
+            }
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client
+        )
+        assertEquals("img-bytes", bytes?.toString(Charsets.UTF_8))
+        assertEquals(2, requested.size)
+    }
+
+    @Test
+    fun `image fetch over cap body fails once as too large`() {
+        val requested = mutableListOf<String>()
+        val huge = "x".repeat(10 * 1024 * 1024 + 1)
+        val client = scriptedBodyClient(requested) {
+            Triple(200, emptyMap(), huge)
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/huge.jpg", null, client
+        )
+        assertEquals(null, bytes)
+        assertEquals(1, requested.size)
+        assertEquals("BODY_TOO_LARGE", ResilientHttp.lastBytesFailure)
     }
 
     @Test
