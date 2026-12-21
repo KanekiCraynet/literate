@@ -1365,12 +1365,15 @@ object GuestStorage {
         ) {
             return false
         }
-        p.edit()
+        // commit(), not apply(): a rotated refresh token whose
+        // async write is lost to process death or an app update
+        // leaves the old token stored, and replaying it reads as
+        // a revoked session on next launch.
+        return p.edit()
             .putString("sb_access_token", encAccess)
             .putString("sb_refresh_token", encRefresh)
             .putString("sb_user_id", encUserId)
-            .apply()
-        return true
+            .commit()
     }
 
     fun loadSupabaseAccessToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_access_token", "") ?: "")
@@ -1378,7 +1381,10 @@ object GuestStorage {
     fun loadSupabaseUserId(): String = CryptoVault.decryptLocal(prefs?.getString("sb_user_id", "") ?: "")
 
     fun saveActiveDeviceSessionId(sessionId: String) {
-        prefs?.edit()?.putString("sb_active_device_session_id", sessionId)?.apply()
+        // commit() for the same reason as saveSupabaseSession:
+        // losing this id across an update must not read as a
+        // foreign session.
+        prefs?.edit()?.putString("sb_active_device_session_id", sessionId)?.commit()
     }
 
     fun loadActiveDeviceSessionId(): String =
@@ -1475,6 +1481,7 @@ object GuestStorage {
             .remove("sb_user_id")
             .remove("sb_cloud_key")
             .remove("sb_cloud_key_salt")
+            .remove("sb_active_device_session_id")
             .apply()
     }
 
