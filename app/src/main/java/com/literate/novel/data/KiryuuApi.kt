@@ -1,14 +1,13 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URLEncoder
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -41,39 +40,20 @@ object KiryuuApi {
         // socket timeout. Run the fetch on its own thread and disconnect the
         // live connection on cancellation; configure runs per redirect hop,
         // so the ref always points at the hop in flight.
-        val liveConn = AtomicReference<HttpURLConnection?>(null)
         return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { liveConn.get()?.disconnect() }
+            // Cancellation abandons the daemon fetch thread; its result is dropped.
             Thread {
-                val result = blockingHttpGet(url, liveConn)
+                val result = blockingHttpGet(url)
                 if (cont.isActive) cont.resume(result)
             }.apply { isDaemon = true }.start()
         }
     }
 
-    private fun blockingHttpGet(
-        url: String,
-        liveConn: AtomicReference<HttpURLConnection?>
-    ): String? {
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            liveConn.set(c)
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 20000
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", "application/json,text/html")
-            c.setRequestProperty("Referer", "$BASE/")
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { it.readCappedText() }
-            } else null
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun blockingHttpGet(url: String): String? =
+        ResilientHttp.getText(
+            url, ALLOWED_HOSTS,
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json,text/html", "Referer" to "$BASE/")
+        ).body
 
     private suspend fun cachedText(cacheKey: String, url: String): String? {
         LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { return it }

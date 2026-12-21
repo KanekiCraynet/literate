@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,24 +19,7 @@ object FlipHtml5Api {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 10000
-            c.readTimeout = 15000
-            c.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-            )
-            c.setRequestProperty("Referer", "https://online.fliphtml5.com/")
-        } ?: return null
-        return try {
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.use { it.readCappedText() }
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        return ResilientHttp.getText(url, allowedHosts, mapOf("Referer" to "https://online.fliphtml5.com/")).body
     }
 
     private fun fetchPagesArray(bookPath: String): List<String> {

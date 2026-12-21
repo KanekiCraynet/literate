@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,25 +19,14 @@ object WebtoonsIdApi {
 
     private fun httpGet(url: String, mobile: Boolean = false, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 14000
-            c.setRequestProperty("User-Agent", if (mobile) MOBILE_UA else DESKTOP_UA)
-            c.setRequestProperty("Accept", "text/html,application/json,application/xhtml+xml")
-            c.setRequestProperty("Referer", "$WEB_BASE/")
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { it.readCappedText() }
-            } else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        return ResilientHttp.getText(
+            url, allowedHosts,
+            mapOf(
+                "User-Agent" to if (mobile) MOBILE_UA else DESKTOP_UA,
+                "Accept" to "text/html,application/json,application/xhtml+xml",
+                "Referer" to "$WEB_BASE/"
+            )
+        ).body
     }
 
     suspend fun fetchCatalog(

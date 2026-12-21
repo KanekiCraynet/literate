@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,25 +24,7 @@ object NovelFireApi {
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 5000
-            c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-            c.setRequestProperty("Referer", "$BASE_URL/")
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { it.readCappedText() }
-            } else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        return ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html,application/xhtml+xml", "Referer" to "$BASE_URL/")).body
     }
 
     suspend fun fetchPopularNovels(page: Int = 1): List<Novel> = withContext(Dispatchers.IO) {
@@ -368,26 +351,13 @@ object NovelFireApi {
         }
         return try {
             val reqBody = """{"translate":"ai","language":"en","raw_id":$rawId,"chapter_no":$chapterNo,"retry":false,"force_retry":false}"""
-            // Fixed host; the safe connection re-validates every redirect hop.
-            val reqConn = SafeHttps.openSafeHttpsConnection(
-                "https://wtr-lab.com/api/reader/get",
-                configure = { c ->
-                    c.requestMethod = "POST"
-                    c.doOutput = true
-                    c.connectTimeout = 10000
-                    c.readTimeout = 12000
-                    c.setRequestProperty("Content-Type", "application/json")
-                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                    c.setRequestProperty("Referer", "https://wtr-lab.com/")
-                },
-                writeBody = { c -> c.outputStream.use { it.write(reqBody.toByteArray(Charsets.UTF_8)) } }
-            ) ?: return null
-            if (reqConn.responseCode !in 200..299) {
-                reqConn.disconnect()
-                return null
-            }
-            val metaJsonStr = reqConn.inputStream.use { it.readCappedText() }
-            reqConn.disconnect()
+            val metaJsonStr = ResilientHttp.postText(
+                "https://wtr-lab.com/api/reader/get", WTR_LAB_HOSTS, reqBody,
+                mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Referer" to "https://wtr-lab.com/"
+                )
+            ).body ?: return null
             val contentPath = org.json.JSONObject(metaJsonStr).optString("content_url", "")
             if (contentPath.isBlank()) return null
 

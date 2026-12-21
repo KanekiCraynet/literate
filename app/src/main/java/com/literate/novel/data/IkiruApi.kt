@@ -1,12 +1,11 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
 import java.net.URLEncoder
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -38,45 +37,20 @@ object IkiruApi {
         // live connection on cancellation; configure runs per redirect hop,
         // so the ref always points at the hop in flight. Same pattern as
         // KiryuuApi (PR #69 review).
-        val liveConn = AtomicReference<HttpURLConnection?>(null)
         return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { liveConn.get()?.disconnect() }
+            // Cancellation abandons the daemon fetch thread; its result is dropped.
             Thread {
-                val result = blockingHttpGet(url, liveConn)
+                val result = blockingHttpGet(url)
                 if (cont.isActive) cont.resume(result)
             }.apply { isDaemon = true }.start()
         }
     }
 
-    private fun blockingHttpGet(
-        url: String,
-        liveConn: AtomicReference<HttpURLConnection?>
-    ): String? {
-        // allowedHosts pins every redirect hop to v1.ikiru.ws, not just the
-        // start URL, so Ikiru cannot redirect the fetch to another host.
-        val conn = SafeHttps.openSafeHttpsConnection(
-            url,
-            configure = { c ->
-                liveConn.set(c)
-                c.requestMethod = "GET"
-                c.connectTimeout = 9000
-                c.readTimeout = 20000
-                c.setRequestProperty("User-Agent", USER_AGENT)
-                c.setRequestProperty("Accept", "text/html")
-                c.setRequestProperty("Referer", "$BASE/")
-            },
-            allowedHosts = ALLOWED_HOSTS
-        ) ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                conn.inputStream.use { it.readCappedText() }
-            } else null
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun blockingHttpGet(url: String): String? =
+        ResilientHttp.getText(
+            url, ALLOWED_HOSTS,
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "text/html", "Referer" to "$BASE/")
+        ).body
 
     /**
      * [marker] must appear in a genuine Ikiru page of this kind. A 2xx body

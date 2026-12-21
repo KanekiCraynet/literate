@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -198,26 +199,12 @@ object MusicCatalogApi {
         return nowSec >= (expSec - 30L)
     }
 
-    private fun httpGet(url: String): String? {
-        return try {
-            val conn = SafeHttps.openSafeHttpsConnection(
-                url,
-                configure = { c ->
-                    c.requestMethod = "GET"
-                    c.connectTimeout = 8000
-                    c.readTimeout = 8000
-                    c.setRequestProperty("Accept", "application/json")
-                }
-            ) ?: return null
-            if (conn.responseCode !in 200..299) {
-                conn.disconnect()
-                return null
-            }
-            conn.inputStream.use { it.readCappedText() }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun httpGet(url: String): String? =
+        ResilientHttp.getText(
+            url,
+            setOf("api.deezer.com", "itunes.apple.com"),
+            mapOf("Accept" to "application/json")
+        ).body
 
     private fun formatDuration(totalSec: Int): String {
         val m = totalSec / 60

@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,25 +26,11 @@ object KomikIndoApi {
     val ALLOWED_HOSTS = setOf("komikindo.ch", "www.komikindo.ch", "komikindo.sh")
 
     private fun httpGetJson(url: String): JSONObject? {
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 9000
-            c.readTimeout = 14000
-            c.setRequestProperty("Accept", "application/json")
-        } ?: return null
-        return try {
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.use { it.readCappedText() }
-                val json = JSONObject(text)
-                if (json.optBoolean("success")) json else null
-            } else null
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        val body = ResilientHttp.getText(
+            url, setOf("www.sankavollerei.web.id"), mapOf("Accept" to "application/json")
+        ).body ?: return null
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        return if (json.optBoolean("success")) json else null
     }
 
     private fun cachedJson(cacheKey: String, url: String): JSONObject? {

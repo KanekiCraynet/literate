@@ -618,9 +618,16 @@ fun NetworkImage(
 
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
                         if (isNhentaiCdn) {
-                            return@withPermit com.literate.novel.core.network.ResilientHttp.getBytes(
+                            val b = com.literate.novel.core.network.ResilientHttp.getBytes(
                                 targetUrl, setOf("*.nhentai.net"), referer = "https://nhentai.net/"
                             )
+                            if (b == null) {
+                                android.util.Log.d(
+                                    "LITERATE_NET",
+                                    "IMG ERR ${com.literate.novel.core.network.ResilientHttp.lastBytesFailure} | ${sanitizeUrlForLog(targetUrl)}"
+                                )
+                            }
+                            return@withPermit b
                         }
                         var downloaded: ByteArray? = null
                         for (attempt in 0..1) {

@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -184,19 +185,7 @@ object LyricsApi {
     }
 
     private fun httpGet(urlStr: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
-        if (!isAllowedHost(urlStr, allowedHosts)) return null
-        val conn = SafeHttps.openSafeHttpsConnection(urlStr) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 8000
-            c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", "LiterateAndroid/1.0")
-            c.setRequestProperty("Accept", "application/json")
-        } ?: return null
-        return try {
-            if (conn.responseCode !in 200..299) return null
-            conn.inputStream.use { it.readCappedText() }
-        } finally {
-            conn.disconnect()
-        }
+        if (!isAllowedHost(url, allowedHosts)) return null
+        return ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to "LiterateAndroid/1.0", "Accept" to "application/json")).body
     }
 }
