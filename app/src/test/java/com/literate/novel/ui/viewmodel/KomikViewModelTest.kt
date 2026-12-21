@@ -3,6 +3,7 @@ package com.literate.novel.ui.viewmodel
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -203,5 +204,52 @@ class KomikViewModelTest {
         assertEquals(listOf(comic), vm.uiState.value.catalog.comics)
         assertTrue(vm.uiState.value.catalog.isLoadingCatalog)
         assertFalse(vm.uiState.value.catalog.hasMoreCatalog)
+    }
+
+    @Test
+    fun `refresh supersedes a pending debounced reset`() {
+        val vm = viewModel()
+        vm.onRefresh()
+        dispatcher.scheduler.advanceTimeBy(1_000)
+        dispatcher.scheduler.runCurrent()
+        // Only the forced refresh ran; the init reset was cancelled
+        // instead of fetching the same catalog a second time.
+        assertEquals(
+            listOf(LoadCall(null, "", "Semua", "Semua", true, true)),
+            calls
+        )
+    }
+
+    @Test
+    fun `load more is skipped while refresh or load more runs`() {
+        val slowCalls = mutableListOf<LoadCall>()
+        val vm = KomikViewModel(
+            loadCatalog = { type, query, genre, status, reset, force ->
+                slowCalls += LoadCall(type, query, genre, status, reset, force)
+                delay(500)
+            },
+            catalogChanges = catalog
+        )
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        dispatcher.scheduler.advanceTimeBy(500)
+        dispatcher.scheduler.runCurrent()
+        slowCalls.clear()
+
+        vm.onRefresh()
+        dispatcher.scheduler.runCurrent()
+        vm.onLoadMore()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, slowCalls.size)
+        assertTrue(slowCalls.single().forceRefresh)
+
+        dispatcher.scheduler.advanceTimeBy(500)
+        dispatcher.scheduler.runCurrent()
+        vm.onLoadMore()
+        vm.onLoadMore()
+        dispatcher.scheduler.runCurrent()
+        // Second load-more while the first runs is dropped, not queued.
+        assertEquals(2, slowCalls.size)
+        assertFalse(slowCalls.last().reset)
     }
 }
