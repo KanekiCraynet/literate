@@ -132,7 +132,12 @@ object ComicRepository {
             .map { it.copy(chapters = emptyList()) }
         lastCatalogAtMs = 0L
         lastQueryKey = ""
+        // Invalidate any in-flight load and clear its loading flags:
+        // the invalidated request skips the flag reset in its
+        // finally, and sign-out starts no replacement load.
         activeReqId++
+        isLoadingCatalog = false
+        isLoadingMore = false
         GuestStorage.saveComicBookshelves(emptyMap())
     }
 
@@ -441,6 +446,17 @@ object ComicRepository {
         )
     }
 
+    /**
+     * Page for the single-page providers, derived from the
+     * BacaKomik page counter (reset fetches 1..4, each append adds
+     * 3): appends at currentPage 4/7/10 map to provider pages
+     * 2/3/4. The old Webtoon formula (currentPage/4+1) repeated
+     * page 2 on consecutive appends, which the duplicate-page stop
+     * would read as the end of the catalog.
+     */
+    internal fun catalogSubPage(currentPage: Int): Int =
+        maxOf(1, (currentPage + 2) / 3)
+
     /** TTL reuse decision: only a stamped success may be reused. */
     internal fun shouldReuseCatalog(
         key: String,
@@ -549,7 +565,7 @@ object ComicRepository {
             }
 
             val fetched = if (typeFilter == ComicType.WEBTOON) {
-                val wtPage = if (reset) 1 else (currentPage / 4) + 1
+                val wtPage = if (reset) 1 else catalogSubPage(currentPage)
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
                     val wt = async { WebtoonsIdApi.fetchCatalog(page = wtPage, query = "") }
@@ -581,7 +597,7 @@ object ComicRepository {
                 if (myReq != activeReqId) return
                 interleaveSources(listOf(results[0], results[3], results[7], results[8], results[2], results[1], results[4], results[5], results[6]))
             } else {
-                val subPage = maxOf(1, (currentPage + 2) / 3)
+                val subPage = catalogSubPage(currentPage)
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = subPage) }

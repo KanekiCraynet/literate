@@ -63,6 +63,17 @@ class CatalogPaginationTest {
     }
 
     @Test
+    fun `provider sub page advances on every append`() {
+        // Reset leaves currentPage=4; appends add 3 each. Provider
+        // pages must strictly advance or the duplicate-page stop
+        // ends pagination while providers still have results.
+        assertEquals(
+            listOf(2, 3, 4, 5),
+            listOf(4, 7, 10, 13).map { ComicRepository.catalogSubPage(it) }
+        )
+    }
+
+    @Test
     fun `ttl reuse needs same key items and a success stamp`() {
         val now = 10_000_000L
         val fresh = now - 60_000L
