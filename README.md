@@ -167,7 +167,8 @@ pull request.
 
 ## Licence
 
-This repository has **no licence file**. That means the code is under the
-default copyright of its author — all rights reserved — and it must not be
-reused, redistributed or relicensed without the owner's permission. If you
-intend to use this code in your own project, ask the owner first.
+This project is licensed under the Apache License, Version 2.0 — see the
+[LICENSE](LICENSE) file for the full text. Bundled third-party components
+keep their own licences (for example the prebuilt VoxNexus engine under
+`third_party/voxnexus-mt/`, MIT); those licence files travel with the
+components they cover.
