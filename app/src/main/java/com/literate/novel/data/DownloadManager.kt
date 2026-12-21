@@ -187,6 +187,11 @@ object DownloadManager {
                             ?.forEach { export("novels/${novelDir.name}/${it.name}", it) }
                     }
                 File(root, "comics").listFiles()?.filter { it.isDirectory }
+                    // Locked gate: adult downloads are not copied
+                    // out to the user's folder either.
+                    ?.filter {
+                        !adultDownloadLocked(it.name, AgeGate.isAdult())
+                    }
                     ?.forEach { comicDir ->
                         comicDir.listFiles()
                             ?.filter { it.isDirectory && !isTempChapterDirName(it.name) }
@@ -881,8 +886,22 @@ object DownloadManager {
 
     private fun safeKey(id: String): String = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
 
+    /**
+     * Adult downloads are kept on disk across logout (they are
+     * user data, re-downloading costs data) but access is locked
+     * while the age gate is locked: not reported as downloaded,
+     * pages not served, export retry skips them. Unlocking the
+     * gate restores access without a re-download.
+     */
+    internal fun adultDownloadLocked(
+        comicId: String,
+        adultUnlocked: Boolean
+    ): Boolean = AgeGate.isAdultItem(comicId) && !adultUnlocked
+
     fun isComicChapterDownloaded(comicId: String, chapterKey: String): Boolean =
-        downloadedComicChapters[safeKey(comicId)]?.contains(safeKey(chapterKey)) == true
+        !adultDownloadLocked(comicId, AgeGate.isAdult()) &&
+            downloadedComicChapters[safeKey(comicId)]
+                ?.contains(safeKey(chapterKey)) == true
 
     fun isComicChapterDownloading(comicId: String, chapterKey: String): Boolean =
         activeDownloads["comic_${safeKey(comicId)}_${safeKey(chapterKey)}"] == true
@@ -943,6 +962,7 @@ object DownloadManager {
     }
 
     fun getDownloadedComicPages(comicId: String, chapterKey: String): List<String>? {
+        if (adultDownloadLocked(comicId, AgeGate.isAdult())) return null
         val root = downloadsRoot ?: return null
         val dir = File(root, "comics/${safeKey(comicId)}/${safeKey(chapterKey)}")
         val names = manifestPageNames(dir) ?: return null

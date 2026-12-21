@@ -49,6 +49,25 @@ class CatalogCacheTest {
     }
 
     @Test
+    fun `purge adult deletes nh and ms rows, keeps the rest`() = runBlocking {
+        val dao = dao()
+        CatalogCache.storeTo(
+            dao, "k1",
+            listOf(item("ky_a", "A"), item("ms_x", "X"), item("nh_y", "Y"))
+        )
+        CatalogCache.storeTo(dao, "k2", listOf(item("nh_z", "Z"), item("ik_b", "B")))
+        CatalogCache.purgeAdultFrom(dao)
+        assertEquals(
+            listOf("ky_a"),
+            CatalogCache.loadFrom(dao, "k1", adult = true).map { it.id }
+        )
+        assertEquals(
+            listOf("ik_b"),
+            CatalogCache.loadFrom(dao, "k2", adult = true).map { it.id }
+        )
+    }
+
+    @Test
     fun `replace by key drops stale rows, other keys untouched`() = runBlocking {
         val dao = dao()
         CatalogCache.storeTo(dao, "k1", listOf(item("ky_a", "A"), item("ky_b", "B")))

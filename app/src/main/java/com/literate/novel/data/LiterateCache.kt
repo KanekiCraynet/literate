@@ -389,6 +389,22 @@ object LiterateCache {
         }
     }
 
+    /**
+     * Logout / gate lock purge. Image and API cache files are
+     * named by hash of their URL/key, so adult entries cannot be
+     * told apart from the rest on disk; the whole disposable
+     * cache goes instead of leaving adult covers/responses
+     * behind for the next account. Downloads are user data and
+     * are NOT touched here (adult downloads are access-locked
+     * in DownloadManager while the gate is locked).
+     */
+    fun purgeForGateLock() {
+        cacheScope.launch { clearAll() }
+    }
+
+    /** Synchronous variant for tests. */
+    internal fun purgeForGateLockNow() = clearAll()
+
     fun clearAll() {
         ramImages.evictAll()
         coverUrlMap.clear()

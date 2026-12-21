@@ -3,6 +3,7 @@ package com.literate.novel.data
 import com.literate.novel.data.db.CatalogCacheDao
 import com.literate.novel.data.db.CatalogCacheEntity
 import com.literate.novel.data.db.CatalogCacheDatabase
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 /**
@@ -13,6 +14,10 @@ import org.json.JSONArray
  * a locked session.
  */
 object CatalogCache {
+    private val purgeScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.Dispatchers.IO
+    )
     private const val MAX_ROWS_PER_KEY = 300
     private const val PRUNE_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
@@ -24,6 +29,19 @@ object CatalogCache {
         return runCatching { loadFrom(dao, cacheKey, AgeGate.isAdult()) }
             .getOrDefault(emptyList())
     }
+
+    /**
+     * Logout / gate lock: adult catalog rows are deleted, not just
+     * filtered on read, so titles/covers cannot resurface for the
+     * next account or a locked guest session. Non-adult rows stay.
+     */
+    fun purgeAdultAsync() {
+        val dao = dao() ?: return
+        purgeScope.launch { runCatching { purgeAdultFrom(dao) } }
+    }
+
+    internal suspend fun purgeAdultFrom(dao: CatalogCacheDao) =
+        dao.deleteAdultItems()
 
     suspend fun store(cacheKey: String, items: List<ComicItem>) {
         val dao = dao() ?: return
