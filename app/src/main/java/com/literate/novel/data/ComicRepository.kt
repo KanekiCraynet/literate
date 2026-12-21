@@ -162,13 +162,16 @@ object ComicRepository {
             else items.filterNot { AgeGate.isAdultItem(it.id) }
         val visibleShelves = if (AgeGate.isAdult()) shelves
             else shelves.filterKeys { !AgeGate.isAdultItem(it) }
+        val shelfMetas = ArrayList<ComicItem>()
         for (raw in visibleItems) {
             val c = raw.copy(title = cleanComicTitle(raw.title).ifBlank { raw.title })
             comicLookup[c.id] = c
             if (visibleShelves.containsKey(c.id)) {
-                GuestStorage.saveBookmarkedComicMeta(c)
+                shelfMetas.add(c)
             }
         }
+        // One bulk JSON rebuild for the import, not one per comic.
+        GuestStorage.saveBookmarkedComicMetas(shelfMetas)
         comicBookshelves = visibleShelves
         GuestStorage.saveComicBookshelves(visibleShelves)
     }
