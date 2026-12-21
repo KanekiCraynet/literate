@@ -233,8 +233,7 @@ class ChapterDownloadWorker(
                 .addAction(
                     android.R.drawable.ic_menu_close_clear_cancel,
                     "Batal",
-                    WorkManager.getInstance(applicationContext)
-                        .createCancelPendingIntent(id)
+                    cancelPendingIntent(notificationId)
                 )
                 .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -246,6 +245,41 @@ class ChapterDownloadWorker(
         } else {
             ForegroundInfo(notificationId, notification)
         }
+    }
+
+    /**
+     * Batal action: route through DownloadCancelReceiver so the
+     * key is marked cancelling before the work is cancelled (an
+     * immediate re-download must REPLACE, not be kept away).
+     * Work queued before the work key entered input Data has no
+     * key to mark; fall back to WorkManager's own cancel intent.
+     */
+    private fun cancelPendingIntent(notificationId: Int): PendingIntent {
+        val workKey = inputData.getString(KEY_WORK_KEY)
+            ?.takeIf { it.isNotBlank() }
+            ?: return WorkManager.getInstance(applicationContext)
+                .createCancelPendingIntent(id)
+        val intent = Intent(
+            applicationContext, DownloadCancelReceiver::class.java
+        ).apply {
+            action = DownloadCancelReceiver.ACTION_CANCEL_DOWNLOAD
+            // Distinct data per key: PendingIntent identity ignores
+            // extras, so two chapters' Batal actions must differ
+            // by data (and request code) or one would cancel the
+            // other chapter.
+            data = android.net.Uri.parse(
+                "literate://cancel-download/" +
+                    android.net.Uri.encode(workKey)
+            )
+            putExtra(DownloadCancelReceiver.EXTRA_WORK_KEY, workKey)
+        }
+        return PendingIntent.getBroadcast(
+            applicationContext,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     companion object {

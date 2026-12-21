@@ -88,6 +88,11 @@
         <receiver
             android:name=".notifications.LiterateNotificationReceiver"
             android:exported="false" />
+        <!-- Notification Batal for chapter downloads; only this
+             app's own PendingIntent may trigger it. -->
+        <receiver
+            android:name=".data.DownloadCancelReceiver"
+            android:exported="false" />
         <!-- BOOT_COMPLETED is a protected system broadcast; the
              receiver must be exported to receive it. It only
              re-arms alarms from persisted settings. -->
