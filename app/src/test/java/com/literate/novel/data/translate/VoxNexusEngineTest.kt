@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -78,5 +79,74 @@ class VoxNexusEngineTest {
         start.countDown()
         assertTrue(done.await(10, TimeUnit.SECONDS))
         assertEquals(1, maxActive.get())
+    }
+
+    // Locking test (21 Dec 2026 review): the VoxNexus .so set ships
+    // by owner decision (main translation module, A10s benchmark is
+    // the enable gate). Pin the exact set per ABI so a library
+    // cannot silently disappear in a cleanup, and pin that every
+    // ggml-cpu variant is registered by soname in the JNI shim —
+    // an unregistered variant would be dead weight, a missing one
+    // would break backend selection on that CPU class.
+    @Test
+    fun nativeLibrarySetIsPinnedAndRegistered() {
+        val expected = mapOf(
+            "armeabi-v7a" to setOf(
+                "libc++_shared.so", "libggml-base.so", "libggml-cpu.so",
+                "libggml.so", "libllama.so", "libvoxnexus-mt.so"
+            ),
+            "arm64-v8a" to setOf(
+                "libc++_shared.so", "libggml-base.so",
+                "libggml-cpu-android_armv8.0_1.so",
+                "libggml-cpu-android_armv8.2_1.so",
+                "libggml-cpu-android_armv8.2_2.so",
+                "libggml-cpu-android_armv8.6_1.so",
+                "libggml-cpu-android_armv9.0_1.so",
+                "libggml-cpu-android_armv9.2_1.so",
+                "libggml-cpu-android_armv9.2_2.so",
+                "libggml.so", "libllama.so", "libvoxnexus-mt.so"
+            )
+        )
+        val jniLibs = findUpwards("app/src/main/jniLibs")
+        val shim = findUpwards("app/src/main/cpp/voxnexus_jni.cpp").readText()
+        for ((abi, names) in expected) {
+            val dir = File(jniLibs, abi)
+            assertTrue("missing jniLibs dir $dir", dir.isDirectory)
+            val actual = dir.listFiles()
+                ?.filter { it.isFile }
+                ?.map { it.name }
+                ?.toSet()
+                ?: emptySet()
+            assertEquals("jniLibs/$abi set", names, actual)
+            for (name in names) {
+                val file = File(dir, name)
+                assertTrue("$name empty", file.length() > 0)
+                val magic = ByteArray(4).also { buf ->
+                    file.inputStream().use { it.read(buf) }
+                }
+                assertTrue(
+                    "$name not ELF",
+                    magic.contentEquals(byteArrayOf(0x7F, 'E'.code.toByte(),
+                        'L'.code.toByte(), 'F'.code.toByte()))
+                )
+                if (name.startsWith("libggml-cpu")) {
+                    assertTrue(
+                        "$name not registered in voxnexus_jni.cpp",
+                        shim.contains("\"$name\"")
+                    )
+                }
+            }
+        }
+    }
+
+    private fun findUpwards(relative: String): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            val candidate = File(dir, relative)
+            if (candidate.exists()) return candidate
+            dir = dir.parentFile
+        }
+        fail("$relative not found above ${System.getProperty("user.dir")}")
+        return File(relative)
     }
 }
