@@ -61,4 +61,17 @@ class SafExportTest {
         assertFalse(SafExport.isDuplicateName("page_000 (1).png", "page_000.jpg"))
         assertFalse(SafExport.isDuplicateName("page_000 (draft).jpg", "page_000.jpg"))
     }
+
+    @Test
+    fun `old wrong-extension exports match the corrected name`() {
+        // PNG page previously exported as .jpg, now targeted as .png.
+        assertTrue(SafExport.isSameBaseExport("page_000.jpg", "page_000.png"))
+        assertTrue(SafExport.isSameBaseExport("page_000 (1).jpg", "page_000.png"))
+        assertTrue(SafExport.isSameBaseExport("page_000 (2).png", "page_000.png"))
+        assertFalse(SafExport.isSameBaseExport("page_000.png", "page_000.png"))
+        assertFalse(SafExport.isSameBaseExport("page_001.jpg", "page_000.png"))
+        assertFalse(SafExport.isSameBaseExport("page_000.txt", "page_000.png"))
+        assertFalse(SafExport.isSameBaseExport("ch_1 (1).md", "ch_1.txt"))
+        assertTrue(SafExport.isSameBaseExport("ch_1 (1).txt", "ch_1.txt"))
+    }
 }

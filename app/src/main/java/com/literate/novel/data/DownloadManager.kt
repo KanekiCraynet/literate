@@ -36,6 +36,10 @@ object DownloadManager {
     var exportError by mutableStateOf<String?>(null)
         private set
 
+    /** True while [retryExports] re-copies internal downloads. */
+    var isRetryingExport by mutableStateOf(false)
+        private set
+
     private val dmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var appContext: Context? = null
@@ -86,7 +90,66 @@ object DownloadManager {
         } else {
             "Download tersimpan di aplikasi, tapi $failed dari $total file " +
                 "gagal disalin ke folder download. Cek izin folder di Profil, " +
-                "lalu unduh ulang chapter-nya."
+                "lalu coba salin ulang dari sana."
+        }
+    }
+
+    /**
+     * Re-copy every internal download into the export folder. This is
+     * the recovery path for a failed export: the chapter stays marked
+     * downloaded (its internal copy is fine), so re-downloading is
+     * blocked by the UI guards and cannot retry the copy. Overwrite
+     * semantics make the retry idempotent. Returns true when every
+     * file copied (or no folder is set).
+     */
+    suspend fun retryExports(): Boolean {
+        if (isRetryingExport) return false
+        val root = downloadsRoot ?: return false
+        if (exportTreeUri() == null) return false
+        isRetryingExport = true
+        return try {
+            withContext(Dispatchers.IO) {
+                var failed = 0
+                var total = 0
+                fun export(relativePath: String, file: File) {
+                    when (exportToUserFolder(relativePath, file)) {
+                        ExportOutcome.FAILED -> { failed++; total++ }
+                        ExportOutcome.SUCCESS -> total++
+                        ExportOutcome.SKIPPED -> Unit
+                    }
+                }
+                File(root, "novels").listFiles()?.filter { it.isDirectory }
+                    ?.forEach { novelDir ->
+                        novelDir.listFiles()
+                            ?.filter { it.isFile && it.extension.equals("txt", true) }
+                            ?.forEach { export("novels/${novelDir.name}/${it.name}", it) }
+                    }
+                File(root, "comics").listFiles()?.filter { it.isDirectory }
+                    ?.forEach { comicDir ->
+                        comicDir.listFiles()?.filter { it.isDirectory }
+                            ?.forEach { chapterDir ->
+                                val manifest = File(chapterDir, "manifest.json")
+                                if (!manifest.exists()) return@forEach
+                                val names = runCatching {
+                                    JSONArray(manifest.readText(Charsets.UTF_8))
+                                }.getOrNull() ?: return@forEach
+                                for (i in 0 until names.length()) {
+                                    val fname = names.optString(i)
+                                    val file = File(chapterDir, fname)
+                                    if (file.exists() && file.length() > 0) {
+                                        export(
+                                            "comics/${comicDir.name}/${chapterDir.name}/$fname",
+                                            file
+                                        )
+                                    }
+                                }
+                            }
+                    }
+                if (total > 0) reportExport(failed, total)
+                failed == 0
+            }
+        } finally {
+            isRetryingExport = false
         }
     }
 
@@ -153,18 +216,40 @@ object DownloadManager {
 
             val siblings = childrenOf(parentDocId)
             val sameName = siblings.filter { it.second == displayName }
-            val duplicates = siblings.filter {
-                SafExport.isDuplicateName(it.second, displayName)
+            // Earlier exports of this file under a provider-renamed
+            // " (1)" name or the old blanket .jpg extension. Only a
+            // byte-identical copy is deleted: a same-named file the
+            // user edited or kept themselves is never touched.
+            val staleCopies = sameName.drop(1) + siblings.filter {
+                SafExport.isSameBaseExport(it.second, displayName)
             }
-            // Keep the first same-name file and overwrite it; remove
-            // extra copies (including provider-renamed " (1)" files
-            // left by older versions) so re-downloads never pile up.
-            (sameName.drop(1) + duplicates).forEach { (docId, _) ->
-                runCatching {
-                    DocumentsContract.deleteDocument(
-                        resolver,
-                        DocumentsContract.buildDocumentUriUsingTree(tree, docId)
-                    )
+            var cleanupFailed = false
+            staleCopies.forEach { (docId, _) ->
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                val identical = runCatching {
+                    resolver.openInputStream(docUri)?.use { input ->
+                        source.inputStream().use { expected ->
+                            val a = ByteArray(8192)
+                            val b = ByteArray(8192)
+                            while (true) {
+                                val na = input.read(a)
+                                val nb = expected.read(b)
+                                if (na != nb) return@use false
+                                if (na == -1) return@use true
+                                for (i in 0 until na) {
+                                    if (a[i] != b[i]) return@use false
+                                }
+                            }
+                            @Suppress("UNREACHABLE_CODE")
+                            true
+                        }
+                    } ?: false
+                }.getOrDefault(false)
+                if (identical) {
+                    val deleted = runCatching {
+                        DocumentsContract.deleteDocument(resolver, docUri)
+                    }.getOrDefault(false)
+                    if (!deleted) cleanupFailed = true
                 }
             }
             val doc = sameName.firstOrNull()?.let { (docId, _) ->
@@ -186,7 +271,10 @@ object DownloadManager {
             check(written == source.length()) {
                 "SAF export wrote $written of ${source.length()} bytes"
             }
-            ExportOutcome.SUCCESS
+            // A byte-identical duplicate that could not be deleted
+            // means the export is not clean yet; surface it instead
+            // of clearing the error state.
+            if (cleanupFailed) ExportOutcome.FAILED else ExportOutcome.SUCCESS
         } catch (e: Exception) {
             android.util.Log.w("LITERATE_SAF", "export $relativePath failed", e)
             ExportOutcome.FAILED

@@ -81,4 +81,26 @@ internal object SafExport {
         }
         return pattern.matches(candidate)
     }
+
+    private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "bmp")
+
+    /**
+     * True when [candidate] may be an earlier export of the same file
+     * as [target]: same base name with another image extension (older
+     * versions exported every page as .jpg), or a numbered duplicate
+     * of either. Callers must still verify identical content before
+     * deleting — a same-named file the user edited is theirs.
+     */
+    fun isSameBaseExport(candidate: String, target: String): Boolean {
+        if (candidate == target) return false
+        val targetBase = target.substringBeforeLast('.', target)
+        val targetExt = target.substringAfterLast('.', "").lowercase()
+        val candidateExt = candidate.substringAfterLast('.', "").lowercase()
+        val extMatches = candidateExt == targetExt ||
+            (candidateExt in imageExtensions && targetExt in imageExtensions)
+        if (!extMatches) return false
+        val candidateBase = candidate.substringBeforeLast('.', candidate)
+        return candidateBase == targetBase ||
+            Regex("^${Regex.escape(targetBase)} \\(\\d+\\)$").matches(candidateBase)
+    }
 }
