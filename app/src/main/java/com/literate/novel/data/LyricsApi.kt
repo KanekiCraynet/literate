@@ -185,7 +185,7 @@ object LyricsApi {
     }
 
     private fun httpGet(urlStr: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
-        if (!isAllowedHost(url, allowedHosts)) return null
-        return ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to "LiterateAndroid/1.0", "Accept" to "application/json")).body
+        if (!isAllowedHost(urlStr, allowedHosts)) return null
+        return ResilientHttp.getText(urlStr, allowedHosts, mapOf("User-Agent" to "LiterateAndroid/1.0", "Accept" to "application/json")).body
     }
 }

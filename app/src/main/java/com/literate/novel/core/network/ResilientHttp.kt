@@ -2,7 +2,9 @@ package com.literate.novel.core.network
 
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
 import java.net.InetAddress
@@ -215,8 +217,7 @@ object ResilientHttp {
         val response = try {
             client.newCall(
                 Request.Builder().url(url)
-                    .post(okhttp3.RequestBody.create(
-                        okhttp3.MediaType.parse("application/json; charset=utf-8"), jsonBody))
+                    .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .header("Accept", headers["Accept"] ?: "application/json, text/html")
                     .header("User-Agent", headers["User-Agent"] ?: "Literate/1.3 (github.com/KanekiCraynet/literate)")
                     .apply { headers.forEach { (k, v) -> if (k != "Accept" && k != "User-Agent") header(k, v) } }
