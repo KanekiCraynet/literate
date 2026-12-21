@@ -45,13 +45,17 @@ object SakuraNovelApi {
         val requestUrl = sb.toString()
         val cacheKey = "sakura_seri_$requestUrl"
 
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { cached ->
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = false) {
+            ProviderPayload.isJsonObject(it, "items")
+        }?.let { cached ->
             parseCachedSeriPayload(cached, page)?.let { return@withContext it }
         }
 
         val fetch = httpGet(requestUrl)
         if (fetch.body == null) run {
-            LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
+            LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+                ProviderPayload.isJsonObject(it, "items")
+            }?.let { stale ->
                 parseCachedSeriPayload(stale, page)?.let { return@withContext it }
             }
             return@withContext SakuraPageResult(emptyList(), false, 0)
@@ -70,14 +74,18 @@ object SakuraNovelApi {
                 put("totalPages", totalPages)
                 put("items", JSONArray(text))
             }
-            LiterateCache.putCachedApiResponse(cacheKey, wrapper.toString())
+            LiterateCache.putValidatedApiResponse(cacheKey, wrapper.toString()) {
+                ProviderPayload.isJsonObject(it, "items")
+            }
 
             parseSeriArray(wrapper.getJSONArray("items"), page, totalPages, total)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
 
-            LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
+            LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+                ProviderPayload.isJsonObject(it, "items")
+            }?.let { stale ->
                 parseCachedSeriPayload(stale, page)?.let { return@withContext it }
             }
             SakuraPageResult(emptyList(), false, 0)
@@ -159,13 +167,17 @@ object SakuraNovelApi {
         val url = "$POSTS_ENDPOINT?seri=$wpSeriId&per_page=$perPage&page=$page&orderby=date&order=asc&_fields=id,title"
         val cacheKey = "sakura_chapters_v3_${wpSeriId}_p${page}_n${perPage}"
 
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { cached ->
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = false) {
+            ProviderPayload.isJsonObject(it, "items")
+        }?.let { cached ->
             parseCachedChaptersPayload(cached, page, perPage)?.let { return@withContext it }
         }
 
         val fetch = httpGet(url)
         if (fetch.body == null) run {
-            LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
+            LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+                ProviderPayload.isJsonObject(it, "items")
+            }?.let { stale ->
                 parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
             }
             return@withContext SakuraChaptersPageResult(emptyList(), false, 0)
@@ -182,12 +194,16 @@ object SakuraNovelApi {
                 put("totalPages", totalPages)
                 put("items", JSONArray(text))
             }
-            LiterateCache.putCachedApiResponse(cacheKey, wrapper.toString())
+            LiterateCache.putValidatedApiResponse(cacheKey, wrapper.toString()) {
+                ProviderPayload.isJsonObject(it, "items")
+            }
             parseChaptersArray(wrapper.getJSONArray("items"), page, perPage, totalPages, total)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { stale ->
+            LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+                ProviderPayload.isJsonObject(it, "items")
+            }?.let { stale ->
                 parseCachedChaptersPayload(stale, page, perPage)?.let { return@withContext it }
             }
             SakuraChaptersPageResult(emptyList(), false, 0)
@@ -252,8 +268,10 @@ object SakuraNovelApi {
     suspend fun fetchChapterContent(postId: Int): String? = withContext(Dispatchers.IO) {
         val cacheKey = "sakura_post_content_v3_$postId"
 
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cached ->
-            if (cached.isNotBlank()) return@withContext cached
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            ProviderPayload.isText(it)
+        }?.let { cached ->
+            return@withContext cached
         }
 
         val url = "$POSTS_ENDPOINT?include=$postId&_fields=id,title,content"
@@ -265,7 +283,9 @@ object SakuraNovelApi {
             val rawHtml = postObj.optJSONObject("content")?.optString("rendered", "") ?: ""
             val cleaned = htmlToReadableParagraphs(rawHtml)
             if (cleaned.isNotBlank()) {
-                LiterateCache.putCachedApiResponse(cacheKey, cleaned)
+                LiterateCache.putValidatedApiResponse(cacheKey, cleaned) {
+                    ProviderPayload.isText(it)
+                }
                 cleaned
             } else null
         } catch (ce: CancellationException) {

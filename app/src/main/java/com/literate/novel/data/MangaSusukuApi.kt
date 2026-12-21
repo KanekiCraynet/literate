@@ -56,18 +56,21 @@ object MangaSusukuApi {
         return slugFromFinalUrl(result.finalUrl)?.takeIf { it != derivedSlug }
     }
 
-    private fun cachedJson(cacheKey: String, url: String): JSONObject? {
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let {
-            runCatching { return JSONObject(it) }
-        }
-        val fresh = httpGetJson(url)
-        if (fresh != null) {
-            LiterateCache.putCachedApiResponse(cacheKey, fresh.toString())
-            return fresh
-        }
-        return LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let {
-            runCatching { JSONObject(it) }.getOrNull()
-        }
+    /**
+     * Validated cache: only a Sanka success envelope carrying one of
+     * [anyKeys] is written or served (fresh or stale). An error
+     * payload with HTTP 200 used to lock the provider for 24h.
+     */
+    private fun cachedJson(
+        cacheKey: String,
+        url: String,
+        vararg anyKeys: String
+    ): JSONObject? {
+        val raw = LiterateCache.cachedApiResponse(
+            cacheKey,
+            { ProviderPayload.isSankaJson(it, *anyKeys) }
+        ) { httpGetJson(url)?.toString() } ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
     }
 
     private fun slugify(title: String): String = title.lowercase()
@@ -76,7 +79,7 @@ object MangaSusukuApi {
 
     suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
         val url = "$API_BASE/latest/${page.coerceAtLeast(1)}"
-        val json = cachedJson("sanka_mangasusuku_$url", url) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_mangasusuku_$url", url, "mangaList") ?: return@withContext emptyList()
         parseList(json.optJSONArray("mangaList"))
     }
 
@@ -85,7 +88,7 @@ object MangaSusukuApi {
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_mangasusuku_search_$enc", url) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_mangasusuku_search_$enc", url, "results") ?: return@withContext emptyList()
         parseList(json.optJSONArray("results"))
     }
 
@@ -122,12 +125,12 @@ object MangaSusukuApi {
         val slug = comic.id.removePrefix("ms_").takeIf { it.isNotBlank() && it != comic.id }
             ?: return@withContext comic
         var url = "$API_BASE/detail/$slug"
-        var json = cachedJson("sanka_mangasusuku_detail_$slug", url)
+        var json = cachedJson("sanka_mangasusuku_detail_$slug", url, "title", "chapters")
         if (json == null) {
             val realSlug = resolveRealSlug(slug)
             if (realSlug != null) {
                 url = "$API_BASE/detail/$realSlug"
-                json = cachedJson("sanka_mangasusuku_detail_$realSlug", url)
+                json = cachedJson("sanka_mangasusuku_detail_$realSlug", url, "title", "chapters")
             }
         }
         if (json == null) {
@@ -199,7 +202,7 @@ object MangaSusukuApi {
         val slug = chapterPath.removePrefix("ms_ch_").trim().trim('/')
         if (slug.isBlank()) return@withContext emptyList()
         val url = "$API_BASE/chapter/$slug"
-        val json = cachedJson("sanka_mangasusuku_pages_$slug", url)
+        val json = cachedJson("sanka_mangasusuku_pages_$slug", url, "images")
             ?: return@withContext emptyList()
         val images = json.optJSONArray("images") ?: return@withContext emptyList()
         val result = ArrayList<String>()

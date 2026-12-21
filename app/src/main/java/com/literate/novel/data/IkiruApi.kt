@@ -63,15 +63,13 @@ object IkiruApi {
      * marker, not a non-empty parse, so genuine no-results search pages
      * still cache.
      */
-    private suspend fun cachedText(cacheKey: String, url: String, marker: String): String? {
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { return it }
-        val fresh = httpGet(url)
-        if (fresh != null && fresh.contains(marker)) {
-            LiterateCache.putCachedApiResponse(cacheKey, fresh)
-            return fresh
-        }
-        return LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-    }
+    private suspend fun cachedText(cacheKey: String, url: String, marker: String): String? =
+        // Marker validated on read as well as write: a poisoned
+        // entry used to be served fresh/stale unchecked.
+        LiterateCache.cachedApiResponseSuspend(
+            cacheKey,
+            { ProviderPayload.isHtml(it, marker) }
+        ) { httpGet(url) }
 
     suspend fun fetchCatalog(
         typeFilter: ComicType?,

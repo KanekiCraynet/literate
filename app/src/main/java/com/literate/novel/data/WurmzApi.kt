@@ -35,9 +35,7 @@ object WurmzApi {
             else -> "$BASE_URL/populer?page=$page"
         }
         val cacheKey = "keiyoushi_wurmz_$url"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "comic-card", "wurmz") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         parseWurmzCards(html, typeFilter)
@@ -52,9 +50,7 @@ object WurmzApi {
         val enc = URLEncoder.encode(trimmed, "UTF-8")
         val url = "$BASE_URL/search?q=$enc"
         val cacheKey = "keiyoushi_wurmz_search_$enc"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "comic-card", "wurmz") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         val parsed = parseWurmzCards(html, typeFilter)
@@ -116,9 +112,7 @@ object WurmzApi {
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val url = if (comic.path.startsWith("http")) comic.path else "$BASE_URL${comic.path}"
         val cacheKey = "keiyoushi_wurmz_detail_${comic.id}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "ComicSeries", "/chapter/") }) { httpGet(url) }
             ?: return@withContext comic
 
         val unescaped = html.replace("\\\"", "\"")
@@ -172,11 +166,15 @@ object WurmzApi {
     suspend fun fetchChapterPages(chapterUrl: String): List<String> = withContext(Dispatchers.IO) {
         val url = if (chapterUrl.startsWith("http")) chapterUrl else "$BASE_URL$chapterUrl"
         val cacheKey = "keiyoushi_wurmz_pages_v2_$url"
-        val cached = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { extractImages(it) }.orEmpty()
+        val cached = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            extractImages(it).isNotEmpty()
+        }?.let { extractImages(it) }.orEmpty()
         val images = if (cached.isNotEmpty()) cached else {
             val html = httpGet(url) ?: return@withContext emptyList()
             extractImages(html).also {
-                if (it.isNotEmpty()) LiterateCache.putCachedApiResponse(cacheKey, html)
+                if (it.isNotEmpty()) LiterateCache.putValidatedApiResponse(cacheKey, html) { h ->
+                    extractImages(h).isNotEmpty()
+                }
             }
         }
 

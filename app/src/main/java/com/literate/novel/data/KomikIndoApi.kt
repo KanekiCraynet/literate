@@ -33,18 +33,21 @@ object KomikIndoApi {
         return if (json.optBoolean("success")) json else null
     }
 
-    private fun cachedJson(cacheKey: String, url: String): JSONObject? {
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let {
-            runCatching { return JSONObject(it) }
-        }
-        val fresh = httpGetJson(url)
-        if (fresh != null) {
-            LiterateCache.putCachedApiResponse(cacheKey, fresh.toString())
-            return fresh
-        }
-        return LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let {
-            runCatching { JSONObject(it) }.getOrNull()
-        }
+    /**
+     * Validated cache: only a Sanka success envelope carrying one of
+     * [anyKeys] is written or served (fresh or stale). An error
+     * payload with HTTP 200 used to lock the provider for 24h.
+     */
+    private fun cachedJson(
+        cacheKey: String,
+        url: String,
+        vararg anyKeys: String
+    ): JSONObject? {
+        val raw = LiterateCache.cachedApiResponse(
+            cacheKey,
+            { ProviderPayload.isSankaJson(it, *anyKeys) }
+        ) { httpGetJson(url)?.toString() } ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
     }
 
     suspend fun fetchCatalog(
@@ -60,7 +63,7 @@ object KomikIndoApi {
             ComicType.WEBTOON -> "$API_BASE/type/Manhua/$safePage"
             null -> "$API_BASE/latest/$safePage"
         }
-        val json = cachedJson("sanka_komikindo_$url", url) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_komikindo_$url", url, "komikList", "data") ?: return@withContext emptyList()
         parseList(json, typeFilter, status, genre)
     }
 
@@ -72,7 +75,7 @@ object KomikIndoApi {
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_komikindo_search_$enc", url) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_komikindo_search_$enc", url, "komikList", "data") ?: return@withContext emptyList()
         val parsed = parseList(json, typeFilter)
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }
@@ -129,7 +132,7 @@ object KomikIndoApi {
             ?: comic.path.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
             ?: return@withContext comic
         val url = "$API_BASE/detail/$slug"
-        val json = cachedJson("sanka_komikindo_detail_$slug", url) ?: return@withContext comic
+        val json = cachedJson("sanka_komikindo_detail_$slug", url, "data") ?: return@withContext comic
         val data = json.optJSONObject("data") ?: return@withContext comic
 
         val detail = data.optJSONObject("detail")
@@ -189,7 +192,7 @@ object KomikIndoApi {
         val slug = chapterUrl.trim().trimEnd('/').substringAfterLast('/')
         if (slug.isBlank()) return@withContext emptyList()
         val url = "$API_BASE/chapter/$slug"
-        val json = cachedJson("sanka_komikindo_pages_$slug", url)
+        val json = cachedJson("sanka_komikindo_pages_$slug", url, "data")
             ?: return@withContext emptyList()
         val images = json.optJSONObject("data")?.optJSONArray("images")
             ?: return@withContext emptyList()

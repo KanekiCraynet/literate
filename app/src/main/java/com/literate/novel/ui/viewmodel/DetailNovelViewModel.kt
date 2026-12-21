@@ -230,9 +230,9 @@ class DetailNovelViewModel(
         },
     private val cachedSynopsisTranslation: (String) -> String? =
         { id ->
-            LiterateCache.getCachedApiResponse(
+            LiterateCache.getValidatedApiResponse(
                 "tr_id_v5_syn_$id", allowExpired = true
-            )
+            ) { com.literate.novel.data.ProviderPayload.isText(it) }
         },
     private val translateSynopsis:
         suspend (String, String) -> String =

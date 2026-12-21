@@ -25,9 +25,7 @@ object WeebCentralApi {
             val enc = URLEncoder.encode(trimmed, "UTF-8")
             val url = "$BASE_URL/search/data?text=$enc"
             val cacheKey = "keiyoushi_weebcentral_search_$enc"
-            val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            val html = LiterateCache.cachedApiResponse(cacheKey, { it.contains("<article") && !ProviderPayload.isErrorPage(it) }) { httpGet(url) }
                 ?: return@withContext emptyList()
 
             val result = ArrayList<ComicItem>()
@@ -73,9 +71,7 @@ object WeebCentralApi {
         val seriesUrl = if (comic.path.startsWith("http")) comic.path else "$BASE_URL${comic.path}"
 
         val detailCacheKey = "keiyoushi_wc_detail_$seriesId"
-        val detailHtml = LiterateCache.getCachedApiResponse(detailCacheKey, allowExpired = false)
-            ?: httpGet(seriesUrl)?.also { LiterateCache.putCachedApiResponse(detailCacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(detailCacheKey, allowExpired = true)
+        val detailHtml = LiterateCache.cachedApiResponse(detailCacheKey, { ProviderPayload.isHtml(it, "whitespace-pre-wrap", "weebcentral") }) { httpGet(seriesUrl) }
             .orEmpty()
 
         val synMatch = Regex("""<p[^>]+class="[^"]*whitespace-pre-wrap[^"]*"[^>]*>([\s\S]*?)</p>""").find(detailHtml)
@@ -83,9 +79,7 @@ object WeebCentralApi {
 
         val chListUrl = "$BASE_URL/series/$seriesId/full-chapter-list"
         val chCacheKey = "keiyoushi_wc_chapters_$seriesId"
-        val chHtml = LiterateCache.getCachedApiResponse(chCacheKey, allowExpired = false)
-            ?: httpGet(chListUrl)?.also { LiterateCache.putCachedApiResponse(chCacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(chCacheKey, allowExpired = true)
+        val chHtml = LiterateCache.cachedApiResponse(chCacheKey, { it.contains("/chapters/") && !ProviderPayload.isErrorPage(it) }) { httpGet(chListUrl) }
             .orEmpty()
 
         val chRegex = Regex(
@@ -119,7 +113,9 @@ object WeebCentralApi {
         val base = if (chapterUrl.startsWith("http")) chapterUrl else "$BASE_URL$chapterUrl"
         val url = "$base/images?is_prev=False&current_page=1&reading_style=long_strip"
         val cacheKey = "keiyoushi_wc_pages_$base"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cachedHtml ->
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            extractImages(it).isNotEmpty()
+        }?.let { cachedHtml ->
             val cached = extractImages(cachedHtml)
             if (cached.isNotEmpty()) return@withContext cached
         }
@@ -127,7 +123,9 @@ object WeebCentralApi {
         val html = httpGet(url) ?: return@withContext emptyList()
         val images = extractImages(html)
         if (images.isNotEmpty()) {
-            LiterateCache.putCachedApiResponse(cacheKey, html)
+            LiterateCache.putValidatedApiResponse(cacheKey, html) {
+                extractImages(it).isNotEmpty()
+            }
         }
         images
     }

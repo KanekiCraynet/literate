@@ -41,23 +41,48 @@ object NHentaiApi {
         return runCatching { JSONObject(body) }.getOrNull()
     }
 
-    private fun cachedJson(cacheKey: String, url: String): JSONObject? {
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let {
-            runCatching { return JSONObject(it) }
+    /**
+     * Validated cache: only payloads passing [validate] are written
+     * or served. Any JSONObject used to be cached for 24h, including
+     * error bodies and partial gallery details.
+     */
+    private fun cachedJson(
+        cacheKey: String,
+        url: String,
+        validate: (String) -> Boolean
+    ): JSONObject? {
+        val raw = LiterateCache.cachedApiResponse(cacheKey, validate) {
+            httpGetJson(url)?.toString()
+        } ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    /**
+     * A gallery detail is complete only when it is the requested
+     * gallery and its page list is whole: every page carries a path
+     * and, when the API states num_pages, the list matches it. A
+     * partial list used to be returned (and cached) as the complete
+     * chapter, so the reader/download certified missing pages as
+     * finished. Partial now fails validation: not cached, not
+     * served, next open retries the network.
+     */
+    internal fun isCompleteGalleryDetail(raw: String, expectedId: String): Boolean {
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        if (json.optString("id").trim() != expectedId) return false
+        val pages = json.optJSONArray("pages") ?: return false
+        if (pages.length() == 0) return false
+        val numPages = json.optInt("num_pages", 0)
+        if (numPages > 0 && pages.length() != numPages) return false
+        for (i in 0 until pages.length()) {
+            val path = pages.optJSONObject(i)?.optString("path")?.trim().orEmpty()
+            if (path.isBlank()) return false
         }
-        val fresh = httpGetJson(url)
-        if (fresh != null) {
-            LiterateCache.putCachedApiResponse(cacheKey, fresh.toString())
-            return fresh
-        }
-        return LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let {
-            runCatching { JSONObject(it) }.getOrNull()
-        }
+        return true
     }
 
     suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
         val url = "$API_BASE/galleries?page=${page.coerceAtLeast(1)}"
-        val json = cachedJson("nhentai_$url", url) ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_$url", url) { ProviderPayload.isJsonObject(it, "result") } ?: return@withContext emptyList()
         parseList(json.optJSONArray("result"))
     }
 
@@ -66,7 +91,7 @@ object NHentaiApi {
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8")
         val url = "$API_BASE/search?query=$enc&page=1"
-        val json = cachedJson("nhentai_search_$enc", url) ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_search_$enc", url) { ProviderPayload.isJsonObject(it, "result") } ?: return@withContext emptyList()
         parseList(json.optJSONArray("result"))
     }
 
@@ -104,7 +129,7 @@ object NHentaiApi {
         val id = comic.id.removePrefix("nh_").takeIf { it.isNotBlank() && it != comic.id }
             ?: return@withContext comic
         val url = "$API_BASE/galleries/$id"
-        val json = cachedJson("nhentai_detail_$id", url) ?: return@withContext comic
+        val json = cachedJson("nhentai_detail_$id", url) { isCompleteGalleryDetail(it, id) } ?: return@withContext comic
 
         val tagsArray = json.optJSONArray("tags")
         val parsedGenres = ArrayList<String>()
@@ -133,7 +158,7 @@ object NHentaiApi {
         val id = chapterPath.removePrefix("nh_ch_").trim()
         if (id.isBlank()) return@withContext emptyList()
         val url = "$API_BASE/galleries/$id"
-        val json = cachedJson("nhentai_detail_$id", url) ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_detail_$id", url) { isCompleteGalleryDetail(it, id) } ?: return@withContext emptyList()
         val pages = json.optJSONArray("pages") ?: return@withContext emptyList()
         val result = ArrayList<String>()
         for (i in 0 until pages.length()) {
