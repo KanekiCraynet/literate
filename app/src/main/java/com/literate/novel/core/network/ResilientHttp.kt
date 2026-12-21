@@ -15,10 +15,11 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -36,7 +37,9 @@ data class FetchResult(
     val ok: Boolean get() = body != null && failure == null
     fun describe(source: String): String = when (failure) {
         FetchFailure.DNS -> "Tahap DNS gagal untuk $source. Periksa koneksi atau DNS, lalu coba lagi."
-        FetchFailure.PRIVATE_DNS -> "Tahap DNS gagal untuk $source. Private DNS aktif dihormati, jadi fallback publik tidak dipakai. Periksa hostname Private DNS atau coba jaringan lain."
+        // Only strict Private DNS (explicit hostname) reaches this
+        // failure, so naming the hostname here is always accurate.
+        FetchFailure.PRIVATE_DNS -> "Tahap DNS gagal untuk $source. Private DNS mode ketat dihormati, jadi fallback publik tidak dipakai. Periksa hostname Private DNS atau coba jaringan lain."
         FetchFailure.CAPTIVE_PORTAL -> "Jaringan meminta masuk captive portal sebelum $source bisa diakses. Selesaikan login Wi-Fi, lalu coba lagi."
         FetchFailure.TLS -> "Tahap TLS ke $source gagal. Jaringan mungkin memblokir koneksi aman ini; coba lagi atau ganti jaringan."
         FetchFailure.TIMEOUT -> "Tahap koneksi ke $source melewati batas waktu. Coba lagi."
@@ -60,12 +63,15 @@ object ResilientHttp {
         val captivePortal: Boolean = false,
         val validated: Boolean = true
     ) {
-        // Android reports strict Private DNS with a configured server
-        // name and opportunistic mode without one. Either is an
-        // explicit user/platform DNS choice: public DoH must not
-        // bypass it.
-        val privateDnsStrict: Boolean get() = privateDnsActive && !privateDnsServerName.isNullOrBlank()
-        val usePublicDoh: Boolean get() = !privateDnsActive
+        // Android reports a server name only in strict Private DNS
+        // mode (explicit hostname configured by the user); that
+        // choice must not be bypassed by public DoH, even when the
+        // strict server is currently unreachable (active=false).
+        // Automatic/opportunistic mode is the platform default with
+        // no explicit hostname: it may fall back to public DoH when
+        // system resolution fails, like plain DNS does.
+        val privateDnsStrict: Boolean get() = !privateDnsServerName.isNullOrBlank()
+        val usePublicDoh: Boolean get() = !privateDnsStrict
         val needsCaptiveSignIn: Boolean get() = captivePortal && !validated
     }
 
@@ -188,17 +194,36 @@ object ResilientHttp {
         return classify(e)
     }
 
-    private val dnsExecutor = ThreadPoolExecutor(
-        4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32),
-        { r -> Thread(r, "literate-dns").apply { isDaemon = true } },
-        ThreadPoolExecutor.AbortPolicy()
-    )
+    // Native system lookups cannot be interrupted: a thread stuck in
+    // getaddrinfo stays stuck until the OS resolver gives up, and
+    // Future.cancel(true) does not free it. A small fixed pool is
+    // therefore poisoned by a few hung lookups and then every later
+    // lookup (DoH included) fails as "saturated". Instead: cached
+    // pools that grow on demand up to a cap (idle threads die after
+    // 30 s), and system/DoH on separate pools so saturated system
+    // lookups can never starve the DoH fallback that exists exactly
+    // for when system DNS is broken.
+    internal fun newDnsExecutor(name: String, maxThreads: Int): ThreadPoolExecutor =
+        ThreadPoolExecutor(
+            0, maxThreads, 30, TimeUnit.SECONDS, SynchronousQueue(),
+            { r -> Thread(r, name).apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy()
+        )
 
-    private fun <T> withDeadline(deadlineNanos: Long, block: () -> T): T {
+    private const val DOH_MIN_SLICE_MS = 1_000L
+
+    private val systemDnsExecutor = newDnsExecutor("literate-dns-system", 32)
+    private val dohDnsExecutor = newDnsExecutor("literate-dns-doh", 16)
+
+    private fun <T> withDeadline(
+        deadlineNanos: Long,
+        executor: ExecutorService,
+        block: () -> T
+    ): T {
         val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
         if (remainingMs <= 0) throw UnknownHostException("DNS deadline exceeded")
         val future: Future<T> = try {
-            dnsExecutor.submit(Callable { block() })
+            executor.submit(Callable { block() })
         } catch (_: Exception) {
             throw UnknownHostException("DNS executor saturated")
         }
@@ -252,10 +277,16 @@ object ResilientHttp {
     /** System DNS first, then each public DoH operator in turn when
      *  system resolution fails. Private answers are dropped either
      *  way so a blocked/rebinding resolver cannot steer an
-     *  allowlisted host to a local address. When Private DNS is
-     *  active (strict or opportunistic) public DoH is not used at
-     *  all: the platform resolver already carries the user's DNS
-     *  choice. The whole system+DoH sequence shares one deadline. */
+     *  allowlisted host to a local address. Public DoH is skipped
+     *  only under strict Private DNS ([allowPublicDoh] false); the
+     *  Automatic default still falls back.
+     *
+     *  Budget split: system DNS gets at most [systemBudgetMs] of the
+     *  [deadlineMs] total, so a hung system lookup cannot consume
+     *  the whole deadline and starve DoH. The remainder goes to the
+     *  DoH operators; each operator's slice reserves at least
+     *  [DOH_MIN_SLICE_MS] for every later operator, so all of them
+     *  are attempted even if earlier ones hang. */
     internal fun lookupPublic(
         hostname: String,
         system: (String) -> List<InetAddress>,
@@ -269,11 +300,18 @@ object ResilientHttp {
         system: (String) -> List<InetAddress>,
         dohLookups: List<(String) -> List<InetAddress>>,
         allowPublicDoh: Boolean,
-        deadlineMs: Long = 8_000
+        deadlineMs: Long = 8_000,
+        systemBudgetMs: Long = 3_000,
+        systemExecutor: ExecutorService = systemDnsExecutor,
+        dohExecutor: ExecutorService = dohDnsExecutor
     ): List<InetAddress> {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs)
+        val start = System.nanoTime()
+        val deadline = start + TimeUnit.MILLISECONDS.toNanos(deadlineMs)
+        val systemDeadline = minOf(
+            deadline, start + TimeUnit.MILLISECONDS.toNanos(systemBudgetMs)
+        )
         val systemResult = try {
-            withDeadline(deadline) { system(hostname) }
+            withDeadline(systemDeadline, systemExecutor) { system(hostname) }
         } catch (_: UnknownHostException) {
             emptyList()
         }
@@ -283,10 +321,22 @@ object ResilientHttp {
             privateDnsBlockedHosts[hostname] = System.currentTimeMillis()
             throw UnknownHostException(hostname)
         }
-        for (dohLookup in dohLookups) {
-            if (System.nanoTime() >= deadline) break
+        for ((index, dohLookup) in dohLookups.withIndex()) {
+            val remainingMs =
+                TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (remainingMs <= 0) break
+            val operatorsLeft = dohLookups.size - index
+            // First operator may use everything except the reserve
+            // that guarantees later operators an attempt; never less
+            // than an equal share.
+            val sliceMs = maxOf(
+                remainingMs / operatorsLeft,
+                remainingMs - DOH_MIN_SLICE_MS * (operatorsLeft - 1)
+            ).coerceAtMost(remainingMs)
+            val dohDeadline =
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(sliceMs)
             val dohResult = try {
-                withDeadline(deadline) { dohLookup(hostname) }
+                withDeadline(dohDeadline, dohExecutor) { dohLookup(hostname) }
             } catch (_: Exception) {
                 emptyList()
             }.filter { isPublicAddress(it) }

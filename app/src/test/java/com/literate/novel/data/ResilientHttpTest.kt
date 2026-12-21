@@ -250,7 +250,7 @@ class ResilientHttpTest {
     }
 
     @Test
-    fun `private dns active blocks public doh fallback`() {
+    fun `strict private dns blocks public doh fallback`() {
         var dohCalls = 0
         try {
             ResilientHttp.lookupPublic(
@@ -263,11 +263,25 @@ class ResilientHttpTest {
         } catch (_: UnknownHostException) {
         }
         assertEquals(0, dohCalls)
-        // Strict (named server) and opportunistic (unnamed) both gate.
+        // Only strict (explicit hostname) gates public DoH, and it
+        // gates even while the strict server is unreachable
+        // (active=false, name still configured).
         assertTrue(!ResilientHttp.NetworkEnvironment(true, "dns.example").usePublicDoh)
         assertTrue(ResilientHttp.NetworkEnvironment(true, "dns.example").privateDnsStrict)
-        assertTrue(!ResilientHttp.NetworkEnvironment(true, null).usePublicDoh)
+        assertTrue(!ResilientHttp.NetworkEnvironment(false, "dns.example").usePublicDoh)
+        assertTrue(ResilientHttp.NetworkEnvironment(false, "dns.example").privateDnsStrict)
+        // Automatic (opportunistic, no hostname) is the platform
+        // default: it must still fall back to public DoH, as must
+        // Private DNS off.
+        assertTrue(ResilientHttp.NetworkEnvironment(true, null).usePublicDoh)
+        assertTrue(!ResilientHttp.NetworkEnvironment(true, null).privateDnsStrict)
         assertTrue(ResilientHttp.NetworkEnvironment(false, null).usePublicDoh)
+        // The strict error names the hostname/mode; it is never
+        // shown for Automatic, where no hostname exists to check.
+        val strictMsg = FetchResult(null, failure = FetchFailure.PRIVATE_DNS)
+            .describe("sumber")
+        assertTrue(strictMsg.contains("mode ketat"))
+        assertTrue(strictMsg.contains("hostname Private DNS"))
     }
 
     @Test
@@ -323,5 +337,107 @@ class ResilientHttpTest {
             !ResilientHttp.NetworkEnvironment(captivePortal = true, validated = true)
                 .needsCaptiveSignIn
         )
+    }
+
+    @Test
+    fun `hung system dns is cut at its budget and doh still answers`() {
+        // Regression: one shared 8 s deadline let a hung system
+        // lookup consume everything, so DoH was never attempted.
+        val public = InetAddress.getByName("93.184.216.34")
+        var dohCalls = 0
+        val started = System.currentTimeMillis()
+        val result = ResilientHttp.lookupPublic(
+            "slow.example",
+            system = { Thread.sleep(10_000); listOf(public) },
+            dohLookups = listOf({ dohCalls++; listOf(public) }),
+            allowPublicDoh = true,
+            deadlineMs = 2_000,
+            systemBudgetMs = 300
+        )
+        assertEquals(listOf(public), result)
+        assertEquals(1, dohCalls)
+        // Cut near the 300 ms system budget, not the 2 s deadline.
+        assertTrue(System.currentTimeMillis() - started < 1_500)
+    }
+
+    @Test
+    fun `every doh operator is attempted even when earlier ones hang`() {
+        val public = InetAddress.getByName("93.184.216.34")
+        val tried = mutableListOf<Int>()
+        val started = System.currentTimeMillis()
+        val result = ResilientHttp.lookupPublic(
+            "blocked.example",
+            system = { throw UnknownHostException(it) },
+            dohLookups = listOf(
+                { tried.add(1); Thread.sleep(10_000); listOf(public) },
+                { tried.add(2); Thread.sleep(10_000); listOf(public) },
+                { tried.add(3); listOf(public) }
+            ),
+            allowPublicDoh = true,
+            deadlineMs = 1_800,
+            systemBudgetMs = 300
+        )
+        assertEquals(listOf(1, 2, 3), tried)
+        assertEquals(listOf(public), result)
+        assertTrue(System.currentTimeMillis() - started < 3_000)
+    }
+
+    @Test
+    fun `saturated system executor does not kill doh fallback`() {
+        // Regression: one fixed 4-thread pool shared by system+DoH;
+        // uninterruptible native lookups poisoned it and all DNS
+        // (DoH included) died as "saturated".
+        val public = InetAddress.getByName("93.184.216.34")
+        val release = java.util.concurrent.CountDownLatch(1)
+        val startedLatch = java.util.concurrent.CountDownLatch(1)
+        val systemExec = ResilientHttp.newDnsExecutor("test-system", 1)
+        val dohExec = ResilientHttp.newDnsExecutor("test-doh", 2)
+        try {
+            // Occupy the only system thread with a lookup that
+            // ignores interrupts, like a stuck native getaddrinfo.
+            systemExec.submit {
+                startedLatch.countDown()
+                while (release.count > 0L) {
+                    try { Thread.sleep(50) } catch (_: InterruptedException) { }
+                }
+            }
+            assertTrue(startedLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val result = ResilientHttp.lookupPublic(
+                "blocked.example",
+                system = { listOf(public) },
+                dohLookups = listOf({ listOf(public) }),
+                allowPublicDoh = true,
+                deadlineMs = 2_000,
+                systemBudgetMs = 300,
+                systemExecutor = systemExec,
+                dohExecutor = dohExec
+            )
+            assertEquals(listOf(public), result)
+        } finally {
+            release.countDown()
+            systemExec.shutdownNow()
+            dohExec.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `dns executor grows past four concurrent lookups up to its cap`() {
+        // Cached, not fixed: >4 simultaneous hung lookups must not
+        // queue behind / reject each other while under the cap.
+        val exec = ResilientHttp.newDnsExecutor("test-grow", 8)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val running = java.util.concurrent.CountDownLatch(6)
+        try {
+            repeat(6) {
+                exec.submit {
+                    running.countDown()
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(running.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            exec.shutdownNow()
+        }
     }
 }
