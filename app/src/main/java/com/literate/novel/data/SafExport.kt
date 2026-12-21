@@ -82,6 +82,22 @@ internal object SafExport {
         return pattern.matches(candidate)
     }
 
+    /**
+     * Byte equality of two streams regardless of the chunk sizes each
+     * side returns per read (SAF providers may return smaller chunks
+     * than a local file for identical content).
+     */
+    fun streamsEqual(a: java.io.InputStream, b: java.io.InputStream): Boolean {
+        val ba = java.io.BufferedInputStream(a)
+        val bb = java.io.BufferedInputStream(b)
+        while (true) {
+            val x = ba.read()
+            val y = bb.read()
+            if (x != y) return false
+            if (x == -1) return true
+        }
+    }
+
     private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "bmp")
 
     /**

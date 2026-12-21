@@ -229,19 +229,7 @@ object DownloadManager {
                 val identical = runCatching {
                     resolver.openInputStream(docUri)?.use { input ->
                         source.inputStream().use { expected ->
-                            val a = ByteArray(8192)
-                            val b = ByteArray(8192)
-                            while (true) {
-                                val na = input.read(a)
-                                val nb = expected.read(b)
-                                if (na != nb) return@use false
-                                if (na == -1) return@use true
-                                for (i in 0 until na) {
-                                    if (a[i] != b[i]) return@use false
-                                }
-                            }
-                            @Suppress("UNREACHABLE_CODE")
-                            true
+                            SafExport.streamsEqual(input, expected)
                         }
                     } ?: false
                 }.getOrDefault(false)

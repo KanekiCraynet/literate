@@ -74,4 +74,31 @@ class SafExportTest {
         assertFalse(SafExport.isSameBaseExport("ch_1 (1).md", "ch_1.txt"))
         assertTrue(SafExport.isSameBaseExport("ch_1 (1).txt", "ch_1.txt"))
     }
+
+    @Test
+    fun `stream equality ignores read chunk sizes`() {
+        val data = ByteArray(20_000) { (it % 251).toByte() }
+        // Provider side returns at most 4096 bytes per read, local
+        // file side 8192: identical content must still compare equal.
+        val chunked = object : java.io.ByteArrayInputStream(data) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                super.read(b, off, minOf(len, 4096))
+        }
+        assertTrue(
+            SafExport.streamsEqual(chunked, java.io.ByteArrayInputStream(data))
+        )
+        val changed = data.copyOf().also { it[19_999] = 0 }
+        assertFalse(
+            SafExport.streamsEqual(
+                java.io.ByteArrayInputStream(data),
+                java.io.ByteArrayInputStream(changed)
+            )
+        )
+        assertFalse(
+            SafExport.streamsEqual(
+                java.io.ByteArrayInputStream(data),
+                java.io.ByteArrayInputStream(data.copyOf(19_999))
+            )
+        )
+    }
 }
