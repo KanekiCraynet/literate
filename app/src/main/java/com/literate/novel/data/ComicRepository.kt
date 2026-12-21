@@ -616,93 +616,92 @@ object ComicRepository {
                 c.copy(chapters = sanitizeChapters(c.chapters))
             }
 
-            if (!loaded.id.startsWith("sg_") && !loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)) {
+            // Chapter enrichment from other sources runs in parallel:
+            // serially these three searches+details added up to ~7s of
+            // timeout budget to every detail open under 180 chapters.
+            if (!loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") &&
+                (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)
+            ) {
                 val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
-                val sgMatches = aliases.flatMap { q ->
-                    withTimeoutOrNull(2200L) { ShinigamiApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
-                }
-                val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
-                val bestSg = sgMatches.firstOrNull { s ->
-                    SearchAliasHelper.canonicalGroupKey(s.title) == loadedKey ||
-                        SearchAliasHelper.scoreTitleMatch(s.title, aliases) >= 820
-                }
-                if (bestSg != null && (bestSg.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
-                    val sgLoaded = ShinigamiApi.fetchComicDetail(bestSg).let { c ->
-                        c.copy(chapters = sanitizeChapters(c.chapters))
-                    }
-                    if (sgLoaded.chapters.size > loaded.chapters.size) {
-                        loaded = loaded.copy(
-                            synopsis = loaded.synopsis.ifBlank { sgLoaded.synopsis },
-                            genres = if (sgLoaded.genres.size > loaded.genres.size) sgLoaded.genres else loaded.genres,
-                            chapters = sgLoaded.chapters
-                        )
-                    }
-                }
-            }
-
-            if (!loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") && (loaded.chapters.isEmpty() || loaded.chapters.size < 180)) {
-                if (!loaded.id.startsWith("md_")) {
-                    val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
-                    val mdMatches = aliases.flatMap { q ->
-                        withTimeoutOrNull(2500L) { MangaDexApi.searchComics(q, typeFilter = null, page = 1) }.orEmpty()
-                    }
-                    val bestMd = pickChapterSourceMatch(loaded.title, aliases, mdMatches)
-                    if (bestMd != null) {
-                        val mdLoaded = MangaDexApi.fetchComicDetail(bestMd).let { c ->
-                            c.copy(chapters = sanitizeChapters(c.chapters))
+                val base = loaded
+                val candidates = coroutineScope {
+                    val sg = async {
+                        if (base.id.startsWith("sg_")) null else {
+                            val matches = aliases.flatMap { q ->
+                                withTimeoutOrNull(2200L) {
+                                    ShinigamiApi.searchComics(q, typeFilter = null, page = 1)
+                                }.orEmpty()
+                            }
+                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            if (best != null &&
+                                (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
+                            ) {
+                                withTimeoutOrNull(3000L) { ShinigamiApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
                         }
-                        if (mdLoaded.chapters.size > loaded.chapters.size) {
-                            loaded = loaded.copy(
-                                synopsis = loaded.synopsis.ifBlank { mdLoaded.synopsis },
-                                genres = if (mdLoaded.genres.size > loaded.genres.size) mdLoaded.genres else loaded.genres,
-                                chapters = mdLoaded.chapters
+                    }
+                    val md = async {
+                        if (base.id.startsWith("md_")) null else {
+                            val matches = aliases.flatMap { q ->
+                                withTimeoutOrNull(2500L) {
+                                    MangaDexApi.searchComics(q, typeFilter = null, page = 1)
+                                }.orEmpty()
+                            }
+                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            if (best != null) {
+                                withTimeoutOrNull(3000L) { MangaDexApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
+                        }
+                    }
+                    val wz = async {
+                        if (base.id.startsWith("wz_")) null else {
+                            val matches = aliases.flatMap { q ->
+                                withTimeoutOrNull(2200L) {
+                                    WurmzApi.searchComics(q, typeFilter = null)
+                                }.orEmpty()
+                            }
+                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            if (best != null &&
+                                (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
+                            ) {
+                                withTimeoutOrNull(3000L) { WurmzApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
+                        }
+                    }
+                    val umineko = async {
+                        if (base.id.startsWith("km_") ||
+                            !base.title.contains("Umineko", ignoreCase = true)
+                        ) null else {
+                            val matches = withTimeoutOrNull(2500L) {
+                                BacaKomikApi.searchComics("Umineko", base.type)
+                            }.orEmpty()
+                            val best = pickChapterSourceMatch(
+                                base.title,
+                                listOf(base.title, "Umineko no Naku Koro ni"),
+                                matches.filter { it.title.contains("Umineko", ignoreCase = true) }
                             )
+                            if (best != null) {
+                                withTimeoutOrNull(3000L) { KeiyoushiComicApi.fetchComicDetail(best) }
+                                    ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
+                            } else null
                         }
                     }
+                    listOfNotNull(sg.await(), md.await(), wz.await(), umineko.await())
                 }
-                if (!loaded.id.startsWith("km_") && loaded.title.contains("Umineko", ignoreCase = true)) {
-                    val kmMatches = withTimeoutOrNull(2500L) { BacaKomikApi.searchComics("Umineko", loaded.type) }.orEmpty()
-                    val bestKm = pickChapterSourceMatch(
-                        loaded.title,
-                        listOf(loaded.title, "Umineko no Naku Koro ni"),
-                        kmMatches.filter { it.title.contains("Umineko", ignoreCase = true) }
+                val bestCandidate = candidates
+                    .filter { it.chapters.size > loaded.chapters.size }
+                    .maxByOrNull { it.chapters.size }
+                if (bestCandidate != null) {
+                    loaded = loaded.copy(
+                        synopsis = loaded.synopsis.ifBlank { bestCandidate.synopsis },
+                        genres = if (bestCandidate.genres.size > loaded.genres.size) {
+                            bestCandidate.genres
+                        } else loaded.genres,
+                        chapters = bestCandidate.chapters
                     )
-                    if (bestKm != null) {
-                        val kmLoaded = KeiyoushiComicApi.fetchComicDetail(bestKm).let { c ->
-                            c.copy(chapters = sanitizeChapters(c.chapters))
-                        }
-                        if (kmLoaded.chapters.size > loaded.chapters.size) {
-                            loaded = loaded.copy(
-                                synopsis = loaded.synopsis.ifBlank { kmLoaded.synopsis },
-                                genres = if (kmLoaded.genres.size > loaded.genres.size) kmLoaded.genres else loaded.genres,
-                                chapters = kmLoaded.chapters
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (!loaded.id.startsWith("wz_") && !loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") && (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)) {
-                val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)
-                val wurmzMatches = aliases.flatMap { q ->
-                    WurmzApi.searchComics(q, typeFilter = null)
-                }
-                val loadedKey = SearchAliasHelper.canonicalGroupKey(loaded.title)
-                val bestWurmz = wurmzMatches.firstOrNull { w ->
-                    SearchAliasHelper.canonicalGroupKey(w.title) == loadedKey ||
-                        SearchAliasHelper.scoreTitleMatch(w.title, aliases) >= 820
-                }
-                if (bestWurmz != null && (bestWurmz.estimatedChapters > loaded.chapters.size || loaded.chapters.size <= 15)) {
-                    val wurmzLoaded = WurmzApi.fetchComicDetail(bestWurmz).let { c ->
-                        c.copy(chapters = sanitizeChapters(c.chapters))
-                    }
-                    if (wurmzLoaded.chapters.size > loaded.chapters.size) {
-                        loaded = loaded.copy(
-                            synopsis = loaded.synopsis.ifBlank { wurmzLoaded.synopsis },
-                            genres = if (wurmzLoaded.genres.size > loaded.genres.size) wurmzLoaded.genres else loaded.genres,
-                            chapters = wurmzLoaded.chapters
-                        )
-                    }
                 }
             }
 
