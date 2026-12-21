@@ -106,6 +106,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             // Runtime permission must go through the Activity Result API;
             // requestPermissions() in onCreate never showed the dialog.
+            // POST_NOTIFICATIONS is the only launch-time request left:
+            // avatar/banner/font picking and the download folder go
+            // through SAF (OpenDocument/OpenDocumentTree), which grants
+            // per-file/tree access without a media/storage permission.
+            // RequestMultiplePermissions with a single entry, not
+            // RequestPermission: dismissing the prompt returns an
+            // empty map here, while the single contract reports
+            // false — which would persist a dismissal as an opt-out
+            // and cancel the reminder alarms.
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
             ) { results ->
@@ -119,27 +128,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) {
-                // Notifications + file/media access for downloads, asked
-                // together once. Media images on Android 13+, legacy
-                // storage only where it still exists.
-                val wanted = mutableListOf<String>()
-                if (android.os.Build.VERSION.SDK_INT >= 33) {
-                    if (NovelRepository.notificationSettings.appNotification) {
-                        wanted += android.Manifest.permission.POST_NOTIFICATIONS
-                    }
-                    wanted += android.Manifest.permission.READ_MEDIA_IMAGES
-                } else {
-                    wanted += android.Manifest.permission.READ_EXTERNAL_STORAGE
-                    if (android.os.Build.VERSION.SDK_INT <= 28) {
-                        wanted += android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    }
-                }
-                val missing = wanted.filter {
-                    checkSelfPermission(it) !=
-                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                }
-                if (missing.isNotEmpty()) {
-                    notificationPermissionLauncher.launch(missing.toTypedArray())
+                if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                    NovelRepository.notificationSettings.appNotification &&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionLauncher.launch(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)
+                    )
                 }
             }
             LiterateTheme(themeName = NovelRepository.appSettings.appTheme) {
