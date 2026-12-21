@@ -33,6 +33,7 @@
         android:maxSdkVersion="28" />
 
     <application
+        android:name=".LiterateApplication"
         android:allowBackup="false"
         android:extractNativeLibs="false"
         android:icon="@mipmap/ic_launcher"
