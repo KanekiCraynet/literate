@@ -195,8 +195,10 @@ object CrashReporter {
         out = QUERY_SECRET.replace(out) { match -> "${match.groupValues[1]}[redacted]" }
         out = EMAIL.replace(out, "[email]")
         out = JWT.replace(out, "[token]")
+        out = BASIC_PLAIN.replace(out) { match -> "${match.groupValues[1]} [redacted]" }
         out = AUTH_SCHEME.replace(out) { match -> "${match.groupValues[1]} [redacted]" }
         out = UUID.replace(out, "[uuid]")
+        out = UUID_NO_HYPHEN.replace(out, "[uuid]")
         out = PHONE.replace(out, "[phone]")
         out = SECRET_PAIR_QUOTED.replace(out) { match -> "${match.groupValues[1]}=[redacted]" }
         out = SECRET_PAIR.replace(out) { match -> "${match.groupValues[1]}=[redacted]" }
@@ -243,18 +245,32 @@ object CrashReporter {
     // (RFC 6750 b64token) may contain dots, dashes and tildes. Either way the whole credential goes.
     private val AUTH_SCHEME =
         Regex("""(?i)\b(Basic|Bearer)\s+[A-Za-z0-9+/=_~.-]+""")
+    // Unencoded Basic credentials (user:password) as they appear
+    // in exception text quoting a request: the base64 pattern
+    // above stops at the colon and would leave the password.
+    private val BASIC_PLAIN =
+        Regex("""(?i)\b(Basic)\s+[^\s:]{1,64}:[^\s]{1,128}""")
     // Token parameters in a bare query/fragment string (a full URL is
     // already replaced above). Neighbouring parameters survive.
     private val QUERY_SECRET = Regex(
-        """(?i)([?&#;](?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|auth|signature|sig|code)=)[^&\s#;]+"""
+        """(?i)([?&#;](?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|auth|signature|sig|code|session(?:_id)?|cookie|csrf|xsrf)=)[^&\s#;]+"""
     )
     private val UUID = Regex(
         """(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"""
     )
+    // Hyphenless UUID (32 hex) as user ids are often logged.
+    // A bare MD5 hash is redacted too; losing a hash from a crash
+    // report costs nothing next to leaking an account id.
+    private val UUID_NO_HYPHEN = Regex(
+        """(?i)\b[0-9a-f]{32}\b"""
+    )
     // Phone numbers with a leading +/0 or separators; bare digit runs
     // (timestamps, sizes, line numbers) and dates do not match.
     private val PHONE = Regex(
-        """(?<![\w+])\+\d{1,3}[\s.-]\(?\d{2,4}\)?(?:[\s.-]\d{3,4}){2,3}(?!\d)""" +
+        // International form with no separators at all
+        // (+6281234567890): the separated pattern below missed it.
+        """(?<![\w+])\+\d{9,15}(?!\d)""" +
+            """|(?<![\w+])\+\d{1,3}[\s.-]\(?\d{2,4}\)?(?:[\s.-]\d{3,4}){2,3}(?!\d)""" +
             """|(?<![\w])\(\d{3}\)\s?\d{3}[-\s]\d{4}(?!\d)""" +
             """|(?<![\w])0\d{2,3}(?:[\s.-]\d{3,4}){2,3}(?!\d)""" +
             """|(?<![\w])0\d{9,14}(?!\d)"""
@@ -264,7 +280,7 @@ object CrashReporter {
     // quote; unquoted values consume the whole non-space run so a
     // comma inside a password cannot leave part of it behind.
     private val SECRET_PAIR_QUOTED = Regex(
-        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*"[^"]*""""
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization|session|cookie|csrf|xsrf)[\w-]{0,16})"?\s*[:=]\s*"[^"]*""""
     )
     // Tempered value: consume the whole run (commas included) but stop
     // before a following ",key=" / "&key=" / "#key=" pair so
@@ -272,7 +288,7 @@ object CrashReporter {
     // query parameters scrubbed above) keep their original shape
     // instead of being rewritten to key=[redacted].
     private val SECRET_PAIR = Regex(
-        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*(?!\[redacted\](?:$|[\s,&#;"')\]]))(?:(?![,&#][\w-]{0,40}[:=])\S)+"""
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization|session|cookie|csrf|xsrf)[\w-]{0,16})"?\s*[:=]\s*(?!\[redacted\](?:$|[\s,&#;"')\]]))(?:(?![,&#][\w-]{0,40}[:=])\S)+"""
     )
     private val ABSOLUTE_PATH = Regex("""(?:/[\w.@-]{1,64}){2,32}/?""")
     private val LONG_BLOB = Regex("""\b[A-Za-z0-9+/=_-]{48,}\b""")
