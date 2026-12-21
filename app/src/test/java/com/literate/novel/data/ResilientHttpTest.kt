@@ -5,6 +5,7 @@ import com.literate.novel.core.network.FetchResult
 import com.literate.novel.core.network.ResilientHttp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.net.InetAddress
@@ -233,5 +234,81 @@ class ResilientHttpTest {
             MangaSusukuApi.slugFromFinalUrl("https://mangasusuku.com/komik/affair-agency/")
         )
         assertEquals(null, MangaSusukuApi.slugFromFinalUrl("https://mangasusuku.com/"))
+    }
+
+    @Test
+    fun `private dns active blocks public doh fallback`() {
+        var dohCalls = 0
+        try {
+            ResilientHttp.lookupPublic(
+                "mangasusuku.com",
+                system = { throw UnknownHostException(it) },
+                dohLookups = listOf({ dohCalls++; listOf(InetAddress.getByName("93.184.216.34")) }),
+                allowPublicDoh = false
+            )
+            fail("must throw when Private DNS is honoured and system DNS fails")
+        } catch (_: UnknownHostException) {
+        }
+        assertEquals(0, dohCalls)
+        // Strict (named server) and opportunistic (unnamed) both gate.
+        assertTrue(!ResilientHttp.NetworkEnvironment(true, "dns.example").usePublicDoh)
+        assertTrue(ResilientHttp.NetworkEnvironment(true, "dns.example").privateDnsStrict)
+        assertTrue(!ResilientHttp.NetworkEnvironment(true, null).usePublicDoh)
+        assertTrue(ResilientHttp.NetworkEnvironment(false, null).usePublicDoh)
+    }
+
+    @Test
+    fun `doh operators tried in order until one answers`() {
+        val public = InetAddress.getByName("93.184.216.34")
+        val tried = mutableListOf<Int>()
+        val result = ResilientHttp.lookupPublic(
+            "mangasusuku.com",
+            system = { throw UnknownHostException(it) },
+            dohLookups = listOf(
+                { tried.add(1); throw UnknownHostException(it) },
+                { tried.add(2); listOf(InetAddress.getByName("127.0.0.1")) },
+                { tried.add(3); listOf(public) }
+            ),
+            allowPublicDoh = true
+        )
+        assertEquals(listOf(1, 2, 3), tried)
+        assertEquals(listOf(public), result)
+    }
+
+    @Test
+    fun `dns deadline bounds slow system lookup`() {
+        val started = System.currentTimeMillis()
+        try {
+            ResilientHttp.lookupPublic(
+                "slow.example",
+                system = { Thread.sleep(5_000); listOf(InetAddress.getByName("93.184.216.34")) },
+                dohLookups = listOf({ listOf(InetAddress.getByName("93.184.216.34")) }),
+                allowPublicDoh = true,
+                deadlineMs = 300
+            )
+            fail("must throw after deadline")
+        } catch (_: UnknownHostException) {
+        }
+        assertTrue(System.currentTimeMillis() - started < 2_000)
+    }
+
+    @Test
+    fun `captive portal and private dns errors name their stage`() {
+        assertTrue(
+            FetchResult(null, failure = FetchFailure.CAPTIVE_PORTAL)
+                .describe("sumber").contains("captive portal")
+        )
+        assertTrue(
+            FetchResult(null, failure = FetchFailure.PRIVATE_DNS)
+                .describe("sumber").contains("Private DNS")
+        )
+        assertTrue(
+            ResilientHttp.NetworkEnvironment(captivePortal = true, validated = false)
+                .needsCaptiveSignIn
+        )
+        assertTrue(
+            !ResilientHttp.NetworkEnvironment(captivePortal = true, validated = true)
+                .needsCaptiveSignIn
+        )
     }
 }
