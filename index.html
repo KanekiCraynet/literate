@@ -1,10 +1,118 @@
 <!doctype html>
-<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Literate — Aplikasi Baca Novel dan Komik</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6">
-<h1>Literate</h1>
-<p>Literate adalah aplikasi Android untuk membaca novel dan komik, dengan rak buku pribadi, progres membaca yang tersinkron antarperangkat, dan mode offline.</p>
-<p>Login dengan Google bersifat opsional dan hanya dipakai untuk menyinkronkan profil, rak, progres, dan pengaturan akunmu.</p>
-<p><a href="privacy.html">Kebijakan Privasi</a></p>
-<p>Kontak: osanugroho03@gmail.com</p>
-</body></html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Literate — Baca Novel & Komik di Android</title>
+<meta name="description" content="Literate adalah aplikasi Android untuk membaca novel, light novel, manga, manhwa, manhua, dan webtoon, dengan terjemahan Bahasa Indonesia, mode offline, dan sinkronisasi koleksi.">
+<link rel="icon" href="assets/icon.png">
+<style>
+:root{--bg:#0b0e13;--panel:#131922;--line:#232d3d;--text:#e8edf4;--muted:#9aa7ba;--accent:#38bdf8;--accent2:#818cf8}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.6}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+header{display:flex;align-items:center;gap:12px;padding:20px 0}
+header img{width:44px;height:44px;border-radius:11px}
+header b{font-size:20px;letter-spacing:.14em}
+header nav{margin-left:auto;display:flex;gap:18px}
+header a{color:var(--muted);text-decoration:none;font-size:15px}
+header a:hover{color:var(--text)}
+.hero{padding:56px 0 40px;text-align:center}
+.hero .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:4px 14px;color:var(--muted);font-size:13px;margin-bottom:22px}
+.hero h1{font-size:clamp(34px,7vw,58px);line-height:1.12;font-weight:800}
+.hero h1 span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{color:var(--muted);font-size:clamp(16px,2.6vw,19px);max-width:640px;margin:20px auto 32px}
+.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-block;padding:14px 28px;border-radius:14px;font-weight:700;text-decoration:none;font-size:16px}
+.btn-main{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#081018}
+.btn-ghost{border:1px solid var(--line);color:var(--text)}
+.hero small{display:block;margin-top:16px;color:var(--muted);font-size:13.5px}
+.hero small a{color:var(--accent)}
+section{padding:44px 0}
+h2{font-size:clamp(24px,4.5vw,32px);margin-bottom:8px}
+.sub{color:var(--muted);margin-bottom:28px;max-width:620px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px}
+.card h3{font-size:17px;margin-bottom:8px}
+.card p{color:var(--muted);font-size:15px}
+.sources{display:flex;flex-wrap:wrap;gap:10px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:6px 16px;font-size:14px;color:var(--muted)}
+.download{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:32px 26px;text-align:center}
+.download p{color:var(--muted);max-width:560px;margin:10px auto 24px}
+.variants{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+.variants a{color:var(--muted);font-size:14px}
+footer{border-top:1px solid var(--line);padding:28px 0 40px;color:var(--muted);font-size:14px;display:flex;gap:18px;flex-wrap:wrap}
+footer a{color:var(--muted)}
+@media(max-width:560px){header nav a:first-child{display:none}.hero{padding-top:36px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <img src="assets/icon.png" alt="Ikon Literate">
+  <b>LITERATE</b>
+  <nav>
+    <a href="#fitur">Fitur</a>
+    <a href="#unduh">Unduh</a>
+    <a href="https://github.com/KanekiCraynet/literate">GitHub</a>
+  </nav>
+</header>
+
+<div class="hero">
+  <span class="badge">v1.3.14 · Android 7.0+</span>
+  <h1>Novel & komik,<br><span>satu aplikasi baca.</span></h1>
+  <p>Literate mengumpulkan katalog novel, light novel, manga, manhwa, manhua, dan webtoon dari banyak sumber, menerjemahkan chapter ke Bahasa Indonesia, dan menyimpan progres bacamu, online maupun offline.</p>
+  <div class="cta">
+    <a class="btn btn-main" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-armeabi-v7a.apk">Unduh APK</a>
+    <a class="btn btn-ghost" href="https://github.com/KanekiCraynet/literate">Lihat di GitHub</a>
+  </div>
+  <small>Gratis dan open source (Apache-2.0). Tombol di atas untuk HP 32-bit; varian lain di <a href="#unduh">bagian unduh</a>.</small>
+</div>
+
+<section id="fitur">
+  <h2>Dibuat untuk dibaca lama</h2>
+  <p class="sub">Bukan sekadar penampil chapter. Progres, koleksi, dan terjemahan diatur supaya kamu tinggal lanjut membaca.</p>
+  <div class="grid">
+    <div class="card"><h3>Reader novel & komik</h3><p>Chapter menyambung tanpa putus, posisi scroll dipulihkan, font bisa diganti. Progres tercatat per chapter dan seri ditandai selesai saat chapter terakhir tamat.</p></div>
+    <div class="card"><h3>Terjemahan Indonesia</h3><p>Chapter diterjemahkan ke Bahasa Indonesia langsung di perangkat dengan ML Kit, plus jalur cloud untuk hasil instan saat online.</p></div>
+    <div class="card"><h3>Mode offline</h3><p>Unduh chapter novel dan komik ke penyimpanan lokal, baca tanpa koneksi. Folder unduhan bisa kamu pilih sendiri.</p></div>
+    <div class="card"><h3>Koleksi tersinkron</h3><p>Masuk dengan Google atau email untuk menyinkronkan koleksi, progres, dan profil antar perangkat. Tanpa akun pun bisa, mode tamu tetap penuh.</p></div>
+    <div class="card"><h3>Gerak usia 18+</h3><p>Sumber dewasa terkunci sampai tanggal lahir terverifikasi di server. Katalog, pencarian, dan reader menghormati gerbangnya.</p></div>
+    <div class="card"><h3>Update bertanda tangan</h3><p>Aplikasi memeriksa GitHub Releases dan hanya memasang APK yang nama paket dan sertifikat tanda tangannya cocok dengan yang terpasang.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Sumber katalog</h2>
+  <p class="sub">Katalog digabung dari banyak sumber dan diperbarui berkala. Ketersediaan tiap sumber mengikuti situs asalnya.</p>
+  <div class="sources">
+    <span class="chip">KomikIndo</span><span class="chip">Shinigami</span><span class="chip">Kiryuu</span>
+    <span class="chip">Ikiru</span><span class="chip">BacaKomik</span><span class="chip">MangaPill</span>
+    <span class="chip">WeebCentral</span><span class="chip">Webtoons ID</span><span class="chip">Wurmz</span>
+    <span class="chip">SakuraNovel</span><span class="chip">NovelFire</span><span class="chip">Syosetsu</span>
+    <span class="chip">AkashicRecords</span><span class="chip">ZeroKaito</span><span class="chip">Umineko</span>
+  </div>
+</section>
+
+<section id="unduh">
+  <div class="download">
+    <h2>Unduh Literate v1.3.14</h2>
+    <p>Pilih varian sesuai HP kamu. Ragu? Ambil universal, ukurannya lebih besar tapi jalan di semua arsitektur. Semua APK ditandatangani kunci rilis yang sama.</p>
+    <a class="btn btn-main" href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14.apk">APK Universal</a>
+    <div class="variants">
+      <a href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-armeabi-v7a.apk">32-bit (armeabi-v7a)</a>
+      <a href="https://github.com/KanekiCraynet/literate/releases/download/v1.3.14/LITERATE-v1.3.14-arm64-v8a.apk">64-bit (arm64-v8a)</a>
+      <a href="https://github.com/KanekiCraynet/literate/releases/latest">Semua rilis</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>© 2026 Literate · Apache-2.0</span>
+  <a href="privacy.html">Kebijakan Privasi</a>
+  <a href="https://github.com/KanekiCraynet/literate">GitHub</a>
+  <span>Konten berasal dari sumber pihak ketiga; hak cipta milik pemiliknya masing-masing.</span>
+</footer>
+</div>
+</body>
+</html>
