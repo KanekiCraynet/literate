@@ -297,6 +297,14 @@ internal class PendingProgressWrites {
 
     @Synchronized
     fun clear() = entries.clear()
+
+    /** Drop delete markers only; in-flight pushes keep theirs. */
+    @Synchronized
+    fun clearDeletes(): Int {
+        val before = entries.size
+        entries.entries.removeAll { it.value.deleted }
+        return before - entries.size
+    }
 }
 
 /** Avatar and banner update different columns: separate sync keys, so
@@ -347,6 +355,12 @@ object SupabaseSync {
 
     fun clearSyncError() {
         failedWrites.clear()
+        // Dismissing abandons failed deletes: their markers must go
+        // too, or the item stays hidden from every pull with no
+        // retry left to land the delete (Greptile PR #94). The
+        // cloud row may then reappear locally, which is the honest
+        // outcome of abandoning the delete.
+        if (pendingProgress.clearDeletes() > 0) lastProgressSnapshot = ""
         lastSyncError = syncErrors.clear()
     }
 

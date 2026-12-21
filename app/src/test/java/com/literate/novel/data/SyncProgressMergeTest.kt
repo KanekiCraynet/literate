@@ -125,8 +125,14 @@ class SyncProgressMergeTest {
         assertEquals(setOf("a"), pending.idsFor("comic", deleted = false))
         assertTrue(pending.clearIfCurrent("progress:comic:a", generation = 4L))
         assertTrue(pending.idsFor("comic", deleted = false).isEmpty())
-        pending.clear()
+        // Dismissing sync errors abandons failed deletes: delete
+        // markers drop, in-flight push markers stay.
+        pending.mark("progress:comic:z", generation = 5L, deleted = false)
+        assertEquals(1, pending.clearDeletes())
         assertTrue(pending.idsFor("comic", deleted = true).isEmpty())
+        assertEquals(setOf("z"), pending.idsFor("comic", deleted = false))
+        pending.clear()
+        assertTrue(pending.idsFor("comic", deleted = false).isEmpty())
     }
 
     @Test
