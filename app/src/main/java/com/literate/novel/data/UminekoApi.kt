@@ -19,9 +19,7 @@ object UminekoApi {
 
     suspend fun fetchChapters(): List<ChapterItem> = withContext(Dispatchers.IO) {
         val cacheKey = "lp_umineko_chapters"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet("$BASE_URL/")?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "Umineko", "lparchive") }) { httpGet("$BASE_URL/") }
             ?: return@withContext emptyList()
 
         val regex = Regex("""href="((?:https://lparchive\.org/Umineko-no-Naku-Koro-ni/)?Update[^"]+)"[^>]*>([^<]+)<""")
@@ -49,9 +47,7 @@ object UminekoApi {
 
     suspend fun fetchChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
         val cacheKey = "lp_umineko_ch_${chapterUrl.hashCode()}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(chapterUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "id=\"content\"") }) { httpGet(chapterUrl) }
             ?: return@withContext null
 
         val contentStart = html.indexOf("""<div id="content"""")

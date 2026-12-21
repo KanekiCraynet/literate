@@ -98,4 +98,62 @@ class CatalogPaginationTest {
             ComicRepository.shouldReuseCatalog("k", "k", false, fresh, now)
         )
     }
+
+    @Test
+    fun `unlocking age gate changes catalog key so ttl cannot reuse locked catalog`() {
+        val locked = ComicRepository.catalogKey(null, "", "Semua", "Semua", false)
+        val unlocked = ComicRepository.catalogKey(null, "", "Semua", "Semua", true)
+        assertTrue(locked != unlocked)
+        val now = 10_000_000L
+        // Locked catalog succeeded a minute ago; after unlock the
+        // same screen must refetch instead of reusing it.
+        assertFalse(
+            ComicRepository.shouldReuseCatalog(
+                unlocked, locked, true, now - 60_000L, now
+            )
+        )
+        assertTrue(
+            ComicRepository.shouldReuseCatalog(
+                unlocked, unlocked, true, now - 60_000L, now
+            )
+        )
+    }
+
+    @Test
+    fun `adult catalog merge applies only to its own generation while unlocked`() {
+        assertTrue(
+            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "k", true)
+        )
+        // Superseded by a newer reset, a different key, or re-locked
+        // while the slow sources were still fetching.
+        assertFalse(
+            ComicRepository.shouldApplyAdultCatalog(3, 4, "k", "k", true)
+        )
+        assertFalse(
+            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "other", true)
+        )
+        assertFalse(
+            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "k", false)
+        )
+        // Appending adult items dedupes against the fast list.
+        val merge = ComicRepository.mergeCatalogPage(
+            listOf(item("a")), listOf(item("a"), item("nh_1")), reset = false
+        )
+        assertEquals(listOf("a", "nh_1"), merge.items.map { it.id })
+    }
+
+    @Test
+    fun `detail refreshes after ttl instead of never`() {
+        val now = 100_000_000L
+        assertTrue(ComicRepository.shouldRefreshDetail(false, now, now))
+        assertTrue(ComicRepository.shouldRefreshDetail(true, 0L, now))
+        assertFalse(
+            ComicRepository.shouldRefreshDetail(true, now - 60_000L, now)
+        )
+        assertTrue(
+            ComicRepository.shouldRefreshDetail(
+                true, now - ComicRepository.DETAIL_TTL_MS, now
+            )
+        )
+    }
 }

@@ -29,10 +29,13 @@ object FlipHtml5Api {
         val segments = bookPath.split("/")
         if (segments.size != 2 || segments.any { !isPathSafeToken(it) }) return emptyList()
         val cacheKey = "fh5_pages_v1_${bookPath.replace("/", "_")}"
-        val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet("https://online.fliphtml5.com/$bookPath/files/search/search_config.js")?.also {
-                if (it.contains("textForPages")) LiterateCache.putCachedApiResponse(cacheKey, it)
+        val raw = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            it.contains("textForPages")
+        } ?: httpGet("https://online.fliphtml5.com/$bookPath/files/search/search_config.js")?.also {
+            LiterateCache.putValidatedApiResponse(cacheKey, it) { raw ->
+                raw.contains("textForPages")
             }
+        }?.takeIf { it.contains("textForPages") }
             ?: return emptyList()
 
         val eqIdx = raw.indexOf('[')

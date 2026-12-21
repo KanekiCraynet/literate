@@ -59,14 +59,17 @@ object KiryuuApi {
         liveCall
     ).body
 
-    private suspend fun cachedText(cacheKey: String, url: String): String? {
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { return it }
-        val fresh = httpGet(url)
-        if (fresh != null) {
-            LiterateCache.putCachedApiResponse(cacheKey, fresh)
-            return fresh
-        }
-        return LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+    /**
+     * Validated cache: [validate] is the shape the parser needs
+     * (WP JSON array/object, chapter-link HTML). An error payload
+     * with HTTP 200 is neither written nor served fresh/stale.
+     */
+    private suspend fun cachedText(
+        cacheKey: String,
+        url: String,
+        validate: (String) -> Boolean
+    ): String? = LiterateCache.cachedApiResponseSuspend(cacheKey, validate) {
+        httpGet(url)
     }
 
     suspend fun fetchCatalog(
@@ -78,7 +81,7 @@ object KiryuuApi {
         val url = "$API/manga?orderby=modified&order=desc&per_page=24&page=$safePage" +
             "$typeParam&_embed=wp:featuredmedia,wp:term" +
             "&_fields=slug,title,_links,_embedded"
-        val text = cachedText("kiryuu_catalog_$url", url) ?: return@withContext emptyList()
+        val text = cachedText("kiryuu_catalog_$url", url, ProviderPayload::isJsonArray) ?: return@withContext emptyList()
         parseMangaList(text, typeFilter)
     }
 
@@ -90,7 +93,7 @@ object KiryuuApi {
         val typeParam = typeTermId(typeFilter)?.let { "&manga-type=$it" }.orEmpty()
         val url = "$API/manga?search=$enc&per_page=24$typeParam" +
             "&_embed=wp:featuredmedia,wp:term&_fields=slug,title,_links,_embedded"
-        val text = cachedText("kiryuu_search_$url", url) ?: return@withContext emptyList()
+        val text = cachedText("kiryuu_search_$url", url, ProviderPayload::isJsonArray) ?: return@withContext emptyList()
         parseMangaList(text, typeFilter)
     }
 
@@ -99,10 +102,10 @@ object KiryuuApi {
         if (!isPathSafeToken(slug)) return@withContext comic
         val metaUrl = "$API/manga?slug=$slug&_embed=wp:featuredmedia,wp:term" +
             "&_fields=slug,title,content,_links,_embedded"
-        val metaText = cachedText("kiryuu_detail_$slug", metaUrl)
+        val metaText = cachedText("kiryuu_detail_$slug", metaUrl, ProviderPayload::isJsonArray)
         val meta = metaText?.let { parseMangaList(it, comic.type).firstOrNull() }
         val synopsis = metaText?.let { parseSynopsis(it) }.orEmpty()
-        val html = cachedText("kiryuu_chapters_$slug", "$BASE/manga/$slug/")
+        val html = cachedText("kiryuu_chapters_$slug", "$BASE/manga/$slug/") { ProviderPayload.isHtml(it, "/manga/$slug/") }
         val chapters = html?.let { parseChapterLinks(it, slug) }.orEmpty()
         comic.copy(
             title = meta?.title?.ifBlank { comic.title } ?: comic.title,
@@ -122,7 +125,7 @@ object KiryuuApi {
                 return@withContext emptyList()
             }
             val url = "$API/chapter/$postId?_fields=content"
-            val text = cachedText("kiryuu_pages_$postId", url)
+            val text = cachedText("kiryuu_pages_$postId", url) { ProviderPayload.isJsonObjectField(it, "content") }
                 ?: return@withContext emptyList()
             parseChapterImages(text)
         }
