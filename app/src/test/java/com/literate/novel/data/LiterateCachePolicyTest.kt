@@ -149,14 +149,13 @@ class LiterateCachePolicyTest {
         }
     }
 
-    @Test
-    fun `safe local media file stays inside app dirs`() {
+    private fun initFresh(): Context {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         // Robolectric reuses one sandbox for same-config test
         // classes, so another class may have initialised the
         // singleton with its own context; init() then no-ops and
-        // isSafeLocalMediaFile checks that stale context's dirs.
-        // Reset the two fields init() gates on, then init fresh.
+        // checks run against that stale context's dirs. Reset
+        // the two fields init() gates on, then init fresh.
         for (field in listOf("appContext", "rootDir")) {
             LiterateCache::class.java.getDeclaredField(field).apply {
                 isAccessible = true
@@ -164,6 +163,104 @@ class LiterateCachePolicyTest {
             }
         }
         LiterateCache.init(ctx)
+        return ctx
+    }
+
+    @Test
+    fun `api cache roundtrip and removal`() {
+        initFresh()
+        val key = "policy_test_roundtrip"
+        LiterateCache.removeCachedApiResponse(key)
+        assertEquals(null, LiterateCache.getCachedApiResponse(key))
+        LiterateCache.putCachedApiResponse(key, """{"ok":true}""")
+        assertEquals(
+            """{"ok":true}""",
+            LiterateCache.getCachedApiResponse(key)
+        )
+        LiterateCache.removeCachedApiResponse(key)
+        assertEquals(null, LiterateCache.getCachedApiResponse(key))
+    }
+
+    @Test
+    fun `validated cache refuses to store or serve poisoned entries`() {
+        initFresh()
+        val key = "policy_test_validated"
+        val valid: (String) -> Boolean = { it.contains("\"ncode\"") }
+        LiterateCache.removeCachedApiResponse(key)
+        assertFalse(
+            LiterateCache.putValidatedApiResponse(key, "<html>err</html>", valid)
+        )
+        assertEquals(null, LiterateCache.getCachedApiResponse(key))
+        assertTrue(
+            LiterateCache.putValidatedApiResponse(
+                key, """[{"ncode":"n1"}]""", valid
+            )
+        )
+        assertEquals(
+            """[{"ncode":"n1"}]""",
+            LiterateCache.getValidatedApiResponse(key, validate = valid)
+        )
+        // A validator that now rejects the stored shape evicts it
+        // instead of serving it via the stale fallback forever.
+        assertEquals(
+            null,
+            LiterateCache.getValidatedApiResponse(
+                key, allowExpired = true
+            ) { false }
+        )
+        assertEquals(null, LiterateCache.getCachedApiResponse(key))
+    }
+
+    @Test
+    fun `cachedApiResponse fetches once then serves fresh cache`() {
+        initFresh()
+        val key = "policy_test_fetch_once"
+        LiterateCache.removeCachedApiResponse(key)
+        var fetches = 0
+        val fetch = { fetches++; """{"n":$fetches}""" }
+        assertEquals(
+            """{"n":1}""",
+            LiterateCache.cachedApiResponse(key, { true }, fetch)
+        )
+        assertEquals(
+            """{"n":1}""",
+            LiterateCache.cachedApiResponse(key, { true }, fetch)
+        )
+        assertEquals(1, fetches)
+        LiterateCache.removeCachedApiResponse(key)
+    }
+
+    @Test
+    fun `cachedApiResponse never caches or returns invalid fetch`() {
+        initFresh()
+        val key = "policy_test_invalid_fetch"
+        LiterateCache.removeCachedApiResponse(key)
+        assertEquals(
+            null,
+            LiterateCache.cachedApiResponse(key, { false }) { "garbage" }
+        )
+        assertEquals(null, LiterateCache.getCachedApiResponse(key))
+        assertEquals(
+            null,
+            LiterateCache.cachedApiResponse(key, { true }) { null }
+        )
+    }
+
+    @Test
+    fun `formatted cache size carries a unit`() {
+        initFresh()
+        val formatted = LiterateCache.getFormattedCacheSize()
+        assertTrue(
+            formatted,
+            formatted.endsWith(" B") || formatted.endsWith(" KB") ||
+                formatted.endsWith(" MB")
+        )
+        assertTrue(LiterateCache.getTotalDiskCacheBytes() >= 0L)
+    }
+
+    @Test
+    fun `safe local media file stays inside app dirs`() {
+        val ctx = initFresh()
         assertTrue(
             LiterateCache.isSafeLocalMediaFile(File(ctx.filesDir, "cover.jpg"))
         )
