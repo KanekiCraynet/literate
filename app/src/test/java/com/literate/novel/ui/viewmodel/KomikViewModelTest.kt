@@ -34,12 +34,14 @@ class KomikViewModelTest {
 
     private val calls = mutableListOf<LoadCall>()
     private val catalog = MutableStateFlow(KomikCatalogSnapshot())
+    private val gate = MutableStateFlow(0)
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         calls.clear()
         catalog.value = KomikCatalogSnapshot()
+        gate.value = 0
     }
 
     @After
@@ -51,7 +53,8 @@ class KomikViewModelTest {
         loadCatalog = { type, query, genre, status, reset, force ->
             calls += LoadCall(type, query, genre, status, reset, force)
         },
-        catalogChanges = catalog
+        catalogChanges = catalog,
+        gateChanges = gate
     )
 
     @Test
@@ -228,7 +231,8 @@ class KomikViewModelTest {
                 slowCalls += LoadCall(type, query, genre, status, reset, force)
                 delay(500)
             },
-            catalogChanges = catalog
+            catalogChanges = catalog,
+            gateChanges = gate
         )
         dispatcher.scheduler.advanceTimeBy(100)
         dispatcher.scheduler.runCurrent()
@@ -251,5 +255,24 @@ class KomikViewModelTest {
         // Second load-more while the first runs is dropped, not queued.
         assertEquals(2, slowCalls.size)
         assertFalse(slowCalls.last().reset)
+    }
+
+    @Test
+    fun `gate unlock while screen open reloads catalog`() {
+        viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+
+        // Unlock (or lock) with the screen open: reload without
+        // any manual refresh or re-entry.
+        gate.value = 1
+        dispatcher.scheduler.runCurrent()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(
+            listOf(LoadCall(null, "", "Semua", "Semua", true, false)),
+            calls
+        )
     }
 }
