@@ -1726,12 +1726,35 @@ object NovelRepository {
     }
 
     fun applyCloudReadingProgress(progressMap: Map<String, ReadingProgress>) {
+        // Per-item merge, never wholesale replace (21 Dec 2026
+        // review): newer local progress and local-only rows survive
+        // a pull; a cloud row wins only on stamp with no local
+        // write/delete still in flight for that item.
+        val pendingPushIds = SupabaseSync.pendingProgressPushIds("novel")
+        val pendingDeleteIds = SupabaseSync.pendingProgressDeleteIds("novel")
+        val mergedProgress = mergeNovelProgress(
+            savedProgress, progressMap, pendingPushIds, pendingDeleteIds
+        )
+        // Local entry beat a cloud row on stamp but its push is not
+        // in flight (failed, or predates login): re-push so cloud
+        // converges instead of re-litigating every pull.
+        for ((id, cloudProg) in progressMap) {
+            val local = savedProgress[id] ?: continue
+            if (id in pendingPushIds || id in pendingDeleteIds ||
+                local.updatedAtMs <= cloudProg.updatedAtMs
+            ) continue
+            SupabaseSync.pushReadingProgress(
+                "novel", id, local.currentChapter, local.totalChapters,
+                clientUpdatedAtMs = local.updatedAtMs,
+                isConvergenceRepush = true
+            )
+        }
         savedProgress.clear()
-        savedProgress.putAll(progressMap)
+        savedProgress.putAll(mergedProgress)
         GuestStorage.saveReadingProgress(savedProgress)
 
         val existingIds = novels.map { it.id }.toSet()
-        val missingFromLocal = progressMap.entries.mapNotNull { (id, prog) ->
+        val missingFromLocal = mergedProgress.entries.mapNotNull { (id, prog) ->
             if (id in existingIds) return@mapNotNull null
             val fromRemote = remoteNovels.find { it.id == id }
             if (fromRemote != null) {
@@ -1764,10 +1787,10 @@ object NovelRepository {
         }
 
         novels = (novels + missingFromLocal).map { n ->
-            n.copy(readingProgress = progressMap[n.id])
+            n.copy(readingProgress = mergedProgress[n.id])
         }
         remoteNovels = remoteNovels.map { n ->
-            n.copy(readingProgress = progressMap[n.id])
+            n.copy(readingProgress = mergedProgress[n.id])
         }
         refreshFavoriteGenres()
     }
@@ -1933,7 +1956,8 @@ object NovelRepository {
         val newProgress = ReadingProgress(
             currentChapter = clamped,
             totalChapters = target.chapters,
-            lastReadText = "Terakhir dibaca baru saja"
+            lastReadText = "Terakhir dibaca baru saja",
+            updatedAtMs = System.currentTimeMillis()
         )
         val isCompleted = target.status.equals("Completed", ignoreCase = true) ||
             target.status.equals("Tamat", ignoreCase = true)
@@ -1962,7 +1986,10 @@ object NovelRepository {
             novels = novels + updated
             remoteNovels = remoteNovels.map(updater)
         }
-        SupabaseSync.pushReadingProgress("novel", novelId, clamped, target.chapters)
+        SupabaseSync.pushReadingProgress(
+            "novel", novelId, clamped, target.chapters,
+            clientUpdatedAtMs = newProgress.updatedAtMs
+        )
         if (newShelf != null && target.bookshelf != newShelf) {
             SupabaseSync.pushCollectionItem("novel", novelId, target.title, target.coverUrl, newShelf)
         }
@@ -1982,7 +2009,10 @@ object NovelRepository {
         val curCh = prevProg?.currentChapter ?: 0
         if (newTotalChapters > prevTotal || curCh < newTotalChapters) {
             val updatedProg = (prevProg ?: ReadingProgress(curCh.coerceAtLeast(1), newTotalChapters, "Chapter baru tersedia"))
-                .copy(totalChapters = newTotalChapters)
+                .copy(
+                    totalChapters = newTotalChapters,
+                    updatedAtMs = System.currentTimeMillis()
+                )
             savedProgress[novelId] = updatedProg
             savedBookshelves[novelId] = BookshelfType.CURRENTLY_READING
             GuestStorage.saveReadingProgress(savedProgress)
@@ -1994,7 +2024,10 @@ object NovelRepository {
             novels = novels.map(updater)
             remoteNovels = remoteNovels.map(updater)
             SupabaseSync.pushCollectionItem("novel", novelId, target.title, target.coverUrl, BookshelfType.CURRENTLY_READING)
-            SupabaseSync.pushReadingProgress("novel", novelId, updatedProg.currentChapter, newTotalChapters)
+            SupabaseSync.pushReadingProgress(
+                "novel", novelId, updatedProg.currentChapter, newTotalChapters,
+                clientUpdatedAtMs = updatedProg.updatedAtMs
+            )
             refreshFavoriteGenres()
         }
     }

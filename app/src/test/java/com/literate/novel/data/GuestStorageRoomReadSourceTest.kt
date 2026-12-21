@@ -86,4 +86,21 @@ class GuestStorageRoomReadSourceTest {
             GuestStorage.reconcileRoomState<Int>(emptyMap(), emptyMap(), jsonWins = false)
         )
     }
+
+    // Greptile PR #94 P1: the old mirror stamped every novel with
+    // the time of any full-map save; treating those as read times
+    // after upgrade let stale progress beat newer cloud rows.
+    @Test
+    fun `pre-upgrade room stamps are treated as unknown once`() {
+        val room = mapOf(
+            "a" to ReadingProgress(3, 10, "Bab 3", updatedAtMs = 999_999L),
+            "b" to ReadingProgress(1, 5, "Bab 1", updatedAtMs = 888_888L)
+        )
+        val sanitized = GuestStorage.sanitizeLegacyRoomStamps(room, stampsTrusted = false)
+        assertEquals(0L, sanitized.getValue("a").updatedAtMs)
+        assertEquals(0L, sanitized.getValue("b").updatedAtMs)
+        assertEquals(3, sanitized.getValue("a").currentChapter)
+        // Once the one-time flag is set, stamps are real read times.
+        assertEquals(room, GuestStorage.sanitizeLegacyRoomStamps(room, stampsTrusted = true))
+    }
 }

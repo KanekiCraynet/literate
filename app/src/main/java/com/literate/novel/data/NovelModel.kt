@@ -38,7 +38,11 @@ data class ReviewItem(
 data class ReadingProgress(
     val currentChapter: Int,
     val totalChapters: Int,
-    val lastReadText: String
+    val lastReadText: String,
+    /** Client stamp of the last local/cloud write; 0 = legacy/unknown.
+     * Per-item merge compares this against the cloud row's stamp so a
+     * pull never overwrites newer local progress wholesale. */
+    val updatedAtMs: Long = 0L
 ) {
     val percentage: Int
         get() = if (totalChapters > 0) ((currentChapter.toFloat() / totalChapters) * 100).toInt() else 0
