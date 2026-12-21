@@ -24,14 +24,23 @@ internal object ProviderPayload {
      * case-insensitively against HTML payloads only; chapter text
      * may legitimately contain these phrases as dialogue.
      */
-    private val ERROR_PAGE_MARKERS = listOf(
-        "just a moment",
+    // Structural interstitial markers (script/class names) cannot
+    // appear in chapter dialogue, so they match anywhere.
+    private val ERROR_STRUCTURE_MARKERS = listOf(
         "cf-challenge",
         "challenge-platform",
+        "__cf_chl",
+        "ddos-guard"
+    )
+
+    // Prose phrases match only in the document head/title: a valid
+    // chapter whose dialogue says "Just a moment" must not be
+    // rejected (and its cached copy evicted) as an interstitial.
+    private val ERROR_HEAD_MARKERS = listOf(
+        "just a moment",
         "attention required",
         "checking your browser",
         "enable javascript and cookies",
-        "ddos-guard",
         "502 bad gateway",
         "503 service unavailable",
         "504 gateway time-out",
@@ -40,7 +49,11 @@ internal object ProviderPayload {
 
     fun isErrorPage(raw: String): Boolean {
         val lower = raw.lowercase()
-        return ERROR_PAGE_MARKERS.any { lower.contains(it) }
+        if (ERROR_STRUCTURE_MARKERS.any { lower.contains(it) }) return true
+        val headEnd = lower.indexOf("</head>")
+        val head = if (headEnd >= 0) lower.substring(0, headEnd)
+            else lower.take(8192)
+        return ERROR_HEAD_MARKERS.any { head.contains(it) }
     }
 
     /** JSON object carrying at least one of [anyKeys] (any value). */
@@ -54,6 +67,18 @@ internal object ProviderPayload {
     fun isJsonArray(raw: String): Boolean =
         runCatching { JSONArray(raw) }.isSuccess
 
+    /** JSON object where at least one of [anyKeys] holds an array. */
+    fun isJsonArrayField(raw: String, vararg anyKeys: String): Boolean {
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        return anyKeys.any { obj.optJSONArray(it) != null }
+    }
+
+    /** JSON object where at least one of [anyKeys] holds an object. */
+    fun isJsonObjectField(raw: String, vararg anyKeys: String): Boolean {
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        return anyKeys.any { obj.optJSONObject(it) != null }
+    }
+
     /**
      * Sanka Vollerei envelope: success=true plus at least one of
      * [anyKeys]. The fetch layer already rejects success=false, but
@@ -65,6 +90,14 @@ internal object ProviderPayload {
         if (anyKeys.isEmpty()) return true
         return anyKeys.any { obj.has(it) && !obj.isNull(it) }
     }
+
+    /** Sanka envelope whose payload key holds an array. */
+    fun isSankaArray(raw: String, vararg anyKeys: String): Boolean =
+        isSankaJson(raw) && isJsonArrayField(raw, *anyKeys)
+
+    /** Sanka envelope whose payload key holds an object. */
+    fun isSankaObject(raw: String, vararg anyKeys: String): Boolean =
+        isSankaJson(raw) && isJsonObjectField(raw, *anyKeys)
 
     /**
      * Genuine HTML page: document-shaped, not an interstitial, and

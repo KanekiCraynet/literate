@@ -134,7 +134,7 @@ object SearchAliasHelper {
         if (trimmed.length >= 3) {
             val cacheKey = "anilist_manga_alias_${normalize(trimmed)}"
             val jsonRaw = LiterateCache.cachedApiResponse(
-                cacheKey, { ProviderPayload.isJsonObject(it, "data") }
+                cacheKey, { ProviderPayload.isJsonObjectField(it, "data") }
             ) { fetchAniListMangaTitles(trimmed) }
             if (!jsonRaw.isNullOrBlank()) {
                 parseAniListTitles(jsonRaw).forEach { variants.add(it) }

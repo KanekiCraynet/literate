@@ -39,18 +39,18 @@ object BacaKomikApi {
     }
 
     /**
-     * Validated cache: only a Sanka success envelope carrying one of
-     * [anyKeys] is written or served (fresh or stale). An error
+     * Validated cache: only a Sanka success envelope carrying the shape
+     * [validate] accepts is written or served (fresh or stale). An error
      * payload with HTTP 200 used to lock the provider for 24h.
      */
     private fun cachedJson(
         cacheKey: String,
         url: String,
-        vararg anyKeys: String
+        validate: (String) -> Boolean
     ): JSONObject? {
         val raw = LiterateCache.cachedApiResponse(
             cacheKey,
-            { ProviderPayload.isSankaJson(it, *anyKeys) }
+            validate
         ) { httpGetJson(url)?.toString() } ?: return null
         return runCatching { JSONObject(raw) }.getOrNull()
     }
@@ -68,7 +68,7 @@ object BacaKomikApi {
             ComicType.WEBTOON -> "$API_BASE/type/Manhua/$safePage"
             null -> "$API_BASE/latest/$safePage"
         }
-        val json = cachedJson("sanka_bacakomik_$url", url, "komikList", "data") ?: return@withContext emptyList()
+        val json = cachedJson("sanka_bacakomik_$url", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
         parseList(json, typeFilter, status, genre)
     }
 
@@ -80,7 +80,7 @@ object BacaKomikApi {
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_bacakomik_search_$enc", url, "komikList", "data") ?: return@withContext emptyList()
+        val json = cachedJson("sanka_bacakomik_search_$enc", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
         val parsed = parseList(json, typeFilter)
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }
@@ -138,7 +138,7 @@ object BacaKomikApi {
             ?: comic.path.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
             ?: return@withContext comic
         val url = "$API_BASE/detail/$slug"
-        val json = cachedJson("sanka_bacakomik_detail_$slug", url, "detail") ?: return@withContext comic
+        val json = cachedJson("sanka_bacakomik_detail_$slug", url, { ProviderPayload.isSankaObject(it, "detail") }) ?: return@withContext comic
         parseDetail(json, comic)
     }
 
@@ -221,7 +221,7 @@ object BacaKomikApi {
         val slug = chapterUrl.trim().trimEnd('/').substringAfterLast('/')
         if (slug.isBlank()) return@withContext emptyList()
         val url = "$API_BASE/chapter/$slug"
-        val json = cachedJson("sanka_bacakomik_pages_$slug", url, "images")
+        val json = cachedJson("sanka_bacakomik_pages_$slug", url, { ProviderPayload.isSankaArray(it, "images") })
             ?: return@withContext emptyList()
         parseChapterPages(json)
     }

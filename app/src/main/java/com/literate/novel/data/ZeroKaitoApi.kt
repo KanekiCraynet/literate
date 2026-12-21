@@ -223,7 +223,7 @@ object ZeroKaitoApi {
         val core = getCoreCatalog()
         val cacheKey = "zk_labels_v1"
         val raw = LiterateCache.cachedApiResponse(
-            cacheKey, { ProviderPayload.isJsonObject(it, "feed") }
+            cacheKey, { ProviderPayload.isJsonObjectField(it, "feed") }
         ) { httpGet("$BASE_URL/feeds/posts/summary?alt=json&max-results=1") }
             ?: return@withContext core
 
@@ -283,7 +283,7 @@ object ZeroKaitoApi {
         val encLabel = URLEncoder.encode(label, "UTF-8").replace("+", "%20")
         val cacheKey = "zk_ch_v3_${label.hashCode()}"
         LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = false) {
-            ProviderPayload.isJsonObject(it, "items")
+            ProviderPayload.isJsonArrayField(it, "items")
         }?.let { cachedJson ->
             val parsed = parseCachedChapterList(cachedJson)
             if (parsed.first.isNotEmpty()) return@withContext parsed
@@ -291,7 +291,7 @@ object ZeroKaitoApi {
 
         val firstRaw = httpGet("$BASE_URL/feeds/posts/summary/-/$encLabel?alt=json&start-index=1&max-results=150")
             ?: LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
-                ProviderPayload.isJsonObject(it, "items")
+                ProviderPayload.isJsonArrayField(it, "items")
             }?.let {
                 return@withContext parseCachedChapterList(it)
             }
@@ -357,7 +357,7 @@ object ZeroKaitoApi {
                 put("items", cacheArr)
             }
             LiterateCache.putValidatedApiResponse(cacheKey, cacheObj.toString()) {
-                ProviderPayload.isJsonObject(it, "items")
+                ProviderPayload.isJsonArrayField(it, "items")
             }
         }
 

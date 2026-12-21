@@ -786,18 +786,17 @@ object ComicRepository {
                                 key, lastQueryKey, AgeGate.isAdult()
                             )
                         ) return@withLock
-                        val wasEmpty = comics.isEmpty()
                         val merge = mergeCatalogPage(comics, adultItems, reset = false)
                         if (merge.items.size == comics.size) return@withLock
                         registerComics(merge.items)
                         comics = merge.items
-                        if (wasEmpty && reset) {
-                            // Fast sources came back empty and stopped
-                            // pagination; adult items prove the catalog
-                            // is alive, so load-more may continue.
-                            hasMoreCatalog = true
-                            currentPage = pagesToFetch.last()
-                        }
+                        // New adult rows prove pagination is alive
+                        // even when the fast page was empty or
+                        // duplicate-only and stopped it (reset or
+                        // load-more); advance past this page so the
+                        // next append reaches later adult pages.
+                        hasMoreCatalog = true
+                        currentPage = maxOf(currentPage, pagesToFetch.last())
                         if (reset) {
                             lastCatalogAtMs = System.currentTimeMillis()
                             if (cacheable) CatalogCache.store(key, merge.items)

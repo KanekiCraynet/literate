@@ -38,7 +38,7 @@ object ShinigamiApi {
 
         val url = sb.toString()
         val cacheKey = "shinigami_list_$url"
-        val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(url) }
+        val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonArrayField(it, "data") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         parseMangaList(json, typeFilter)
@@ -116,7 +116,7 @@ object ShinigamiApi {
         if (cleanId.isBlank() || !isPathSafeToken(cleanId)) return@withContext null
         val detailUrl = "$API_BASE/manga/detail/$cleanId"
         val detailKey = "shinigami_detail_$cleanId"
-        val detailJson = LiterateCache.cachedApiResponse(detailKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(detailUrl) }
+        val detailJson = LiterateCache.cachedApiResponse(detailKey, { ProviderPayload.isJsonObjectField(it, "data") }) { httpGet(detailUrl) }
             ?: return@withContext null
         try {
             val d = JSONObject(detailJson).optJSONObject("data") ?: return@withContext null
@@ -139,7 +139,7 @@ object ShinigamiApi {
         if (updatedComic.synopsis.isBlank() || updatedComic.genres.isEmpty()) {
             val detailUrl = "$API_BASE/manga/detail/$mangaId"
             val detailKey = "shinigami_detail_$mangaId"
-            val detailJson = LiterateCache.cachedApiResponse(detailKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(detailUrl) }
+            val detailJson = LiterateCache.cachedApiResponse(detailKey, { ProviderPayload.isJsonObjectField(it, "data") }) { httpGet(detailUrl) }
             if (!detailJson.isNullOrBlank()) {
                 runCatching {
                     val d = JSONObject(detailJson).optJSONObject("data")
@@ -167,7 +167,7 @@ object ShinigamiApi {
                 }
             }
             val chKey = "shinigami_ch_${mangaId}_${page}_${cursor.orEmpty()}"
-            val chJson = LiterateCache.cachedApiResponse(chKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(chUrl) }
+            val chJson = LiterateCache.cachedApiResponse(chKey, { ProviderPayload.isJsonArrayField(it, "data") }) { httpGet(chUrl) }
                 ?: break
 
             val root = try { JSONObject(chJson) } catch (_: Throwable) { break }
@@ -219,7 +219,7 @@ object ShinigamiApi {
 
         val url = "$API_BASE/chapter/detail/$chId"
         val cacheKey = "shinigami_pages_$chId"
-        val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(url) }
+        val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonObjectField(it, "data") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         try {

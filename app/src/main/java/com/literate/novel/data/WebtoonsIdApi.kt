@@ -128,7 +128,7 @@ object WebtoonsIdApi {
 
         val epCacheKey = "keiyoushi_webtoons_eps_$titleNo"
         val epUrl = "$MOBILE_BASE/api/v1/webtoon/$titleNo/episodes?pageSize=1000"
-        val epJsonRaw = LiterateCache.cachedApiResponse(epCacheKey, { ProviderPayload.isJsonObject(it, "result") }) { httpGet(epUrl, mobile = true) }
+        val epJsonRaw = LiterateCache.cachedApiResponse(epCacheKey, { ProviderPayload.isJsonObjectField(it, "result") }) { httpGet(epUrl, mobile = true) }
 
         val chapters = ArrayList<ComicChapter>()
         if (!epJsonRaw.isNullOrBlank()) {

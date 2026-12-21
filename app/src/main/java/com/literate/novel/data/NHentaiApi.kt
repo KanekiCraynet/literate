@@ -82,7 +82,7 @@ object NHentaiApi {
 
     suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
         val url = "$API_BASE/galleries?page=${page.coerceAtLeast(1)}"
-        val json = cachedJson("nhentai_$url", url) { ProviderPayload.isJsonObject(it, "result") } ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_$url", url) { ProviderPayload.isJsonArrayField(it, "result") } ?: return@withContext emptyList()
         parseList(json.optJSONArray("result"))
     }
 
@@ -91,7 +91,7 @@ object NHentaiApi {
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8")
         val url = "$API_BASE/search?query=$enc&page=1"
-        val json = cachedJson("nhentai_search_$enc", url) { ProviderPayload.isJsonObject(it, "result") } ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_search_$enc", url) { ProviderPayload.isJsonArrayField(it, "result") } ?: return@withContext emptyList()
         parseList(json.optJSONArray("result"))
     }
 

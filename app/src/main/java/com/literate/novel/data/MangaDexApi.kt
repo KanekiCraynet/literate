@@ -49,7 +49,7 @@ object MangaDexApi {
 
         val url = sb.toString()
         val cacheKey = "mangadex_search_$url"
-        val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(url) }
+        val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonArrayField(it, "data") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         parseMangaList(json)
@@ -147,7 +147,7 @@ object MangaDexApi {
                 "&translatedLanguage[]=id&translatedLanguage[]=en" +
                 "&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica"
             val cacheKey = "mangadex_feed_v2_${mangaId}_$offset"
-            val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonObject(it, "data") }) { httpGet(feedUrl) }
+            val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonArrayField(it, "data") }) { httpGet(feedUrl) }
                 ?: break
 
             val root = try { JSONObject(json) } catch (_: Throwable) { break }

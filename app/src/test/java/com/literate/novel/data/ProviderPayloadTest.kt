@@ -83,4 +83,51 @@ class ProviderPayloadTest {
         assertFalse(ProviderPayload.isText("<!DOCTYPE html><html>error</html>"))
         assertFalse(ProviderPayload.isText("pendek", minLength = 50))
     }
+
+    @Test
+    fun `typed fields reject wrong value types`() {
+        // Key present but wrong type used to cache as an empty result.
+        assertFalse(
+            ProviderPayload.isJsonArrayField(
+                """{"data":"temporarily unavailable"}""", "data"
+            )
+        )
+        assertTrue(ProviderPayload.isJsonArrayField("""{"data":[]}""", "data"))
+        assertFalse(
+            ProviderPayload.isJsonObjectField("""{"data":[1,2]}""", "data")
+        )
+        assertTrue(
+            ProviderPayload.isJsonObjectField("""{"data":{"title":"x"}}""", "data")
+        )
+        assertFalse(
+            ProviderPayload.isSankaArray(
+                """{"success":true,"komikList":"error"}""", "komikList"
+            )
+        )
+        assertTrue(
+            ProviderPayload.isSankaArray(
+                """{"success":true,"komikList":[]}""", "komikList"
+            )
+        )
+        assertFalse(
+            ProviderPayload.isSankaObject(
+                """{"success":true,"detail":[]}""", "detail"
+            )
+        )
+    }
+
+    @Test
+    fun `chapter dialogue is not an interstitial`() {
+        val chapter = "<!DOCTYPE html><html><head><title>Chapter 5</title></head>" +
+            "<body><div id=\"content\">\"Just a moment,\" she said. " +
+            "Attention required, checking your browser, she joked. " +
+            "y".repeat(300) + "</div></body></html>"
+        assertTrue(ProviderPayload.isHtml(chapter, "id=\"content\""))
+        assertFalse(ProviderPayload.isErrorPage(chapter))
+        // Structural challenge markers still reject anywhere.
+        val challenge = "<!DOCTYPE html><html><head><title>x</title></head>" +
+            "<body><div class=\"cf-challenge\">" + "z".repeat(300) +
+            "</div></body></html>"
+        assertTrue(ProviderPayload.isErrorPage(challenge))
+    }
 }

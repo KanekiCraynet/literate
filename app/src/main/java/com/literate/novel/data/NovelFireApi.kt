@@ -410,12 +410,12 @@ object NovelFireApi {
         val apiUrl = "https://you-zitsu.fandom.com/api.php?action=query&titles=${URLEncoder.encode(titles, "UTF-8")}&prop=imageinfo&iiprop=url&format=json"
         val cacheKey = "cote_illust_${volNum}_${neededNums.joinToString("_")}"
         val jsonRaw = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
-            ProviderPayload.isJsonObject(it, "query")
+            ProviderPayload.isJsonObjectField(it, "query")
         } ?: httpGet(apiUrl, FANDOM_HOSTS)?.also {
             LiterateCache.putValidatedApiResponse(cacheKey, it) { raw ->
-                ProviderPayload.isJsonObject(raw, "query")
+                ProviderPayload.isJsonObjectField(raw, "query")
             }
-        }?.takeIf { ProviderPayload.isJsonObject(it, "query") }
+        }?.takeIf { ProviderPayload.isJsonObjectField(it, "query") }
             ?: return paragraphs
 
         val urlByNum = HashMap<Int, String>()

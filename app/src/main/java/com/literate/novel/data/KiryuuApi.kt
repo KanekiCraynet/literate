@@ -125,7 +125,7 @@ object KiryuuApi {
                 return@withContext emptyList()
             }
             val url = "$API/chapter/$postId?_fields=content"
-            val text = cachedText("kiryuu_pages_$postId", url) { ProviderPayload.isJsonObject(it, "content") }
+            val text = cachedText("kiryuu_pages_$postId", url) { ProviderPayload.isJsonObjectField(it, "content") }
                 ?: return@withContext emptyList()
             parseChapterImages(text)
         }
