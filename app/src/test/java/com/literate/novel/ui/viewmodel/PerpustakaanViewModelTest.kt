@@ -137,6 +137,40 @@ class PerpustakaanViewModelTest {
     }
 
     @Test
+    fun `locked age gate hides adult progress and saved comics`() {
+        fun data(adultUnlocked: Boolean) = buildPerpustakaanData(
+            novels = emptyList(),
+            remoteNovels = emptyList(),
+            comicBookshelves = mapOf(
+                "nh_1" to BookshelfType.WANT_TO_READ,
+                "ms_2" to BookshelfType.WANT_TO_READ,
+                "x" to BookshelfType.WANT_TO_READ
+            ),
+            bookmarkedComics = listOf(comic("nh_1"), comic("ms_2"), comic("x")),
+            comicProgress = listOf(
+                progressEntry("nh_1"), progressEntry("ms_2"), progressEntry("y")
+            ),
+            progressComics = listOf(comic("nh_1"), comic("ms_2"), comic("y")),
+            savedOrderKeys = listOf("c_nh_1", "c_x"),
+            adultUnlocked = adultUnlocked
+        )
+        val locked = data(adultUnlocked = false)
+        assertEquals(listOf("y"), locked.comicProgress.map { it.comicId })
+        assertEquals(listOf("c_x"), locked.savedItemMap.keys.toList())
+        assertEquals(listOf("c_x"), locked.orderedKeys)
+        assertEquals(2, locked.collectionCount) // x + y only
+        assertEquals(1, locked.savedCount)
+
+        val unlocked = data(adultUnlocked = true)
+        assertEquals(
+            listOf("nh_1", "ms_2", "y"),
+            unlocked.comicProgress.map { it.comicId }
+        )
+        assertEquals(4, unlocked.collectionCount)
+        assertEquals(3, unlocked.savedCount)
+    }
+
+    @Test
     fun `builder orders unknown saved keys after persisted ones`() {
         val data = sampleData(savedOrderKeys = listOf("n_b", "stale"))
         assertEquals(listOf("n_b", "c_x"), data.orderedKeys)
