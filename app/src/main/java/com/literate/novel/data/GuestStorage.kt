@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class SavedUserReview(
     val novelId: String,
@@ -98,6 +100,12 @@ object GuestStorage {
             }.asCoroutineDispatcher()
     )
 
+    // Serializes Room job bodies across suspension points: the FIFO
+    // dispatcher alone frees its thread while hydration waits in a
+    // DAO call, letting a newer mirror commit before hydration's
+    // older snapshot replaces it. Fair mutex keeps call order.
+    private val roomMutex = Mutex()
+
     // Guards cache + generation updates so hydration cannot pass its
     // generation check and then publish over a concurrent save/clear.
     private val cacheLock = Any()
@@ -178,6 +186,7 @@ object GuestStorage {
         val jsonNovels = loadShelfMap("bookshelves_json")
         val jsonComics = loadShelfMap("comic_bookshelves_json")
         roomScope.launch {
+          roomMutex.withLock {
             try {
                 val db = LiterateDatabase.get(ctx)
                 val legacy = !p.getBoolean("room_read_source_v1", false)
@@ -262,6 +271,7 @@ object GuestStorage {
                 // the next init retries hydration/migration.
                 hydrationQueued = false
             }
+          }
         }
     }
 
@@ -293,6 +303,7 @@ object GuestStorage {
         val ctx = appContext ?: return
         val snapshot = map.toMap()
         roomScope.launch {
+          roomMutex.withLock {
             try {
                 mirrorProgressToRoom(
                     LiterateDatabase.get(ctx).readingProgressDao(), snapshot
@@ -311,6 +322,7 @@ object GuestStorage {
                 // Dirty marker was committed before queueing; the next
                 // hydration reconciles from JSON.
             }
+          }
         }
     }
 
@@ -352,6 +364,7 @@ object GuestStorage {
         val snapshot = map.toMap()
         val dirtyGenKey = "room_bookshelves_dirty_gen_$itemType"
         roomScope.launch {
+          roomMutex.withLock {
             try {
                 mirrorBookshelvesToRoom(
                     LiterateDatabase.get(ctx).bookshelfDao(), itemType, snapshot
@@ -366,6 +379,7 @@ object GuestStorage {
                 // Dirty marker was committed before queueing; the next
                 // hydration reconciles this type from JSON.
             }
+          }
         }
     }
 
