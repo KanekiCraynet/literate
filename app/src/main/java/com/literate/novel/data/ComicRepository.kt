@@ -730,7 +730,8 @@ object ComicRepository {
             comics = comics.map { if (it.id == comicId) loaded else it }
             if (loaded.chapters.isEmpty()) {
                 detailErrors[comicId] =
-                    "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
+                    (if (comicId.startsWith("ms_")) MangaSusukuApi.lastDetailError else null)
+                        ?: "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
             } else {
                 detailErrors.remove(comicId)
             }
