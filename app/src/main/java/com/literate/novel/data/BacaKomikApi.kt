@@ -9,17 +9,22 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
- * KomikIndo via the Sanka Vollerei REST API (JSON), replacing direct HTML
- * scraping of komikindo.ch. Only the endpoints the app needs are used:
- * latest, type, search, detail, chapter. Requests go straight from the
- * user's device, so Sanka's per-IP rate limit (45/min) applies per user;
- * responses are cached locally to stay well under it.
+ * BacaKomik via the Sanka Vollerei REST API (JSON). Only the endpoints
+ * the app needs are used: latest, type, search, detail, chapter.
+ * Requests go straight from the user's device, so Sanka's per-IP rate
+ * limit (45/min) applies per user; responses are cached locally to
+ * stay well under it.
+ *
+ * Payload shapes differ from the KomikIndo endpoints on the same API
+ * (verified live 21 Dec 2026): list items carry "cover", detail is a
+ * top-level "detail" object (status/genres[].title/chapters/synopsis/
+ * cover), and chapter "images" is an array of URL strings.
  */
 object BacaKomikApi {
     private const val API_BASE = "https://www.sankavollerei.web.id/comic/bacakomik"
     private const val SITE_BASE = "https://bacakomik.my"
 
-    // Chapter paths stay komikindo.ch URLs so existing routing in
+    // Chapter paths stay bacakomik.my URLs so existing routing in
     // KeiyoushiComicApi keeps recognising them; the slug is extracted
     // from the URL before calling Sanka.
     val ALLOWED_HOSTS = setOf("bacakomik.my", "www.bacakomik.my", "bacakomik.cx")
@@ -73,7 +78,7 @@ object BacaKomikApi {
             ComicType.WEBTOON -> "$API_BASE/type/Manhua/$safePage"
             null -> "$API_BASE/latest/$safePage"
         }
-        val json = cachedJson("sanka_komikindo_$url", url) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_bacakomik_$url", url) ?: return@withContext emptyList()
         parseList(json, typeFilter, status, genre)
     }
 
@@ -85,12 +90,12 @@ object BacaKomikApi {
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_komikindo_search_$enc", url) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_bacakomik_search_$enc", url) ?: return@withContext emptyList()
         val parsed = parseList(json, typeFilter)
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }
 
-    private fun parseList(
+    internal fun parseList(
         json: JSONObject,
         fallbackType: ComicType?,
         statusHint: String = "Semua",
@@ -120,7 +125,8 @@ object BacaKomikApi {
                     title = title,
                     type = comicType,
                     path = "$SITE_BASE/komik/$slug/",
-                    coverUrl = item.optString("image").ifBlank { item.optString("img") },
+                    coverUrl = item.optString("cover").ifBlank { item.optString("image") }
+                        .ifBlank { item.optString("img") },
                     status = when (statusHint) {
                         "Tamat", "Completed" -> "Completed"
                         else -> "Ongoing"
@@ -142,11 +148,15 @@ object BacaKomikApi {
             ?: comic.path.trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
             ?: return@withContext comic
         val url = "$API_BASE/detail/$slug"
-        val json = cachedJson("sanka_komikindo_detail_$slug", url) ?: return@withContext comic
-        val data = json.optJSONObject("data") ?: return@withContext comic
+        val json = cachedJson("sanka_bacakomik_detail_$slug", url) ?: return@withContext comic
+        parseDetail(json, comic)
+    }
 
-        val detail = data.optJSONObject("detail")
-        val rawStatus = detail?.optString("status").orEmpty()
+    internal fun parseDetail(json: JSONObject, comic: ComicItem): ComicItem {
+        // Actual shape: top-level "detail" object, not "data".
+        val detail = json.optJSONObject("detail") ?: return comic
+
+        val rawStatus = detail.optString("status")
         val resolvedStatus = when {
             rawStatus.contains("Berjalan", ignoreCase = true) ||
                 rawStatus.contains("Ongoing", ignoreCase = true) -> "Ongoing"
@@ -155,27 +165,38 @@ object BacaKomikApi {
             else -> comic.status
         }
 
-        val genresArray = data.optJSONArray("genres")
+        val genresArray = detail.optJSONArray("genres")
         val parsedGenres = ArrayList<String>()
         if (genresArray != null) {
             for (i in 0 until genresArray.length()) {
-                val name = genresArray.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                val genre = genresArray.optJSONObject(i)
+                val name = genre?.optString("title")?.trim()
+                    ?.ifBlank { genre.optString("name").trim() }.orEmpty()
                 if (name.isNotBlank() && name !in parsedGenres) parsedGenres.add(name)
             }
         }
 
+        // Chapter "slug" is a malformed URL ("https:/bacakomik.cx/<slug>/")
+        // and "title" is often empty, so derive both from the last segment.
+        val chapterNumRegex = Regex("""-chapter-(\d+(?:\.\d+)?)""")
         val numRegex = Regex("""(\d+(?:\.\d+)?)""")
-        val chaptersArray = data.optJSONArray("chapters")
+        val chaptersArray = detail.optJSONArray("chapters")
         val rawChapters = ArrayList<Triple<String, String, Double>>()
         if (chaptersArray != null) {
             val seenSlugs = HashSet<String>()
             for (i in 0 until chaptersArray.length()) {
                 val ch = chaptersArray.optJSONObject(i) ?: continue
-                val chSlug = ch.optString("slug").trim()
+                val chSlug = ch.optString("slug").trim().trimEnd('/')
+                    .substringAfterLast('/')
                 if (chSlug.isBlank() || !seenSlugs.add(chSlug)) continue
-                val chTitle = ch.optString("title").replace(Regex("\\s+"), " ").trim()
-                val num = (numRegex.find(chTitle) ?: numRegex.find(chSlug.substringAfterLast("-chapter-")))
+                val num = (chapterNumRegex.find(chSlug)
+                    ?: numRegex.find(ch.optString("title")))
                     ?.groupValues?.get(1)?.toDoubleOrNull() ?: Double.MAX_VALUE
+                val rawTitle = ch.optString("title").replace(Regex("\\s+"), " ").trim()
+                val chTitle = rawTitle.ifBlank {
+                    if (num == Double.MAX_VALUE) chSlug
+                    else "Chapter ${formatChapterNumber(num)}"
+                }
                 rawChapters.add(Triple(chSlug, chTitle, num))
             }
         }
@@ -188,29 +209,42 @@ object BacaKomikApi {
             )
         }
 
-        comic.copy(
-            coverUrl = data.optString("image").takeIf { it.startsWith("http") } ?: comic.coverUrl,
+        val synopsis = detail.optString("synopsis")
+            .ifBlank { detail.optString("description") }
+            .replace(Regex("\\s+"), " ").trim()
+        return comic.copy(
+            coverUrl = detail.optString("cover").takeIf { it.startsWith("http") }
+                ?: detail.optString("image").takeIf { it.startsWith("http") }
+                ?: comic.coverUrl,
             status = resolvedStatus,
             genres = parsedGenres.ifEmpty { comic.genres },
-            synopsis = data.optString("description").replace(Regex("\\s+"), " ").trim(),
+            synopsis = synopsis.ifBlank { comic.synopsis },
             chapters = chapters.ifEmpty { comic.chapters }
         )
     }
 
+    private fun formatChapterNumber(num: Double): String =
+        if (num % 1.0 == 0.0) num.toLong().toString() else num.toString()
+
     suspend fun fetchChapterPages(chapterUrl: String): List<String> = withContext(Dispatchers.IO) {
-        // Accept a full komikindo URL (existing callers) or a bare slug.
+        // Accept a full bacakomik URL (existing callers) or a bare slug.
         val slug = chapterUrl.trim().trimEnd('/').substringAfterLast('/')
         if (slug.isBlank()) return@withContext emptyList()
         val url = "$API_BASE/chapter/$slug"
-        val json = cachedJson("sanka_komikindo_pages_$slug", url)
+        val json = cachedJson("sanka_bacakomik_pages_$slug", url)
             ?: return@withContext emptyList()
-        val images = json.optJSONObject("data")?.optJSONArray("images")
-            ?: return@withContext emptyList()
+        parseChapterPages(json)
+    }
+
+    internal fun parseChapterPages(json: JSONObject): List<String> {
+        // Actual shape: top-level "images" array of URL strings.
+        val images = json.optJSONArray("images") ?: return emptyList()
         val result = ArrayList<String>()
         for (i in 0 until images.length()) {
-            val imgUrl = images.optJSONObject(i)?.optString("url")?.trim().orEmpty()
+            val imgUrl = images.optString(i).trim()
+                .ifBlank { images.optJSONObject(i)?.optString("url")?.trim().orEmpty() }
             if (imgUrl.startsWith("http") && imgUrl !in result) result.add(imgUrl)
         }
-        result
+        return result
     }
 }
