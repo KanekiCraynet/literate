@@ -2027,13 +2027,19 @@ object SupabaseSync {
             for ((i, row) in rows.withIndex()) {
                 val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
-                val itemId = obj.optString("item_id", "")
-                val title = obj.optString("title", "")
-                val coverUrl = obj.optString("cover_url", "")
+                val itemId = PullFieldCaps.itemIdOrNull(
+                    obj.optString("item_id", "")
+                ) ?: continue
+                val title = PullFieldCaps.title(
+                    obj.optString("title", "")
+                )
+                val coverUrl = PullFieldCaps.coverUrl(
+                    obj.optString("cover_url", "")
+                )
                 val sortOrder = obj.optInt("sort_order", i)
                 val shelfStr = obj.optString("bookshelf", "").trim()
                 val shelf = BookshelfType.entries.find { it.name == shelfStr }
-                if (itemId.isBlank() || shelf == null) continue
+                if (shelf == null) continue
 
                 snapshotBuilder.append(itemType).append('|')
                     .append(itemId).append('|')
@@ -2152,10 +2158,11 @@ object SupabaseSync {
             for (row in rows) {
                 val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
-                val itemId = obj.optString("item_id", "")
+                val itemId = PullFieldCaps.itemIdOrNull(
+                    obj.optString("item_id", "")
+                ) ?: continue
                 val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
                 val totCh = obj.optInt("total_chapters", 1).coerceAtLeast(curCh)
-                if (itemId.isBlank()) continue
                 // Client version stamp (last_read_at, written by
                 // pushReadingProgress); legacy rows only carry the
                 // server updated_at. Stamping entries with now()
