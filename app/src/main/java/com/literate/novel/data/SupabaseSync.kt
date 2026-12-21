@@ -91,6 +91,29 @@ internal object PullPagination {
     }
 }
 
+/**
+ * Field caps for pulled rows, mirroring the server size-cap
+ * constraints. A legacy oversized row (written before the caps,
+ * or by another client) must not drag megabytes of title/cover
+ * into local storage on every pull: title truncates to the cap,
+ * an over-cap cover URL is dropped, and an over-cap item_id
+ * makes the row unkeyable so the caller skips it (21 Dec 2026
+ * re-check).
+ */
+internal object PullFieldCaps {
+    const val MAX_ITEM_ID_LENGTH = 512
+    const val MAX_TITLE_LENGTH = 1000
+    const val MAX_COVER_URL_LENGTH = 4096
+
+    fun itemIdOrNull(raw: String): String? =
+        raw.takeIf { it.isNotBlank() && it.length <= MAX_ITEM_ID_LENGTH }
+
+    fun title(raw: String): String = raw.take(MAX_TITLE_LENGTH)
+
+    fun coverUrl(raw: String): String =
+        if (raw.length <= MAX_COVER_URL_LENGTH) raw else ""
+}
+
 /** Mirrors the profiles name/display_name cap in the size-cap
  * migration, so signup fails with a readable message instead of a
  * database error from the provisioning trigger. */
@@ -2418,13 +2441,19 @@ object SupabaseSync {
             for ((i, row) in rows.withIndex()) {
                 val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
-                val itemId = obj.optString("item_id", "")
-                val title = obj.optString("title", "")
-                val coverUrl = obj.optString("cover_url", "")
+                val itemId = PullFieldCaps.itemIdOrNull(
+                    obj.optString("item_id", "")
+                ) ?: continue
+                val title = PullFieldCaps.title(
+                    obj.optString("title", "")
+                )
+                val coverUrl = PullFieldCaps.coverUrl(
+                    obj.optString("cover_url", "")
+                )
                 val sortOrder = obj.optInt("sort_order", i)
                 val shelfStr = obj.optString("bookshelf", "").trim()
                 val shelf = BookshelfType.entries.find { it.name == shelfStr }
-                if (itemId.isBlank() || shelf == null) continue
+                if (shelf == null) continue
 
                 snapshotBuilder.append(itemType).append('|')
                     .append(itemId).append('|')
@@ -2543,10 +2572,11 @@ object SupabaseSync {
             for (row in rows) {
                 val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
-                val itemId = obj.optString("item_id", "")
+                val itemId = PullFieldCaps.itemIdOrNull(
+                    obj.optString("item_id", "")
+                ) ?: continue
                 val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
                 val totCh = obj.optInt("total_chapters", 1).coerceAtLeast(curCh)
-                if (itemId.isBlank()) continue
                 // Client version stamp (last_read_at, written by
                 // pushReadingProgress); legacy rows only carry the
                 // server updated_at. Stamping entries with now()

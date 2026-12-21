@@ -15,17 +15,20 @@ import java.io.File
  */
 class MigrationContractTest {
 
-    private fun migrationSql(): String {
+    private fun migrationSql(
+        name: String =
+            "20261221000000_reconcile_client_schema.sql"
+    ): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {
             val candidate = File(
                 dir,
-                "supabase/migrations/20261221000000_reconcile_client_schema.sql"
+                "supabase/migrations/$name"
             )
             if (candidate.isFile) return candidate.readText()
             dir = dir.parentFile
         }
-        fail("reconciliation migration not found above ${System.getProperty("user.dir")}")
+        fail("migration $name not found above ${System.getProperty("user.dir")}")
         return ""
     }
 
@@ -104,5 +107,23 @@ class MigrationContractTest {
         assertTrue(sql.contains("drop policy if exists"))
         assertTrue(sql.contains("on conflict (id) do update"))
         assertTrue(sql.contains("create table if not exists public.username_login_throttle"))
+    }
+
+    @Test
+    fun `validate caps migration cleans validates and caps rows`() {
+        val sql = migrationSql(
+            "20261221030000_validate_caps_row_limits.sql"
+        )
+        // Legacy oversized rows cleaned, then constraints validated.
+        assertTrue(sql.contains("validate constraint"))
+        assertTrue(sql.contains("profiles_avatar_url_size"))
+        assertTrue(sql.contains("catalog_cache_payload_size"))
+        assertTrue(sql.contains("delete from public.catalog_cache"))
+        // Per-user row caps matching the client pull MAX_ROWS,
+        // with re-upsert of an existing row allowed at the cap.
+        assertTrue(sql.contains("collections_row_cap"))
+        assertTrue(sql.contains("reading_progress_row_cap"))
+        assertTrue(sql.contains("limit 10000"))
+        assertTrue(sql.contains("catalog_cache_prune_expired"))
     }
 }

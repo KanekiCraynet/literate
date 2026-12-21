@@ -114,4 +114,32 @@ class PullPaginationTest {
         assertNull(fullNameError(emoji.repeat(MAX_FULL_NAME_LENGTH)))
         assertNotNull(fullNameError(emoji.repeat(MAX_FULL_NAME_LENGTH + 1)))
     }
+
+    @Test
+    fun `pull field caps bound legacy oversized rows`() {
+        assertEquals("ky_x", PullFieldCaps.itemIdOrNull("ky_x"))
+        assertNull(PullFieldCaps.itemIdOrNull(""))
+        assertNull(
+            PullFieldCaps.itemIdOrNull(
+                "x".repeat(PullFieldCaps.MAX_ITEM_ID_LENGTH + 1)
+            )
+        )
+        assertEquals(
+            PullFieldCaps.MAX_TITLE_LENGTH,
+            PullFieldCaps.title(
+                "t".repeat(PullFieldCaps.MAX_TITLE_LENGTH + 500)
+            ).length
+        )
+        assertEquals(
+            "https://example.com/c.jpg",
+            PullFieldCaps.coverUrl("https://example.com/c.jpg")
+        )
+        assertEquals(
+            "",
+            PullFieldCaps.coverUrl(
+                "https://example.com/" +
+                    "c".repeat(PullFieldCaps.MAX_COVER_URL_LENGTH)
+            )
+        )
+    }
 }
