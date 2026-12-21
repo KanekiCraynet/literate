@@ -2,6 +2,7 @@ package com.literate.novel
 
 import android.app.Application
 import android.content.Context
+import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.data.CrashReporter
 
 /**
@@ -13,5 +14,6 @@ class LiterateApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         CrashReporter.install(base)
+        ResilientHttp.init(base)
     }
 }

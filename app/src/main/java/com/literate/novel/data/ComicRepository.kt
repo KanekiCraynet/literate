@@ -993,6 +993,8 @@ object ComicRepository {
             if (loaded.chapters.isEmpty()) {
                 detailErrors[comicId] =
                     (if (comicId.startsWith("ms_")) MangaSusukuApi.lastDetailError else null)
+                        ?: com.literate.novel.core.network.ResilientHttp
+                            .recentFailureDescription("sumber chapter")
                         ?: "Chapter gagal dimuat. Periksa koneksi atau DNS, lalu coba lagi."
             } else {
                 detailErrors.remove(comicId)

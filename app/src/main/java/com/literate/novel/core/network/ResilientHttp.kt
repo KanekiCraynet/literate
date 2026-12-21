@@ -1,5 +1,9 @@
 package com.literate.novel.core.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -11,10 +15,17 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
 
-enum class FetchFailure { DNS, TLS, TIMEOUT, HTTP, BLOCK_PAGE, NETWORK, EMPTY }
+enum class FetchFailure { DNS, PRIVATE_DNS, CAPTIVE_PORTAL, TLS, TIMEOUT, HTTP, BLOCK_PAGE, NETWORK, EMPTY }
 
 data class FetchResult(
     val body: String?,
@@ -25,13 +36,15 @@ data class FetchResult(
 ) {
     val ok: Boolean get() = body != null && failure == null
     fun describe(source: String): String = when (failure) {
-        FetchFailure.DNS -> "DNS gagal menyelesaikan host $source. Periksa koneksi atau DNS, lalu coba lagi."
-        FetchFailure.TLS -> "Koneksi aman ke $source gagal (TLS). Coba lagi nanti."
-        FetchFailure.TIMEOUT -> "$source tidak menjawab tepat waktu. Coba lagi."
-        FetchFailure.HTTP -> "$source mengembalikan error HTTP $httpCode. Coba lagi nanti."
-        FetchFailure.BLOCK_PAGE -> "$source mengembalikan halaman blokir, bukan data. Jaringan mungkin memblokir sumber ini."
-        FetchFailure.EMPTY -> "$source menjawab tanpa data chapter."
-        else -> "Chapter gagal dimuat dari $source. Periksa koneksi, lalu coba lagi."
+        FetchFailure.DNS -> "Tahap DNS gagal untuk $source. Periksa koneksi atau DNS, lalu coba lagi."
+        FetchFailure.PRIVATE_DNS -> "Tahap DNS gagal untuk $source. Private DNS aktif dihormati, jadi fallback publik tidak dipakai. Periksa hostname Private DNS atau coba jaringan lain."
+        FetchFailure.CAPTIVE_PORTAL -> "Jaringan meminta masuk captive portal sebelum $source bisa diakses. Selesaikan login Wi-Fi, lalu coba lagi."
+        FetchFailure.TLS -> "Tahap TLS ke $source gagal. Jaringan mungkin memblokir koneksi aman ini; coba lagi atau ganti jaringan."
+        FetchFailure.TIMEOUT -> "Tahap koneksi ke $source melewati batas waktu. Coba lagi."
+        FetchFailure.HTTP -> "Tahap HTTP: $source mengembalikan error $httpCode. Coba lagi nanti."
+        FetchFailure.BLOCK_PAGE -> "Tahap HTTP: $source mengembalikan halaman blokir, bukan data. Jaringan mungkin memblokir sumber ini."
+        FetchFailure.EMPTY -> "Tahap data: $source menjawab tanpa data chapter."
+        else -> "Tahap jaringan ke $source gagal. Periksa koneksi, lalu coba lagi."
     }
 }
 
@@ -42,20 +55,143 @@ data class FetchResult(
  * allowlist on every redirect hop; private hosts stay blocked.
  */
 object ResilientHttp {
-    private val doh: Dns by lazy {
-        val bootstrap = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .build()
-        DnsOverHttps.Builder()
-            .client(bootstrap)
-            .url(okhttp3.HttpUrl.Builder().scheme("https").host("cloudflare-dns.com")
-                .addPathSegment("dns-query").build())
-            .bootstrapDnsHosts(
-                InetAddress.getByName("1.1.1.1"),
-                InetAddress.getByName("1.0.0.1")
+    internal data class NetworkEnvironment(
+        val privateDnsActive: Boolean = false,
+        val privateDnsServerName: String? = null,
+        val captivePortal: Boolean = false,
+        val validated: Boolean = true
+    ) {
+        // Android reports strict Private DNS with a configured server
+        // name and opportunistic mode without one. Either is an
+        // explicit user/platform DNS choice: public DoH must not
+        // bypass it.
+        val privateDnsStrict: Boolean get() = privateDnsActive && !privateDnsServerName.isNullOrBlank()
+        val usePublicDoh: Boolean get() = !privateDnsActive
+        val needsCaptiveSignIn: Boolean get() = captivePortal && !validated
+    }
+
+    @Volatile private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    internal fun currentEnvironment(): NetworkEnvironment {
+        val ctx = appContext ?: return NetworkEnvironment()
+        return try {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+                ?: return NetworkEnvironment()
+            val network = cm.activeNetwork ?: return NetworkEnvironment()
+            val caps = cm.getNetworkCapabilities(network)
+            val props = cm.getLinkProperties(network)
+            val privateDnsActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                props?.isPrivateDnsActive == true
+            } else false
+            val privateDnsName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                props?.privateDnsServerName
+            } else null
+            NetworkEnvironment(
+                privateDnsActive = privateDnsActive,
+                privateDnsServerName = privateDnsName,
+                captivePortal = caps?.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL
+                ) == true,
+                validated = caps?.hasCapability(
+                    NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                ) == true
             )
+        } catch (_: Exception) {
+            NetworkEnvironment()
+        }
+    }
+
+    private fun dohResolver(host: String, vararg bootstrapIps: String): Dns {
+        val bootstrap = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(3, TimeUnit.SECONDS)
             .build()
+        return DnsOverHttps.Builder()
+            .client(bootstrap)
+            .url(okhttp3.HttpUrl.Builder().scheme("https").host(host)
+                .addPathSegment("dns-query").build())
+            .bootstrapDnsHosts(*bootstrapIps.map { InetAddress.getByName(it) }.toTypedArray())
+            .build()
+    }
+
+    // Three independent operators so one blocked DoH endpoint is not
+    // a single point of failure. Bootstrap IPs avoid resolving the
+    // DoH hostname through the possibly hijacked system resolver.
+    private val dohResolvers: List<Dns> by lazy {
+        listOf(
+            dohResolver("cloudflare-dns.com", "1.1.1.1", "1.0.0.1"),
+            dohResolver("dns.google", "8.8.8.8", "8.8.4.4"),
+            dohResolver("dns.quad9.net", "9.9.9.9", "149.112.112.112")
+        )
+    }
+
+    internal data class LastFailure(
+        val failure: FetchFailure,
+        val host: String,
+        val atMs: Long
+    )
+
+    @Volatile var lastFailure: LastFailure? = null
+        private set
+
+    private val privateDnsBlockedHosts =
+        java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    internal fun recordFailure(failure: FetchFailure, url: String) {
+        val host = try { java.net.URL(url).host.orEmpty() } catch (_: Exception) { "" }
+        lastFailure = LastFailure(failure, host, System.currentTimeMillis())
+    }
+
+    internal fun recentFailureDescription(source: String, maxAgeMs: Long = 60_000): String? {
+        val last = lastFailure ?: return null
+        if (System.currentTimeMillis() - last.atMs > maxAgeMs) return null
+        return FetchResult(null, failure = last.failure).describe(source)
+    }
+
+    internal fun failureFor(url: String, e: IOException): FetchFailure {
+        if (e is UnknownHostException) {
+            val host = try { java.net.URL(url).host.orEmpty() } catch (_: Exception) { "" }
+            val blockedAt = privateDnsBlockedHosts[host]
+            if (blockedAt != null && System.currentTimeMillis() - blockedAt < 30_000) {
+                return FetchFailure.PRIVATE_DNS
+            }
+            if (currentEnvironment().needsCaptiveSignIn) {
+                return FetchFailure.CAPTIVE_PORTAL
+            }
+        }
+        return classify(e)
+    }
+
+    private val dnsExecutor = ThreadPoolExecutor(
+        4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32),
+        { r -> Thread(r, "literate-dns").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+
+    private fun <T> withDeadline(deadlineNanos: Long, block: () -> T): T {
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+        if (remainingMs <= 0) throw UnknownHostException("DNS deadline exceeded")
+        val future: Future<T> = try {
+            dnsExecutor.submit(Callable { block() })
+        } catch (_: Exception) {
+            throw UnknownHostException("DNS executor saturated")
+        }
+        return try {
+            future.get(remainingMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            future.cancel(true)
+            throw UnknownHostException("DNS deadline exceeded")
+        } catch (e: ExecutionException) {
+            throw (e.cause as? Exception) ?: UnknownHostException("DNS lookup failed")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw UnknownHostException("DNS lookup interrupted")
+        }
     }
 
     internal fun isPublicAddress(addr: InetAddress): Boolean {
@@ -92,25 +228,62 @@ object ResilientHttp {
         }
     }
 
-    /** System DNS first, DoH when it fails; private answers are dropped
-     *  either way so a blocked/rebinding resolver cannot steer the
-     *  allowlisted host to a local address. */
+    /** System DNS first, then each public DoH operator in turn when
+     *  system resolution fails. Private answers are dropped either
+     *  way so a blocked/rebinding resolver cannot steer an
+     *  allowlisted host to a local address. When Private DNS is
+     *  active (strict or opportunistic) public DoH is not used at
+     *  all: the platform resolver already carries the user's DNS
+     *  choice. The whole system+DoH sequence shares one deadline. */
     internal fun lookupPublic(
         hostname: String,
         system: (String) -> List<InetAddress>,
         dohLookup: (String) -> List<InetAddress>
+    ): List<InetAddress> = lookupPublic(
+        hostname, system, listOf(dohLookup), allowPublicDoh = true
+    )
+
+    internal fun lookupPublic(
+        hostname: String,
+        system: (String) -> List<InetAddress>,
+        dohLookups: List<(String) -> List<InetAddress>>,
+        allowPublicDoh: Boolean,
+        deadlineMs: Long = 8_000
     ): List<InetAddress> {
-        val systemResult = try { system(hostname) } catch (e: UnknownHostException) { emptyList() }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs)
+        val systemResult = try {
+            withDeadline(deadline) { system(hostname) }
+        } catch (_: UnknownHostException) {
+            emptyList()
+        }
         val public = systemResult.filter { isPublicAddress(it) }
         if (public.isNotEmpty()) return public
-        val dohResult = dohLookup(hostname).filter { isPublicAddress(it) }
-        if (dohResult.isEmpty()) throw UnknownHostException(hostname)
-        return dohResult
+        if (!allowPublicDoh) {
+            privateDnsBlockedHosts[hostname] = System.currentTimeMillis()
+            throw UnknownHostException(hostname)
+        }
+        for (dohLookup in dohLookups) {
+            if (System.nanoTime() >= deadline) break
+            val dohResult = try {
+                withDeadline(deadline) { dohLookup(hostname) }
+            } catch (_: Exception) {
+                emptyList()
+            }.filter { isPublicAddress(it) }
+            if (dohResult.isNotEmpty()) return dohResult
+        }
+        throw UnknownHostException(hostname)
     }
 
     internal val fallbackDns = object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> =
-            lookupPublic(hostname, { Dns.SYSTEM.lookup(it) }, { doh.lookup(it) })
+        override fun lookup(hostname: String): List<InetAddress> {
+            val env = currentEnvironment()
+            return lookupPublic(
+                hostname,
+                { Dns.SYSTEM.lookup(it) },
+                dohResolvers.map { resolver -> { h: String -> resolver.lookup(h) } },
+                allowPublicDoh = env.usePublicDoh
+            )
+        }
     }
 
     /** Allowlist + https + literal-IP check only. Hostnames are NOT
@@ -229,7 +402,12 @@ object ResilientHttp {
         allowedHosts: Set<String>,
         headers: Map<String, String> = emptyMap(),
         liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null
-    ): FetchResult = withRetry { _ ->
+    ): FetchResult {
+        if (currentEnvironment().needsCaptiveSignIn) {
+            recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
+            return FetchResult(null, failure = FetchFailure.CAPTIVE_PORTAL, finalUrl = url)
+        }
+        return withRetry { _ ->
         var current = url
         var hops = 0
         while (true) {
@@ -247,7 +425,9 @@ object ResilientHttp {
                 liveCall?.set(call)
                 call.execute()
             } catch (e: IOException) {
-                return@withRetry FetchResult(null, failure = classify(e), finalUrl = current)
+                val failure = failureFor(current, e)
+                recordFailure(failure, current)
+                return@withRetry FetchResult(null, failure = failure, finalUrl = current)
             }
             response.use { resp ->
                 if (resp.code in 300..399) {
@@ -281,12 +461,15 @@ object ResilientHttp {
                     return@withRetry FetchResult(null, resp.code, classify(e), current)
                 }
                 if (resp.code !in 200..299) {
+                    recordFailure(FetchFailure.HTTP, current)
                     return@withRetry FetchResult(null, resp.code, FetchFailure.HTTP, current)
                 }
                 if (body.isNullOrBlank()) {
+                    recordFailure(FetchFailure.EMPTY, current)
                     return@withRetry FetchResult(null, resp.code, FetchFailure.EMPTY, current)
                 }
                 if (looksLikeBlockPage(body)) {
+                    recordFailure(FetchFailure.BLOCK_PAGE, current)
                     return@withRetry FetchResult(null, resp.code, FetchFailure.BLOCK_PAGE, current)
                 }
                 return@withRetry FetchResult(body, resp.code, null, current, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
@@ -294,6 +477,7 @@ object ResilientHttp {
         }
         @Suppress("UNREACHABLE_CODE")
         FetchResult(null, failure = FetchFailure.NETWORK)
+        }
     }
 
     /** Binary variant for image CDNs on an allowlisted host: same DoH
@@ -302,6 +486,10 @@ object ResilientHttp {
     /** POST variant (JSON body) with the same DoH fallback; no retry,
      *  the caller decides whether repeating the POST is safe. */
     fun postText(url: String, allowedHosts: Set<String>, jsonBody: String, headers: Map<String, String> = emptyMap()): FetchResult {
+        if (currentEnvironment().needsCaptiveSignIn) {
+            recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
+            return FetchResult(null, failure = FetchFailure.CAPTIVE_PORTAL, finalUrl = url)
+        }
         if (!isAllowedUrl(url, allowedHosts)) return FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = url)
         val response = try {
             client.newCall(
@@ -313,7 +501,9 @@ object ResilientHttp {
                     .build()
             ).execute()
         } catch (e: IOException) {
-            return FetchResult(null, failure = classify(e), finalUrl = url)
+            val failure = failureFor(url, e)
+            recordFailure(failure, url)
+            return FetchResult(null, failure = failure, finalUrl = url)
         }
         return response.use { resp ->
             val body = try {
@@ -402,6 +592,11 @@ object ResilientHttp {
         registerCall: ((Call) -> Unit)?,
         isUrlAllowed: (String) -> Boolean
     ): ByteArray? {
+        if (currentEnvironment().needsCaptiveSignIn) {
+            lastBytesFailure = "CAPTIVE_PORTAL"
+            recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
+            return null
+        }
         repeat(2) { attempt ->
             if (isCancelled()) return null
             var current = url
@@ -420,7 +615,9 @@ object ResilientHttp {
                 val response = try {
                     call.execute()
                 } catch (e: IOException) {
-                    lastBytesFailure = "${classify(e)} ${e.javaClass.simpleName}"
+                    val failure = failureFor(current, e)
+                    lastBytesFailure = "$failure ${e.javaClass.simpleName}"
+                    recordFailure(failure, current)
                     break
                 }
                 var redirected = false
@@ -437,6 +634,7 @@ object ResilientHttp {
                     }
                     if (resp.code !in 200..299) {
                         lastBytesFailure = "HTTP ${resp.code}"
+                        recordFailure(FetchFailure.HTTP, current)
                         return@use null
                     }
                     try {
