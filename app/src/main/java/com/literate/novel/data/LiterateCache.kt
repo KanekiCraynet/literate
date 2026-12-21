@@ -47,6 +47,7 @@ object LiterateCache {
             MAX_STALE_MS
         }
 
+    /**
      * Detail payloads (chapter lists) refresh on the detail TTL,
      * not the 24h catalog TTL: ComicRepository re-checks detail
      * after 6h, but the provider cache underneath used to serve
