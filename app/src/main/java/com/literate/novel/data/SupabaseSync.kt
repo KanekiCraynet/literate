@@ -80,27 +80,46 @@ internal class SyncErrorTracker {
  * settings / shelf / progress write was never sent again and its error
  * key could never clear. Each push registers its resend; success for
  * that key drops it; retry runs every standing action once.
+ *
+ * Writes for one key run in separate coroutines, so each registration
+ * returns a generation token: an older write finishing after a newer
+ * one registered must not drop the newer resend or clear/record its
+ * error. Only the latest generation for a key reports its outcome.
  */
 internal class FailedWriteRetries {
     private val actions = LinkedHashMap<String, () -> Unit>()
+    private val latestGeneration = HashMap<String, Long>()
+    private var nextGeneration = 0L
 
     @Synchronized
-    fun register(key: String, action: () -> Unit) {
+    fun register(key: String, action: () -> Unit): Long {
+        val generation = ++nextGeneration
         actions[key] = action
+        latestGeneration[key] = generation
+        return generation
     }
 
+    /** True while [generation] is the newest write registered for [key]. */
     @Synchronized
-    fun recordSuccess(key: String) {
+    fun isCurrent(key: String, generation: Long): Boolean =
+        latestGeneration[key] == generation
+
+    /**
+     * Drops the resend for [key] when the succeeding write is the one
+     * that registered it. Returns false for a stale generation, whose
+     * outcome must not touch the newer write's retry or error.
+     */
+    @Synchronized
+    fun recordSuccess(key: String, generation: Long? = null): Boolean {
+        if (generation != null && !isCurrent(key, generation)) return false
         actions.remove(key)
+        return true
     }
 
-    /** Standing actions, deduped by identity (one write, several keys). */
+    /** Standing actions; resends re-register themselves when run. */
     @Synchronized
     fun takeAll(): List<() -> Unit> {
-        val seen = java.util.Collections.newSetFromMap(
-            java.util.IdentityHashMap<() -> Unit, Boolean>()
-        )
-        val result = actions.values.filter { seen.add(it) }
+        val result = actions.values.toList()
         actions.clear()
         return result
     }
@@ -108,11 +127,19 @@ internal class FailedWriteRetries {
     @Synchronized
     fun clear() {
         actions.clear()
+        // In-flight writes from before the clear are stale now: their
+        // outcome must not resurrect errors or drop new resends.
+        latestGeneration.clear()
     }
 
     @Synchronized
     fun keys(): Set<String> = actions.keys.toSet()
 }
+
+/** Avatar and banner update different columns: separate sync keys, so
+ * one upload cannot replace or clear the other's retry and error. */
+internal fun profileMediaSyncOp(isAvatar: Boolean): String =
+    if (isAvatar) "Sinkron avatar profil" else "Sinkron banner profil"
 
 object SupabaseSync {
     /** Max age of a pending OAuth state before the callback is rejected (10 minutes). */
@@ -186,16 +213,27 @@ object SupabaseSync {
         }
     }
 
-    private fun recordSyncSuccess(op: String) {
+    private fun recordSyncSuccess(op: String, generation: Long? = null) {
+        // A stale write succeeding must not drop a newer write's
+        // resend or clear its error.
+        if (!failedWrites.recordSuccess(op, generation)) return
         lastSyncSuccessMs = System.currentTimeMillis()
-        failedWrites.recordSuccess(op)
         lastSyncError = syncErrors.recordSuccess(op)
     }
 
-    private fun recordSyncHttpError(op: String, code: Int, body: String, key: String = op) {
+    private fun recordSyncHttpError(
+        op: String,
+        code: Int,
+        body: String,
+        key: String = op,
+        generation: Long? = null
+    ) {
         // In-flight work finishing after sign-out must not resurrect
         // the previous account's warning on the guest profile.
         if (!hasSession) return
+        // A stale write failing must not record an error over the
+        // newer write that superseded it.
+        if (generation != null && !failedWrites.isCurrent(key, generation)) return
         val detail = parseErrorMessage(body)
         val message =
             if (detail.isNullOrBlank()) "$op gagal ($code)" else "$op gagal ($code): $detail"
@@ -203,8 +241,14 @@ object SupabaseSync {
         android.util.Log.w("SupabaseSync", message)
     }
 
-    private fun recordSyncException(op: String, e: Exception, key: String = op) {
+    private fun recordSyncException(
+        op: String,
+        e: Exception,
+        key: String = op,
+        generation: Long? = null
+    ) {
         if (!hasSession) return
+        if (generation != null && !failedWrites.isCurrent(key, generation)) return
         val message = "$op gagal: ${e.message ?: e.javaClass.simpleName}"
         lastSyncError = syncErrors.recordError(key, message)
         android.util.Log.w("SupabaseSync", message, e)
@@ -215,13 +259,14 @@ object SupabaseSync {
         op: String,
         code: Int,
         body: String,
-        key: String = op
+        key: String = op,
+        generation: Long? = null
     ): Boolean =
         if (code in 200..299) {
-            recordSyncSuccess(key)
+            recordSyncSuccess(key, generation)
             true
         } else {
-            recordSyncHttpError(op, code, body, key)
+            recordSyncHttpError(op, code, body, key, generation)
             false
         }
 
@@ -322,7 +367,7 @@ object SupabaseSync {
     /** Mirror the locked birth date to the profile row; server trigger locks it. */
     fun syncBirthDate(isoDate: String) {
         if (!hasSession) return
-        failedWrites.register("Sinkron tanggal lahir") { syncBirthDate(isoDate) }
+        val generation = failedWrites.register("Sinkron tanggal lahir") { syncBirthDate(isoDate) }
         scope.launch {
             try {
                 val (code, body) = requestJson(
@@ -332,9 +377,9 @@ object SupabaseSync {
                     prefer = "return=minimal",
                     body = JSONObject().put("birth_date", isoDate).toString()
                 )
-                recordSyncResult("Sinkron tanggal lahir", code, body)
+                recordSyncResult("Sinkron tanggal lahir", code, body, generation = generation)
             } catch (e: Exception) {
-                recordSyncException("Sinkron tanggal lahir", e)
+                recordSyncException("Sinkron tanggal lahir", e, generation = generation)
             }
         }
     }
@@ -1228,17 +1273,21 @@ object SupabaseSync {
 
     fun pushProfile(profile: UserProfile) {
         if (!hasSession) return
-        failedWrites.register("Sinkron profil") { pushProfile(profile) }
+        val generation = failedWrites.register("Sinkron profil") { pushProfile(profile) }
         scope.launch {
-            pushProfileInternal(profile).onFailure { e ->
-                recordSyncException("Sinkron profil", e as? Exception ?: Exception(e))
+            pushProfileInternal(profile, generation).onFailure { e ->
+                recordSyncException(
+                    "Sinkron profil", e as? Exception ?: Exception(e),
+                    generation = generation
+                )
             }
         }
     }
 
     fun pushProfileMedia(isAvatar: Boolean, localPath: String) {
         if (!hasSession) return
-        failedWrites.register("Sinkron media profil") {
+        val op = profileMediaSyncOp(isAvatar)
+        val generation = failedWrites.register(op) {
             pushProfileMedia(isAvatar, localPath)
         }
         scope.launch {
@@ -1279,10 +1328,11 @@ object SupabaseSync {
                                 finalUrl = "data:image/jpeg;base64,$b64"
                             } else {
                                 recordSyncException(
-                                    "Sinkron media profil",
+                                    op,
                                     IllegalStateException(
                                         "Upload media gagal dan gambar tidak bisa dikompresi"
-                                    )
+                                    ),
+                                    generation = generation
                                 )
                                 return@launch
                             }
@@ -1296,9 +1346,9 @@ object SupabaseSync {
                     bearer = token,
                     body = patchBody
                 )
-                recordSyncResult("Sinkron media profil", pCode, pBody)
+                recordSyncResult(op, pCode, pBody, generation = generation)
             } catch (e: Exception) {
-                recordSyncException("Sinkron media profil", e)
+                recordSyncException(op, e, generation = generation)
             }
         }
     }
@@ -1489,61 +1539,82 @@ object SupabaseSync {
         sortOrder: Int = 0
     ) {
         if (!hasSession) return
-        // One resend covers both delete keys (collection + progress).
-        val resend: () -> Unit = {
-            pushCollectionItem(itemType, itemId, title, coverUrl, bookshelf, sortOrder)
-        }
-        failedWrites.register("collection:$itemType:$itemId", resend)
         if (bookshelf == null) {
-            failedWrites.register("progress:$itemType:$itemId", resend)
+            // Separate resends per delete: if the collection delete
+            // lands but the progress delete fails, retry must resend
+            // only the progress delete. One combined resend under the
+            // progress key would delete a shelf the user restored in
+            // the meantime (restoring replaces only the collection key).
+            deleteCollectionCloud(itemType, itemId)
+            deleteReadingProgress(itemType, itemId)
+            return
+        }
+        val key = "collection:$itemType:$itemId"
+        val generation = failedWrites.register(key) {
+            pushCollectionItem(itemType, itemId, title, coverUrl, bookshelf, sortOrder)
         }
         syncPauseUntilMs = System.currentTimeMillis() + 2000L
         scope.launch {
             try {
                 syncPauseUntilMs = System.currentTimeMillis() + 2000L
-                val uid = currentUserId()
-                val token = currentAccessToken()
-                if (bookshelf == null) {
-                    val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
-                    val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
-                    val (cCode, cBody) = requestJson(
-                        method = "DELETE",
-                        url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                        bearer = token
-                    )
-                    recordSyncResult("Hapus koleksi cloud", cCode, cBody, key = "collection:$itemType:$itemId")
-                    val (rCode, rBody) = requestJson(
-                        method = "DELETE",
-                        url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                        bearer = token
-                    )
-                    recordSyncResult(
-                        "Hapus progres cloud", rCode, rBody,
-                        key = "progress:$itemType:$itemId"
-                    )
-                } else {
-                    val payload = JSONObject().apply {
-                        put("user_id", uid)
-                        put("item_type", itemType)
-                        put("item_id", itemId)
-                        put("title", title)
-                        put("cover_url", coverUrl)
-                        put("bookshelf", bookshelf.name)
-                        put("sort_order", sortOrder)
-                    }
-                    val (code, body) = requestJson(
-                        method = "POST",
-                        url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
-                        bearer = token,
-                        prefer = "resolution=merge-duplicates",
-                        body = payload.toString()
-                    )
-                    recordSyncResult("Sinkron koleksi", code, body, key = "collection:$itemType:$itemId")
+                val payload = JSONObject().apply {
+                    put("user_id", currentUserId())
+                    put("item_type", itemType)
+                    put("item_id", itemId)
+                    put("title", title)
+                    put("cover_url", coverUrl)
+                    put("bookshelf", bookshelf.name)
+                    put("sort_order", sortOrder)
                 }
+                val (code, body) = requestJson(
+                    method = "POST",
+                    url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
+                    bearer = currentAccessToken(),
+                    prefer = "resolution=merge-duplicates",
+                    body = payload.toString()
+                )
+                recordSyncResult(
+                    "Sinkron koleksi", code, body,
+                    key = key, generation = generation
+                )
                 lastCollectionsSnapshot = ""
                 pollDelayMs = SyncBackoff.INITIAL_MS
             } catch (e: Exception) {
-                recordSyncException("Sinkron koleksi", e, key = "collection:$itemType:$itemId")
+                recordSyncException(
+                    "Sinkron koleksi", e, key = key, generation = generation
+                )
+            }
+        }
+    }
+
+    /** Collection-row delete only; its resend never touches progress. */
+    private fun deleteCollectionCloud(itemType: String, itemId: String) {
+        if (!hasSession) return
+        val key = "collection:$itemType:$itemId"
+        val generation = failedWrites.register(key) {
+            deleteCollectionCloud(itemType, itemId)
+        }
+        syncPauseUntilMs = System.currentTimeMillis() + 2000L
+        scope.launch {
+            try {
+                syncPauseUntilMs = System.currentTimeMillis() + 2000L
+                val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
+                val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
+                val (code, body) = requestJson(
+                    method = "DELETE",
+                    url = "$baseUrl/rest/v1/collections?user_id=eq.${currentUserId()}&item_type=eq.$encType&item_id=eq.$encId",
+                    bearer = currentAccessToken()
+                )
+                recordSyncResult(
+                    "Hapus koleksi cloud", code, body,
+                    key = key, generation = generation
+                )
+                lastCollectionsSnapshot = ""
+                pollDelayMs = SyncBackoff.INITIAL_MS
+            } catch (e: Exception) {
+                recordSyncException(
+                    "Hapus koleksi cloud", e, key = key, generation = generation
+                )
             }
         }
     }
@@ -1554,7 +1625,7 @@ object SupabaseSync {
     fun pushCollectionOrder(orderedKeys: List<String>) {
         lastLocalOrderEditMs = System.currentTimeMillis()
         if (!hasSession || !isConfigured) return
-        failedWrites.register("Sinkron urutan koleksi") {
+        val generation = failedWrites.register("Sinkron urutan koleksi") {
             pushCollectionOrder(orderedKeys)
         }
         syncPauseUntilMs = System.currentTimeMillis() + 8000L
@@ -1585,13 +1656,16 @@ object SupabaseSync {
                             )
                         }
                     }.awaitAll().firstOrNull { it.first !in 200..299 }?.let { (code, body) ->
-                        recordSyncHttpError("Sinkron urutan koleksi", code, body)
-                    } ?: recordSyncSuccess("Sinkron urutan koleksi")
+                        recordSyncHttpError(
+                            "Sinkron urutan koleksi", code, body,
+                            generation = generation
+                        )
+                    } ?: recordSyncSuccess("Sinkron urutan koleksi", generation)
                 }
                 lastCollectionsSnapshot = ""
                 pollDelayMs = SyncBackoff.INITIAL_MS
             } catch (e: Exception) {
-                recordSyncException("Sinkron urutan koleksi", e)
+                recordSyncException("Sinkron urutan koleksi", e, generation = generation)
             } finally {
                 syncPauseUntilMs = System.currentTimeMillis() + 2000L
             }
@@ -1605,7 +1679,7 @@ object SupabaseSync {
     fun deleteReadingProgress(itemType: String, itemId: String) {
         collectionOrderVersion++
         if (!hasSession) return
-        failedWrites.register("progress:$itemType:$itemId") {
+        val generation = failedWrites.register("progress:$itemType:$itemId") {
             deleteReadingProgress(itemType, itemId)
         }
         val uid = currentUserId() ?: return
@@ -1620,11 +1694,12 @@ object SupabaseSync {
                 )
                 recordSyncResult(
                     "Hapus progres cloud", code, body,
-                    key = "progress:$itemType:$itemId"
+                    key = "progress:$itemType:$itemId", generation = generation
                 )
             } catch (e: Exception) {
                 recordSyncException(
-                    "Hapus progres cloud", e, key = "progress:$itemType:$itemId"
+                    "Hapus progres cloud", e, key = "progress:$itemType:$itemId",
+                    generation = generation
                 )
             }
         }
@@ -1639,7 +1714,7 @@ object SupabaseSync {
         scrollOffset: Int = 0
     ) {
         if (!hasSession) return
-        failedWrites.register("progress:$itemType:$itemId") {
+        val generation = failedWrites.register("progress:$itemType:$itemId") {
             pushReadingProgress(
                 itemType, itemId, currentChapter, totalChapters,
                 scrollItemIndex, scrollOffset
@@ -1667,11 +1742,12 @@ object SupabaseSync {
                 )
                 recordSyncResult(
                     "Sinkron progres baca", code, body,
-                    key = "progress:$itemType:$itemId"
+                    key = "progress:$itemType:$itemId", generation = generation
                 )
             } catch (e: Exception) {
                 recordSyncException(
-                    "Sinkron progres baca", e, key = "progress:$itemType:$itemId"
+                    "Sinkron progres baca", e, key = "progress:$itemType:$itemId",
+                    generation = generation
                 )
             }
         }
@@ -1683,7 +1759,7 @@ object SupabaseSync {
         privacySettings: PrivacySettings
     ) {
         if (!hasSession) return
-        failedWrites.register("Sinkron pengaturan") {
+        val generation = failedWrites.register("Sinkron pengaturan") {
             pushSettings(appSettings, notificationSettings, privacySettings)
         }
         scope.launch {
@@ -1726,9 +1802,9 @@ object SupabaseSync {
                     prefer = "resolution=merge-duplicates",
                     body = payload.toString()
                 )
-                recordSyncResult("Sinkron pengaturan", code, body)
+                recordSyncResult("Sinkron pengaturan", code, body, generation = generation)
             } catch (e: Exception) {
-                recordSyncException("Sinkron pengaturan", e)
+                recordSyncException("Sinkron pengaturan", e, generation = generation)
             }
         }
     }
@@ -2064,7 +2140,10 @@ object SupabaseSync {
         return false
     }
 
-    private fun pushProfileInternal(profile: UserProfile): Result<Unit> {
+    private fun pushProfileInternal(
+        profile: UserProfile,
+        generation: Long? = null
+    ): Result<Unit> {
         return try {
             val uid = currentUserId()
             val token = currentAccessToken()
@@ -2130,14 +2209,14 @@ object SupabaseSync {
                 )
             }
             if (code !in 200..299) {
-                recordSyncHttpError("Sinkron profil", code, body)
+                recordSyncHttpError("Sinkron profil", code, body, generation = generation)
                 Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal menyimpan profil ($code)"))
             } else {
-                recordSyncSuccess("Sinkron profil")
+                recordSyncSuccess("Sinkron profil", generation)
                 Result.success(Unit)
             }
         } catch (e: Exception) {
-            recordSyncException("Sinkron profil", e)
+            recordSyncException("Sinkron profil", e, generation = generation)
             Result.failure(e)
         }
     }

@@ -1,6 +1,8 @@
 package com.literate.novel.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -97,15 +99,73 @@ class SyncBackoffTest {
         assertTrue(retries.takeAll().isEmpty())
     }
 
+    // Greptile PR #84 round 3 P1: the combined delete resend stayed
+    // under the progress key after the collection delete landed, so
+    // retry deleted a shelf restored in the meantime. Each delete now
+    // registers (and drops) only its own resend.
     @Test
-    fun `one write under two keys resends once`() {
+    fun `retry after partial delete does not delete restored shelf`() {
         val retries = FailedWriteRetries()
-        var runs = 0
-        val resend: () -> Unit = { runs++ }
-        retries.register("collection:comic:x", resend)
-        retries.register("progress:comic:x", resend)
+        val sent = mutableListOf<String>()
+        val collectionGen = retries.register("collection:comic:x") {
+            sent.add("hapus-koleksi")
+        }
+        retries.register("progress:comic:x") { sent.add("hapus-progres") }
+        // Collection delete lands, progress delete fails.
+        assertTrue(retries.recordSuccess("collection:comic:x", collectionGen))
+        // User restores the shelf: replaces only the collection key.
+        retries.register("collection:comic:x") { sent.add("simpan-koleksi") }
         retries.takeAll().forEach { it() }
-        assertEquals(1, runs)
+        // Retry resends the progress delete and the restore upsert,
+        // never the collection delete.
+        assertEquals(listOf("hapus-progres", "simpan-koleksi"), sent)
+    }
+
+    // Greptile PR #84 round 3 P2: an older write succeeding after a
+    // newer one registered removed the newer resend, so a newer
+    // failure could not be retried. Generations scope the outcome.
+    @Test
+    fun `older write success does not drop newer retry`() {
+        val retries = FailedWriteRetries()
+        val sent = mutableListOf<String>()
+        val oldGen = retries.register("progress:comic:x") { sent.add("lama") }
+        val newGen = retries.register("progress:comic:x") { sent.add("baru") }
+        assertNotEquals(oldGen, newGen)
+        // Older coroutine finishes last, successfully: stale outcome.
+        assertFalse(retries.isCurrent("progress:comic:x", oldGen))
+        assertFalse(retries.recordSuccess("progress:comic:x", oldGen))
+        // Newer resend still standing for retry.
+        retries.takeAll().forEach { it() }
+        assertEquals(listOf("baru"), sent)
+        // The current generation's own success drops its resend, and
+        // a still-older outcome after that stays stale.
+        val gen = retries.register("progress:comic:x") { sent.add("terbaru") }
+        assertTrue(retries.isCurrent("progress:comic:x", gen))
+        assertTrue(retries.recordSuccess("progress:comic:x", gen))
+        assertTrue(retries.takeAll().isEmpty())
+        assertFalse(retries.recordSuccess("progress:comic:x", newGen))
+    }
+
+    // Greptile PR #84 round 3 P2: avatar and banner shared one resend
+    // key, so changing both offline kept only the last upload and one
+    // success cleared the other's error/retry.
+    @Test
+    fun `avatar and banner retries are independent`() {
+        assertNotEquals(profileMediaSyncOp(true), profileMediaSyncOp(false))
+        val retries = FailedWriteRetries()
+        val errors = SyncErrorTracker()
+        val sent = mutableListOf<String>()
+        val avatarGen = retries.register(profileMediaSyncOp(true)) {
+            sent.add("avatar")
+        }
+        retries.register(profileMediaSyncOp(false)) { sent.add("banner") }
+        errors.recordError(profileMediaSyncOp(true), "avatar gagal")
+        errors.recordError(profileMediaSyncOp(false), "banner gagal")
+        // Avatar lands: only its retry and error clear.
+        assertTrue(retries.recordSuccess(profileMediaSyncOp(true), avatarGen))
+        assertEquals("banner gagal", errors.recordSuccess(profileMediaSyncOp(true)))
+        retries.takeAll().forEach { it() }
+        assertEquals(listOf("banner"), sent)
     }
 
     // Greptile PR #84 round 2 P2: sync errors/retries are account
