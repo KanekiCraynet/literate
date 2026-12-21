@@ -10,12 +10,20 @@ import java.net.URLEncoder
 
 object MangaDexApi {
     private const val API_BASE = "https://api.mangadex.org"
+    // api.mangadex.org only; the bare mangadex.org site host is not an
+    // API host and must not be added here.
     val ALLOWED_HOSTS = setOf("api.mangadex.org")
-    private const val USER_AGENT = "LITERATE-Android/1.0"
+    // App User-Agent verified live against api.mangadex.org (HTTP 200,
+    // 21 Dec 2026); locked by MangaDexApiTest so a drive-by UA change
+    // cannot silently break the source.
+    internal const val USER_AGENT = "LITERATE-Android/1.0"
+
+    internal fun requestHeaders(): Map<String, String> =
+        mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json")
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
-        return ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json")).body
+        return ResilientHttp.getText(url, allowedHosts, requestHeaders()).body
     }
 
     suspend fun searchComics(

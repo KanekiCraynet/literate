@@ -4,6 +4,8 @@ import com.literate.novel.core.network.FetchFailure
 import com.literate.novel.core.network.FetchResult
 import com.literate.novel.core.network.ResilientHttp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -14,6 +16,17 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 class ResilientHttpTest {
+    @Test
+    fun `okhttp5 fast fallback off on both clients, custom dns kept`() {
+        // OkHttp 5 defaults fastFallback (Happy Eyeballs) on; 4.12
+        // connected sequentially. Both builders must keep it off for
+        // behaviour parity / A10s load, and the main client must keep
+        // the custom fallbackDns that filters private answers.
+        assertFalse(ResilientHttp.bootstrapClient().fastFallback)
+        assertFalse(ResilientHttp.client.fastFallback)
+        assertSame(ResilientHttp.fallbackDns, ResilientHttp.client.dns)
+    }
+
     @Test
     fun `failures classified distinctly`() {
         assertEquals(FetchFailure.DNS, ResilientHttp.classify(UnknownHostException("x")))

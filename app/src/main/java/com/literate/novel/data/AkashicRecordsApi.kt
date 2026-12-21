@@ -17,10 +17,13 @@ object AkashicRecordsApi {
     // return the WP-API JSON this parser expects anyway).
     val WP_API_HOSTS = setOf("public-api.wordpress.com")
     val DARKTRANSLATION_HOSTS = setOf("darktranslation.com", "www.darktranslation.com")
-    // Hosts the chapter dispatcher may route to AkashicRecordsApi. The fetch
-    // itself still only accepts WP_API_HOSTS; direct blog URLs are refused
-    // there and fall through to the next fallback.
-    val WP_DISPATCH_HOSTS = setOf("*.wordpress.com", "crimsonmagic.me", "www.crimsonmagic.me", "public-api.wordpress.com")
+    // Hosts the chapter dispatcher may route to AkashicRecordsApi: exact
+    // public-api.wordpress.com only, the same host the fetch accepts
+    // (WP_API_HOSTS). Direct blog URLs (*.wordpress.com, crimsonmagic.me)
+    // were routed here before and then refused by fetchChapterContent,
+    // which only parses WP-API JSON; routing them just burned the
+    // dispatch timeout before the same fallthrough.
+    val WP_DISPATCH_HOSTS = setOf("public-api.wordpress.com")
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
