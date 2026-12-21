@@ -668,26 +668,42 @@ object DownloadManager {
 
     /** Cancel a queued/running novel chapter download from the UI. */
     fun cancelNovelDownload(novelId: String, chapterNumber: Int) {
-        cancelChapterDownload(novelWorkKey(novelId, chapterNumber))
+        cancelWorkKey(novelWorkKey(novelId, chapterNumber))
     }
 
     /** Cancel a queued/running comic chapter download from the UI. */
     fun cancelComicDownload(comicId: String, chapterPath: String) {
-        cancelChapterDownload(comicWorkKey(comicId, chapterPath))
+        cancelWorkKey(comicWorkKey(comicId, chapterPath))
     }
 
-    private fun cancelChapterDownload(key: String) {
-        val ctx = appContext ?: return
+    /** True while [key]'s cancel is still in flight (see [cancellingKeys]). */
+    internal fun isCancelling(key: String): Boolean = key in cancellingKeys
+
+    /**
+     * Cancel by work key: the one path every cancel affordance
+     * (UI button, notification Batal) must take, because it marks
+     * [cancellingKeys] before cancelling. WorkManager's own
+     * createCancelPendingIntent bypassed the mark, so an immediate
+     * re-download after a notification cancel was swallowed by
+     * KEEP and the observer could resurrect the stale RUNNING
+     * state (21 Dec 2026 re-check).
+     */
+    internal fun cancelWorkKey(
+        key: String
+    ): androidx.work.Operation? {
+        val ctx = appContext ?: return null
         // Mark before cancelling: the observer may still deliver
         // a RUNNING snapshot, and an immediate re-download must
         // REPLACE instead of being kept-away (see enqueue).
         cancellingKeys += key
-        WorkManager.getInstance(ctx).cancelUniqueWork(key)
+        val operation =
+            WorkManager.getInstance(ctx).cancelUniqueWork(key)
         // Clear optimistically; the observer confirms on CANCELLED.
         // A worker mid-swap keeps its integrity guarantees: staging
         // is discarded, any previous good copy stays untouched.
         activeDownloads.remove(key)
         downloadProgress.remove(key)
+        return operation
     }
 
     private suspend fun scanExistingDownloads() {
@@ -1141,6 +1157,11 @@ object DownloadManager {
     ): DownloadOutcome =
         if (lastBytesFailure == "HTTP 404" ||
             lastBytesFailure == "HTTP 410" ||
+            // Malformed/overlong page URL and legal takedown do
+            // not heal by retrying the same request either.
+            lastBytesFailure == "HTTP 400" ||
+            lastBytesFailure == "HTTP 414" ||
+            lastBytesFailure == "HTTP 451" ||
             // A page past the 10 MB cap will never fit it;
             // retrying re-downloads 10 MB per attempt for nothing.
             lastBytesFailure == "BODY_TOO_LARGE"
@@ -1167,6 +1188,24 @@ object DownloadManager {
             previousFile.copyTo(stagingFile, overwrite = true)
             isValidImageFile(stagingFile)
         }.getOrDefault(false)
+    }
+
+    /**
+     * Page loop driver: runs [block] per page and stops after the
+     * first page whose block reports a permanent failure. A
+     * permanently gone page means the chapter can never complete,
+     * so the remaining pages must not spend metered data on a
+     * download already known to fail terminally (21 Dec 2026
+     * re-check). Split out so the early exit is testable without
+     * a network fetch seam.
+     */
+    internal inline fun forEachPageUntilPermanent(
+        pageUrls: List<String>,
+        block: (idx: Int, imgUrl: String) -> Boolean
+    ) {
+        for ((idx, imgUrl) in pageUrls.withIndex()) {
+            if (block(idx, imgUrl)) break
+        }
     }
 
     internal suspend fun runComicDownload(
@@ -1256,7 +1295,7 @@ object DownloadManager {
                     val fileNames = JSONArray()
                     var complete = true
                     var sawPermanent = false
-                    pageUrls.forEachIndexed { idx, imgUrl ->
+                    forEachPageUntilPermanent(pageUrls) { idx, imgUrl ->
                         jobContext.ensureActive()
                         val fname =
                             "page_${idx.toString().padStart(3, '0')}.jpg"
@@ -1317,6 +1356,7 @@ object DownloadManager {
                             complete = false
                         }
                         onProgress(idx + 1, pageUrls.size)
+                        sawPermanent
                     }
                     if (!complete || fileNames.length() != pageUrls.size) {
                         // Staging keeps its validated pages. Any
