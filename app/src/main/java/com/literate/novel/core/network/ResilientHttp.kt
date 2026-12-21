@@ -104,14 +104,20 @@ object ResilientHttp {
         }
     }
 
+    // OkHttp 5 enables fast fallback (Happy Eyeballs) by default;
+    // 4.12 connected sequentially. Keep sequential connects on both
+    // clients: parity with the proven behaviour and no parallel
+    // sockets on the A10s. Internal so tests can lock this in.
+    internal fun bootstrapClient(): OkHttpClient = OkHttpClient.Builder()
+        .fastFallback(false)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
+        .build()
+
     private fun dohResolver(host: String, vararg bootstrapIps: String): Dns {
-        val bootstrap = OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
-            .callTimeout(3, TimeUnit.SECONDS)
-            .build()
         return DnsOverHttps.Builder()
-            .client(bootstrap)
+            .client(bootstrapClient())
             .url(okhttp3.HttpUrl.Builder().scheme("https").host(host)
                 .addPathSegment("dns-query").build())
             .bootstrapDnsHosts(*bootstrapIps.map { InetAddress.getByName(it) }.toTypedArray())
@@ -374,8 +380,13 @@ object ResilientHttp {
         return labels.all { it.length in 1..63 && dnsLabel.matches(it) }
     }
 
-    private val client: OkHttpClient by lazy {
+    // Internal so tests can lock fastFallback/dns wiring (below).
+    internal val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            // See bootstrapClient: no Happy Eyeballs parallel connects.
+            // fallbackDns stays the custom resolver, so private
+            // answers are still filtered before any connect.
+            .fastFallback(false)
             .dns(fallbackDns)
             .connectTimeout(9, TimeUnit.SECONDS)
             .readTimeout(14, TimeUnit.SECONDS)

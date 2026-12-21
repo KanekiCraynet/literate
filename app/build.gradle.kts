@@ -298,14 +298,15 @@ dependencies {
     // ML Kit Translate 17.0.3 (latest) still depends on OkHttp 3.0.0 /
     // Okio 1.6.0, both with known CVEs (GHSA-3cqm-mf7h-prrj,
     // GHSA-4hc2-jh7r-wrc3, GHSA-w33c-445m-f8w7). Force the patched
-    // versions; OkHttp 4.12.0 was built against Okio 3.6.0.
+    // versions; OkHttp 5.5.1 was built against Okio 3.18.1, so the
+    // Okio constraint pins exactly that over ML Kit's 1.6.0.
     constraints {
-        implementation("com.squareup.okhttp3:okhttp:4.12.0")
-        implementation("com.squareup.okio:okio:3.6.0")
+        implementation(libs.okhttp)
+        implementation(libs.okio)
     }
 
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
+    implementation(libs.okhttp)
+    implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.lifecycle.runtime.ktx)
