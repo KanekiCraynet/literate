@@ -229,8 +229,10 @@ object CrashReporter {
     private val SECRET_PAIR_QUOTED = Regex(
         """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*"[^"]*""""
     )
+    // Tempered value: consume the whole run (commas included) but stop
+    // before a following ",key=" pair so neighbouring fields survive.
     private val SECRET_PAIR = Regex(
-        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*\S+"""
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*(?:(?!,[\w-]{0,40}[:=])\S)+"""
     )
     private val ABSOLUTE_PATH = Regex("""(?:/[\w.@-]{1,64}){2,32}/?""")
     private val LONG_BLOB = Regex("""\b[A-Za-z0-9+/=_-]{48,}\b""")
