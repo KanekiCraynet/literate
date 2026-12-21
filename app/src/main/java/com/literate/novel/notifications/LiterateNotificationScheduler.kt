@@ -23,9 +23,13 @@ object LiterateNotificationScheduler {
      * [syncSchedule] runs on every app launch and every alarm, and
      * recomputing `now + 6h` each time postponed the check forever
      * for anyone opening the app more often than every 6 hours.
-     * An overdue stored trigger (device was off) catches up soon
-     * after boot instead of waiting another full interval; with no
-     * stored trigger the first check is one interval out.
+     * An overdue stored trigger stays due: setAndAllowWhileIdle
+     * is inexact, so Android may deliver late, and a launch sync
+     * in that window must not replace the pending check with one
+     * a full interval later. After boot it catches up a few
+     * minutes out (device was off); otherwise the past trigger
+     * is re-armed as-is and fires immediately. With no stored
+     * trigger the first check is one interval out.
      */
     internal fun nextChapterTriggerMs(
         nowMs: Long,
@@ -34,6 +38,7 @@ object LiterateNotificationScheduler {
     ): Long = when {
         storedMs > nowMs -> storedMs
         storedMs > 0L && catchUpOverdue -> nowMs + CHAPTER_CATCH_UP_MS
+        storedMs > 0L -> storedMs
         else -> nowMs + CHAPTER_CHECK_INTERVAL_MS
     }
 

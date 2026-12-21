@@ -262,14 +262,31 @@ object DownloadManager {
                 }
             }
 
+            // Stable directory mapping: when a user file occupies a
+            // required folder name, the provider creates e.g.
+            // "comics (1)" instead. Remembering that document id per
+            // tree+path keeps every page and every retry in the same
+            // folder instead of minting "comics (2)", "(3)", ...
+            val dirPrefs = ctx.getSharedPreferences(
+                "literate_downloads", Context.MODE_PRIVATE
+            )
+            var dirPath = ""
             for (dir in parts.dropLast(1)) {
-                // Only a real directory can be descended into; a
-                // user file with the same name is left alone and the
-                // provider renames the new directory instead.
-                val existing = childrenOf(parentDocId).firstOrNull {
-                    it.second == dir &&
-                        it.third == DocumentsContract.Document.MIME_TYPE_DIR
+                dirPath = if (dirPath.isEmpty()) dir else "$dirPath/$dir"
+                val mapKey = "export_dir:${tree.toString().hashCode()}:$dirPath"
+                val children = childrenOf(parentDocId)
+                val dirs = children.filter {
+                    it.third == DocumentsContract.Document.MIME_TYPE_DIR
                 }
+                // Only a real directory can be descended into; a
+                // user file with the same name is left alone.
+                // Preference: exact name, then the remembered
+                // provider-renamed directory, then any renamed
+                // variant (mapping lost, e.g. prefs cleared).
+                val existing = dirs.firstOrNull { it.second == dir }
+                    ?: dirs.firstOrNull { it.first == dirPrefs.getString(mapKey, null) }
+                    ?: dirs.filter { SafExport.isDuplicateName(it.second, dir) }
+                        .minByOrNull { it.second }
                 parentDocId = existing?.first ?: run {
                     val parentUri =
                         DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
@@ -278,6 +295,7 @@ object DownloadManager {
                     ) ?: throw IllegalStateException("SAF createDocument(dir) returned null")
                     DocumentsContract.getDocumentId(created)
                 }
+                dirPrefs.edit().putString(mapKey, parentDocId).apply()
             }
 
             val header = source.inputStream().use { input ->

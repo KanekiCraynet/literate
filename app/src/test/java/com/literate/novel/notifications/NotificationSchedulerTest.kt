@@ -50,18 +50,18 @@ class NotificationSchedulerTest {
     }
 
     @Test
-    fun `overdue chapter check catches up after boot only`() {
+    fun `overdue chapter check stays due and catches up after boot`() {
         val now = 1_000_000_000L
         val overdue = now - 3 * hour
         assertEquals(
             now + LiterateNotificationScheduler.CHAPTER_CATCH_UP_MS,
             LiterateNotificationScheduler.nextChapterTriggerMs(now, overdue, true)
         )
-        // A plain launch sync does not fire an immediate check for
-        // a trigger that already passed while the app was closed;
-        // boot catch-up is the path that re-arms it soon.
+        // A launch sync while Android is delivering the alarm
+        // late keeps the check due instead of postponing it a
+        // full interval; re-arming a past trigger fires at once.
         assertEquals(
-            now + LiterateNotificationScheduler.CHAPTER_CHECK_INTERVAL_MS,
+            overdue,
             LiterateNotificationScheduler.nextChapterTriggerMs(now, overdue, false)
         )
     }
