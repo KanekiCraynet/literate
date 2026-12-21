@@ -200,6 +200,33 @@ class ResilientHttpTest {
     }
 
     @Test
+    fun `image fetch cancelled before start never connects`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedClient(requested) { 200 to emptyMap() }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client,
+            isCancelled = { true }
+        )
+        assertEquals(null, bytes)
+        assertEquals(emptyList<String>(), requested)
+    }
+
+    @Test
+    fun `image fetch registers in-flight call for cancellation`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedClient(requested) { 200 to emptyMap() }
+        var registered: okhttp3.Call? = null
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client,
+            registerCall = { registered = it }
+        )
+        assertEquals("img-bytes", bytes?.toString(Charsets.UTF_8))
+        // The exact call that ran was handed to the caller, which
+        // is what lets a download cancel abort the socket read.
+        assertEquals(true, registered?.isExecuted())
+    }
+
+    @Test
     fun `real slug parsed from redirect final url`() {
         assertEquals(
             "affair-agency",

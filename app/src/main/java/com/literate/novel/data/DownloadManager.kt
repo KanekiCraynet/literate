@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.work.BackoffPolicy
@@ -801,6 +802,16 @@ object DownloadManager {
                 // a cancel is bounded to the page in flight;
                 // staging cleanup in finally discards the rest.
                 val jobContext = currentCoroutineContext()
+                // Cancel also aborts the page HTTP call in flight,
+                // not just the next loop iteration: ResilientHttp
+                // registers each OkHttp Call here and the job's
+                // cancellation handler cancels it, so a user cancel
+                // stops the socket read (and data spend) at once.
+                val inFlightCall =
+                    java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>()
+                val cancelHandle = jobContext.job.invokeOnCancellation {
+                    inFlightCall.get()?.cancel()
+                }
                 val parent = File(root, "comics/$cId").apply { mkdirs() }
                 val dir = File(parent, chId)
                 // Build in a staging directory and swap only when
@@ -835,7 +846,17 @@ object DownloadManager {
                             // the reader image loader uses.
                             val bytes = if (ResilientHttp.isPublicHttpsUrl(imgUrl)) {
                                 ResilientHttp.getBytesPublic(
-                                    imgUrl, referer = imageRefererFor(imgUrl)
+                                    imgUrl,
+                                    referer = imageRefererFor(imgUrl),
+                                    isCancelled = {
+                                        !jobContext.job.isActive
+                                    },
+                                    registerCall = { call ->
+                                        inFlightCall.set(call)
+                                        if (!jobContext.job.isActive) {
+                                            call.cancel()
+                                        }
+                                    }
                                 )
                             } else null
                             val ok = bytes != null && isValidImageBytes(bytes) &&
@@ -886,6 +907,7 @@ object DownloadManager {
                     if (exportTotal > 0) reportExport(exportFailed, exportTotal)
                     true
                 } finally {
+                    cancelHandle.dispose()
                     if (staging.exists()) staging.deleteRecursively()
                 }
             }
