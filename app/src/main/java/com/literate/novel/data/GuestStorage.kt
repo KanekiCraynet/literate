@@ -55,6 +55,37 @@ data class WordReplaceRule(
 
 object GuestStorage {
     private const val PREFS_NAME = "literate_guest_storage_v1"
+
+    /**
+     * Local JSON caps. Comic progress and bookmarked meta have no
+     * Room table (shelves/progress maps do), so these blobs are
+     * the only local copy: the old caps (50 progress, 100 meta)
+     * silently dropped older entries, and shelf items past the
+     * meta cap had no title/cover to render with, so they
+     * vanished from the library while still on the shelf.
+     * Entries are a few hundred bytes each, so 500/1000 stays
+     * well under a megabyte of prefs JSON while covering any
+     * realistic library; newest entries are always kept.
+     */
+    internal const val MAX_COMIC_PROGRESS_ENTRIES = 500
+    internal const val MAX_BOOKMARKED_COMIC_METAS = 1000
+
+    /** Dedupe by comic (newest wins), newest first, capped. */
+    internal fun cappedComicProgress(
+        entries: List<ComicProgressEntry>
+    ): List<ComicProgressEntry> = entries
+        .groupBy { it.comicId }
+        .values
+        .map { dupes -> dupes.maxByOrNull { it.updatedAt }!! }
+        .sortedByDescending { it.updatedAt }
+        .take(MAX_COMIC_PROGRESS_ENTRIES)
+
+    /** Input is newest-first; dedupe keeps the newest copy. */
+    internal fun cappedBookmarkedMetas(
+        metas: List<ComicItem>
+    ): List<ComicItem> = metas
+        .distinctBy { it.id }
+        .take(MAX_BOOKMARKED_COMIC_METAS)
     private var prefs: SharedPreferences? = null
     private var appFilesDir: java.io.File? = null
 
@@ -698,7 +729,7 @@ object GuestStorage {
     fun saveBookmarkedComicMeta(comic: ComicItem) {
         val p = prefs ?: return
         val existing = loadBookmarkedComicMetas().filter { it.id != comic.id }
-        val updated = (listOf(comic) + existing).take(100)
+        val updated = cappedBookmarkedMetas(listOf(comic) + existing)
         val arr = JSONArray()
         for (c in updated) {
             arr.put(
@@ -1090,7 +1121,7 @@ object GuestStorage {
     fun saveComicProgressEntry(entry: ComicProgressEntry) {
         val p = prefs ?: return
         val existing = loadAllComicProgress().filter { it.comicId != entry.comicId }
-        val updated = (listOf(entry) + existing).take(50)
+        val updated = cappedComicProgress(listOf(entry) + existing)
         val arr = JSONArray()
         for (e in updated) {
             arr.put(
@@ -1113,7 +1144,7 @@ object GuestStorage {
     fun replaceAllComicProgress(entries: List<ComicProgressEntry>) {
         val p = prefs ?: return
         val arr = JSONArray()
-        for (e in entries.take(50)) {
+        for (e in cappedComicProgress(entries)) {
             arr.put(
                 JSONObject().apply {
                     put("comicId", e.comicId)

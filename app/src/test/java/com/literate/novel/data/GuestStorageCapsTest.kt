@@ -1,0 +1,94 @@
+package com.literate.novel.data
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/**
+ * Local caps regression: progress past 50 and bookmarked meta
+ * past 100 used to drop silently, making shelf items invisible.
+ */
+@RunWith(RobolectricTestRunner::class)
+class GuestStorageCapsTest {
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(
+            "literate_guest_storage_v1", Context.MODE_PRIVATE
+        ).edit().clear().commit()
+        GuestStorage.init(context)
+    }
+
+    private fun entry(id: String, updatedAt: Long) =
+        GuestStorage.ComicProgressEntry(
+            comicId = id, title = "T-$id", coverUrl = "",
+            currentChapter = 1, totalChapters = 10, path = "/$id",
+            updatedAt = updatedAt
+        )
+
+    private fun meta(id: String) = ComicItem(
+        id = id, title = "T-$id", type = ComicType.MANGA,
+        path = "/$id", coverUrl = "", status = "Ongoing",
+        genres = emptyList(), estimatedChapters = 10
+    )
+
+    @Test
+    fun `progress cap keeps newest 500, sorted newest first`() {
+        val entries = (1..600).map { entry("c$it", it.toLong()) }
+        val capped = GuestStorage.cappedComicProgress(entries.shuffled())
+        assertEquals(500, capped.size)
+        assertEquals("c600", capped.first().comicId)
+        assertEquals("c101", capped.last().comicId)
+        assertTrue(
+            capped.zipWithNext().all { (a, b) -> a.updatedAt > b.updatedAt }
+        )
+    }
+
+    @Test
+    fun `progress dedupe keeps newest copy per comic`() {
+        val capped = GuestStorage.cappedComicProgress(
+            listOf(entry("c1", 10), entry("c1", 99), entry("c2", 50))
+        )
+        assertEquals(listOf("c1", "c2"), capped.map { it.comicId })
+        assertEquals(99L, capped.first().updatedAt)
+    }
+
+    @Test
+    fun `meta cap keeps newest 1000 in order`() {
+        val metas = (1..1100).map { meta("m$it") }.reversed()
+        val capped = GuestStorage.cappedBookmarkedMetas(metas)
+        assertEquals(1000, capped.size)
+        assertEquals("m1100", capped.first().id)
+        assertEquals("m101", capped.last().id)
+    }
+
+    @Test
+    fun `stored progress survives past old cap of 50`() {
+        GuestStorage.replaceAllComicProgress(
+            (1..120).map { entry("c$it", it.toLong()) }
+        )
+        val loaded = GuestStorage.loadAllComicProgress()
+        assertEquals(120, loaded.size)
+        assertEquals("c120", loaded.first().comicId)
+    }
+
+    @Test
+    fun `stored meta survives past old cap of 100, newest first`() {
+        for (i in 1..150) GuestStorage.saveBookmarkedComicMeta(meta("m$i"))
+        val loaded = GuestStorage.loadBookmarkedComicMetas()
+        assertEquals(150, loaded.size)
+        assertEquals("m150", loaded.first().id)
+        assertEquals("m1", loaded.last().id)
+        // Re-saving an old meta moves it to the front, no duplicate.
+        GuestStorage.saveBookmarkedComicMeta(meta("m1"))
+        val again = GuestStorage.loadBookmarkedComicMetas()
+        assertEquals(150, again.size)
+        assertEquals("m1", again.first().id)
+    }
+}
