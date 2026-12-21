@@ -9,6 +9,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -31,9 +33,11 @@ object ComicRepository {
     private var lastCatalogAtMs = 0L
     private var activeReqId = 0
 
-    /** Catalog data is stale after 30 minutes; pull-to-refresh forces it. */
-    fun catalogStale(): Boolean =
-        System.currentTimeMillis() - lastCatalogAtMs > 30 * 60 * 1000L
+    // Reset, pull-to-refresh, and load-more serialize here: without
+    // it a refresh and a debounced reset (or a load-more queued
+    // behind a filter change) interleave their page/list mutations
+    // and append pages from two different keys.
+    private val catalogMutex = Mutex()
 
     private val loadingDetails = mutableStateMapOf<String, Boolean>()
     private val comicLookup = mutableMapOf<String, ComicItem>()
@@ -128,6 +132,7 @@ object ComicRepository {
             .map { it.copy(chapters = emptyList()) }
         lastCatalogAtMs = 0L
         lastQueryKey = ""
+        activeReqId++
         GuestStorage.saveComicBookshelves(emptyMap())
     }
 
@@ -411,7 +416,53 @@ object ComicRepository {
         return@withContext sortedResult
     }
 
+    internal data class CatalogPageMerge(
+        val items: List<ComicItem>,
+        val hasMore: Boolean
+    )
+
+    /**
+     * Merge one fetched page. Pagination stops when a page adds
+     * nothing new — empty, or entirely duplicates of what is already
+     * shown (a source ignoring its page parameter returns page 1
+     * forever). The old code set hasMore=true for any non-empty
+     * fetch, so duplicate pages paginated without end.
+     */
+    internal fun mergeCatalogPage(
+        existing: List<ComicItem>,
+        fetched: List<ComicItem>,
+        reset: Boolean
+    ): CatalogPageMerge {
+        val seen = if (reset) HashSet() else existing.map { it.id }.toHashSet()
+        val uniqueNew = fetched.filter { seen.add(it.id) }
+        return CatalogPageMerge(
+            items = if (reset) uniqueNew else existing + uniqueNew,
+            hasMore = uniqueNew.isNotEmpty()
+        )
+    }
+
+    /** TTL reuse decision: only a stamped success may be reused. */
+    internal fun shouldReuseCatalog(
+        key: String,
+        lastKey: String,
+        hasItems: Boolean,
+        lastSuccessAtMs: Long,
+        nowMs: Long
+    ): Boolean = key == lastKey && hasItems &&
+        nowMs - lastSuccessAtMs <= 30 * 60 * 1000L
+
     suspend fun loadCatalog(
+        typeFilter: ComicType?,
+        query: String,
+        genre: String = "Semua",
+        status: String = "Semua",
+        reset: Boolean = true,
+        forceRefresh: Boolean = false
+    ) = catalogMutex.withLock {
+        loadCatalogLocked(typeFilter, query, genre, status, reset, forceRefresh)
+    }
+
+    private suspend fun loadCatalogLocked(
         typeFilter: ComicType?,
         query: String,
         genre: String = "Semua",
@@ -421,19 +472,33 @@ object ComicRepository {
     ) {
         val key = "${typeFilter?.name ?: "ALL"}|${query.trim()}|$genre|$status"
         if (reset) {
-            if (!forceRefresh && key == lastQueryKey && comics.isNotEmpty() && !catalogStale()) return
-            lastCatalogAtMs = System.currentTimeMillis()
+            if (!forceRefresh && shouldReuseCatalog(
+                    key, lastQueryKey, comics.isNotEmpty(),
+                    lastCatalogAtMs, System.currentTimeMillis()
+                )
+            ) return
+            // No TTL stamp here: stamping before the fetch made a
+            // failed/cancelled reset look fresh for 30 minutes, with
+            // cached rows stranded as if current. The stamp lands
+            // only when a fetch actually succeeds (markCatalogSuccess).
             lastQueryKey = key
             currentPage = 0
             comics = emptyList()
             hasMoreCatalog = true
         } else {
-            if (isLoadingMore || !hasMoreCatalog) return
+            // A load-more queued behind a filter change belongs to
+            // the old key; appending it would mix two catalogs.
+            if (key != lastQueryKey || isLoadingMore || !hasMoreCatalog) return
         }
 
         val myReq = ++activeReqId
         if (reset) isLoadingCatalog = true else isLoadingMore = true
         val cacheable = reset && query.isBlank() && genre == "Semua" && status == "Semua"
+        var succeeded = false
+        fun markCatalogSuccess() {
+            succeeded = true
+            if (reset) lastCatalogAtMs = System.currentTimeMillis()
+        }
         try {
             if (cacheable) {
                 val cached = CatalogCache.load(key)
@@ -451,6 +516,7 @@ object ComicRepository {
                 if (myReq != activeReqId) return
                 comics = ranked
                 hasMoreCatalog = false
+                markCatalogSuccess()
                 return
             }
 
@@ -464,12 +530,12 @@ object ComicRepository {
                 )
                 if (myReq != activeReqId) return
                 if (fetched.isNotEmpty()) {
-                    currentPage = nextPage
-                    val seen = comics.map { it.id }.toHashSet()
-                    val uniqueNew = fetched.filter { seen.add(it.id) }
-                    registerComics(uniqueNew)
-                    comics = comics + uniqueNew
-                    hasMoreCatalog = true
+                    val merge = mergeCatalogPage(comics, fetched, reset)
+                    registerComics(merge.items)
+                    comics = merge.items
+                    hasMoreCatalog = merge.hasMore
+                    if (merge.hasMore) currentPage = nextPage
+                    markCatalogSuccess()
                 } else {
                     hasMoreCatalog = false
                 }
@@ -546,33 +612,35 @@ object ComicRepository {
             }
 
             if (fetched.isNotEmpty()) {
-                currentPage = pagesToFetch.last()
-                if (reset) {
-                    val seen = HashSet<String>()
-                    val unique = fetched.filter { seen.add(it.id) }
-                    registerComics(unique)
-                    comics = unique
-                    if (cacheable) CatalogCache.store(key, unique)
-                } else {
-                    val seen = comics.map { it.id }.toHashSet()
-                    val uniqueNew = fetched.filter { seen.add(it.id) }
-                    registerComics(uniqueNew)
-                    comics = comics + uniqueNew
-                }
+                val merge = mergeCatalogPage(comics, fetched, reset)
+                registerComics(merge.items)
+                comics = merge.items
+                if (merge.hasMore) currentPage = pagesToFetch.last()
+                if (cacheable && reset) CatalogCache.store(key, merge.items)
                 // CatalogCache.store suspends: a superseded reset must not
                 // overwrite the active request's pagination decision.
-                if (myReq == activeReqId) hasMoreCatalog = true
+                if (myReq == activeReqId) hasMoreCatalog = merge.hasMore
+                markCatalogSuccess()
             } else {
                 // Network empty: cached rows (if shown) stay as fallback,
-                // but they are not a fresh catalog — the next same-key
-                // reset must retry the network instead of early-returning.
-                if (reset) lastCatalogAtMs = 0L
+                // but they are not a fresh catalog — the finally below
+                // leaves the TTL unstamped so the next same-key reset
+                // retries the network instead of early-returning.
                 hasMoreCatalog = false
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A provider throwing must not strand the TTL or crash the
+            // caller; treat it as a failed fetch and stop pagination
+            // until the next reset/refresh retries.
+            if (myReq == activeReqId) hasMoreCatalog = false
         } finally {
             if (myReq == activeReqId) {
                 isLoadingCatalog = false
                 isLoadingMore = false
+                // Failed, empty, or cancelled reset: never fresh.
+                if (reset && !succeeded) lastCatalogAtMs = 0L
             }
         }
     }

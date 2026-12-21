@@ -79,6 +79,8 @@ class KomikViewModel(
     val uiState: StateFlow<KomikUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var refreshJob: Job? = null
+    private var loadMoreJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -142,8 +144,11 @@ class KomikViewModel(
 
     /** Pull-to-refresh always bypasses the catalog TTL. */
     fun onRefresh() {
+        // Supersede a debounced/running reset for the same state;
+        // running both serialized two full fetches back to back.
+        loadJob?.cancel()
         val state = _uiState.value
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             try {
                 loadCatalog(
@@ -161,12 +166,16 @@ class KomikViewModel(
     }
 
     fun onLoadMore() {
-        // While a reset is debouncing or running, uiState already
-        // holds the new filter but the list still belongs to the
-        // old one; appending would mix pages from both.
-        if (loadJob?.isActive == true) return
+        // While a reset/refresh is debouncing or running, uiState
+        // already holds the new filter but the list still belongs to
+        // the old one; appending would mix pages from both. A second
+        // load-more while one runs would fetch the same page twice.
+        if (loadJob?.isActive == true ||
+            refreshJob?.isActive == true ||
+            loadMoreJob?.isActive == true
+        ) return
         val state = _uiState.value
-        viewModelScope.launch {
+        loadMoreJob = viewModelScope.launch {
             loadCatalog(
                 state.selectedType,
                 state.searchQuery,
@@ -185,6 +194,8 @@ class KomikViewModel(
      */
     private fun scheduleLoad() {
         loadJob?.cancel()
+        // A filter/search change supersedes a refresh of the old state.
+        refreshJob?.cancel()
         val state = _uiState.value
         val query = state.searchQuery.trim()
         if (query.length == 1) return
