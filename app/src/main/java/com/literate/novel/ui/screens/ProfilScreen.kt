@@ -227,7 +227,7 @@ fun ProfilScreen(
                     if (bannerBitmap != null) {
                         Image(
                             bitmap = bannerBitmap,
-                            contentDescription = null,
+                            contentDescription = "Banner profil",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
@@ -557,6 +557,57 @@ fun ProfilScreen(
                 }
             }
             Spacer(modifier = Modifier.height(22.dp))
+        }
+
+        // Cloud sync failures must reach the user: profile, shelves,
+        // or progress that never reached the cloud used to fail
+        // silently. Retry resends failed writes and re-pulls;
+        // dismiss clears the standing error.
+        SupabaseSync.lastSyncError?.let { syncError ->
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Surface(
+                        color = CardDark,
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp, Color(0xFFFF8A80)
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "Sinkronisasi cloud gagal",
+                                color = Color(0xFFFF8A80),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = syncError,
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { SupabaseSync.retrySync() },
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Coba sinkron lagi", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { SupabaseSync.clearSyncError() },
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text("Tutup", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(22.dp))
+                }
+            }
         }
 
         item {

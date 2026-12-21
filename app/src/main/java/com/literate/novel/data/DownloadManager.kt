@@ -1,6 +1,7 @@
 package com.literate.novel.data
 
-import com.literate.novel.core.network.SafeHttps
+import com.literate.novel.core.network.ResilientHttp
+import com.literate.novel.ui.components.imageRefererFor
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -17,8 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
 object DownloadManager {
     private var downloadsRoot: File? = null
@@ -126,7 +125,8 @@ object DownloadManager {
                     }
                 File(root, "comics").listFiles()?.filter { it.isDirectory }
                     ?.forEach { comicDir ->
-                        comicDir.listFiles()?.filter { it.isDirectory }
+                        comicDir.listFiles()
+                            ?.filter { it.isDirectory && !isTempChapterDirName(it.name) }
                             ?.forEach { chapterDir ->
                                 val manifest = File(chapterDir, "manifest.json")
                                 if (!manifest.exists()) return@forEach
@@ -288,6 +288,7 @@ object DownloadManager {
         if (novelsDir.exists()) {
             novelsDir.listFiles()?.filter { it.isDirectory }?.forEach { nd ->
                 val nums = nd.listFiles()
+                    ?.filter { it.isFile && it.length() > 0 }
                     ?.mapNotNull { f ->
                         Regex("^ch_(\\d+)\\.txt$").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
                     }
@@ -298,9 +299,17 @@ object DownloadManager {
         }
         val comicsDir = File(root, "comics")
         if (comicsDir.exists()) {
+            recoverInterruptedComicSwaps(comicsDir) { comicId, chapterId ->
+                activeDownloads["comic_${comicId}_$chapterId"] == true
+            }
             comicsDir.listFiles()?.filter { it.isDirectory }?.forEach { cd ->
                 val chIds = cd.listFiles()
-                    ?.filter { it.isDirectory && File(it, "manifest.json").exists() }
+                    ?.filter { dir ->
+                        dir.isDirectory && !isTempChapterDirName(dir.name) &&
+                            manifestPageNames(dir)?.all { name ->
+                                isValidImageFile(File(dir, name))
+                            } == true
+                    }
                     ?.map { it.name }
                     ?.toSet()
                     .orEmpty()
@@ -310,6 +319,68 @@ object DownloadManager {
         withContext(Dispatchers.Main) {
             downloadedNovelChapters.putAll(foundNovels)
             downloadedComicChapters.putAll(foundComics)
+        }
+    }
+
+    private val tempChapterDirRegex = Regex("""^(.+)\.(old|tmp)-(\d+)$""")
+
+    internal fun isTempChapterDirName(name: String): Boolean =
+        tempChapterDirRegex.matches(name)
+
+    /**
+     * Startup recovery for a comic download swap killed mid-flight.
+     * The swap renames dir -> `<ch>.old-<ts>`, then staging -> dir,
+     * then deletes the old copy; a kill between renames stranded the
+     * only good copy under the temp name, invisible to the reader.
+     * Restore the newest old copy when the chapter dir is missing,
+     * promote a fully-written staging dir (valid manifest, all pages
+     * present) the same way, and drop temp dirs whose chapter is
+     * already in place. Chapters with a live download are untouched.
+     */
+    internal fun recoverInterruptedComicSwaps(
+        comicsDir: File,
+        isActive: (comicId: String, chapterId: String) -> Boolean = { _, _ -> false }
+    ) {
+        comicsDir.listFiles()?.filter { it.isDirectory }?.forEach { comicDir ->
+            val temps = comicDir.listFiles()
+                ?.filter { it.isDirectory && isTempChapterDirName(it.name) }
+                .orEmpty()
+            if (temps.isEmpty()) return@forEach
+            val byChapter = temps.groupBy {
+                tempChapterDirRegex.find(it.name)!!.groupValues[1]
+            }
+            for ((chapterId, dirs) in byChapter) {
+                if (isActive(comicDir.name, chapterId)) continue
+                val target = File(comicDir, chapterId)
+                if (!target.exists()) {
+                    val sorted = dirs.sortedByDescending {
+                        tempChapterDirRegex.find(it.name)!!.groupValues[3]
+                            .toLongOrNull() ?: 0L
+                    }
+                    // Prefer a restorable old copy; a staging dir is
+                    // only promoted when its manifest proves it was
+                    // fully written before the kill.
+                    val candidate = sorted.firstOrNull {
+                        it.name.contains(".old-")
+                    } ?: sorted.firstOrNull { staging ->
+                        manifestPageNames(staging)?.all { name ->
+                            File(staging, name).let { f -> f.isFile && f.length() > 0 }
+                        } == true
+                    }
+                    if (candidate != null) {
+                        if (candidate.renameTo(target)) {
+                            dirs.filter { it != candidate }
+                                .forEach { it.deleteRecursively() }
+                        }
+                        // Rename failed: keep every copy for the next
+                        // startup instead of deleting the only one.
+                        continue
+                    }
+                }
+                // Chapter already in place (or only incomplete
+                // staging): temp dirs must not linger as phantoms.
+                dirs.forEach { it.deleteRecursively() }
+            }
         }
     }
 
@@ -340,7 +411,6 @@ object DownloadManager {
             }
         }
         if (alreadyActive) return false
-        var saveStarted = false
         return try {
             val content = NovelRepository.loadChapterContent(novelId, chapter)
             if (content.isNullOrBlank()) return false
@@ -348,8 +418,13 @@ object DownloadManager {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
-                saveStarted = true
-                out.writeText(content, Charsets.UTF_8)
+                // Atomic staging+rename: a crash/full disk mid-write
+                // must not leave a truncated chapter that the scan
+                // later counts as downloaded, nor destroy the good
+                // copy a re-download was replacing.
+                if (!LiterateCache.writeTextAtomically(out, content)) {
+                    return@withContext false
+                }
                 val outcome =
                     exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
                 if (outcome != ExportOutcome.SKIPPED) {
@@ -371,17 +446,9 @@ object DownloadManager {
             // caller shows the failure message), not crash the
             // launching scope. Drop any partial file so the chapter
             // is not later scanned as downloaded.
-            if (saveStarted) {
-                downloadsRoot?.let { root ->
-                    runCatching {
-                        File(root, "novels/$sId/ch_${chapter.number}.txt").delete()
-                    }
-                }
-                withContext(NonCancellable + Dispatchers.Main) {
-                    val cur = downloadedNovelChapters[sId].orEmpty()
-                    downloadedNovelChapters[sId] = cur - chapter.number
-                }
-            }
+            // The atomic write never touched a previous good copy,
+            // so there is nothing to clean up and the chapter stays
+            // marked downloaded if it already was.
             false
         } finally {
             // NonCancellable: on a cancelled coroutine plain
@@ -409,24 +476,70 @@ object DownloadManager {
     fun isComicChapterDownloading(comicId: String, chapterKey: String): Boolean =
         activeDownloads["comic_${safeKey(comicId)}_${safeKey(chapterKey)}"] == true
 
+    /**
+     * A downloaded page is only trusted when its magic bytes say
+     * image AND the decoder can read real dimensions within a sane
+     * pixel budget. An HTML block page or truncated write saved as
+     * page_NNN.jpg used to count as a complete download forever.
+     */
+    internal fun isValidImageBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < 16) return false
+        if (SafExport.sniffImageFormat(bytes.copyOf(16)) == null) return false
+        val opts = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        return opts.outWidth > 0 && opts.outHeight > 0 &&
+            opts.outWidth.toLong() * opts.outHeight <= MAX_PAGE_PIXELS
+    }
+
+    internal fun isValidImageFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 16) return false
+        val header = runCatching {
+            file.inputStream().use { input ->
+                val buf = ByteArray(16)
+                val read = input.read(buf)
+                if (read <= 0) ByteArray(0) else buf.copyOf(read)
+            }
+        }.getOrNull() ?: return false
+        if (SafExport.sniffImageFormat(header) == null) return false
+        val opts = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+        return opts.outWidth > 0 && opts.outHeight > 0 &&
+            opts.outWidth.toLong() * opts.outHeight <= MAX_PAGE_PIXELS
+    }
+
+    private const val MAX_PAGE_PIXELS = 64L * 1024 * 1024
+
+    /** Manifest entries must be plain page file names inside [dir]. */
+    internal fun manifestPageNames(dir: File): List<String>? {
+        val manifest = File(dir, "manifest.json")
+        if (!manifest.isFile) return null
+        return runCatching {
+            val arr = JSONArray(manifest.readText(Charsets.UTF_8))
+            if (arr.length() == 0) return@runCatching null
+            val names = (0 until arr.length()).map { arr.optString(it) }
+            // Reject path traversal / foreign names outright: a
+            // tampered manifest must not point the reader outside
+            // the chapter directory.
+            if (names.any { !Regex("^page_\\d+\\.jpg$").matches(it) }) {
+                return@runCatching null
+            }
+            names
+        }.getOrNull()
+    }
+
     fun getDownloadedComicPages(comicId: String, chapterKey: String): List<String>? {
         val root = downloadsRoot ?: return null
         val dir = File(root, "comics/${safeKey(comicId)}/${safeKey(chapterKey)}")
-        val manifest = File(dir, "manifest.json")
-        if (!manifest.exists()) return null
-        return try {
-            val arr = JSONArray(manifest.readText(Charsets.UTF_8))
-            val paths = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val f = File(dir, arr.optString(i))
-                if (f.exists() && f.length() > 0) {
-                    paths.add("file://${f.absolutePath}")
-                }
-            }
-            paths.takeIf { it.isNotEmpty() }
-        } catch (_: Exception) {
-            null
-        }
+        val names = manifestPageNames(dir) ?: return null
+        // All-or-nothing: a chapter missing pages is not downloaded,
+        // never a silently shortened page list.
+        val files = names.map { File(dir, it) }
+        if (files.any { !isValidImageFile(it) }) return null
+        return files.map { "file://${it.absolutePath}" }
     }
 
     suspend fun downloadComicChapter(comicId: String, chapter: ComicChapter): Boolean {
@@ -440,126 +553,110 @@ object DownloadManager {
             }
         }
         if (alreadyActive) return false
-        var saveStarted = false
         return try {
             val pageUrls = KeiyoushiComicApi.fetchChapterPages(chapter.path)
             if (pageUrls.isEmpty()) return false
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
-                saveStarted = true
-                val dir = File(root, "comics/$cId/$chId").apply { mkdirs() }
-                // Bind reusable page files to the exact page list they
-                // came from: if this attempt's list differs from the
-                // stored one (or none was stored), prior files cannot
-                // be trusted by position and are fetched again.
-                val sourceFile = File(dir, "source.json")
-                val sourceJson = JSONArray(pageUrls).toString()
-                val bound = runCatching {
-                    sourceFile.readText(Charsets.UTF_8)
-                }.getOrNull() == sourceJson
-                if (!bound) {
-                    dir.listFiles()
-                        ?.filter { it.name.startsWith("page_") }
-                        ?.forEach { it.delete() }
-                    sourceFile.writeText(sourceJson, Charsets.UTF_8)
-                }
-                val fileNames = JSONArray()
-                pageUrls.forEachIndexed { idx, imgUrl ->
-                    if (!SafeHttps.isSafeExternalHttpsUrl(imgUrl)) return@forEachIndexed
-                    val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
-                    val outFile = File(dir, fname)
-                    if (!outFile.exists() || outFile.length() == 0L) {
-                        val conn = SafeHttps.openSafeHttpsConnection(imgUrl) { c ->
-                            c.connectTimeout = 9000
-                            c.readTimeout = 12000
-                            c.setRequestProperty("User-Agent", "Mozilla/5.0")
-                            if (imgUrl.contains("shinigami")) {
-                                c.setRequestProperty("Referer", "https://s1.shinigami.mx/")
-                            } else if (imgUrl.contains("komiku")) {
-                                c.setRequestProperty("Referer", "https://komiku.org/")
-                            } else if (imgUrl.contains("pstatic.net") || imgUrl.contains("webtoons.com")) {
-                                c.setRequestProperty("Referer", "https://www.webtoons.com/")
-                            } else if (imgUrl.contains("weebcentral.com") || imgUrl.contains("compsci88.com") || imgUrl.contains("lastation.us")) {
-                                c.setRequestProperty("Referer", "https://weebcentral.com/")
-                            } else if (imgUrl.contains("komikindo") || imgUrl.contains(".lol/")) {
-                                c.setRequestProperty("Referer", "https://komikindo.ch/")
-                            } else if (imgUrl.contains("wurmz.net") || imgUrl.contains("klikcdn.com") || imgUrl.contains("uqni.net")) {
-                                c.setRequestProperty("Referer", "https://wurmz.net/")
-                            } else {
-                                c.setRequestProperty("Referer", "https://mangapill.com/")
-                            }
-                        } ?: return@forEachIndexed
-                        // Write via a temp file + rename so a failed
-                        // write (e.g. storage full) never leaves a
-                        // nonempty truncated page a retry would count
-                        // as complete.
-                        val tmpFile = File(dir, "$fname.tmp")
-                        try {
-                            if (conn.responseCode in 200..299) {
-                                val bytes = conn.inputStream.use { it.readCappedBytes() }
-                                tmpFile.writeBytes(bytes)
-                                if (outFile.exists() && outFile.length() == 0L) {
-                                    outFile.delete()
-                                }
-                                if (!tmpFile.renameTo(outFile)) tmpFile.delete()
-                            }
-                        } finally {
-                            conn.disconnect()
-                            if (tmpFile.exists()) tmpFile.delete()
+                val parent = File(root, "comics/$cId").apply { mkdirs() }
+                val dir = File(parent, chId)
+                // Build in a staging directory and swap only when
+                // every page validated: a failed re-download never
+                // destroys the previous good copy, and a partial
+                // chapter never gets a manifest (downloaded marker).
+                val staging = File(parent, "$chId.tmp-${System.nanoTime()}")
+                staging.mkdirs()
+                try {
+                    // Reuse pages from the previous copy only when
+                    // they were bound to this exact page list and
+                    // still validate as images.
+                    val sourceJson = JSONArray(pageUrls).toString()
+                    val bound = runCatching {
+                        File(dir, "source.json").readText(Charsets.UTF_8)
+                    }.getOrNull() == sourceJson
+                    val fileNames = JSONArray()
+                    var complete = true
+                    pageUrls.forEachIndexed { idx, imgUrl ->
+                        val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
+                        val outFile = File(staging, fname)
+                        val previous = File(dir, fname)
+                        val reused = bound && isValidImageFile(previous) &&
+                            runCatching {
+                                previous.copyTo(outFile, overwrite = true)
+                                isValidImageFile(outFile)
+                            }.getOrDefault(false)
+                        if (!reused) {
+                            // DoH-capable fetch (ISP-blocked CDNs)
+                            // with the same public-URL SSRF guard
+                            // the reader image loader uses.
+                            val bytes = if (ResilientHttp.isPublicHttpsUrl(imgUrl)) {
+                                ResilientHttp.getBytesPublic(
+                                    imgUrl, referer = imageRefererFor(imgUrl)
+                                )
+                            } else null
+                            val ok = bytes != null && isValidImageBytes(bytes) &&
+                                LiterateCache.writeFileAtomically(outFile, bytes)
+                            if (!ok) complete = false
+                        }
+                        if (isValidImageFile(outFile)) {
+                            fileNames.put(fname)
+                        } else {
+                            complete = false
                         }
                     }
-                    if (outFile.exists() && outFile.length() > 0) {
-                        fileNames.put(fname)
+                    if (!complete || fileNames.length() != pageUrls.size) {
+                        return@withContext false
                     }
-                }
-                // Partial downloads are failures: only a chapter with
-                // every page on disk gets a manifest (the downloaded
-                // marker). Pages already fetched stay for the retry.
-                if (fileNames.length() != pageUrls.size) {
-                    runCatching { File(dir, "manifest.json").delete() }
-                    return@withContext false
-                }
-                File(dir, "manifest.json").writeText(fileNames.toString(), Charsets.UTF_8)
-                var exportFailed = 0
-                var exportTotal = 0
-                for (i in 0 until fileNames.length()) {
-                    val fname = fileNames.optString(i)
-                    when (exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))) {
-                        ExportOutcome.FAILED -> { exportFailed++; exportTotal++ }
-                        ExportOutcome.SUCCESS -> exportTotal++
-                        ExportOutcome.SKIPPED -> Unit
+                    if (!LiterateCache.writeTextAtomically(
+                            File(staging, "source.json"), sourceJson
+                        ) ||
+                        !LiterateCache.writeTextAtomically(
+                            File(staging, "manifest.json"), fileNames.toString()
+                        )
+                    ) {
+                        return@withContext false
                     }
+                    // Swap staging into place; keep the old copy
+                    // until the new one is fully in position.
+                    val trash = File(parent, "$chId.old-${System.nanoTime()}")
+                    val hadOld = dir.exists()
+                    if (hadOld && !dir.renameTo(trash)) return@withContext false
+                    if (!staging.renameTo(dir)) {
+                        if (hadOld) trash.renameTo(dir)
+                        return@withContext false
+                    }
+                    if (hadOld) trash.deleteRecursively()
+                    var exportFailed = 0
+                    var exportTotal = 0
+                    for (i in 0 until fileNames.length()) {
+                        val fname = fileNames.optString(i)
+                        when (exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))) {
+                            ExportOutcome.FAILED -> { exportFailed++; exportTotal++ }
+                            ExportOutcome.SUCCESS -> exportTotal++
+                            ExportOutcome.SKIPPED -> Unit
+                        }
+                    }
+                    if (exportTotal > 0) reportExport(exportFailed, exportTotal)
+                    true
+                } finally {
+                    if (staging.exists()) staging.deleteRecursively()
                 }
-                if (exportTotal > 0) reportExport(exportFailed, exportTotal)
-                true
             }
             withContext(Dispatchers.Main) {
-                val cur = downloadedComicChapters[cId].orEmpty()
-                downloadedComicChapters[cId] = when {
-                    savedOk -> cur + chId
-                    saveStarted -> cur - chId
-                    else -> cur
+                if (savedOk) {
+                    val cur = downloadedComicChapters[cId].orEmpty()
+                    downloadedComicChapters[cId] = cur + chId
                 }
+                // On failure the previous copy (if any) is untouched,
+                // so its downloaded marker stays truthful.
             }
             savedOk
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
-            // IOException etc. must surface as a failed download (the
-            // caller shows the failure message), not crash the
-            // launching scope, and must not leave the chapter marked
-            // downloaded.
-            if (saveStarted) {
-                downloadsRoot?.let { root ->
-                    runCatching {
-                        File(root, "comics/$cId/$chId/manifest.json").delete()
-                    }
-                }
-                withContext(NonCancellable + Dispatchers.Main) {
-                    val cur = downloadedComicChapters[cId].orEmpty()
-                    downloadedComicChapters[cId] = cur - chId
-                }
-            }
+            // IOException etc. surface as a failed download, not a
+            // crash; staging cleanup in finally left any previous
+            // good copy intact.
             false
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
@@ -567,4 +664,5 @@ object DownloadManager {
             }
         }
     }
+
 }

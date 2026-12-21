@@ -21,17 +21,17 @@ begin
 end
 $$;
 
-insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
-values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel', 'currently_reading', 'Alice Novel');
-insert into public.reading_progress (user_id, source, external_id, item_type, current_chapter)
-values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel', 10.5);
+insert into public.collections (user_id, source, external_id, item_id, item_type, bookshelf, title)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel-1', 'novel', 'CURRENTLY_READING', 'Alice Novel');
+insert into public.reading_progress (user_id, source, external_id, item_id, item_type, current_chapter)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel-1', 'novel', 10.5);
 
 -- Server-filled timestamps: a forged future created_at/updated_at on
 -- insert is overwritten, so it cannot win last-write-wins.
 insert into public.collections
-  (user_id, source, external_id, item_type, bookshelf, title, created_at, updated_at)
-values ('22222222-2222-2222-2222-222222222222', 'sanka', 'novel-9', 'novel',
-        'read', 'Forged Time', now() + interval '10 years',
+  (user_id, source, external_id, item_id, item_type, bookshelf, title, created_at, updated_at)
+values ('22222222-2222-2222-2222-222222222222', 'sanka', 'novel-9', 'novel-9', 'novel',
+        'READ', 'Forged Time', now() + interval '10 years',
         now() + interval '10 years');
 do $$
 begin
@@ -52,7 +52,7 @@ begin
   if (select count(*) from public.profiles) <> 1 then
     raise exception 'alice must see exactly her own profile';
   end if;
-  if (select username from public.profiles) <> 'alice' then
+  if (select username from public.profiles) <> '@alice' then
     raise exception 'alice sees the wrong profile';
   end if;
   if (select count(*) from public.collections) <> 1 then
@@ -65,8 +65,8 @@ $$;
 do $$
 begin
   begin
-    insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
-    values ('22222222-2222-2222-2222-222222222222', 'sanka', 'novel-2', 'novel', 'read', 'Forged');
+    insert into public.collections (user_id, source, external_id, item_id, item_type, bookshelf, title)
+    values ('22222222-2222-2222-2222-222222222222', 'sanka', 'novel-2', 'novel-2', 'novel', 'READ', 'Forged');
     raise exception 'alice inserted a row for bob — RLS insert policy broken';
   exception when insufficient_privilege or check_violation then
     null; -- expected: RLS with-check rejection
@@ -85,8 +85,8 @@ begin
 end
 $$;
 
-insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
-values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-3', 'novel', 'read', 'Alice Own');
+insert into public.collections (user_id, source, external_id, item_id, item_type, bookshelf, title)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-3', 'novel-3', 'novel', 'READ', 'Alice Own');
 delete from public.collections where external_id = 'novel-3';
 
 -- Alice cannot update or delete Bob's profile (zero rows affected).
@@ -142,8 +142,8 @@ begin
     null; -- expected
   end;
   begin
-    insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
-    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'x', 'novel', 'read', 'Anon');
+    insert into public.collections (user_id, source, external_id, item_id, item_type, bookshelf, title)
+    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'x', 'x', 'novel', 'READ', 'Anon');
     raise exception 'anon could insert collections — grants broken';
   exception when insufficient_privilege then
     null; -- expected
@@ -190,11 +190,11 @@ end
 $$;
 
 -- --- Same slug as novel and comic coexists; exact duplicate rejected. ---
--- Alice already holds ('sanka', 'novel-1', 'novel') in both tables.
-insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
-values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'comic', 'read', 'Alice Comic Same Slug');
-insert into public.reading_progress (user_id, source, external_id, item_type, current_chapter)
-values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'comic', 3);
+-- Alice already holds ('sanka', 'novel-1', 'novel-1', 'novel') in both tables.
+insert into public.collections (user_id, source, external_id, item_id, item_type, bookshelf, title)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel-1', 'comic', 'READ', 'Alice Comic Same Slug');
+insert into public.reading_progress (user_id, source, external_id, item_id, item_type, current_chapter)
+values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel-1', 'comic', 3);
 
 do $$
 begin
@@ -209,15 +209,15 @@ begin
     raise exception 'novel+comic same slug must coexist in reading_progress';
   end if;
   begin
-    insert into public.collections (user_id, source, external_id, item_type, bookshelf, title)
-    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel', 'read', 'Dup');
+    insert into public.collections (user_id, source, external_id, item_id, item_type, bookshelf, title)
+    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel-1', 'novel', 'READ', 'Dup');
     raise exception 'duplicate collections item_type accepted';
   exception when unique_violation then
     null; -- expected
   end;
   begin
-    insert into public.reading_progress (user_id, source, external_id, item_type, current_chapter)
-    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'comic', 4);
+    insert into public.reading_progress (user_id, source, external_id, item_id, item_type, current_chapter)
+    values ('11111111-1111-1111-1111-111111111111', 'sanka', 'novel-1', 'novel-1', 'comic', 4);
     raise exception 'duplicate reading_progress item_type accepted';
   exception when unique_violation then
     null; -- expected

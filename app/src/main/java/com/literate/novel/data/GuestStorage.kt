@@ -1031,11 +1031,36 @@ object GuestStorage {
         val comicId: String,
         val title: String,
         val coverUrl: String,
+        /** Provider chapter identity, e.g. 50; 0 while [identityResolved] is false. */
         val currentChapter: Int,
         val totalChapters: Int,
         val path: String,
-        val updatedAt: Long
-    )
+        val updatedAt: Long,
+        /** 1-based position in the chapter list; 0 = legacy row. */
+        val currentPosition: Int = 0,
+        /**
+         * False when only the cloud position is known and the chapter
+         * list has not loaded yet: [currentChapter] must not be read
+         * as an identity (position 3 of [3, 7, 9] is chapter 9).
+         */
+        val identityResolved: Boolean = true
+    ) {
+        /** Position for percent/completion; legacy rows were positional. */
+        val effectivePosition: Int
+            get() = currentPosition.takeIf { it > 0 }
+                ?: currentChapter.coerceIn(1, totalChapters.coerceAtLeast(1))
+
+        /** Legacy rows stored the position in [currentChapter] too. */
+        val resumeIsPosition: Boolean
+            get() = !identityResolved || currentPosition <= 0
+
+        /** Resume target: identity when resolved, else the position. */
+        val resumeChapterOrPosition: Int
+            get() = if (resumeIsPosition) effectivePosition else currentChapter
+
+        val displayChapter: Int
+            get() = resumeChapterOrPosition
+    }
 
     fun saveComicProgressEntry(entry: ComicProgressEntry) {
         val p = prefs ?: return
@@ -1049,6 +1074,8 @@ object GuestStorage {
                     put("title", e.title)
                     put("coverUrl", e.coverUrl)
                     put("currentChapter", e.currentChapter)
+                    put("currentPosition", e.currentPosition)
+                    put("identityResolved", e.identityResolved)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -1068,6 +1095,8 @@ object GuestStorage {
                     put("title", e.title)
                     put("coverUrl", e.coverUrl)
                     put("currentChapter", e.currentChapter)
+                    put("currentPosition", e.currentPosition)
+                    put("identityResolved", e.identityResolved)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -1088,6 +1117,8 @@ object GuestStorage {
                     put("title", e.title)
                     put("coverUrl", e.coverUrl)
                     put("currentChapter", e.currentChapter)
+                    put("currentPosition", e.currentPosition)
+                    put("identityResolved", e.identityResolved)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -1113,6 +1144,18 @@ object GuestStorage {
                         title = title,
                         coverUrl = obj.optString("coverUrl", ""),
                         currentChapter = obj.optInt("currentChapter", 1),
+                        currentPosition = obj.optInt("currentPosition", 0),
+                        // Rows written before the flag existed stored
+                        // the cloud position as currentChapter when
+                        // both match; positional resume is correct
+                        // for those and for sequential numbering.
+                        identityResolved = if (obj.has("identityResolved")) {
+                            obj.optBoolean("identityResolved", true)
+                        } else {
+                            !(obj.optInt("currentPosition", 0) > 0 &&
+                                obj.optInt("currentChapter", 1) ==
+                                obj.optInt("currentPosition", 0))
+                        },
                         totalChapters = obj.optInt("totalChapters", 1).coerceAtLeast(1),
                         path = obj.optString("path", ""),
                         updatedAt = obj.optLong("updatedAt", 0L)

@@ -78,9 +78,22 @@ object CryptoVault {
         return LOCAL_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
     }
 
+    /** True only for values [encryptLocal] produced. */
+    internal fun isLocalCiphertext(stored: String): Boolean =
+        stored.startsWith(LOCAL_PREFIX)
+
     fun decryptLocal(stored: String): String {
         if (stored.isEmpty()) return ""
-        if (!stored.startsWith(LOCAL_PREFIX)) return stored
+        if (!isLocalCiphertext(stored)) {
+            // Fail closed: a value without the ciphertext prefix is legacy
+            // plaintext (stored before local encryption existed) or
+            // tampered data. Never hand it back as a trusted secret (this
+            // guards session tokens, PKCE verifier, OAuth state, cloud
+            // key): "" is the "absent" signal, so the caller re-auths /
+            // re-creates instead of using a plaintext token.
+            android.util.Log.w("CryptoVault", "decryptLocal rejected non-ciphertext value")
+            return ""
+        }
         return try {
             val combined = Base64.decode(stored.removePrefix(LOCAL_PREFIX), Base64.NO_WRAP)
             if (combined.size <= GCM_IV_LEN) return ""

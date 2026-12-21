@@ -16,6 +16,21 @@ object SyosetsuApi {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+    internal fun isNovelListJson(raw: String): Boolean = runCatching {
+        val arr = JSONArray(raw)
+        arr.length() >= 1 && (arr.length() == 1 ||
+            (1 until arr.length()).any {
+                arr.optJSONObject(it)?.optString("ncode", "")?.isNotBlank() == true
+            })
+    }.getOrDefault(false)
+
+    internal fun isChapterListHtml(ncode: String): (String) -> Boolean = { raw ->
+        raw.contains("/$ncode/")
+    }
+
+    internal fun isChapterContentHtml(raw: String): Boolean =
+        raw.contains("js-novel-text") || raw.contains("id=\"novel_honbun\"")
+
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
         return ResilientHttp.getText(url, allowedHosts, mapOf("User-Agent" to USER_AGENT, "Accept" to "application/json,text/html")).body
@@ -26,10 +41,9 @@ object SyosetsuApi {
             val st = ((page - 1) * perPage) + 1
             val url = "$API_BASE?out=json&lim=$perPage&st=$st&order=hyoka"
             val cacheKey = "syo_pop_${page}_$perPage"
-            val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-                ?: return@withContext emptyList()
+            val raw = LiterateCache.cachedApiResponse(cacheKey, ::isNovelListJson) {
+                httpGet(url)
+            } ?: return@withContext emptyList()
             translateNovelTitles(parseNovelList(raw), cacheKey)
         }
 
@@ -40,20 +54,20 @@ object SyosetsuApi {
             val enc = URLEncoder.encode(trimmed, "UTF-8")
             val url = "$API_BASE?out=json&lim=$limit&order=hyoka&word=$enc"
             val cacheKey = "syo_search_$enc"
-            val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-                ?: return@withContext emptyList()
+            val raw = LiterateCache.cachedApiResponse(cacheKey, ::isNovelListJson) {
+                httpGet(url)
+            } ?: return@withContext emptyList()
             translateNovelTitles(parseNovelList(raw), cacheKey)
         }
 
     private suspend fun translateNovelTitles(novels: List<Novel>, cachePrefix: String): List<Novel> {
         if (novels.isEmpty()) return novels
         val joined = novels.joinToString("\n\n") { it.title }
-        val tr = kotlinx.coroutines.withTimeoutOrNull(4500L) {
-            AutoTranslator.translateEnToId(joined, cacheKey = "nt_$cachePrefix")
+        val result = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+            AutoTranslator.translateEnToIdResult(joined, cacheKey = "nt_$cachePrefix")
         } ?: return novels
-        val lines = tr.split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotBlank() }
+        if (!result.complete) return novels
+        val lines = result.text.split(Regex("""\n+""")).map { it.trim() }.filter { it.isNotBlank() }
         if (lines.size != novels.size) return novels
         return novels.mapIndexed { idx, n -> n.copy(title = lines[idx], originalTitle = n.title) }
     }
@@ -111,10 +125,9 @@ object SyosetsuApi {
             if (!isPathSafeToken(cleanCode)) return@withContext emptyList<ChapterItem>() to false
             val url = if (page <= 1) "$WEB_BASE/$cleanCode/" else "$WEB_BASE/$cleanCode/?p=$page"
             val cacheKey = "syo_ch_${cleanCode}_p$page"
-            val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-                ?: return@withContext emptyList<ChapterItem>() to false
+            val html = LiterateCache.cachedApiResponse(
+                cacheKey, isChapterListHtml(cleanCode)
+            ) { httpGet(url) } ?: return@withContext emptyList<ChapterItem>() to false
 
             val regex = Regex("""href="/$cleanCode/(\d+)/"[^>]*>([^<]+)<""", RegexOption.IGNORE_CASE)
             val seen = HashSet<Int>()
@@ -153,32 +166,43 @@ object SyosetsuApi {
         if (chapters.isEmpty()) return@withContext null
         val cleanCode = ncode.trim().lowercase()
         val cacheKey = "syo_cht_v3_${cleanCode}_p$page"
-        if (!LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true).isNullOrBlank()) {
-            return@withContext null
+        // A cached title list with the wrong line count is poison
+        // from an older partial write: evict it and retranslate.
+        val cached = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            it.split("\n").count { line -> line.isNotBlank() } == chapters.size
         }
+        if (!cached.isNullOrBlank()) return@withContext null
         val chunks = chapters.chunked(25)
         val translatedTitles = ArrayList<String>(chapters.size)
+        var complete = true
         for ((cIdx, chunk) in chunks.withIndex()) {
             val joined = chunk.joinToString("\n\n") { it.title }
-            val tr = kotlinx.coroutines.withTimeoutOrNull(8000L) {
-                AutoTranslator.translateEnToId(joined, cacheKey = "syo_cht_v3_${cleanCode}_p${page}_$cIdx")
+            val result = kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                AutoTranslator.translateEnToIdResult(
+                    joined, cacheKey = "syo_cht_v3_${cleanCode}_p${page}_$cIdx"
+                )
             }
+            val tr = result?.text
             val lines = tr?.split(Regex("""\n+"""))?.map { it.trim() }?.filter { it.isNotBlank() }.orEmpty()
+            // A chunk that timed out or lost lines leaves source
+            // titles in place: usable now, but never cached as the
+            // finished translation (it would block every retry).
+            if (result?.complete != true || lines.size != chunk.size || tr == joined) complete = false
             for (i in chunk.indices) {
                 translatedTitles.add(lines.getOrNull(i) ?: chunk[i].title)
             }
         }
-        if (translatedTitles.size == chapters.size) {
+        if (complete && translatedTitles.size == chapters.size) {
             LiterateCache.putCachedApiResponse(cacheKey, translatedTitles.joinToString("\n"))
             chapters.mapIndexed { idx, ch -> ch.copy(title = translatedTitles[idx]) }
         } else null
     }
 
     suspend fun fetchChapterContent(chapterUrl: String): String? = withContext(Dispatchers.IO) {
-        val cacheKey = "syo_content_${chapterUrl.hashCode()}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(chapterUrl, CHAPTER_HOSTS)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: return@withContext null
+        val cacheKey = "syo_content_v2_${LiterateCache.sha256Hex(chapterUrl)}"
+        val html = LiterateCache.cachedApiResponse(cacheKey, ::isChapterContentHtml) {
+            httpGet(chapterUrl, CHAPTER_HOSTS)
+        } ?: return@withContext null
 
         val marker = """class="js-novel-text p-novel__text""""
         val idx = html.indexOf(marker).let { if (it >= 0) it else html.indexOf("""id="novel_honbun"""") }

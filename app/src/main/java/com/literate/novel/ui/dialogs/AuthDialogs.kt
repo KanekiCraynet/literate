@@ -330,7 +330,7 @@ fun AuthDialog(
                             if (agreedTerms) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = null,
+                                    contentDescription = "Terpilih",
                                     tint = Color.Black,
                                     modifier = Modifier.size(13.dp)
                                 )

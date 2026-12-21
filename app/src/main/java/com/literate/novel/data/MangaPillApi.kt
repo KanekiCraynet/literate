@@ -15,9 +15,16 @@ enum class ComicType(val label: String) {
 
 @androidx.compose.runtime.Immutable
 data class ComicChapter(
+    /** Provider chapter label/identity (may start at 50, have gaps). */
     val number: Int,
     val title: String,
-    val path: String
+    val path: String,
+    /**
+     * 1-based position in the sanitized chapter list, 0 when unknown.
+     * Progress/completion are positional; [number] is identity only.
+     * Conflating them saved chapter 50 of [50, 51, 53] as 3/3 finished.
+     */
+    val position: Int = 0
 )
 
 @androidx.compose.runtime.Immutable

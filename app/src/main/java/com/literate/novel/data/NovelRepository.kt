@@ -1310,25 +1310,40 @@ object NovelRepository {
                                     } else {
                                         baseMerged.size
                                     }
-                                    val isBullyVillainess = slug.equals("please-bully-me-miss-villainess", ignoreCase = true)
                                     val fullList = if (hasMore && nextPage == 1 && totalCh > baseMerged.size) {
-                                        val existingNums = baseMerged.map { it.number }.toHashSet()
-                                        val tail = ArrayList<ChapterItem>(totalCh - baseMerged.size)
-                                        for (num in 1..totalCh) {
-                                            if (num !in existingNums) {
-                                                val nfUrlNum = if (isBullyVillainess) (num - 3).coerceAtLeast(1) else num
-                                                tail.add(
-                                                    ChapterItem(
-                                                        number = num,
-                                                        title = "Chapter $num",
-                                                        reads = "",
-                                                        readTime = "LN",
-                                                        externalUrl = "https://novelfire.net/book/$slug/chapter-$nfUrlNum"
-                                                    )
-                                                )
+                                        // Guessed tail URLs are only
+                                        // sound when the fetched list
+                                        // itself proves the scheme:
+                                        // every fetched chapter URL is
+                                        // /book/<slug>/chapter-<its own
+                                        // number>. A shifted scheme
+                                        // (URL number != chapter number)
+                                        // must be fetched, not guessed:
+                                        // guessing served the wrong
+                                        // chapter under a right title.
+                                        val schemeVerified = baseMerged.isNotEmpty() &&
+                                            baseMerged.all { ch ->
+                                                ch.externalUrl ==
+                                                    "https://novelfire.net/book/$slug/chapter-${ch.number}"
                                             }
-                                        }
-                                        (baseMerged + tail).sortedBy { it.number }
+                                        if (schemeVerified) {
+                                            val existingNums = baseMerged.map { it.number }.toHashSet()
+                                            val tail = ArrayList<ChapterItem>(totalCh - baseMerged.size)
+                                            for (num in 1..totalCh) {
+                                                if (num !in existingNums) {
+                                                    tail.add(
+                                                        ChapterItem(
+                                                            number = num,
+                                                            title = "Chapter $num",
+                                                            reads = "",
+                                                            readTime = "LN",
+                                                            externalUrl = "https://novelfire.net/book/$slug/chapter-$num"
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                            (baseMerged + tail).sortedBy { it.number }
+                                        } else baseMerged
                                     } else {
                                         baseMerged
                                     }
@@ -1344,7 +1359,13 @@ object NovelRepository {
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
-                            hasMoreChaptersMap[novelId] = false
+                            // Keep paging when the guessed tail was
+                            // refused (unverified URL scheme): the
+                            // remaining chapters must be fetched.
+                            val after = getNovelById(novelId)
+                            hasMoreChaptersMap[novelId] =
+                                hasMore && after != null &&
+                                    after.chaptersList.size < after.chapters
                             reconcileOngoingShelfOnChapterUpdate(novelId, getNovelById(novelId)?.chapters ?: 0)
                             true
                         } else {
@@ -1519,13 +1540,20 @@ object NovelRepository {
                 )
             }
         }
-        if (chapter.postId != null) {
+        // Sakura fallthrough is only for Sakura-sourced novels. A
+        // failed Syosetsu/WP/NovelFire chapter must not be answered
+        // with a Sakura post (or a local sample) of another work
+        // just because a postId / numeric id happened to be present.
+        val novel = getNovelById(novelId)
+        val isSakuraNovel = novel?.sakuraSeriId != null || novelId.startsWith("sn_")
+        if (chapter.postId != null && isSakuraNovel) {
             val fetched = withTimeoutOrNull(15000L) {
                 SakuraNovelApi.fetchChapterContent(chapter.postId)
             }
             if (!fetched.isNullOrBlank()) return fetched
         }
-        val wpIdFallback = getNovelById(novelId)?.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull()
+        val wpIdFallback = novel?.sakuraSeriId
+            ?: novelId.removePrefix("sn_").toIntOrNull().takeIf { novelId.startsWith("sn_") }
         if (wpIdFallback != null && chapter.postId == null) {
             val page = ((chapter.number - 1).coerceAtLeast(0) / 100) + 1
             val pageRes = withTimeoutOrNull(12000L) {
@@ -1543,7 +1571,10 @@ object NovelRepository {
                 if (!fetched.isNullOrBlank()) return fetched
             }
         }
-        return LocalNovelChapters.getChapterContent(novelId, chapter.number)
+        // Local samples exist only for their exact bundled novel ids.
+        return if (chapter.externalUrl.isNullOrBlank() && chapter.postId == null) {
+            LocalNovelChapters.getChapterContent(novelId, chapter.number)
+        } else null
     }
 
     var isLoggedIn by mutableStateOf(false)
@@ -1873,7 +1904,7 @@ object NovelRepository {
         comicIds.forEach { cid ->
             val comic = ComicRepository.getComicById(cid) ?: return@forEach
             val shelfWeight = if (ComicRepository.getComicBookshelf(cid) != null) 2 else 0
-            val progressWeight = comicProgressById[cid]?.let { 2 + (it.currentChapter / 5).coerceAtMost(6) } ?: 0
+            val progressWeight = comicProgressById[cid]?.let { 2 + (it.effectivePosition / 5).coerceAtMost(6) } ?: 0
             val totalWeight = (shelfWeight + progressWeight).coerceAtLeast(1)
             comic.genres.forEach { addGenre(it, totalWeight) }
         }

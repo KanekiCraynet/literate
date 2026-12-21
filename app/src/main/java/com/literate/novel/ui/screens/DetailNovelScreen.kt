@@ -127,7 +127,7 @@ fun DetailNovelScreen(
             ) {
                 NetworkImage(
                     url = novel.coverUrl,
-                    contentDescription = null,
+                    contentDescription = "Sampul ${novel.title}",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     showPlaceholderText = false,

@@ -81,7 +81,7 @@ fun BookmarkDialog(
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
-                                        contentDescription = null,
+                                        contentDescription = "Terpilih",
                                         tint = MintPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )

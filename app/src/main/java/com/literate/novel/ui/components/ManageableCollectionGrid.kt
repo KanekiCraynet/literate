@@ -82,7 +82,7 @@ fun ManageCollectionToolbar(
                 if (allSelected) {
                     Icon(
                         imageVector = Icons.Default.Check,
-                        contentDescription = null,
+                        contentDescription = "Terpilih",
                         tint = Color.Black,
                         modifier = Modifier.size(12.dp)
                     )
@@ -396,7 +396,7 @@ fun ManageableCollectionGrid(
                                         if (isSelected) {
                                             Icon(
                                                 imageVector = Icons.Default.Check,
-                                                contentDescription = null,
+                                                contentDescription = "Terpilih",
                                                 tint = Color.Black,
                                                 modifier = Modifier.size(13.dp)
                                             )

@@ -87,24 +87,28 @@ object ComicRepository {
         totalChapters: Int,
         isChapterFinished: Boolean
     ) {
-        val safeTotal = totalChapters.coerceAtLeast(1)
-        val safeCur = currentChapter.coerceIn(1, safeTotal)
+        // currentChapter is the provider identity (e.g. 50); progress
+        // percent/completion/cloud use its position (e.g. 1 of 3).
+        val (position, safeTotal) = comicProgressPosition(
+            comic.chapters, currentChapter, totalChapters
+        )
         GuestStorage.saveComicProgressEntry(
             GuestStorage.ComicProgressEntry(
                 comicId = comic.id,
                 title = comic.title,
                 coverUrl = comic.coverUrl,
-                currentChapter = safeCur,
+                currentChapter = currentChapter,
+                currentPosition = position,
                 totalChapters = safeTotal,
                 path = comic.path,
                 updatedAt = System.currentTimeMillis()
             )
         )
-        SupabaseSync.pushReadingProgress("comic", comic.id, safeCur, safeTotal)
+        SupabaseSync.pushReadingProgress("comic", comic.id, position, safeTotal)
 
         val currentShelf = getComicBookshelf(comic.id)
         if (currentShelf != null) {
-            val isLastChapter = safeCur >= safeTotal
+            val isLastChapter = position >= safeTotal
             val newShelf = when {
                 isLastChapter && isChapterFinished -> BookshelfType.READ
                 currentShelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
@@ -215,10 +219,23 @@ object ComicRepository {
                 toResolve.add(entry.comicId)
             }
 
+            // Cloud rows carry position, not provider identity. Keep
+            // the local identity when it still matches that position;
+            // otherwise resolve it from loaded chapters if possible.
+            // Unresolved stays separate (identity 0 + flag): storing
+            // the position as currentChapter made resume treat it as
+            // an identity (position 3 of [3, 7, 9] opened chapter 3).
+            val cloudPosition = entry.effectivePosition
+            val (identity, resolved) = cloudProgressIdentity(
+                prev, mem?.chapters.orEmpty(), cloudPosition
+            )
             val fixed = entry.copy(
                 title = cleanTitle,
                 coverUrl = cover,
-                path = path
+                path = path,
+                currentChapter = identity,
+                currentPosition = cloudPosition,
+                identityResolved = resolved
             )
             ensureComicRegistered(fixed)
             fixed
@@ -676,14 +693,119 @@ object ComicRepository {
         return out
     }
 
-    private fun chapterNum(title: String): Double? =
-        Regex("""(\d+(?:\.\d+)?)""").find(title)?.groupValues?.get(1)?.toDoubleOrNull()
+    internal fun chapterNum(title: String): Double? {
+        // Prefer the number attached to a chapter keyword: the first
+        // number in "Vol 2 Chapter 5" is the volume, not the chapter.
+        Regex("""(?i)\b(?:chapter|ch|episode|ep)\.?\s*(\d+(?:\.\d+)?)""")
+            .find(title)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+        return Regex("""(\d+(?:\.\d+)?)""").find(title)?.groupValues?.get(1)?.toDoubleOrNull()
+    }
 
     fun sanitizeChapters(list: List<ComicChapter>): List<ComicChapter> {
-        if (list.size < 3) return list
+        if (list.size < 3) {
+            return list.mapIndexed { idx, ch -> ch.copy(position = idx + 1) }
+        }
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
             .sortedBy { it.second ?: Double.MAX_VALUE }
-        return keyed.mapIndexed { idx, (ch, _) -> ch.copy(number = idx + 1) }
+        // Keep the provider's real chapter numbers when they parse
+        // uniquely: renumbering 1..N made chapter 10.5 / gaps /
+        // a list starting at chapter 50 indistinguishable from a
+        // different numbering scheme, and cross-provider chapter
+        // identity checks compared invented numbers. Only fall back
+        // to positional numbers when parsing is ambiguous.
+        val parsed = keyed.mapNotNull { it.second }
+        val usable = parsed.size == keyed.size &&
+            parsed.distinct().size == parsed.size &&
+            parsed.all { it == it.toInt().toDouble() && it >= 0 }
+        return if (usable) {
+            keyed.mapIndexed { idx, (ch, num) ->
+                ch.copy(number = num!!.toInt(), position = idx + 1)
+            }
+        } else {
+            keyed.mapIndexed { idx, (ch, _) ->
+                ch.copy(number = idx + 1, position = idx + 1)
+            }
+        }
+    }
+
+    /**
+     * Positional (1..size) progress for a chapter identity. Returns
+     * position to total; identity is never clamped into the total.
+     * Unknown identity / no chapter list falls back to treating
+     * [chapterNumber] as a legacy positional value.
+     */
+    internal fun comicProgressPosition(
+        chapters: List<ComicChapter>,
+        chapterNumber: Int,
+        totalChapters: Int
+    ): Pair<Int, Int> {
+        val total = maxOf(totalChapters, chapters.size).coerceAtLeast(1)
+        val idx = chapters.indexOfFirst { it.number == chapterNumber }
+        val position = when {
+            idx >= 0 -> chapters[idx].position.takeIf { it in 1..total } ?: (idx + 1)
+            else -> chapterNumber.coerceIn(1, total)
+        }
+        return position to total
+    }
+
+    /** Resolve a reader entry point: identity first, else position. */
+    internal fun resolveComicChapter(
+        chapters: List<ComicChapter>,
+        chapterNumberOrPosition: Int
+    ): ComicChapter? =
+        chapters.firstOrNull { it.number == chapterNumberOrPosition }
+            ?: chapters.getOrNull(chapterNumberOrPosition - 1)
+            ?: chapters.firstOrNull()
+
+    /**
+     * Resume resolve with the kind known: an unresolved cloud
+     * position must resolve by position only, never identity-first.
+     */
+    internal fun resolveResumeChapter(
+        chapters: List<ComicChapter>,
+        chapterOrPosition: Int,
+        isPosition: Boolean
+    ): ComicChapter? =
+        if (isPosition) {
+            chapters.getOrNull(chapterOrPosition - 1) ?: chapters.firstOrNull()
+        } else {
+            resolveComicChapter(chapters, chapterOrPosition)
+        }
+
+    /**
+     * Identity for a cloud position: the local identity when it
+     * still matches, else the loaded chapter at that position,
+     * else unresolved (0 to false) until chapters load.
+     */
+    internal fun cloudProgressIdentity(
+        prev: GuestStorage.ComicProgressEntry?,
+        chapters: List<ComicChapter>,
+        cloudPosition: Int
+    ): Pair<Int, Boolean> = when {
+        prev != null && !prev.resumeIsPosition &&
+            prev.effectivePosition == cloudPosition ->
+            prev.currentChapter to true
+        else -> chapters.getOrNull(cloudPosition - 1)?.number
+            ?.let { it to true } ?: (0 to false)
+    }
+
+    /**
+     * A lending source's chapter list must agree with the chapters
+     * already known: same work by title is not enough when its
+     * numbering covers a different range (split parts, restarted
+     * numbering). Empty base = nothing to contradict.
+     */
+    internal fun chapterNumbersAgree(
+        base: List<ComicChapter>,
+        candidate: List<ComicChapter>
+    ): Boolean {
+        if (base.isEmpty() || candidate.isEmpty()) return candidate.isNotEmpty()
+        val baseNums = base.map { it.number }.toSet()
+        val candNums = candidate.map { it.number }.toSet()
+        val overlap = baseNums.intersect(candNums).size
+        // Most known chapters must exist in the lender under the
+        // same number; a near-disjoint set is a different numbering.
+        return overlap >= (baseNums.size * 4 + 4) / 5
     }
 
     /**
@@ -694,7 +816,8 @@ object ComicRepository {
     internal fun pickChapterSourceMatch(
         loadedTitle: String,
         aliases: List<String>,
-        candidates: List<ComicItem>
+        candidates: List<ComicItem>,
+        loadedType: ComicType? = null
     ): ComicItem? {
         val loadedKey = SearchAliasHelper.canonicalGroupKey(loadedTitle)
         val loadedParts = partNumbers(loadedTitle)
@@ -708,7 +831,10 @@ object ComicRepository {
             } && candidateParts.all { (kind, num) ->
                 loadedParts[kind]?.let { it == num } ?: true
             }
-            partsAgree && (SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
+            // A manga never lends chapters to the manhwa/novel of
+            // the same name when both types are known.
+            (loadedType == null || c.type == loadedType) &&
+                partsAgree && (SearchAliasHelper.canonicalGroupKey(c.title) == loadedKey ||
                 SearchAliasHelper.scoreTitleMatch(c.title, aliases) >= 820)
         }
     }
@@ -750,7 +876,7 @@ object ComicRepository {
                                     ShinigamiApi.searchComics(q, typeFilter = null, page = 1)
                                 }.orEmpty()
                             }
-                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            val best = pickChapterSourceMatch(base.title, aliases, matches, base.type)
                             if (best != null &&
                                 (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
                             ) {
@@ -766,7 +892,7 @@ object ComicRepository {
                                     MangaDexApi.searchComics(q, typeFilter = null, page = 1)
                                 }.orEmpty()
                             }
-                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            val best = pickChapterSourceMatch(base.title, aliases, matches, base.type)
                             if (best != null) {
                                 withTimeoutOrNull(3000L) { MangaDexApi.fetchComicDetail(best) }
                                     ?.let { it.copy(chapters = sanitizeChapters(it.chapters)) }
@@ -780,7 +906,7 @@ object ComicRepository {
                                     WurmzApi.searchComics(q, typeFilter = null)
                                 }.orEmpty()
                             }
-                            val best = pickChapterSourceMatch(base.title, aliases, matches)
+                            val best = pickChapterSourceMatch(base.title, aliases, matches, base.type)
                             if (best != null &&
                                 (best.estimatedChapters > base.chapters.size || base.chapters.size <= 15)
                             ) {
@@ -811,6 +937,7 @@ object ComicRepository {
                 }
                 val bestCandidate = candidates
                     .filter { it.chapters.size > loaded.chapters.size }
+                    .filter { chapterNumbersAgree(loaded.chapters, it.chapters) }
                     .maxByOrNull { it.chapters.size }
                 if (bestCandidate != null) {
                     loaded = loaded.copy(
@@ -845,6 +972,24 @@ object ComicRepository {
 
             comicLookup[comicId] = loaded
             comics = comics.map { if (it.id == comicId) loaded else it }
+            if (loaded.chapters.isNotEmpty()) {
+                // Chapters are known now: convert an unresolved cloud
+                // position into its identity for display/resume.
+                val stored = GuestStorage.loadAllComicProgress()
+                    .find { it.comicId == comicId }
+                if (stored != null && stored.resumeIsPosition) {
+                    loaded.chapters.getOrNull(stored.effectivePosition - 1)
+                        ?.let { ch ->
+                            GuestStorage.saveComicProgressEntry(
+                                stored.copy(
+                                    currentChapter = ch.number,
+                                    currentPosition = stored.effectivePosition,
+                                    identityResolved = true
+                                )
+                            )
+                        }
+                }
+            }
             if (loaded.chapters.isEmpty()) {
                 detailErrors[comicId] =
                     (if (comicId.startsWith("ms_")) MangaSusukuApi.lastDetailError else null)
@@ -859,12 +1004,12 @@ object ComicRepository {
                 if (isOngoing) {
                     val prevProg = GuestStorage.loadAllComicProgress().find { it.comicId == comicId }
                     val newTotal = loaded.chapters.size
-                    if (prevProg != null && (newTotal > prevProg.totalChapters || prevProg.currentChapter < newTotal)) {
+                    if (prevProg != null && (newTotal > prevProg.totalChapters || prevProg.effectivePosition < newTotal)) {
                         updateComicBookshelf(loaded, BookshelfType.CURRENTLY_READING)
                         GuestStorage.saveComicProgressEntry(
                             prevProg.copy(totalChapters = newTotal, updatedAt = System.currentTimeMillis())
                         )
-                        SupabaseSync.pushReadingProgress("comic", comicId, prevProg.currentChapter, newTotal)
+                        SupabaseSync.pushReadingProgress("comic", comicId, prevProg.effectivePosition, newTotal)
                     }
                 }
             }
