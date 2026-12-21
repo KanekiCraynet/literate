@@ -644,8 +644,7 @@ fun ProfilScreen(
             val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
             ) { uri ->
-                if (uri != null) {
-                    DownloadManager.setExportTree(uri)
+                if (uri != null && DownloadManager.setExportTree(uri)) {
                     exportFolder = uri.toString()
                 }
             }
@@ -661,6 +660,14 @@ fun ProfilScreen(
                     color = TextMuted,
                     fontSize = 12.sp
                 )
+                DownloadManager.exportError?.let { error ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = error,
+                        color = Color(0xFFFF8A80),
+                        fontSize = 12.sp
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     modifier = Modifier.clickable { folderPicker.launch(null) },

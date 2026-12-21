@@ -4,7 +4,10 @@ import com.literate.novel.core.network.SafeHttps
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +27,15 @@ object DownloadManager {
     val downloadedComicChapters = mutableStateMapOf<String, Set<String>>()
     val activeDownloads = mutableStateMapOf<String, Boolean>()
 
+    /**
+     * Last SAF export failure, shown in Profil under the download
+     * folder. The internal copy still downloads fine, but a failed
+     * copy into the user's folder must never be silent. Cleared by
+     * the next fully successful export or a new folder pick.
+     */
+    var exportError by mutableStateOf<String?>(null)
+        private set
+
     private val dmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var appContext: Context? = null
@@ -36,59 +48,148 @@ object DownloadManager {
         return runCatching { Uri.parse(raw) }.getOrNull()
     }
 
-    fun setExportTree(uri: Uri) {
-        val ctx = appContext ?: return
-        runCatching {
-            ctx.contentResolver.takePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
+    /**
+     * Persist a newly picked export folder. Returns false (and keeps
+     * the old folder) when the persistable grant cannot be taken, so
+     * the UI never claims a folder exports would silently fail into.
+     */
+    fun setExportTree(uri: Uri): Boolean {
+        val ctx = appContext ?: return false
+        val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val taken = runCatching {
+            ctx.contentResolver.takePersistableUriPermission(uri, flags)
+        }.isSuccess
+        if (!taken) {
+            exportError = "Izin folder download tidak bisa disimpan. " +
+                "Pilih folder lain, atau download hanya tersimpan di aplikasi."
+            return false
+        }
+        val previous = exportTreeUri()
+        if (previous != null && previous != uri) {
+            runCatching {
+                ctx.contentResolver.releasePersistableUriPermission(previous, flags)
+            }
         }
         ctx.getSharedPreferences("literate_downloads", Context.MODE_PRIVATE)
             .edit().putString("export_tree_uri", uri.toString()).apply()
+        exportError = null
+        return true
+    }
+
+    private enum class ExportOutcome { SKIPPED, SUCCESS, FAILED }
+
+    /** Record the aggregate export result of one download for the UI. */
+    private fun reportExport(failed: Int, total: Int) {
+        exportError = if (failed == 0) {
+            null
+        } else {
+            "Download tersimpan di aplikasi, tapi $failed dari $total file " +
+                "gagal disalin ke folder download. Cek izin folder di Profil, " +
+                "lalu unduh ulang chapter-nya."
+        }
     }
 
     /**
      * Copy a finished download into the user's folder so the files are
      * theirs and visible in a file manager, Mihon-style. The internal
-     * copy stays as the reader's working copy. Best-effort: a revoked
-     * folder grant never fails the download itself.
+     * copy stays as the reader's working copy, so a revoked folder
+     * grant never fails the download itself — but the failure is
+     * reported via [reportExport] instead of swallowed. An existing
+     * export of the same file is overwritten in place (provider
+     * duplicates from older versions are removed), and the exported
+     * name/MIME follow the real bytes (see [SafExport]).
      */
-    private fun exportToUserFolder(relativePath: String, source: File) {
-        val ctx = appContext ?: return
-        val tree = exportTreeUri() ?: return
-        runCatching {
+    private fun exportToUserFolder(relativePath: String, source: File): ExportOutcome {
+        val ctx = appContext ?: return ExportOutcome.SKIPPED
+        val tree = exportTreeUri() ?: return ExportOutcome.SKIPPED
+        return try {
             val resolver = ctx.contentResolver
             var parentDocId = DocumentsContract.getTreeDocumentId(tree)
             val parts = relativePath.split('/')
-            for (dir in parts.dropLast(1)) {
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentDocId)
-                var found: String? = null
-                resolver.query(
+
+            fun childrenOf(docId: String): List<Pair<String, String>> {
+                val childrenUri =
+                    DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+                // A null cursor is a provider failure, not an empty
+                // folder: treating it as empty created duplicate dirs.
+                val cursor = resolver.query(
                     childrenUri,
-                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                    ),
                     null, null, null
-                )?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        if (cursor.getString(1) == dir) { found = cursor.getString(0); break }
+                ) ?: throw IllegalStateException("SAF query returned no cursor")
+                return cursor.use {
+                    buildList {
+                        while (it.moveToNext()) {
+                            val id = it.getString(0) ?: continue
+                            add(id to (it.getString(1) ?: ""))
+                        }
                     }
                 }
-                parentDocId = found ?: run {
-                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
+            }
+
+            for (dir in parts.dropLast(1)) {
+                val existing = childrenOf(parentDocId).firstOrNull { it.second == dir }
+                parentDocId = existing?.first ?: run {
+                    val parentUri =
+                        DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
                     val created = DocumentsContract.createDocument(
                         resolver, parentUri, DocumentsContract.Document.MIME_TYPE_DIR, dir
-                    ) ?: return
+                    ) ?: throw IllegalStateException("SAF createDocument(dir) returned null")
                     DocumentsContract.getDocumentId(created)
                 }
             }
-            val parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
-            val mime = if (source.extension.equals("txt", true)) "text/plain" else "image/jpeg"
-            val doc = DocumentsContract.createDocument(resolver, parentUri, mime, parts.last())
-                ?: return
-            resolver.openOutputStream(doc)?.use { out ->
-                source.inputStream().use { it.copyTo(out) }
+
+            val header = source.inputStream().use { input ->
+                val buf = ByteArray(16)
+                val read = input.read(buf)
+                if (read <= 0) ByteArray(0) else buf.copyOf(read)
             }
+            val format = SafExport.formatFor(parts.last(), header)
+            val displayName = SafExport.displayName(parts.last(), format)
+
+            val siblings = childrenOf(parentDocId)
+            val sameName = siblings.filter { it.second == displayName }
+            val duplicates = siblings.filter {
+                SafExport.isDuplicateName(it.second, displayName)
+            }
+            // Keep the first same-name file and overwrite it; remove
+            // extra copies (including provider-renamed " (1)" files
+            // left by older versions) so re-downloads never pile up.
+            (sameName.drop(1) + duplicates).forEach { (docId, _) ->
+                runCatching {
+                    DocumentsContract.deleteDocument(
+                        resolver,
+                        DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                    )
+                }
+            }
+            val doc = sameName.firstOrNull()?.let { (docId, _) ->
+                DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+            } ?: run {
+                val parentUri =
+                    DocumentsContract.buildDocumentUriUsingTree(tree, parentDocId)
+                DocumentsContract.createDocument(
+                    resolver, parentUri, format.mimeType, displayName
+                ) ?: throw IllegalStateException("SAF createDocument(file) returned null")
+            }
+            // "wt" truncates: plain "w" appends on some providers,
+            // which would corrupt an overwritten export.
+            val out = resolver.openOutputStream(doc, "wt")
+                ?: throw IllegalStateException("SAF openOutputStream returned null")
+            val written = out.use { stream ->
+                source.inputStream().use { it.copyTo(stream) }
+            }
+            check(written == source.length()) {
+                "SAF export wrote $written of ${source.length()} bytes"
+            }
+            ExportOutcome.SUCCESS
+        } catch (e: Exception) {
+            android.util.Log.w("LITERATE_SAF", "export $relativePath failed", e)
+            ExportOutcome.FAILED
         }
     }
 
@@ -173,7 +274,11 @@ object DownloadManager {
                 val out = File(dir, "ch_${chapter.number}.txt")
                 saveStarted = true
                 out.writeText(content, Charsets.UTF_8)
-                exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
+                val outcome =
+                    exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
+                if (outcome != ExportOutcome.SKIPPED) {
+                    reportExport(if (outcome == ExportOutcome.FAILED) 1 else 0, 1)
+                }
                 true
             }
             if (savedOk) {
@@ -339,10 +444,17 @@ object DownloadManager {
                     return@withContext false
                 }
                 File(dir, "manifest.json").writeText(fileNames.toString(), Charsets.UTF_8)
+                var exportFailed = 0
+                var exportTotal = 0
                 for (i in 0 until fileNames.length()) {
                     val fname = fileNames.optString(i)
-                    exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))
+                    when (exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))) {
+                        ExportOutcome.FAILED -> { exportFailed++; exportTotal++ }
+                        ExportOutcome.SUCCESS -> exportTotal++
+                        ExportOutcome.SKIPPED -> Unit
+                    }
                 }
+                if (exportTotal > 0) reportExport(exportFailed, exportTotal)
                 true
             }
             withContext(Dispatchers.Main) {
