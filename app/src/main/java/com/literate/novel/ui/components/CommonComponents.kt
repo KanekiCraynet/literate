@@ -73,6 +73,33 @@ fun SystemBarsFullscreenEffect(isFullscreen: Boolean) {
     }
 }
 
+/**
+ * System-bar icon contrast for screens whose surface behind the
+ * transparent edge-to-edge bars is light (reader Sepia/Light themes):
+ * dark icons on light bars, restored to the app's light-on-dark
+ * default when the screen leaves composition.
+ */
+@Composable
+fun SystemBarIconContrastEffect(lightBars: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view, lightBars) {
+        val window = (view.context as? android.app.Activity)?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = lightBars
+            controller.isAppearanceLightNavigationBars = lightBars
+        }
+        onDispose {
+            val w = (view.context as? android.app.Activity)?.window
+            if (w != null) {
+                val controller = WindowCompat.getInsetsController(w, view)
+                controller.isAppearanceLightStatusBars = false
+                controller.isAppearanceLightNavigationBars = false
+            }
+        }
+    }
+}
+
 object ImageCache {
     private val resolveSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 8) }
     val imageDownloadSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 10) }

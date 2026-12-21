@@ -321,6 +321,10 @@ fun ComicReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
+            // Side cutout (landscape large screens) must not cover
+            // pages, including fullscreen where the bars are hidden;
+            // top/bottom insets stay with the bars below.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
 
         if (!isFullscreen) {
@@ -331,7 +335,7 @@ fun ComicReaderScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .statusBarsPadding()
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -634,7 +638,7 @@ fun ComicReaderScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .navigationBarsPadding()
                 ) {
                     LinearProgressIndicator(
                         progress = { progressFraction },

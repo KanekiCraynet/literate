@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
+import com.literate.novel.ui.components.SystemBarIconContrastEffect
 import com.literate.novel.ui.components.SystemBarsFullscreenEffect
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.ReaderViewModel
@@ -155,6 +156,9 @@ fun ReaderScreen(
         ReaderThemeMode.entries.find { it.name == uiState.themeName }
             ?: ReaderThemeMode.DARK
     }
+    // Sepia/Light surfaces sit behind the transparent system bars;
+    // switch to dark bar icons there (restored on exit).
+    SystemBarIconContrastEffect(lightBars = themeMode != ReaderThemeMode.DARK)
     val fontSizeSp = uiState.fontSizeSp
     val lineHeightMultiplier = uiState.lineHeightMultiplier
     val useSerifFont = uiState.useSerifFont
@@ -381,6 +385,10 @@ fun ReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(themeMode.bg)
+            // Side cutout (landscape large screens) must not cover
+            // text, including fullscreen where the bars are hidden;
+            // top/bottom insets stay with the bars below.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
 
         if (!isFullscreen) {
@@ -392,7 +400,7 @@ fun ReaderScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .statusBarsPadding()
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -718,7 +726,7 @@ fun ReaderScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .navigationBarsPadding()
             ) {
                 LinearProgressIndicator(
                     progress = { chapterProgressFraction },

@@ -52,7 +52,7 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 ### Requirements
 
 - JDK 21 (Temurin — the same major CI uses; JDK 17 does not compile this project)
-- Android SDK with API level 34
+- Android SDK with API level 36
 - A Supabase project and a Google OAuth client — only for cloud features; the
   app also works in guest mode without them
 

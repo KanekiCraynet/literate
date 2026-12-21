@@ -589,6 +589,11 @@ fun LiterateApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    // Consume what innerPadding already covers so
+                    // imePadding below only adds the part of the
+                    // keyboard height beyond it, not the full IME
+                    // inset on top of the bottom-bar/nav padding.
+                    .consumeWindowInsets(innerPadding)
                     // Edge-to-edge windows no longer resize for the
                     // keyboard; pad content above the IME instead
                     // (search field/list stay visible while typing).
