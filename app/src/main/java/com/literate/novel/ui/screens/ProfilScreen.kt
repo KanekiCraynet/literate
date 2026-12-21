@@ -894,7 +894,7 @@ private fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(10.dp))
-        val dateFormat = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale("id", "ID")) }
+        val dateFormat = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale.forLanguageTag("id-ID")) }
         reports.forEach { report ->
             Surface(
                 modifier = Modifier
@@ -926,9 +926,12 @@ private fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
         }
         Surface(
             modifier = Modifier.clickable {
-                CrashReporter.deleteAllReports(context)
+                val deleted = CrashReporter.deleteAllReports(context)
                 refreshKey++
-                onShowMessage("Semua laporan crash dihapus")
+                onShowMessage(
+                    if (deleted) "Semua laporan crash dihapus"
+                    else "Sebagian laporan gagal dihapus"
+                )
             },
             color = CardDark,
             shape = RoundedCornerShape(8.dp),
@@ -994,10 +997,13 @@ private fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
             },
             dismissButton = {
                 TextButton(onClick = {
-                    CrashReporter.deleteReport(report)
+                    val deleted = CrashReporter.deleteReport(report)
                     openReport = null
                     refreshKey++
-                    onShowMessage("Laporan crash dihapus")
+                    onShowMessage(
+                        if (deleted) "Laporan crash dihapus"
+                        else "Laporan gagal dihapus"
+                    )
                 }) { Text("Hapus", color = Color(0xFFFF8A80)) }
             }
         )

@@ -86,7 +86,8 @@ object CrashReporter {
     fun deleteReport(file: File): Boolean = runCatching { file.delete() }.getOrDefault(false)
 
     fun deleteAllReports(context: Context): Boolean =
-        listReports(context).all { deleteReport(it) }
+        // map first so every deletion is attempted even if one fails.
+        listReports(context).map { deleteReport(it) }.all { it }
 
     /**
      * Write one report into [dir] and rotate old ones out. Returns the
@@ -101,19 +102,30 @@ object CrashReporter {
         appVersion: String = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
         apiLevel: Int = Build.VERSION.SDK_INT,
         deviceModel: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-    ): File? = runCatching {
-        if (!dir.exists()) dir.mkdirs()
-        if (!dir.isDirectory) return null
-        var file = File(dir, "crash-$nowMs.txt")
-        var suffix = 2
-        while (file.exists()) {
-            file = File(dir, "crash-$nowMs-${suffix++}.txt")
-        }
-        val report = formatReport(nowMs, appVersion, apiLevel, deviceModel, threadName, error)
-        file.writeText(report, Charsets.UTF_8)
-        rotate(dir)
-        file
-    }.getOrNull()
+    ): File? = synchronized(this) {
+        // Serialized: two threads crashing in the same millisecond must
+        // not pick the same filename or race rotation. createNewFile
+        // additionally reserves the name atomically.
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            if (!dir.isDirectory) return null
+            var file = File(dir, "crash-$nowMs.txt")
+            var suffix = 2
+            while (!file.createNewFile()) {
+                file = File(dir, "crash-$nowMs-${suffix++}.txt")
+            }
+            try {
+                val report =
+                    formatReport(nowMs, appVersion, apiLevel, deviceModel, threadName, error)
+                file.writeText(report, Charsets.UTF_8)
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+            rotate(dir)
+            file
+        }.getOrNull()
+    }
 
     internal fun formatReport(
         nowMs: Long,
@@ -138,7 +150,15 @@ object CrashReporter {
             appendLine("Thread: ${sanitize(threadName)}")
             appendLine()
         }
-        val body = sanitize(stack)
+        // Bound the input before scrubbing: a pathological exception
+        // message must not delay the previous crash handler, and the
+        // report is capped at MAX_REPORT_BYTES anyway.
+        val boundedStack = if (stack.length > MAX_REPORT_BYTES * 2) {
+            stack.substring(0, MAX_REPORT_BYTES * 2)
+        } else {
+            stack
+        }
+        val body = sanitize(boundedStack)
         val report = header + body
         if (report.toByteArray(Charsets.UTF_8).size <= MAX_REPORT_BYTES) return report
         // Cap by bytes without splitting a UTF-8 sequence: trim chars
@@ -194,13 +214,18 @@ object CrashReporter {
         }
     }
 
-    private val SCHEME_URL = Regex("""[a-zA-Z][a-zA-Z0-9+.-]*://\S+""")
-    private val EMAIL = Regex("""[\w.+-]+@[\w-]+\.[\w.-]+""")
+    // Bounded quantifiers throughout: an unbounded prefix scan over a
+    // long letter run backtracks quadratically looking for its suffix,
+    // which would hold up the previous crash handler.
+    private val SCHEME_URL = Regex("""[a-zA-Z][a-zA-Z0-9+.-]{0,30}://\S+""")
+    private val EMAIL = Regex("""[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,63}""")
     private val JWT = Regex("""eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}""")
     private val BEARER = Regex("""(?i)\bbearer\s+\S+""")
+    // Quoted JSON keys/values and compound names (refresh_token,
+    // client_secret) included; value stops at quote/comma/brace.
     private val SECRET_PAIR = Regex(
-        """(?i)\b(token|api[_-]?key|apikey|password|passwd|secret|authorization)\b\s*[:=]\s*\S+"""
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*"?[^\s",}]+"?"""
     )
-    private val ABSOLUTE_PATH = Regex("""(?:/[\w.@-]+){2,}/?""")
+    private val ABSOLUTE_PATH = Regex("""(?:/[\w.@-]{1,64}){2,32}/?""")
     private val LONG_BLOB = Regex("""\b[A-Za-z0-9+/=_-]{48,}\b""")
 }

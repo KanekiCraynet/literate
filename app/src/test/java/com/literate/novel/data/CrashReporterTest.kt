@@ -64,8 +64,21 @@ class CrashReporterTest {
     }
 
     @Test
+    fun `sanitizer scrubs quoted json secrets and compound token names`() {
+        val dirty = """{"password":"short-secret","refresh_token":"abc123","client_secret": "xyz789"}"""
+        val clean = CrashReporter.sanitize(dirty)
+        assertFalse(clean.contains("short-secret"))
+        assertFalse(clean.contains("abc123"))
+        assertFalse(clean.contains("xyz789"))
+        assertTrue(clean.contains("password=[redacted]"))
+        assertTrue(clean.contains("refresh_token=[redacted]"))
+    }
+
+    @Test
     fun `oversized report is capped at max bytes with truncation marker`() {
-        val huge = RuntimeException("x".repeat(200_000))
+        // Short separated words: a single long letter run would be
+        // scrubbed as one token blob and never reach the cap.
+        val huge = RuntimeException("word ".repeat(50_000))
         val report = CrashReporter.formatReport(
             nowMs = 1_766_000_000_000L,
             appVersion = "1.0 (1)",
@@ -165,6 +178,25 @@ class CrashReporterTest {
                 appVersion = "1.0 (1)", apiLevel = 34, deviceModel = "device"
             )
         )
+    }
+
+    @Test
+    fun `two crashes in the same millisecond keep both reports`() {
+        val dir = temp.newFolder("crash-reports")
+        val first = CrashReporter.writeReport(
+            dir, "main", RuntimeException("first"), nowMs = 7_000L,
+            appVersion = "1.0 (1)", apiLevel = 34, deviceModel = "device"
+        )
+        val second = CrashReporter.writeReport(
+            dir, "worker", RuntimeException("second"), nowMs = 7_000L,
+            appVersion = "1.0 (1)", apiLevel = 34, deviceModel = "device"
+        )
+        assertNotNull(first)
+        assertNotNull(second)
+        assertFalse(first == second)
+        assertEquals(2, CrashReporter.listReportsIn(dir).size)
+        assertTrue(first!!.readText().contains("first"))
+        assertTrue(second!!.readText().contains("second"))
     }
 
     @Test
