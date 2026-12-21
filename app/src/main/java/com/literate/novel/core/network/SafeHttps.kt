@@ -21,10 +21,12 @@ object SafeHttps {
      * isSiteLocalAddress/isLinkLocalAddress miss several special-purpose
      * ranges (CGNAT 100.64/10, ULA fc00::/7, reserved 240/4, ...), so the
      * bytes are checked explicitly against the IANA special-purpose
-     * registries. Translation/tunnelling prefixes that embed an IPv4
-     * address (NAT64, Teredo, 6to4, ORCHID) are rejected outright: no
-     * legitimate provider/CDN host is reached through them, and the
-     * embedded address could be private.
+     * registries. Tunnelling prefixes that embed an IPv4 address
+     * (Teredo, 6to4, ORCHID) are rejected outright. The NAT64
+     * well-known prefix is judged by its embedded address instead:
+     * DNS64 on IPv6-only networks synthesizes 64:ff9b::/96 answers for
+     * public hosts, and rejecting those would break every fetch there,
+     * while an embedded private address stays blocked.
      */
     internal fun isPublicAddress(addr: InetAddress): Boolean {
         if (addr.isLoopbackAddress || addr.isLinkLocalAddress ||
@@ -42,12 +44,20 @@ object SafeHttps {
                     (b[10].toInt() and 0xFF) == 0xFF &&
                     (b[11].toInt() and 0xFF) == 0xFF
                 if (mapped) return isPublicIpv4(b, 12)
+                // NAT64 well-known prefix 64:ff9b::/96 (DNS64): judge
+                // the embedded IPv4 address.
+                val nat64 = (b[0].toInt() and 0xFF) == 0x00 &&
+                    (b[1].toInt() and 0xFF) == 0x64 &&
+                    (b[2].toInt() and 0xFF) == 0xFF &&
+                    (b[3].toInt() and 0xFF) == 0x9B &&
+                    (4..11).all { b[it].toInt() == 0 }
+                if (nat64) return isPublicIpv4(b, 12)
                 val a = b[0].toInt() and 0xFF
                 val c = b[1].toInt() and 0xFF
                 // Only 2000::/3 is global unicast. This rejects ULA
                 // fc00::/7, link-local fe80::/10, site-local fec0::/10,
-                // multicast ff00::/8, discard 100::/64, NAT64
-                // 64:ff9b::/96, unspecified/loopback, and every reserved
+                // multicast ff00::/8, discard 100::/64, local-use
+                // NAT64 64:ff9b:1::/48, unspecified/loopback, reserved
                 // block outside the global range in one test.
                 if (a !in 0x20..0x3F) return false
                 val d = b[2].toInt() and 0xFF

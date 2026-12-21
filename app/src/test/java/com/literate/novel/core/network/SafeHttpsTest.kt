@@ -21,6 +21,12 @@ class SafeHttpsTest {
                 "https://[2606:4700:4700::1111]/image.jpg"
             )
         )
+        // DNS64-synthesized NAT64 for a public IPv4 host stays usable.
+        assertTrue(
+            SafeHttps.isSafeExternalHttpsUrl(
+                "https://[64:ff9b::808:808]/image.jpg"
+            )
+        )
     }
 
     @Test
