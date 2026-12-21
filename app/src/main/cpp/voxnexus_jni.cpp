@@ -8,6 +8,7 @@
 #include <jni.h>
 
 #include <cstdint>
+#include <mutex>
 #include <new>
 #include <string>
 #include <vector>
@@ -147,7 +148,18 @@ size_t ggml_backend_reg_count(void);
 // the APK, and ggml scores each variant against the CPU features, the
 // same selection its directory scan performs. Failures are ignored;
 // voxnexus_mt_init still reports a clear error if no backend registers.
+//
+// The registry is process-global and the count guard is check-then-act,
+// so hold a mutex across check and loads: without it two concurrent
+// first opens both see count 0 and register the same backends twice,
+// and an open that starts mid-registration sees count > 0 after the
+// first variant lands and inits against a partial registry while the
+// other thread is still mutating it. A mutex (not call_once) keeps the
+// retry path when every load fails and the count stays 0.
+std::mutex backendRegistrationMutex;
+
 void registerCpuBackends() {
+    std::lock_guard<std::mutex> lock(backendRegistrationMutex);
     if (ggml_backend_reg_count() > 0) return;
     static const char* const kBackends[] = {
         "libggml-cpu.so",  // armeabi-v7a single backend

@@ -9,6 +9,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class VoxNexusEngineTest {
 
@@ -47,5 +50,33 @@ class VoxNexusEngineTest {
     fun openFailsCleanlyWithoutModel() {
         val result = VoxNexusEngine.open(File(tmp.root, "missing.gguf"))
         assertTrue(result.isFailure)
+    }
+
+    // Regression: concurrent open() raced nativeInit and the
+    // process-global ggml backend registration behind it. The native
+    // library cannot load on the JVM, so this pins the lock open()
+    // wraps nativeInit in: blocks must never overlap.
+    @Test
+    fun openLockSerializesConcurrentBlocks() {
+        val threads = 8
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(threads)
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        repeat(threads) {
+            Thread {
+                start.await()
+                VoxNexusEngine.withOpenLock {
+                    val now = active.incrementAndGet()
+                    maxActive.accumulateAndGet(now) { a, b -> maxOf(a, b) }
+                    Thread.sleep(20)
+                    active.decrementAndGet()
+                }
+                done.countDown()
+            }.start()
+        }
+        start.countDown()
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        assertEquals(1, maxActive.get())
     }
 }

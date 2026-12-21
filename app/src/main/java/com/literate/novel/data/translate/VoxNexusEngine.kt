@@ -14,8 +14,11 @@ import java.io.File
  *
  * One instance wraps one native context. [translate] and [close] hold
  * the same instance lock, so closing waits for an active translation
- * and a double close cannot free the context twice. [translate] blocks
- * the calling thread, so call it off the main thread. A translation
+ * and a double close cannot free the context twice. [open] calls are
+ * serialized process-wide: backend registration inside nativeInit is
+ * process-global, and the native header does not promise concurrent
+ * init. [translate] blocks the calling thread, so call it off the
+ * main thread. A translation
  * cut off at the output-token limit fails instead of returning
  * partial text as success.
  */
@@ -90,9 +93,15 @@ class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseab
             }
         }
 
+        // Serializes nativeInit across threads; see class doc.
+        private val openLock = Any()
+
+        internal fun <T> withOpenLock(block: () -> T): T = synchronized(openLock, block)
+
         /**
          * Loads the model at [modelFile]. Blocking and slow (mmap plus
-         * backend probe); call off the main thread.
+         * backend probe); call off the main thread. Concurrent opens
+         * queue behind each other instead of racing nativeInit.
          */
         fun open(modelFile: File): Result<VoxNexusEngine> {
             if (!isModelFile(modelFile)) {
@@ -102,10 +111,12 @@ class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseab
             }
             return runCatching {
                 loadLibrary()
-                val error = arrayOfNulls<String>(1)
-                val handle = nativeInit(modelFile.absolutePath, error)
-                check(handle != 0L) { error[0] ?: "VoxNexus model load failed" }
-                VoxNexusEngine(handle)
+                withOpenLock {
+                    val error = arrayOfNulls<String>(1)
+                    val handle = nativeInit(modelFile.absolutePath, error)
+                    check(handle != 0L) { error[0] ?: "VoxNexus model load failed" }
+                    VoxNexusEngine(handle)
+                }
             }
         }
 
