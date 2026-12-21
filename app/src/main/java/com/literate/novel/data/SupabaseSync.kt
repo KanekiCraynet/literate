@@ -47,37 +47,61 @@ internal object SyncBackoff {
 /**
  * Bounded PostgREST pull pagination. Collections/progress pulls used
  * to fetch every row in one unbounded response; now they page at
- * [PAGE_SIZE] with a stable order (callers add an id tiebreaker) and
- * stop at [MAX_ROWS]. The cap fails the whole pull instead of
- * applying a partial snapshot: applyCloudCollections/Progress treat
- * the result as the full cloud state, so a truncated page set would
- * read as mass deletion locally.
+ * [PAGE_SIZE] and stop at [MAX_ROWS]. The cap fails the whole pull
+ * instead of applying a partial snapshot:
+ * applyCloudCollections/Progress treat the result as the full cloud
+ * state, so a truncated page set would read as mass deletion
+ * locally.
+ *
+ * Keyset (id cursor), not offset: with offset paging, a reorder on
+ * another device between page requests shifts rows across the page
+ * boundary and an unchanged row is silently skipped — then applied
+ * as a local deletion. Ids are immutable, so `id > cursor` pages
+ * can neither skip nor repeat an existing row; display order is
+ * restored client-side after the pull.
  */
 internal object PullPagination {
     const val PAGE_SIZE = 500
     const val MAX_ROWS = 10_000
 
     /**
-     * Collects pages via [fetch] (offset, limit) until a short page.
-     * Returns null when a page fails ([fetch] returns null) or the
-     * row cap is exceeded — callers must not apply a partial result.
+     * Collects pages via [fetch] (afterId, limit) until a short
+     * page. [idOf] extracts the immutable row id used as cursor.
+     * Returns null when a page fails ([fetch] returns null), the
+     * cursor does not advance, or the row cap is exceeded —
+     * callers must not apply a partial result.
      */
     fun <T> collect(
         pageSize: Int = PAGE_SIZE,
         maxRows: Int = MAX_ROWS,
-        fetch: (offset: Int, limit: Int) -> List<T>?
+        idOf: (T) -> Long,
+        fetch: (afterId: Long?, limit: Int) -> List<T>?
     ): List<T>? {
         val all = mutableListOf<T>()
-        var offset = 0
+        var cursor: Long? = null
         while (true) {
-            val page = fetch(offset, pageSize) ?: return null
+            val page = fetch(cursor, pageSize) ?: return null
             all += page
             if (all.size > maxRows) return null
             if (page.size < pageSize) return all
-            offset += pageSize
+            val next = idOf(page.last())
+            if (cursor != null && next <= cursor) return null
+            cursor = next
         }
     }
 }
+
+/** Mirrors the profiles name/display_name cap in the size-cap
+ * migration, so signup fails with a readable message instead of a
+ * database error from the provisioning trigger. */
+internal const val MAX_FULL_NAME_LENGTH = 200
+
+internal fun fullNameError(fullName: String): String? =
+    if (fullName.trim().length > MAX_FULL_NAME_LENGTH) {
+        "Nama terlalu panjang (maksimal $MAX_FULL_NAME_LENGTH karakter)."
+    } else {
+        null
+    }
 
 /** Failures keyed by operation: one step succeeding must not hide
  * another step's failure in the same sync (collections vs progress). */
@@ -760,6 +784,9 @@ object SupabaseSync {
 
     suspend fun signUp(fullName: String, username: String, email: String, password: String): Result<AuthOutcome> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        fullNameError(fullName)?.let {
+            return@withContext Result.failure(IllegalStateException(it))
+        }
         try {
             val cleanUser = "@" + username.trim().removePrefix("@").lowercase()
             val avail = checkUsernameAvailable(cleanUser, excludeSelf = false)
@@ -2317,17 +2344,18 @@ object SupabaseSync {
     ): Pair<List<ComicItem>, Boolean> {
         val comicItems = mutableListOf<ComicItem>()
         try {
-            // Paged pull (see PullPagination): only the columns read
-            // below, id as order tiebreaker so pages cannot skip or
-            // repeat rows when sort_order/updated_at tie.
+            // Keyset-paged pull (see PullPagination): only the
+            // columns read below; display order is restored after.
             var pageError: Pair<Int, String>? = null
-            val rows = PullPagination.collect { offset, limit ->
+            val fetched = PullPagination.collect(
+                idOf = { row -> row?.optLong("id", -1L) ?: -1L }
+            ) { afterId, limit ->
                 val (code, body) = requestJson(
                     method = "GET",
                     url = "$baseUrl/rest/v1/collections?user_id=eq.$uid" +
-                        "&select=item_type,item_id,title,cover_url,sort_order,bookshelf" +
-                        "&order=sort_order.asc,updated_at.desc,id.asc" +
-                        "&limit=$limit&offset=$offset",
+                        "&select=id,item_type,item_id,title,cover_url,sort_order,bookshelf,updated_at" +
+                        "&order=id.asc&limit=$limit" +
+                        (afterId?.let { "&id=gt.$it" } ?: ""),
                     bearer = token
                 )
                 if (code !in 200..299) {
@@ -2340,7 +2368,7 @@ object SupabaseSync {
                     (0 until arr.length()).map { arr.optJSONObject(it) }
                 }
             }
-            if (rows == null) {
+            if (fetched == null) {
                 val error = pageError
                 if (error != null) {
                     recordSyncHttpError("Tarik koleksi cloud", error.first, error.second)
@@ -2354,6 +2382,16 @@ object SupabaseSync {
                 }
                 return comicItems to false
             }
+
+            // Restore display order (was the server order before
+            // keyset paging): sort_order, then newest first.
+            val rows = fetched.sortedWith(
+                compareBy<JSONObject?> { it?.optInt("sort_order", 0) ?: 0 }
+                    .thenByDescending {
+                        parseCloudTimestampMs(it?.optString("updated_at", "") ?: "")
+                    }
+                    .thenBy { it?.optLong("id", 0L) ?: 0L }
+            )
 
             val novelItems = mutableListOf<Triple<String, String, String>>()
             val novelShelves = mutableMapOf<String, BookshelfType>()
@@ -2444,14 +2482,17 @@ object SupabaseSync {
             collectionsOk = ok
 
             val pullEpoch = progressDeleteEpoch
-            // Paged pull (see PullPagination), stable id order.
+            // Keyset-paged pull (see PullPagination).
             var pageError: Pair<Int, String>? = null
-            val rows = PullPagination.collect { offset, limit ->
+            val rows = PullPagination.collect(
+                idOf = { row -> row?.optLong("id", -1L) ?: -1L }
+            ) { afterId, limit ->
                 val (code, body) = requestJson(
                     method = "GET",
                     url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid" +
-                        "&select=item_type,item_id,current_chapter,total_chapters,last_read_at,updated_at" +
-                        "&order=id.asc&limit=$limit&offset=$offset",
+                        "&select=id,item_type,item_id,current_chapter,total_chapters,last_read_at,updated_at" +
+                        "&order=id.asc&limit=$limit" +
+                        (afterId?.let { "&id=gt.$it" } ?: ""),
                     bearer = token
                 )
                 if (code !in 200..299) {

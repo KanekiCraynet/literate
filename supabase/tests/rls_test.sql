@@ -491,4 +491,19 @@ begin
 end
 $$;
 
+-- Signup with an over-cap full_name truncates instead of failing
+-- inside the provisioning trigger.
+insert into auth.users (id, raw_user_meta_data)
+values ('99999999-9999-9999-9999-999999999999',
+        jsonb_build_object('username', 'longname',
+                           'full_name', repeat('n', 500)));
+do $$
+begin
+  if (select char_length(display_name) from public.profiles
+       where user_id = '99999999-9999-9999-9999-999999999999') <> 200 then
+    raise exception 'long full_name was not truncated to the cap';
+  end if;
+end
+$$;
+
 select 'RLS TESTS PASSED' as result;

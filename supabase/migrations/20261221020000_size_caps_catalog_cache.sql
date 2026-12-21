@@ -161,3 +161,58 @@ alter table public.username_login_throttle
     check (char_length(username) <= 64) not valid,
   add constraint username_login_throttle_ip_size
     check (char_length(ip) <= 64) not valid;
+
+-- ---------------------------------------------------------------------------
+-- Signup provisioning must not fail on the new display_name cap: the
+-- client validates the name length, but OAuth metadata or another
+-- client can still send a longer full_name. Truncate server-side
+-- instead of failing the whole signup inside the trigger.
+-- (Same function as the reconcile migration, only the insert changes.)
+-- ---------------------------------------------------------------------------
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  wanted text := lower(ltrim(coalesce(new.raw_user_meta_data ->> 'username', ''), '@'));
+  placeholder text := 'user_' || left(replace(new.id::text, '-', ''), 12);
+  candidate text;
+  attempt int;
+begin
+  if wanted !~ '^[a-z0-9_]{3,30}$'
+     or exists (select 1 from public.profiles
+                where lower(ltrim(username, '@')) = wanted) then
+    candidate := placeholder;
+  else
+    candidate := '@' || wanted;
+  end if;
+
+  for attempt in 1..3 loop
+    begin
+      insert into public.profiles (user_id, username, display_name)
+      values (new.id, candidate,
+              left(new.raw_user_meta_data ->> 'full_name', 200))
+      on conflict (user_id) do nothing;
+      exit;
+    exception when unique_violation then
+      candidate := placeholder || '_' || attempt;
+    end;
+  end loop;
+
+  if not exists (select 1 from public.profiles where user_id = new.id) then
+    raise exception 'could not provision profile for new user';
+  end if;
+
+  insert into public.user_settings (user_id)
+  values (new.id)
+  on conflict (user_id) do nothing;
+
+  return new;
+end;
+$$;
+
+revoke execute on function public.handle_new_user()
+  from public, anon, authenticated;

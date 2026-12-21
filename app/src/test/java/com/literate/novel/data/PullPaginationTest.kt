@@ -1,44 +1,69 @@
 package com.literate.novel.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PullPaginationTest {
 
+    /** Fake server: rows keyed by immutable id, display order mutable. */
+    private class FakeServer(val ids: MutableList<Long>) {
+        fun page(afterId: Long?, limit: Int): List<Long> =
+            ids.filter { afterId == null || it > afterId }
+                .sorted()
+                .take(limit)
+    }
+
     @Test
     fun `collects pages until a short page`() {
-        val offsets = mutableListOf<Int>()
-        val rows = PullPagination.collect(pageSize = 2, maxRows = 10) { offset, limit ->
-            offsets += offset
-            (offset until minOf(offset + limit, 5)).toList()
+        val server = FakeServer((1L..5L).toMutableList())
+        val cursors = mutableListOf<Long?>()
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 10, idOf = { it }) { afterId, limit ->
+            cursors += afterId
+            server.page(afterId, limit)
         }
-        assertEquals(listOf(0, 1, 2, 3, 4), rows)
-        assertEquals(listOf(0, 2, 4), offsets)
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), rows)
+        assertEquals(listOf(null, 2L, 4L), cursors)
+    }
+
+    @Test
+    fun `reorder between pages cannot skip a row`() {
+        // Display order changes mid-pull (another device moved a
+        // book); keyset paging by id still returns every row once.
+        val server = FakeServer((1L..5L).toMutableList())
+        var calls = 0
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 10, idOf = { it }) { afterId, limit ->
+            calls++
+            if (calls == 2) server.ids.reverse()
+            server.page(afterId, limit)
+        }
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), rows)
     }
 
     @Test
     fun `exact page multiple ends on an empty page`() {
-        val rows = PullPagination.collect(pageSize = 2, maxRows = 10) { offset, limit ->
-            (offset until minOf(offset + limit, 4)).toList()
+        val server = FakeServer((1L..4L).toMutableList())
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 10, idOf = { it }) { afterId, limit ->
+            server.page(afterId, limit)
         }
-        assertEquals(listOf(0, 1, 2, 3), rows)
+        assertEquals(listOf(1L, 2L, 3L, 4L), rows)
     }
 
     @Test
     fun `empty first page is an empty result not a failure`() {
-        val rows = PullPagination.collect(pageSize = 2, maxRows = 10) { _, _ ->
-            emptyList<Int>()
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 10, idOf = { it: Long -> it }) { _, _ ->
+            emptyList()
         }
-        assertEquals(emptyList<Int>(), rows)
+        assertEquals(emptyList<Long>(), rows)
     }
 
     @Test
     fun `page failure fails the whole pull`() {
         var calls = 0
-        val rows = PullPagination.collect(pageSize = 2, maxRows = 10) { offset, _ ->
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 10, idOf = { it: Long -> it }) { afterId, _ ->
             calls++
-            if (offset == 0) listOf(1, 2) else null
+            if (afterId == null) listOf(1L, 2L) else null
         }
         assertNull(rows)
         assertEquals(2, calls)
@@ -46,8 +71,17 @@ class PullPaginationTest {
 
     @Test
     fun `row cap fails instead of returning a partial snapshot`() {
-        val rows = PullPagination.collect(pageSize = 2, maxRows = 3) { offset, limit ->
-            (offset until offset + limit).toList()
+        val server = FakeServer((1L..100L).toMutableList())
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 3, idOf = { it }) { afterId, limit ->
+            server.page(afterId, limit)
+        }
+        assertNull(rows)
+    }
+
+    @Test
+    fun `non-advancing cursor fails instead of looping`() {
+        val rows = PullPagination.collect(pageSize = 2, maxRows = 100, idOf = { it: Long -> it }) { _, _ ->
+            listOf(1L, 2L)
         }
         assertNull(rows)
     }
@@ -56,5 +90,12 @@ class PullPaginationTest {
     fun `defaults page at 500 with a 10000 row cap`() {
         assertEquals(500, PullPagination.PAGE_SIZE)
         assertEquals(10_000, PullPagination.MAX_ROWS)
+    }
+
+    @Test
+    fun `full name cap matches the database constraint`() {
+        assertNull(fullNameError("a".repeat(MAX_FULL_NAME_LENGTH)))
+        assertNull(fullNameError("  " + "a".repeat(MAX_FULL_NAME_LENGTH) + "  "))
+        assertNotNull(fullNameError("a".repeat(MAX_FULL_NAME_LENGTH + 1)))
     }
 }
