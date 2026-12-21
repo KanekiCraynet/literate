@@ -57,8 +57,8 @@ class ChapterDownloadWorker(
         // 10 KB and a long title/path used to crash the enqueue.
         // Work queued before this change still carries the old
         // fields in input Data; fall back to those.
-        val workKey = inputData.getString(KEY_WORK_KEY).orEmpty()
-        val payload = workKey.takeIf { it.isNotBlank() }?.let {
+        val payloadId = inputData.getString(KEY_PAYLOAD_ID).orEmpty()
+        val payload = payloadId.takeIf { it.isNotBlank() }?.let {
             DownloadWorkPayloadStore.read(applicationContext, it)
         } ?: DownloadWorkPayload(
             kind = inputData.getString(KEY_KIND).orEmpty(),
@@ -133,8 +133,10 @@ class ChapterDownloadWorker(
         if (outcome == DownloadManager.DownloadOutcome.SUCCESS ||
             !shouldRetry(outcome, runAttemptCount)
         ) {
-            if (workKey.isNotBlank()) {
-                DownloadWorkPayloadStore.delete(applicationContext, workKey)
+            if (payloadId.isNotBlank()) {
+                DownloadWorkPayloadStore.delete(
+                    applicationContext, payloadId
+                )
             }
         }
         return when {
@@ -188,7 +190,7 @@ class ChapterDownloadWorker(
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
         createForegroundInfo(
-            (inputData.getString(KEY_WORK_KEY)
+            (inputData.getString(KEY_PAYLOAD_ID)
                 ?.takeIf { it.isNotBlank() }
                 ?.let {
                     DownloadWorkPayloadStore.read(applicationContext, it)
@@ -251,8 +253,10 @@ class ChapterDownloadWorker(
         const val KIND_COMIC = "comic"
 
         const val KEY_KIND = "kind"
-        /** Small bounded key; the payload file is named by its hash. */
+        /** Small bounded key for observer/cancel matching. */
         const val KEY_WORK_KEY = "work_key"
+        /** Per-request payload file id (UUID). */
+        const val KEY_PAYLOAD_ID = "payload_id"
         // Legacy input keys, read only for work queued before the
         // payload-file change; never written anymore.
         const val KEY_ID = "id"

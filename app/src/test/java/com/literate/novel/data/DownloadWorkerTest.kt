@@ -350,7 +350,22 @@ class DownloadWorkerTest {
             )
             val key = DownloadManager.comicWorkKey("comic-huge", hugePath)
             assertTrue(key.length <= 180)
-            val payload = DownloadWorkPayloadStore.read(context, key)
+            // Downloading check must use the same hashed key.
+            assertTrue(
+                DownloadManager.isComicChapterDownloading(
+                    "comic-huge", hugePath
+                )
+            )
+            val payloadDir = java.io.File(
+                context.filesDir, "download_work_payloads"
+            )
+            val payload = payloadDir.listFiles()
+                ?.mapNotNull {
+                    DownloadWorkPayloadStore.read(
+                        context, it.name.removeSuffix(".json")
+                    )
+                }
+                ?.firstOrNull { it.id == "comic-huge" }
             assertEquals(hugeTitle, payload?.title)
             assertEquals(hugePath, payload?.path)
             val input = workDataOf(
@@ -365,9 +380,10 @@ class DownloadWorkerTest {
     @Test
     fun `worker reads payload file and deletes it on terminal failure`() {
         val key = DownloadManager.novelWorkKey("novel-payload-xyz", 1)
+        val payloadId = java.util.UUID.randomUUID().toString()
         assertTrue(
             DownloadWorkPayloadStore.write(
-                context, key,
+                context, payloadId,
                 DownloadWorkPayload(
                     kind = ChapterDownloadWorker.KIND_NOVEL,
                     id = "novel-payload-xyz",
@@ -382,14 +398,38 @@ class DownloadWorkerTest {
         val input = workDataOf(
             ChapterDownloadWorker.KEY_KIND to
                 ChapterDownloadWorker.KIND_NOVEL,
-            ChapterDownloadWorker.KEY_WORK_KEY to key
+            ChapterDownloadWorker.KEY_WORK_KEY to key,
+            ChapterDownloadWorker.KEY_PAYLOAD_ID to payloadId
         )
         val worker = TestListenableWorkerBuilder<ChapterDownloadWorker>(
             context
         ).setInputData(input).setRunAttemptCount(0).build()
         val result = worker.startWork().get()
         assertTrue(result is ListenableWorker.Result.Failure)
-        assertEquals(null, DownloadWorkPayloadStore.read(context, key))
+        assertEquals(null, DownloadWorkPayloadStore.read(context, payloadId))
+    }
+
+    @Test
+    fun `prune keeps payloads unfinished work still needs`() {
+        val keepId = java.util.UUID.randomUUID().toString()
+        val dropId = java.util.UUID.randomUUID().toString()
+        val payload = DownloadWorkPayload(
+            kind = ChapterDownloadWorker.KIND_NOVEL, id = "n1",
+            title = "Ch", number = 1, postId = null,
+            externalUrl = null, path = ""
+        )
+        assertTrue(DownloadWorkPayloadStore.write(context, keepId, payload))
+        assertTrue(DownloadWorkPayloadStore.write(context, dropId, payload))
+        val dir = java.io.File(context.filesDir, "download_work_payloads")
+        val old = System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000
+        java.io.File(dir, "$keepId.json").setLastModified(old)
+        java.io.File(dir, "$dropId.json").setLastModified(old)
+        DownloadWorkPayloadStore.pruneStale(context, setOf(keepId))
+        assertTrue(
+            DownloadWorkPayloadStore.read(context, keepId) != null
+        )
+        assertEquals(null, DownloadWorkPayloadStore.read(context, dropId))
+        DownloadWorkPayloadStore.delete(context, keepId)
     }
 
     @Test

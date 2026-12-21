@@ -103,6 +103,10 @@ object DownloadManager {
 
     private const val MAX_WORK_KEY_LENGTH = 180
 
+    /** Length of a hashed comic work key for [comicId]. */
+    private fun comicWorkKeyLength(comicId: String): Int =
+        "comic_".length + comicId.take(48).length + 1 + 32
+
     /**
      * Last SAF export failure, shown in Profil under the download
      * folder. The internal copy still downloads fine, but a failed
@@ -403,11 +407,33 @@ object DownloadManager {
         downloadsRoot = root
         dmScope.launch {
             root.mkdirs()
-            DownloadWorkPayloadStore.pruneStale(context.applicationContext)
+            pruneStalePayloads(context.applicationContext)
             scanExistingDownloads()
         }
         observeDownloadWork(context.applicationContext)
     }
+
+    /**
+     * Prune orphan payload files, keeping every payload an
+     * unfinished work request still references (payload id tag).
+     * If the work query fails, prune nothing.
+     */
+    private fun pruneStalePayloads(context: Context) {
+        val keep = runCatching {
+            WorkManager.getInstance(context)
+                .getWorkInfosByTag(WORK_TAG).get()
+                .filter { !it.state.isFinished }
+                .flatMap { it.tags }
+                .mapNotNull { tag ->
+                    tag.removePrefix(PAYLOAD_TAG_PREFIX)
+                        .takeIf { it != tag }
+                }
+                .toSet()
+        }.getOrNull() ?: return
+        DownloadWorkPayloadStore.pruneStale(context, keep)
+    }
+
+    internal const val PAYLOAD_TAG_PREFIX = "payload_"
 
     /** One WorkInfo flattened for the pure observer reducer. */
     internal data class WorkSnapshot(
@@ -584,7 +610,8 @@ object DownloadManager {
      */
     internal fun chapterWorkRequest(
         key: String,
-        input: androidx.work.Data
+        input: androidx.work.Data,
+        payloadId: String? = null
     ): OneTimeWorkRequest =
         OneTimeWorkRequestBuilder<ChapterDownloadWorker>()
             .setInputData(input)
@@ -601,6 +628,11 @@ object DownloadManager {
             )
             .addTag(WORK_TAG)
             .addTag(key)
+            .apply {
+                if (payloadId != null) {
+                    addTag(PAYLOAD_TAG_PREFIX + payloadId)
+                }
+            }
             .build()
 
     /**
@@ -678,7 +710,17 @@ object DownloadManager {
         val comicsDir = File(root, "comics")
         if (comicsDir.exists()) {
             recoverInterruptedComicSwaps(comicsDir) { comicId, chapterId ->
-                activeDownloads["comic_${comicId}_$chapterId"] == true
+                // Dir names are safeKey(id)/safeKey(path); a long
+                // path's work key is hashed and cannot be rebuilt
+                // from the dir name, so any active key for this
+                // comic conservatively counts (skipping recovery
+                // is safe, touching a live download is not).
+                activeDownloads.keys.any { key ->
+                    key == "comic_${comicId}_$chapterId" ||
+                        key.startsWith(
+                            "comic_${comicId.take(48)}_"
+                        ) && key.length == comicWorkKeyLength(comicId)
+                }
             }
             comicsDir.listFiles()?.filter { it.isDirectory }?.forEach { cd ->
                 val chIds = cd.listFiles()
@@ -788,7 +830,7 @@ object DownloadManager {
         downloadedNovelChapters[safeKey(novelId)]?.contains(chapterNumber) == true
 
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
-        activeDownloads["novel_${safeKey(novelId)}_$chapterNumber"] == true
+        activeDownloads[novelWorkKey(novelId, chapterNumber)] == true
 
     fun getDownloadedNovelChapterText(novelId: String, chapterNumber: Int): String? {
         val root = downloadsRoot ?: return null
@@ -835,8 +877,11 @@ object DownloadManager {
         payload: DownloadWorkPayload
     ): Boolean {
         val ctx = appContext ?: return false
+        // Per-request payload file: a finishing worker deletes
+        // only its own, never a re-enqueue's fresh payload.
+        val payloadId = java.util.UUID.randomUUID().toString()
         val written = withContext(Dispatchers.IO) {
-            DownloadWorkPayloadStore.write(ctx, key, payload)
+            DownloadWorkPayloadStore.write(ctx, payloadId, payload)
         }
         if (!written) {
             withContext(Dispatchers.Main) {
@@ -851,8 +896,10 @@ object DownloadManager {
                 key,
                 workDataOf(
                     ChapterDownloadWorker.KEY_KIND to payload.kind,
-                    ChapterDownloadWorker.KEY_WORK_KEY to key
-                )
+                    ChapterDownloadWorker.KEY_WORK_KEY to key,
+                    ChapterDownloadWorker.KEY_PAYLOAD_ID to payloadId
+                ),
+                payloadId = payloadId
             )
         )
     }
@@ -967,7 +1014,7 @@ object DownloadManager {
                 ?.contains(safeKey(chapterKey)) == true
 
     fun isComicChapterDownloading(comicId: String, chapterKey: String): Boolean =
-        activeDownloads["comic_${safeKey(comicId)}_${safeKey(chapterKey)}"] == true
+        activeDownloads[comicWorkKey(comicId, chapterKey)] == true
 
     /**
      * A downloaded page is only trusted when its magic bytes say

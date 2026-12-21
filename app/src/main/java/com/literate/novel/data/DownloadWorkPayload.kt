@@ -9,11 +9,13 @@ import java.io.File
  * input Data: Data is capped at 10 KB serialized and building it
  * with a long title/path/URL throws, crashing the enqueue. The
  * work input carries only the small work key; the payload lives
- * in a file under filesDir, keyed by the hash of that key, and
- * survives process death/reboot like the work request itself.
- * Deleted by the worker on terminal outcome; a cancelled work
- * leaves its file for the next enqueue of the same key to
- * overwrite, and [pruneStale] bounds orphans.
+ * in a file under filesDir and survives process death/reboot
+ * like the work request itself. Each request gets its own
+ * payload file (id in the input Data): a re-enqueue must never
+ * share a file with a finishing worker that is about to delete
+ * it. Deleted by the worker on terminal outcome; [pruneStale]
+ * bounds orphans from cancelled work without touching payloads
+ * unfinished work still needs.
  */
 internal data class DownloadWorkPayload(
     val kind: String,
@@ -32,14 +34,27 @@ internal object DownloadWorkPayloadStore {
     private fun dir(context: Context): File =
         File(context.applicationContext.filesDir, DIR_NAME)
 
-    private fun fileFor(context: Context, workKey: String): File =
-        File(dir(context), "${LiterateCache.sha256Hex(workKey)}.json")
+    /** Payload ids are generated UUIDs; anything else is rejected
+     *  so a crafted id cannot traverse out of the payload dir. */
+    internal fun isValidPayloadId(payloadId: String): Boolean =
+        Regex(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-" +
+                "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        ).matches(payloadId)
+
+    private fun fileFor(context: Context, payloadId: String): File? =
+        if (isValidPayloadId(payloadId)) {
+            File(dir(context), "$payloadId.json")
+        } else {
+            null
+        }
 
     fun write(
         context: Context,
-        workKey: String,
+        payloadId: String,
         payload: DownloadWorkPayload
     ): Boolean {
+        val file = fileFor(context, payloadId) ?: return false
         val json = JSONObject()
             .put("kind", payload.kind)
             .put("id", payload.id)
@@ -48,13 +63,11 @@ internal object DownloadWorkPayloadStore {
             .put("postId", payload.postId ?: JSONObject.NULL)
             .put("externalUrl", payload.externalUrl ?: JSONObject.NULL)
             .put("path", payload.path)
-        return LiterateCache.writeTextAtomically(
-            fileFor(context, workKey), json.toString()
-        )
+        return LiterateCache.writeTextAtomically(file, json.toString())
     }
 
-    fun read(context: Context, workKey: String): DownloadWorkPayload? {
-        val file = fileFor(context, workKey)
+    fun read(context: Context, payloadId: String): DownloadWorkPayload? {
+        val file = fileFor(context, payloadId) ?: return null
         if (!file.isFile) return null
         return runCatching {
             val json = JSONObject(file.readText(Charsets.UTF_8))
@@ -72,15 +85,28 @@ internal object DownloadWorkPayloadStore {
         }.getOrNull()
     }
 
-    fun delete(context: Context, workKey: String) {
-        runCatching { fileFor(context, workKey).delete() }
+    fun delete(context: Context, payloadId: String) {
+        runCatching { fileFor(context, payloadId)?.delete() }
     }
 
-    /** Orphans from cancelled work must not accumulate forever. */
-    fun pruneStale(context: Context, nowMs: Long = System.currentTimeMillis()) {
+    /**
+     * Orphans from cancelled work must not accumulate forever,
+     * but a payload unfinished work still needs is never pruned
+     * by age alone: a chapter queued offline past the stale
+     * window must still download when the network returns.
+     */
+    fun pruneStale(
+        context: Context,
+        keepPayloadIds: Set<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
         runCatching {
             dir(context).listFiles()?.forEach { file ->
-                if (file.isFile && nowMs - file.lastModified() > STALE_MS) {
+                val payloadId = file.name.removeSuffix(".json")
+                if (file.isFile &&
+                    payloadId !in keepPayloadIds &&
+                    nowMs - file.lastModified() > STALE_MS
+                ) {
                     file.delete()
                 }
             }
