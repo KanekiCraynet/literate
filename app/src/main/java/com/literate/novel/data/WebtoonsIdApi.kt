@@ -38,18 +38,14 @@ object WebtoonsIdApi {
             val enc = URLEncoder.encode(query.trim(), "UTF-8")
             val url = "$WEB_BASE/id/search?keyword=$enc"
             val cacheKey = "keiyoushi_webtoons_id_search_$enc"
-            val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url, mobile = false)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "webtoons") }) { httpGet(url, mobile = false) }
                 ?: return@withContext emptyList()
             return@withContext parseWebtoonsCards(html)
         }
 
         val url = "$WEB_BASE/id/originals"
         val cacheKey = "keiyoushi_webtoons_id_originals"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url, mobile = false)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "webtoons") }) { httpGet(url, mobile = false) }
             ?: return@withContext emptyList()
 
         val all = parseWebtoonsCards(html)
@@ -113,9 +109,7 @@ object WebtoonsIdApi {
             else -> return@withContext comic
         }
         val detailCacheKey = "keiyoushi_webtoons_detail_$titleNo"
-        val detailHtml = LiterateCache.getCachedApiResponse(detailCacheKey, allowExpired = false)
-            ?: httpGet(mobileListUrl, mobile = true)?.also { LiterateCache.putCachedApiResponse(detailCacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(detailCacheKey, allowExpired = true)
+        val detailHtml = LiterateCache.cachedApiResponse(detailCacheKey, { ProviderPayload.isHtml(it, "synopsis", "titleStatusString") }) { httpGet(mobileListUrl, mobile = true) }
             .orEmpty()
 
         val synopsisMatch = Regex(""""synopsis":"((?:[^"\\]|\\.)*)"""").find(detailHtml)
@@ -134,9 +128,7 @@ object WebtoonsIdApi {
 
         val epCacheKey = "keiyoushi_webtoons_eps_$titleNo"
         val epUrl = "$MOBILE_BASE/api/v1/webtoon/$titleNo/episodes?pageSize=1000"
-        val epJsonRaw = LiterateCache.getCachedApiResponse(epCacheKey, allowExpired = false)
-            ?: httpGet(epUrl, mobile = true)?.also { LiterateCache.putCachedApiResponse(epCacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(epCacheKey, allowExpired = true)
+        val epJsonRaw = LiterateCache.cachedApiResponse(epCacheKey, { ProviderPayload.isJsonObjectField(it, "result") }) { httpGet(epUrl, mobile = true) }
 
         val chapters = ArrayList<ComicChapter>()
         if (!epJsonRaw.isNullOrBlank()) {
@@ -181,7 +173,9 @@ object WebtoonsIdApi {
     suspend fun fetchChapterPages(chapterUrl: String): List<String> = withContext(Dispatchers.IO) {
         val url = if (chapterUrl.startsWith("http")) chapterUrl else "$WEB_BASE$chapterUrl"
         val cacheKey = "keiyoushi_webtoons_pages_$url"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cachedHtml ->
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            extractViewerImages(it).isNotEmpty()
+        }?.let { cachedHtml ->
             val cached = extractViewerImages(cachedHtml)
             if (cached.isNotEmpty()) return@withContext cached
         }
@@ -189,7 +183,9 @@ object WebtoonsIdApi {
         val html = httpGet(url, mobile = false) ?: return@withContext emptyList()
         val images = extractViewerImages(html)
         if (images.isNotEmpty()) {
-            LiterateCache.putCachedApiResponse(cacheKey, html)
+            LiterateCache.putValidatedApiResponse(cacheKey, html) {
+                extractViewerImages(it).isNotEmpty()
+            }
         }
         images
     }

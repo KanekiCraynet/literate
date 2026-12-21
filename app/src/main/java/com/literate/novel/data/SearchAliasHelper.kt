@@ -133,10 +133,9 @@ object SearchAliasHelper {
 
         if (trimmed.length >= 3) {
             val cacheKey = "anilist_manga_alias_${normalize(trimmed)}"
-            val cached = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            val jsonRaw = cached ?: fetchAniListMangaTitles(trimmed)?.also {
-                LiterateCache.putCachedApiResponse(cacheKey, it)
-            }
+            val jsonRaw = LiterateCache.cachedApiResponse(
+                cacheKey, { ProviderPayload.isJsonObjectField(it, "data") }
+            ) { fetchAniListMangaTitles(trimmed) }
             if (!jsonRaw.isNullOrBlank()) {
                 parseAniListTitles(jsonRaw).forEach { variants.add(it) }
             }
@@ -148,7 +147,9 @@ object SearchAliasHelper {
         val trimmed = title.trim()
         if (trimmed.length < 2) return@withContext null
         val cacheKey = "anilist_syn_${normalize(trimmed)}"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.takeIf { it.isNotBlank() }?.let {
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = false) {
+            ProviderPayload.isText(it)
+        }?.let {
             return@withContext it
         }
         val gql = """
@@ -192,7 +193,9 @@ object SearchAliasHelper {
                     ?.replace("&gt;", ">")
                     ?.trim()
                 if (!desc.isNullOrBlank()) {
-                    LiterateCache.putCachedApiResponse(cacheKey, desc)
+                    LiterateCache.putValidatedApiResponse(cacheKey, desc) {
+                        ProviderPayload.isText(it)
+                    }
                     return@withContext desc
                 }
             }

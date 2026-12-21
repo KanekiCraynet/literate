@@ -30,9 +30,7 @@ object NovelFireApi {
     suspend fun fetchPopularNovels(page: Int = 1): List<Novel> = withContext(Dispatchers.IO) {
         val url = "$BASE_URL/genre-all/sort-popular/status-all/all-novel?page=$page"
         val cacheKey = "nf_popular_$page"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "novel-item", "novelfire") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         parseNovelCards(html)
@@ -64,9 +62,7 @@ object NovelFireApi {
         val enc = URLEncoder.encode(query, "UTF-8")
         val url = "$BASE_URL/search?keyword=$enc"
         val cacheKey = "nf_search_$enc"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "novel-item", "with 0 results") }) { httpGet(url) }
             ?: return emptyList()
 
         val searchSection = html.substringBefore("""<section class="popular-novels"""")
@@ -128,9 +124,7 @@ object NovelFireApi {
     suspend fun fetchDetail(slug: String): Novel? = withContext(Dispatchers.IO) {
         val url = "$BASE_URL/book/$slug"
         val cacheKey = "nf_detail_v3_$slug"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "novel-title") }) { httpGet(url) }
             ?: return@withContext null
 
         val title = decodeHtml(
@@ -210,9 +204,7 @@ object NovelFireApi {
             }
             val url = "$BASE_URL/book/$slug/chapters?page=$page"
             val cacheKey = "nf_chapters_${slug}_p$page"
-            val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "chapter-title", "/chapter-") }) { httpGet(url) }
                 ?: return@withContext emptyList<ChapterItem>() to false
 
             val chRegex = Regex(
@@ -290,7 +282,9 @@ object NovelFireApi {
         // (the old fallback fetched arbitrary URLs).
         if (!isAllowedHost(chapterUrl, ALLOWED_HOSTS)) return@withContext null
         val cacheKey = "nf_content_v3_$chapterUrl"
-        var html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        var html = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+                it.contains("""id="content""")
+            }
             ?: httpGet(chapterUrl)
             ?: return@withContext null
 
@@ -302,7 +296,9 @@ object NovelFireApi {
             }
         }
         if (!html.contains("""id="content"""")) return@withContext null
-        LiterateCache.putCachedApiResponse(cacheKey, html)
+        LiterateCache.putValidatedApiResponse(cacheKey, html) {
+            it.contains("""id="content""")
+        }
 
         val startIdx = html.indexOf("""id="content"""")
         if (startIdx < 0) return@withContext null
@@ -346,7 +342,9 @@ object NovelFireApi {
 
     private fun fetchWtrLabChapterContent(rawId: Int, chapterNo: Int): String? {
         val cacheKey = "wtrlab_${rawId}_ch_$chapterNo"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.takeIf { it.isNotBlank() }?.let {
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            ProviderPayload.isText(it)
+        }?.let {
             return it
         }
         return try {
@@ -387,7 +385,9 @@ object NovelFireApi {
                 paragraphs.add(cleanLine)
             }
             val joined = paragraphs.takeIf { it.isNotEmpty() }?.joinToString("\n\n") ?: return null
-            LiterateCache.putCachedApiResponse(cacheKey, joined)
+            LiterateCache.putValidatedApiResponse(cacheKey, joined) {
+                ProviderPayload.isText(it)
+            }
             joined
         } catch (_: Exception) {
             null
@@ -409,8 +409,13 @@ object NovelFireApi {
         val titles = neededNums.joinToString("|") { n -> "File:LN_EN_Vol_${volNum}-${n.toString().padStart(2, '0')}.jpg" }
         val apiUrl = "https://you-zitsu.fandom.com/api.php?action=query&titles=${URLEncoder.encode(titles, "UTF-8")}&prop=imageinfo&iiprop=url&format=json"
         val cacheKey = "cote_illust_${volNum}_${neededNums.joinToString("_")}"
-        val jsonRaw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(apiUrl, FANDOM_HOSTS)?.also { if (it.contains("imageinfo")) LiterateCache.putCachedApiResponse(cacheKey, it) }
+        val jsonRaw = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            ProviderPayload.isJsonObjectField(it, "query")
+        } ?: httpGet(apiUrl, FANDOM_HOSTS)?.also {
+            LiterateCache.putValidatedApiResponse(cacheKey, it) { raw ->
+                ProviderPayload.isJsonObjectField(raw, "query")
+            }
+        }?.takeIf { ProviderPayload.isJsonObjectField(it, "query") }
             ?: return paragraphs
 
         val urlByNum = HashMap<Int, String>()

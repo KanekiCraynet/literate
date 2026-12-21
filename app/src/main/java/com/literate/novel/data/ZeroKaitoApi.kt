@@ -222,11 +222,9 @@ object ZeroKaitoApi {
     suspend fun fetchAllCatalog(): List<Novel> = withContext(Dispatchers.IO) {
         val core = getCoreCatalog()
         val cacheKey = "zk_labels_v1"
-        val raw = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet("$BASE_URL/feeds/posts/summary?alt=json&max-results=1")?.also {
-                LiterateCache.putCachedApiResponse(cacheKey, it)
-            }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val raw = LiterateCache.cachedApiResponse(
+            cacheKey, { ProviderPayload.isJsonObjectField(it, "feed") }
+        ) { httpGet("$BASE_URL/feeds/posts/summary?alt=json&max-results=1") }
             ?: return@withContext core
 
         val out = ArrayList<Novel>(core)
@@ -284,13 +282,17 @@ object ZeroKaitoApi {
         val label = decodeLabel(novelId)
         val encLabel = URLEncoder.encode(label, "UTF-8").replace("+", "%20")
         val cacheKey = "zk_ch_v3_${label.hashCode()}"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)?.let { cachedJson ->
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = false) {
+            ProviderPayload.isJsonArrayField(it, "items")
+        }?.let { cachedJson ->
             val parsed = parseCachedChapterList(cachedJson)
             if (parsed.first.isNotEmpty()) return@withContext parsed
         }
 
         val firstRaw = httpGet("$BASE_URL/feeds/posts/summary/-/$encLabel?alt=json&start-index=1&max-results=150")
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let {
+            ?: LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+                ProviderPayload.isJsonArrayField(it, "items")
+            }?.let {
                 return@withContext parseCachedChapterList(it)
             }
             ?: return@withContext emptyList<ChapterItem>() to null
@@ -354,7 +356,9 @@ object ZeroKaitoApi {
                 put("thumb", firstThumb ?: "")
                 put("items", cacheArr)
             }
-            LiterateCache.putCachedApiResponse(cacheKey, cacheObj.toString())
+            LiterateCache.putValidatedApiResponse(cacheKey, cacheObj.toString()) {
+                ProviderPayload.isJsonArrayField(it, "items")
+            }
         }
 
         val chapters = items.reversed().mapIndexed { idx, (title, url) ->
@@ -424,8 +428,13 @@ object ZeroKaitoApi {
 
     suspend fun fetchChapterContent(postUrl: String): String? = withContext(Dispatchers.IO) {
         val cacheKey = "zk_body_v1_${postUrl.hashCode()}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(postUrl)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+        val html = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            ProviderPayload.isHtml(it, "post-body")
+        } ?: httpGet(postUrl)?.also {
+            LiterateCache.putValidatedApiResponse(cacheKey, it) { raw ->
+                ProviderPayload.isHtml(raw, "post-body")
+            }
+        }?.takeIf { ProviderPayload.isHtml(it, "post-body") }
             ?: return@withContext null
 
         val startMarkers = listOf("id='post-body'", """id="post-body"""", "post-body entry-content")

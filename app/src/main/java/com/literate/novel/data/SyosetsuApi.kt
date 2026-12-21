@@ -148,7 +148,9 @@ object SyosetsuApi {
                 )
             }
             val hasMore = html.contains("?p=${page + 1}")
-            val cachedTitles = LiterateCache.getCachedApiResponse("syo_cht_v3_${cleanCode}_p$page", allowExpired = true)
+            val cachedTitles = LiterateCache.getValidatedApiResponse(
+                "syo_cht_v3_${cleanCode}_p$page", allowExpired = true
+            ) { it.split("\n").count { line -> line.isNotBlank() } == out.size }
             val finalOut = if (!cachedTitles.isNullOrBlank()) {
                 val lines = cachedTitles.split("\n").map { it.trim() }
                 if (lines.size == out.size) {
@@ -193,7 +195,9 @@ object SyosetsuApi {
             }
         }
         if (complete && translatedTitles.size == chapters.size) {
-            LiterateCache.putCachedApiResponse(cacheKey, translatedTitles.joinToString("\n"))
+            LiterateCache.putValidatedApiResponse(
+                cacheKey, translatedTitles.joinToString("\n")
+            ) { it.split("\n").count { line -> line.isNotBlank() } == chapters.size }
             chapters.mapIndexed { idx, ch -> ch.copy(title = translatedTitles[idx]) }
         } else null
     }

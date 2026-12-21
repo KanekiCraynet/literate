@@ -65,9 +65,7 @@ object MangaPillApi {
             }
             val url = sb.toString().trimEnd('&', '?')
             val cacheKey = "mangapill_search_$url"
-            val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-                ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-                ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+            val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "mangapill") }) { httpGet(url) }
                 ?: return@withContext emptyList()
 
             parseSearchHtml(html, typeFilter ?: ComicType.MANGA)
@@ -114,9 +112,7 @@ object MangaPillApi {
         if (!comic.path.startsWith("/")) return@withContext comic
         val url = "$BASE_URL${comic.path}"
         val cacheKey = "mangapill_detail_${comic.id}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "/chapters/") }) { httpGet(url) }
             ?: return@withContext comic
 
         val coverMatch = Regex("""<img[^>]+data-src="(https://[^"]+)"[^>]*class="[^"]*object-cover""").find(html)
@@ -158,8 +154,13 @@ object MangaPillApi {
         if (!chapterPath.startsWith("/")) return@withContext emptyList()
         val url = "$BASE_URL$chapterPath"
         val cacheKey = "mangapill_pages_$chapterPath"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
+        val pageValidator: (String) -> Boolean =
+            { ProviderPayload.isHtml(it, "data-src=\"https://") }
+        val html = LiterateCache.getValidatedApiResponse(
+            cacheKey, allowExpired = true, pageValidator
+        ) ?: httpGet(url)?.also {
+            LiterateCache.putValidatedApiResponse(cacheKey, it, pageValidator)
+        }?.takeIf(pageValidator)
             ?: return@withContext emptyList()
 
         val imgRegex = Regex("""data-src="(https://[^"]+\.(?:jpeg|jpg|png|webp)[^"]*)"""", RegexOption.IGNORE_CASE)

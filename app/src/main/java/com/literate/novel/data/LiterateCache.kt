@@ -364,6 +364,17 @@ object LiterateCache {
                 ?.takeIf { runCatching { validate(it) }.getOrDefault(false) }
             ?: getValidatedApiResponse(cacheKey, allowExpired = true, validate)
 
+    /** Suspend-fetch variant of [cachedApiResponse] (same contract). */
+    suspend fun cachedApiResponseSuspend(
+        cacheKey: String,
+        validate: (String) -> Boolean,
+        fetch: suspend () -> String?
+    ): String? =
+        getValidatedApiResponse(cacheKey, allowExpired = false, validate)
+            ?: fetch()?.also { putValidatedApiResponse(cacheKey, it, validate) }
+                ?.takeIf { runCatching { validate(it) }.getOrDefault(false) }
+            ?: getValidatedApiResponse(cacheKey, allowExpired = true, validate)
+
     fun getTotalDiskCacheBytes(): Long {
         val dir = rootDir ?: return 0L
         return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }

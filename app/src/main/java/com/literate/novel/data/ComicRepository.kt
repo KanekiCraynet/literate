@@ -32,6 +32,12 @@ object ComicRepository {
     private var lastQueryKey = ""
     private var lastCatalogAtMs = 0L
     private var activeReqId = 0
+    // Bumped on every catalog reset / account clear. Adult-source
+    // results merge asynchronously after the fast sources publish;
+    // the generation tells a still-current merge from one belonging
+    // to a superseded catalog (load-more does not bump it).
+    private var catalogGeneration = 0
+    private val detailLoadedAtMs = mutableMapOf<String, Long>()
 
     // Reset, pull-to-refresh, and load-more serialize here: without
     // it a refresh and a debounced reset (or a load-more queued
@@ -140,6 +146,8 @@ object ComicRepository {
             .map { it.copy(chapters = emptyList()) }
         lastCatalogAtMs = 0L
         lastQueryKey = ""
+        catalogGeneration++
+        detailLoadedAtMs.clear()
         // Invalidate any in-flight load and clear its loading flags:
         // the invalidated request skips the flag reset in its
         // finally, and sign-out starts no replacement load.
@@ -525,6 +533,42 @@ object ComicRepository {
     ): Boolean = key == lastKey && hasItems &&
         nowMs - lastSuccessAtMs <= 30 * 60 * 1000L
 
+    /**
+     * Catalog identity includes the age-gate state: unlocking used
+     * to leave the locked catalog "fresh" for the rest of its
+     * 30-minute TTL, so adult sources never appeared until a manual
+     * refresh. A different key also keeps the adult catalog cache
+     * separate from the locked one.
+     */
+    internal fun catalogKey(
+        typeFilter: ComicType?,
+        query: String,
+        genre: String,
+        status: String,
+        adultUnlocked: Boolean
+    ): String = "${typeFilter?.name ?: "ALL"}|${query.trim()}|$genre|$status" +
+        "|adult=$adultUnlocked"
+
+    /** Adult merge applies only to the catalog generation that asked. */
+    internal fun shouldApplyAdultCatalog(
+        capturedGeneration: Int,
+        currentGeneration: Int,
+        capturedKey: String,
+        currentKey: String,
+        adultUnlocked: Boolean
+    ): Boolean = adultUnlocked &&
+        capturedGeneration == currentGeneration && capturedKey == currentKey
+
+    /** Detail chapters refresh after this long instead of never. */
+    internal const val DETAIL_TTL_MS = 6L * 60 * 60 * 1000
+
+    internal fun shouldRefreshDetail(
+        hasChapters: Boolean,
+        loadedAtMs: Long,
+        nowMs: Long
+    ): Boolean = !hasChapters || loadedAtMs <= 0L ||
+        nowMs - loadedAtMs >= DETAIL_TTL_MS
+
     suspend fun loadCatalog(
         typeFilter: ComicType?,
         query: String,
@@ -544,7 +588,7 @@ object ComicRepository {
         reset: Boolean = true,
         forceRefresh: Boolean = false
     ) {
-        val key = "${typeFilter?.name ?: "ALL"}|${query.trim()}|$genre|$status"
+        val key = catalogKey(typeFilter, query, genre, status, AgeGate.isAdult())
         if (reset) {
             if (!forceRefresh && shouldReuseCatalog(
                     key, lastQueryKey, comics.isNotEmpty(),
@@ -556,6 +600,7 @@ object ComicRepository {
             // cached rows stranded as if current. The stamp lands
             // only when a fetch actually succeeds (markCatalogSuccess).
             lastQueryKey = key
+            catalogGeneration++
             currentPage = 0
             comics = emptyList()
             hasMoreCatalog = true
@@ -622,6 +667,11 @@ object ComicRepository {
                 listOf(currentPage + 1, currentPage + 2, currentPage + 3)
             }
 
+            // Adult sources run beside the fast ones and merge in
+            // when they land: awaiting MangaSusuku (15s cap) and
+            // nhentai (6s) before publishing anything kept the whole
+            // catalog spinner up for the slowest source.
+            var adultDeferred: kotlinx.coroutines.Deferred<List<ComicItem>>? = null
             val fetched = if (typeFilter == ComicType.WEBTOON) {
                 val wtPage = if (reset) 1 else catalogSubPage(currentPage)
                 val results = coroutineScope {
@@ -638,6 +688,17 @@ object ComicRepository {
                 if (myReq != activeReqId) return
                 results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
             } else if (typeFilter == null && reset) {
+                if (AgeGate.isAdult()) {
+                    adultDeferred = repoScope.async {
+                        val ms = async {
+                            withTimeoutOrNull(6000L) { MangaSusukuApi.fetchCatalog(page = 1) }.orEmpty()
+                        }
+                        val nh = async {
+                            withTimeoutOrNull(4000L) { NHentaiApi.fetchCatalog(page = 1) }.orEmpty()
+                        }
+                        interleaveSources(listOf(ms.await(), nh.await()))
+                    }
+                }
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(null, page = 1) }.orEmpty() }
                     val wt = async { WebtoonsIdApi.fetchCatalog(page = 1, query = "") }
@@ -648,14 +709,29 @@ object ComicRepository {
                     val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(null, page = 1) }.orEmpty() }
                     val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(null, page = 1) }.orEmpty() }
                     val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
-                    val ms = async { (if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = 1) } else emptyList()).orEmpty() }
-                    val nh = async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = 1) } else emptyList()).orEmpty() }
-                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ms.await(), nh.await(), ky.await(), ik.await())
+                    listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ky.await(), ik.await())
                 }
                 if (myReq != activeReqId) return
-                interleaveSources(listOf(results[0], results[3], results[7], results[8], results[2], results[1], results[4], results[5], results[6]))
+                interleaveSources(listOf(results[0], results[3], results[5], results[6], results[2], results[1], results[4]))
             } else {
                 val subPage = catalogSubPage(currentPage)
+                if ((typeFilter == ComicType.MANGA || typeFilter == null) &&
+                    AgeGate.isAdult()
+                ) {
+                    adultDeferred = repoScope.async {
+                        val ms = async {
+                            withTimeoutOrNull(6000L) {
+                                MangaSusukuApi.fetchCatalog(page = subPage)
+                            }.orEmpty()
+                        }
+                        val nh = async {
+                            withTimeoutOrNull(4000L) {
+                                NHentaiApi.fetchCatalog(page = subPage)
+                            }.orEmpty()
+                        }
+                        interleaveSources(listOf(ms.await(), nh.await()))
+                    }
+                }
                 val results = coroutineScope {
                     val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
                     val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = subPage) }
@@ -669,17 +745,7 @@ object ComicRepository {
                             withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", typeFilter, page = subPage) }.orEmpty()
                         } else emptyList()
                     }
-                    val ms = async {
-                        if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                            (if (AgeGate.isAdult()) withTimeoutOrNull(15000L) { MangaSusukuApi.fetchCatalog(page = subPage) } else emptyList()).orEmpty()
-                        } else emptyList()
-                    }
-                    val nh = async {
-                        if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                            (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.fetchCatalog(page = subPage) } else emptyList()).orEmpty()
-                        } else emptyList()
-                    }
-                    listOf(sg.await(), ki.await(), ky.await(), ik.await(), km.awaitAll().flatten(), md.await(), ms.await(), nh.await())
+                    listOf(sg.await(), ki.await(), ky.await(), ik.await(), km.awaitAll().flatten(), md.await())
                 }
                 if (myReq != activeReqId) return
                 interleaveSources(results)
@@ -701,6 +767,42 @@ object ComicRepository {
                 // leaves the TTL unstamped so the next same-key reset
                 // retries the network instead of early-returning.
                 hasMoreCatalog = false
+            }
+            val adultJob = adultDeferred
+            if (adultJob != null && myReq == activeReqId) {
+                val capturedGeneration = catalogGeneration
+                repoScope.launch {
+                    val adultItems = try {
+                        adultJob.await()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (adultItems.isEmpty()) return@launch
+                    catalogMutex.withLock {
+                        if (!shouldApplyAdultCatalog(
+                                capturedGeneration, catalogGeneration,
+                                key, lastQueryKey, AgeGate.isAdult()
+                            )
+                        ) return@withLock
+                        val merge = mergeCatalogPage(comics, adultItems, reset = false)
+                        if (merge.items.size == comics.size) return@withLock
+                        registerComics(merge.items)
+                        comics = merge.items
+                        // New adult rows prove pagination is alive
+                        // even when the fast page was empty or
+                        // duplicate-only and stopped it (reset or
+                        // load-more); advance past this page so the
+                        // next append reaches later adult pages.
+                        hasMoreCatalog = true
+                        currentPage = maxOf(currentPage, pagesToFetch.last())
+                        if (reset) {
+                            lastCatalogAtMs = System.currentTimeMillis()
+                            if (cacheable) CatalogCache.store(key, merge.items)
+                        }
+                    }
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -892,7 +994,16 @@ object ComicRepository {
     suspend fun loadDetailIfNeeded(comicId: String): ComicItem? {
         if (AgeGate.isAdultItem(comicId) && !AgeGate.isAdult()) return null
         val current = getComicById(comicId) ?: return null
-        if (current.chapters.isNotEmpty()) return current
+        // Chapters used to be final once loaded: a series that
+        // gained chapters never showed them until the process died.
+        // Refresh after DETAIL_TTL_MS; the provider cache underneath
+        // (24h) still bounds how fresh the answer can be.
+        if (!shouldRefreshDetail(
+                current.chapters.isNotEmpty(),
+                detailLoadedAtMs[comicId] ?: 0L,
+                System.currentTimeMillis()
+            )
+        ) return current
         if (loadingDetails[comicId] == true) return current
 
         loadingDetails[comicId] = true
@@ -1012,7 +1123,23 @@ object ComicRepository {
                 loaded = loaded.copy(status = cleanStatus)
             }
 
+            // A refresh that came back with fewer chapters (partial
+            // provider answer, source down) must not shrink the
+            // known list; keep the longer one and retry next TTL.
+            if (current.chapters.isNotEmpty() &&
+                loaded.chapters.size < current.chapters.size
+            ) {
+                loaded = loaded.copy(
+                    chapters = current.chapters,
+                    estimatedChapters = maxOf(
+                        loaded.estimatedChapters, current.estimatedChapters
+                    )
+                )
+            }
             comicLookup[comicId] = loaded
+            if (loaded.chapters.isNotEmpty()) {
+                detailLoadedAtMs[comicId] = System.currentTimeMillis()
+            }
             comics = comics.map { if (it.id == comicId) loaded else it }
             if (loaded.chapters.isNotEmpty()) {
                 // Chapters are known now: convert an unresolved cloud

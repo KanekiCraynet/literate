@@ -41,9 +41,7 @@ object KeiyoushiComicApi {
         }
 
         val cacheKey = "keiyoushi_komiku_$url"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "class=\"bge\"", "komiku") }) { httpGet(url) }
             ?: return@withContext emptyList()
 
         parseKomikuList(html, typeFilter)
@@ -123,9 +121,7 @@ object KeiyoushiComicApi {
     suspend fun fetchKomikuDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val url = if (comic.path.startsWith("http")) comic.path else "$WEB_BASE${comic.path}"
         val cacheKey = "keiyoushi_komiku_detail_${comic.id}"
-        val html = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = false)
-            ?: httpGet(url)?.also { LiterateCache.putCachedApiResponse(cacheKey, it) }
-            ?: LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "judulseries", "class=\"ims\"") }) { httpGet(url) }
             ?: return@withContext comic
 
         val coverMatch = Regex("""<div class="ims">\s*<img[^>]+src="([^"]+)"""").find(html)
@@ -201,7 +197,9 @@ object KeiyoushiComicApi {
         }
         val url = if (chapterPath.startsWith("http")) chapterPath else "$WEB_BASE$chapterPath"
         val cacheKey = "keiyoushi_komiku_pages_v2_$url"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.let { cachedHtml ->
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            extractBacaKomikImages(it).isNotEmpty()
+        }?.let { cachedHtml ->
             val cachedImgs = extractBacaKomikImages(cachedHtml)
             if (cachedImgs.isNotEmpty()) return@withContext cachedImgs
         }
@@ -209,7 +207,9 @@ object KeiyoushiComicApi {
         val html = httpGet(url) ?: return@withContext emptyList()
         val images = extractBacaKomikImages(html)
         if (images.isNotEmpty()) {
-            LiterateCache.putCachedApiResponse(cacheKey, html)
+            LiterateCache.putValidatedApiResponse(cacheKey, html) {
+                extractBacaKomikImages(it).isNotEmpty()
+            }
         }
         images
     }

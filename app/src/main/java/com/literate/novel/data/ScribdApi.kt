@@ -73,7 +73,9 @@ object ScribdApi {
     private fun getPageJsonpUrls(docId: String): Map<Int, String> {
         val docUrl = DOC_URLS[docId] ?: return emptyMap()
         val cacheKey = "scribd_pages_v1_$docId"
-        val rawUrls = LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)
+        val rawUrls = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            it.contains("html.scribdassets.com") && it.contains(".jsonp")
+        }
             ?: run {
                 val html = httpGet(docUrl) ?: return emptyMap()
                 val matches = Regex("""https://html\.scribdassets\.com/[^"'\s]+\.jsonp""")
@@ -83,7 +85,9 @@ object ScribdApi {
                     .toList()
                 if (matches.isEmpty()) return emptyMap()
                 val joined = matches.joinToString("\n")
-                LiterateCache.putCachedApiResponse(cacheKey, joined)
+                LiterateCache.putValidatedApiResponse(cacheKey, joined) {
+                    it.contains("html.scribdassets.com") && it.contains(".jsonp")
+                }
                 joined
             }
         val map = LinkedHashMap<Int, String>()
@@ -98,7 +102,9 @@ object ScribdApi {
     suspend fun fetchChapterContent(externalUrl: String): String? = withContext(Dispatchers.IO) {
         if (!externalUrl.startsWith("scribd://")) return@withContext null
         val cacheKey = "scribd_ch_v6_$externalUrl"
-        LiterateCache.getCachedApiResponse(cacheKey, allowExpired = true)?.takeIf { it.isNotBlank() }?.let {
+        LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
+            ProviderPayload.isText(it)
+        }?.let {
             return@withContext it
         }
 
@@ -124,7 +130,9 @@ object ScribdApi {
 
         val combined = pageBodies.joinToString("\n\n").trim()
         if (combined.isNotBlank()) {
-            LiterateCache.putCachedApiResponse(cacheKey, combined)
+            LiterateCache.putValidatedApiResponse(cacheKey, combined) {
+                ProviderPayload.isText(it)
+            }
         }
         combined.ifBlank { null }
     }

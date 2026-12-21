@@ -181,8 +181,10 @@ object AutoTranslator {
                 "tr_id_v6_${it}_${LiterateCache.sha256Hex(trimmed)}"
             }
             if (fullCacheKey != null) {
-                LiterateCache.getCachedApiResponse(fullCacheKey, allowExpired = true)?.let {
-                    if (it.isNotBlank()) return@withContext Translated(it, complete = true)
+                LiterateCache.getValidatedApiResponse(fullCacheKey, allowExpired = true) {
+                    ProviderPayload.isText(it)
+                }?.let {
+                    return@withContext Translated(it, complete = true)
                 }
             }
             // Only a fully translated result may be cached. A partial
@@ -190,7 +192,9 @@ object AutoTranslator {
             // is shown once, never stored as if complete.
             fun cacheIfComplete(out: Translated) {
                 if (fullCacheKey != null && out.complete && out.text != trimmed) {
-                    LiterateCache.putCachedApiResponse(fullCacheKey, out.text)
+                    LiterateCache.putValidatedApiResponse(fullCacheKey, out.text) {
+                        ProviderPayload.isText(it)
+                    }
                 }
             }
 
