@@ -1,6 +1,9 @@
 package com.literate.novel.data
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -15,6 +18,15 @@ import java.util.TimeZone
  */
 object AgeGate {
     private var appContext: Context? = null
+
+    /**
+     * Bumped on every gate change (set, bind, server apply,
+     * logout clear) so snapshotFlow observers reload: prefs are
+     * not snapshot state, and a logout that changes no collection
+     * would otherwise leave adult covers on an open library.
+     */
+    var gateVersion by mutableStateOf(0)
+        private set
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -42,6 +54,7 @@ object AgeGate {
     /** Logout removes the unlock entirely; next login re-reads server. */
     fun clearOnLogout() {
         prefs()?.edit()?.remove("birth_date")?.remove("birth_date_owner")?.apply()
+        gateVersion++
     }
 
     /**
@@ -54,6 +67,7 @@ object AgeGate {
         if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) return false
         prefs()?.edit()?.putString("birth_date", clean)
             ?.putString("birth_date_owner", userId)?.apply()
+        gateVersion++
         return true
     }
 
@@ -65,6 +79,7 @@ object AgeGate {
         val date = p.getString("birth_date", null) ?: return null
         if (owner.isNotBlank()) return null
         p.edit().putString("birth_date_owner", userId).apply()
+        gateVersion++
         return date
     }
 
@@ -97,6 +112,7 @@ object AgeGate {
             year, picked.get(Calendar.MONTH) + 1, picked.get(Calendar.DAY_OF_MONTH)
         )
         prefs()?.edit()?.putString("birth_date", iso)?.putString("birth_date_owner", currentOwnerId())?.apply()
+        gateVersion++
         return true
     }
 }

@@ -70,6 +70,16 @@ class AgeGateTest {
     }
 
     @Test
+    fun `gate changes bump version for library reload`() {
+        val start = AgeGate.gateVersion
+        assertTrue(AgeGate.setBirthDate(millisYearsAgo(25)))
+        assertTrue(AgeGate.gateVersion > start)
+        val afterSet = AgeGate.gateVersion
+        AgeGate.clearOnLogout()
+        assertTrue(AgeGate.gateVersion > afterSet)
+    }
+
+    @Test
     fun `adult item prefixes recognized`() {
         assertTrue(AgeGate.isAdultItem("nh_123"))
         assertTrue(AgeGate.isAdultItem("ms_slug"))
