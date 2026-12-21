@@ -346,6 +346,18 @@ class ProviderPayloadTest {
             24 * hour,
             LiterateCache.apiTtlMsFor("keiyoushi_komiku_catalog")
         )
+        // Chapter-list keys without "_detail_" share the TTL.
+        for (key in listOf(
+            "shinigami_ch_abc_1_",
+            "mangadex_feed_v2_abc_0",
+            "kiryuu_chapters_slug",
+            "keiyoushi_webtoons_eps_123",
+            "keiyoushi_wc_chapters_abc",
+            "sakura_chapters_v3_1_p1_n20",
+            "nf_chapters_slug_p1"
+        )) {
+            assertEquals(key, 6 * hour, LiterateCache.apiTtlMsFor(key))
+        }
         // A 7h-old detail entry is past fresh; a catalog entry
         // of the same age is not.
         assertFalse(

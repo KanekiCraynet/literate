@@ -425,6 +425,15 @@ fun ComicDetailScreen(
 ) {
     BackHandler(onBack = onBackClick)
 
+    // Read before the not-found early return: an adult detail
+    // opened while locked returns null from getComicById, and
+    // without this read the locked page never observes the
+    // unlock, so it stays not-found after the gate opens.
+    val gateVersion = com.literate.novel.data.AgeGate.gateVersion
+    LaunchedEffect(comicId, gateVersion) {
+        ComicRepository.loadDetailIfNeeded(comicId)
+    }
+
     val scope = rememberCoroutineScope()
     // Never fall back to another comic: an unknown id (empty catalog,
     // stale deep link) shows a not-found state instead of crashing on
@@ -480,12 +489,6 @@ fun ComicDetailScreen(
         ?: comic.chapters.firstOrNull()?.number
         ?: 1
 
-    // gateVersion in the key: unlocking while this detail is
-    // open reloads it (adult detail was refused while locked),
-    // instead of waiting for a re-entry.
-    LaunchedEffect(comicId, com.literate.novel.data.AgeGate.gateVersion) {
-        ComicRepository.loadDetailIfNeeded(comicId)
-    }
 
     val isLoading = ComicRepository.isLoadingDetail(comicId)
     var chapterQuery by remember(comicId) { mutableStateOf("") }

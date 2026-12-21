@@ -61,8 +61,27 @@ object LiterateCache {
      */
     internal const val DETAIL_API_TTL_MS = 6L * 60 * 60 * 1000
 
+    // Chapter-list payloads that do not carry "_detail_" in
+    // their key: they hold the same chapter list the detail
+    // refresh is trying to freshen, so they share its TTL.
+    private val CHAPTER_LIST_KEY_PREFIXES = listOf(
+        "shinigami_ch_",
+        "mangadex_feed_",
+        "kiryuu_chapters_",
+        "keiyoushi_webtoons_eps_",
+        "keiyoushi_wc_chapters_",
+        "sakura_chapters_",
+        "nf_chapters_"
+    )
+
     internal fun apiTtlMsFor(cacheKey: String): Long =
-        if ("_detail_" in cacheKey) DETAIL_API_TTL_MS else API_TTL_MS
+        if ("_detail_" in cacheKey ||
+            CHAPTER_LIST_KEY_PREFIXES.any { cacheKey.startsWith(it) }
+        ) {
+            DETAIL_API_TTL_MS
+        } else {
+            API_TTL_MS
+        }
 
     /**
      * Serve decision for one API cache entry of age [ageMs]:
