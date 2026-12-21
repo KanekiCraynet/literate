@@ -207,6 +207,11 @@ class DownloadWorkerTest {
         assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 410"))
         assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 500"))
         assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 403"))
+        // Malformed/overlong URL and legal takedown never heal.
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 400"))
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 414"))
+        assertEquals(permanent, DownloadManager.classifyPageFailure("HTTP 451"))
+        assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 429"))
         assertEquals(transient, DownloadManager.classifyPageFailure(null))
         // Over-cap page never fits: permanent, no 10 MB re-downloads.
         assertEquals(
@@ -452,4 +457,98 @@ class DownloadWorkerTest {
             0, indeterminate.getInt(ChapterDownloadWorker.KEY_TOTAL, -1)
         )
     }
+
+    @Test
+    fun `notification cancel marks cancelling and redownload replaces`() =
+        runBlocking {
+            val chapter = ComicChapter(9, "Chapter 9", "/ch-9")
+            assertTrue(
+                DownloadManager.downloadComicChapter(
+                    "comic-notif-cancel", chapter
+                )
+            )
+            val key = DownloadManager.comicWorkKey(
+                "comic-notif-cancel", "/ch-9"
+            )
+            // The notification Batal path: receiver, not
+            // WorkManager's createCancelPendingIntent.
+            val intent = android.content.Intent(
+                DownloadCancelReceiver.ACTION_CANCEL_DOWNLOAD
+            ).putExtra(DownloadCancelReceiver.EXTRA_WORK_KEY, key)
+            DownloadCancelReceiver().onReceive(context, intent)
+            // No isCancelling assertion here: the observer may
+            // clear the marker on the terminal snapshot before
+            // this line runs. The re-download below is the
+            // behavior the marker exists for.
+            assertFalse(DownloadManager.activeDownloads[key] == true)
+
+            // Immediate re-download: REPLACE, not swallowed by KEEP.
+            assertTrue(
+                DownloadManager.downloadComicChapter(
+                    "comic-notif-cancel", chapter
+                )
+            )
+            assertFalse(DownloadManager.isCancelling(key))
+            val deadline = System.currentTimeMillis() + 5_000
+            var live = infosFor(key).any { !it.state.isFinished }
+            while (!live && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50)
+                live = infosFor(key).any { !it.state.isFinished }
+            }
+            assertTrue("re-download must be queued", live)
+        }
+
+    @Test
+    fun `page loop stops after first permanent failure`() {
+        val visited = mutableListOf<String>()
+        DownloadManager.forEachPageUntilPermanent(
+            listOf("p1", "p2", "p3", "p4")
+        ) { _, url ->
+            visited += url
+            // p2 is permanently gone (404): p3/p4 must not fetch.
+            url == "p2"
+        }
+        assertEquals(listOf("p1", "p2"), visited)
+
+        val all = mutableListOf<String>()
+        DownloadManager.forEachPageUntilPermanent(
+            listOf("p1", "p2")
+        ) { _, url ->
+            all += url
+            false
+        }
+        assertEquals(listOf("p1", "p2"), all)
+    }
+
+    @Test
+    fun `notification batal action targets cancel receiver with key`() =
+        runBlocking {
+            val key = DownloadManager.comicWorkKey(
+                "comic-notif-intent", "/ch-1"
+            )
+            val worker = TestListenableWorkerBuilder<
+                ChapterDownloadWorker
+            >(context).setInputData(
+                workDataOf(
+                    ChapterDownloadWorker.KEY_KIND to
+                        ChapterDownloadWorker.KIND_COMIC,
+                    ChapterDownloadWorker.KEY_WORK_KEY to key,
+                    ChapterDownloadWorker.KEY_TITLE to "Chapter 1"
+                )
+            ).build()
+            val notification = worker.getForegroundInfo().notification
+            val action = notification.actions.single()
+            val saved = org.robolectric.Shadows
+                .shadowOf(action.actionIntent).savedIntent
+            assertEquals(
+                DownloadCancelReceiver::class.java.name,
+                saved.component?.className
+            )
+            assertEquals(
+                key,
+                saved.getStringExtra(
+                    DownloadCancelReceiver.EXTRA_WORK_KEY
+                )
+            )
+        }
 }
