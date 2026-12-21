@@ -406,16 +406,22 @@ begin
 end
 $$;
 
--- --- Catalog cache: public read, client writes denied. ---
+-- --- Catalog cache: no client access at all until a reader ships. ---
+-- Fresh and expired rows alike must be invisible to anon and
+-- authenticated; only the server-side writer (service_role) uses it.
 insert into public.catalog_cache (source, cache_key, item_type, payload, expires_at)
-values ('sanka', 'home', 'list', '{"items":[]}', now() + interval '1 hour');
+values ('sanka', 'home', 'list', '{"items":[]}', now() + interval '1 hour'),
+       ('sanka', 'stale', 'list', '{"items":[]}', now() - interval '1 hour');
 
 set role anon;
 do $$
 begin
-  if (select count(*) from public.catalog_cache) <> 1 then
-    raise exception 'anon must read the public catalog cache';
-  end if;
+  begin
+    perform count(*) from public.catalog_cache;
+    raise exception 'anon read catalog_cache';
+  exception when insufficient_privilege then
+    null; -- expected: no select grant
+  end;
   begin
     insert into public.catalog_cache (source, cache_key, item_type, payload, expires_at)
     values ('sanka', 'evil', 'list', '{}', now());
@@ -426,5 +432,63 @@ begin
 end
 $$;
 reset role;
+
+set role authenticated;
+set request.jwt.claim.sub = '77777777-7777-7777-7777-777777777777';
+do $$
+begin
+  begin
+    perform count(*) from public.catalog_cache;
+    raise exception 'authenticated read catalog_cache';
+  exception when insufficient_privilege then
+    null; -- expected: no select grant
+  end;
+end
+$$;
+reset role;
+
+-- --- Size caps bind new writes (NOT VALID still enforces inserts). ---
+do $$
+begin
+  begin
+    insert into public.catalog_cache (source, cache_key, item_type, payload, expires_at)
+    values ('sanka', 'huge', 'list',
+            jsonb_build_object('blob', repeat('x', 3000000)),
+            now() + interval '1 hour');
+    raise exception 'oversized catalog payload accepted';
+  exception when check_violation then
+    null; -- expected: catalog_cache_payload_size
+  end;
+  begin
+    update public.profiles
+       set avatar_url = repeat('x', 1048577)
+     where user_id = '77777777-7777-7777-7777-777777777777';
+    raise exception 'oversized avatar_url accepted';
+  exception when check_violation then
+    null; -- expected: profiles_avatar_url_size
+  end;
+  begin
+    update public.user_settings
+       set app_settings_json = jsonb_build_object('blob', repeat('x', 40000))
+     where user_id = '77777777-7777-7777-7777-777777777777';
+    raise exception 'oversized app_settings_json accepted';
+  exception when check_violation then
+    null; -- expected: user_settings_app_settings_json_size
+  end;
+  begin
+    insert into public.collections
+      (user_id, item_id, item_type, bookshelf, title, cover_url)
+    values ('77777777-7777-7777-7777-777777777777', 'novel-huge', 'novel',
+            'READ', 'Huge Cover', repeat('x', 4097));
+    raise exception 'oversized cover_url accepted';
+  exception when check_violation then
+    null; -- expected: collections_cover_url_size
+  end;
+  -- A normal-sized write still passes every cap.
+  update public.profiles
+     set avatar_url = 'https://example.test/avatar.jpg'
+   where user_id = '77777777-7777-7777-7777-777777777777';
+end
+$$;
 
 select 'RLS TESTS PASSED' as result;

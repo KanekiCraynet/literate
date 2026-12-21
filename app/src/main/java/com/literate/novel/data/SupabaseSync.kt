@@ -44,6 +44,41 @@ internal object SyncBackoff {
     }
 }
 
+/**
+ * Bounded PostgREST pull pagination. Collections/progress pulls used
+ * to fetch every row in one unbounded response; now they page at
+ * [PAGE_SIZE] with a stable order (callers add an id tiebreaker) and
+ * stop at [MAX_ROWS]. The cap fails the whole pull instead of
+ * applying a partial snapshot: applyCloudCollections/Progress treat
+ * the result as the full cloud state, so a truncated page set would
+ * read as mass deletion locally.
+ */
+internal object PullPagination {
+    const val PAGE_SIZE = 500
+    const val MAX_ROWS = 10_000
+
+    /**
+     * Collects pages via [fetch] (offset, limit) until a short page.
+     * Returns null when a page fails ([fetch] returns null) or the
+     * row cap is exceeded — callers must not apply a partial result.
+     */
+    fun <T> collect(
+        pageSize: Int = PAGE_SIZE,
+        maxRows: Int = MAX_ROWS,
+        fetch: (offset: Int, limit: Int) -> List<T>?
+    ): List<T>? {
+        val all = mutableListOf<T>()
+        var offset = 0
+        while (true) {
+            val page = fetch(offset, pageSize) ?: return null
+            all += page
+            if (all.size > maxRows) return null
+            if (page.size < pageSize) return all
+            offset += pageSize
+        }
+    }
+}
+
 /** Failures keyed by operation: one step succeeding must not hide
  * another step's failure in the same sync (collections vs progress). */
 internal class SyncErrorTracker {
@@ -2129,7 +2164,7 @@ object SupabaseSync {
         try {
             val (pCode, pBody) = requestJson(
                 method = "GET",
-                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*&limit=1",
                 bearer = token
             )
             if (pCode in 200..299) {
@@ -2218,7 +2253,8 @@ object SupabaseSync {
         try {
             val (sCode, sBody) = requestJson(
                 method = "GET",
-                url = "$baseUrl/rest/v1/user_settings?user_id=eq.$uid&select=*",
+                url = "$baseUrl/rest/v1/user_settings?user_id=eq.$uid" +
+                    "&select=app_settings_json,notification_settings_json,privacy_settings_json&limit=1",
                 bearer = token
             )
             if (sCode !in 200..299) {
@@ -2281,13 +2317,41 @@ object SupabaseSync {
     ): Pair<List<ComicItem>, Boolean> {
         val comicItems = mutableListOf<ComicItem>()
         try {
-            val (cCode, cBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&select=*&order=sort_order.asc,updated_at.desc",
-                bearer = token
-            )
-            if (cCode !in 200..299) {
-                recordSyncHttpError("Tarik koleksi cloud", cCode, cBody)
+            // Paged pull (see PullPagination): only the columns read
+            // below, id as order tiebreaker so pages cannot skip or
+            // repeat rows when sort_order/updated_at tie.
+            var pageError: Pair<Int, String>? = null
+            val rows = PullPagination.collect { offset, limit ->
+                val (code, body) = requestJson(
+                    method = "GET",
+                    url = "$baseUrl/rest/v1/collections?user_id=eq.$uid" +
+                        "&select=item_type,item_id,title,cover_url,sort_order,bookshelf" +
+                        "&order=sort_order.asc,updated_at.desc,id.asc" +
+                        "&limit=$limit&offset=$offset",
+                    bearer = token
+                )
+                if (code !in 200..299) {
+                    pageError = code to body
+                    null
+                } else {
+                    val arr = JSONArray(body)
+                    // Keep nulls: page size must reflect the server
+                    // row count, not the parseable subset.
+                    (0 until arr.length()).map { arr.optJSONObject(it) }
+                }
+            }
+            if (rows == null) {
+                val error = pageError
+                if (error != null) {
+                    recordSyncHttpError("Tarik koleksi cloud", error.first, error.second)
+                } else {
+                    recordSyncException(
+                        "Tarik koleksi cloud",
+                        IllegalStateException(
+                            "Koleksi cloud melebihi batas ${PullPagination.MAX_ROWS} baris"
+                        )
+                    )
+                }
                 return comicItems to false
             }
 
@@ -2297,9 +2361,8 @@ object SupabaseSync {
             val orderedKeys = mutableListOf<String>()
             val snapshotBuilder = StringBuilder()
 
-            val arr = JSONArray(cBody)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
+            for ((i, row) in rows.withIndex()) {
+                val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
                 val itemId = obj.optString("item_id", "")
                 val title = obj.optString("title", "")
@@ -2381,13 +2444,38 @@ object SupabaseSync {
             collectionsOk = ok
 
             val pullEpoch = progressDeleteEpoch
-            val (rCode, rBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&select=*",
-                bearer = token
-            )
-            if (rCode !in 200..299) {
-                recordSyncHttpError("Tarik progres cloud", rCode, rBody)
+            // Paged pull (see PullPagination), stable id order.
+            var pageError: Pair<Int, String>? = null
+            val rows = PullPagination.collect { offset, limit ->
+                val (code, body) = requestJson(
+                    method = "GET",
+                    url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid" +
+                        "&select=item_type,item_id,current_chapter,total_chapters,last_read_at,updated_at" +
+                        "&order=id.asc&limit=$limit&offset=$offset",
+                    bearer = token
+                )
+                if (code !in 200..299) {
+                    pageError = code to body
+                    null
+                } else {
+                    val arr = JSONArray(body)
+                    // Keep nulls: page size must reflect the server
+                    // row count, not the parseable subset.
+                    (0 until arr.length()).map { arr.optJSONObject(it) }
+                }
+            }
+            if (rows == null) {
+                val error = pageError
+                if (error != null) {
+                    recordSyncHttpError("Tarik progres cloud", error.first, error.second)
+                } else {
+                    recordSyncException(
+                        "Tarik progres cloud",
+                        IllegalStateException(
+                            "Progres cloud melebihi batas ${PullPagination.MAX_ROWS} baris"
+                        )
+                    )
+                }
                 return false
             }
 
@@ -2395,9 +2483,8 @@ object SupabaseSync {
             val comicProgress = mutableListOf<GuestStorage.ComicProgressEntry>()
             val progSnap = StringBuilder()
 
-            val arr = JSONArray(rBody)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
+            for (row in rows) {
+                val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
                 val itemId = obj.optString("item_id", "")
                 val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
