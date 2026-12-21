@@ -487,7 +487,10 @@ object DownloadManager {
                                 }
                             }
                             if (succeeded) {
-                                downloadError = null
+                                // Historical successes (first
+                                // emission after restart) must not
+                                // erase a current failure message;
+                                // enqueue clears it instead.
                                 dmScope.launch {
                                     scanExistingDownloads()
                                 }
@@ -1015,8 +1018,7 @@ object DownloadManager {
             }
             val outcome = withContext(Dispatchers.IO) {
                 val root = downloadsRoot
-                    ?: return@withContext
-                        DownloadOutcome.TRANSIENT_FAILURE
+                    ?: return@withContext (DownloadOutcome.TRANSIENT_FAILURE)
                 // The page loop below is blocking (sync HTTP per
                 // page), so WorkManager cancellation cannot
                 // interrupt it by itself: check between pages,
@@ -1064,8 +1066,7 @@ object DownloadManager {
                             File(staging, "source.json"), sourceJson
                         )
                     ) {
-                        return@withContext
-                            DownloadOutcome.TRANSIENT_FAILURE
+                        return@withContext (DownloadOutcome.TRANSIENT_FAILURE)
                     }
                     // Reuse pages from the previous copy only when
                     // they were bound to this exact page list and
@@ -1075,7 +1076,6 @@ object DownloadManager {
                     }.getOrNull() == sourceJson
                     val fileNames = JSONArray()
                     var complete = true
-                    var sawTransient = false
                     var sawPermanent = false
                     pageUrls.forEachIndexed { idx, imgUrl ->
                         jobContext.ensureActive()
@@ -1095,7 +1095,8 @@ object DownloadManager {
                                 sawPermanent = true
                                 complete = false
                             } else {
-                                val bytes = ResilientHttp.getBytesPublic(
+                                val fetched =
+                                    ResilientHttp.getBytesPublicResult(
                                     imgUrl,
                                     referer = imageRefererFor(imgUrl),
                                     isCancelled = {
@@ -1108,6 +1109,7 @@ object DownloadManager {
                                         }
                                     }
                                 )
+                                val bytes = fetched.bytes
                                 val ok = bytes != null &&
                                     isValidImageBytes(bytes) &&
                                     LiterateCache.writeFileAtomically(
@@ -1120,14 +1122,13 @@ object DownloadManager {
                                     // gone page (404/410) will not.
                                     if (bytes == null &&
                                         classifyPageFailure(
-                                            ResilientHttp.lastBytesFailure
+                                            fetched.failure
                                         ) ==
                                         DownloadOutcome.PERMANENT_FAILURE
                                     ) {
                                         sawPermanent = true
-                                    } else {
-                                        sawTransient = true
                                     }
+                                    // else transient: retry may heal
                                 }
                             }
                         }
@@ -1139,11 +1140,11 @@ object DownloadManager {
                         onProgress(idx + 1, pageUrls.size)
                     }
                     if (!complete || fileNames.length() != pageUrls.size) {
-                        // Staging keeps its validated pages; only a
-                        // purely permanent failure stops retrying.
-                        return@withContext if (sawPermanent &&
-                            !sawTransient
-                        ) {
+                        // Staging keeps its validated pages. Any
+                        // permanently gone page means the chapter
+                        // can never complete: stop retrying even
+                        // if another page also failed transiently.
+                        return@withContext if (sawPermanent) {
                             DownloadOutcome.PERMANENT_FAILURE
                         } else {
                             DownloadOutcome.TRANSIENT_FAILURE
@@ -1154,8 +1155,7 @@ object DownloadManager {
                             fileNames.toString()
                         )
                     ) {
-                        return@withContext
-                            DownloadOutcome.TRANSIENT_FAILURE
+                        return@withContext (DownloadOutcome.TRANSIENT_FAILURE)
                     }
                     jobContext.ensureActive()
                     // Swap staging into place; keep the old copy
@@ -1164,13 +1164,11 @@ object DownloadManager {
                         File(parent, "$chId.old-${System.nanoTime()}")
                     val hadOld = dir.exists()
                     if (hadOld && !dir.renameTo(trash)) {
-                        return@withContext
-                            DownloadOutcome.TRANSIENT_FAILURE
+                        return@withContext (DownloadOutcome.TRANSIENT_FAILURE)
                     }
                     if (!staging.renameTo(dir)) {
                         if (hadOld) trash.renameTo(dir)
-                        return@withContext
-                            DownloadOutcome.TRANSIENT_FAILURE
+                        return@withContext (DownloadOutcome.TRANSIENT_FAILURE)
                     }
                     if (hadOld) trash.deleteRecursively()
                     var exportFailed = 0
