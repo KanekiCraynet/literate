@@ -187,4 +187,10 @@ class SyncProgressMergeTest {
         // After the window the same stamp may retry.
         assertTrue(guard.shouldAttempt("progress:comic:a", 1_000L, nowMs = 310_000L))
     }
+
+    @Test
+    fun `progress pull started before a delete landed is discarded`() {
+        assertTrue(shouldApplyProgressPull(capturedEpoch = 3L, currentEpoch = 3L))
+        assertFalse(shouldApplyProgressPull(capturedEpoch = 3L, currentEpoch = 4L))
+    }
 }

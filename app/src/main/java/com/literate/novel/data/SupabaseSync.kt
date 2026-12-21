@@ -236,6 +236,15 @@ internal class ConvergenceRepushGuard(private val minIntervalMs: Long) {
     fun clear() = lastAttemptMs.clear()
 }
 
+/**
+ * A progress pull may only apply if no delete landed while its GET
+ * was in flight: the response predates the DELETE, so applying it
+ * resurrects the deleted item as local-only progress that later
+ * pulls then preserve. The epoch bumps on every successful delete.
+ */
+internal fun shouldApplyProgressPull(capturedEpoch: Long, currentEpoch: Long): Boolean =
+    capturedEpoch == currentEpoch
+
 /** Merge novel progress per item; local-only rows survive a pull. */
 internal fun mergeNovelProgress(
     local: Map<String, ReadingProgress>,
@@ -536,6 +545,8 @@ object SupabaseSync {
     private var lastCollectionsSnapshot: String = ""
     @Volatile
     private var lastProgressSnapshot: String = ""
+    @Volatile
+    private var progressDeleteEpoch: Long = 0L
     @Volatile
     private var realtimeSyncJob: kotlinx.coroutines.Job? = null
     /** Current adaptive poll interval; reset on foreground/local push. */
@@ -1939,6 +1950,7 @@ object SupabaseSync {
                 // meanwhile. A newer local write (push) or the
                 // retry's own marker replaces it.
                 if (deleted) {
+                    progressDeleteEpoch++
                     if (pendingProgress.clearIfCurrent(key, generation)) {
                         lastProgressSnapshot = ""
                     }
@@ -2358,6 +2370,7 @@ object SupabaseSync {
                 syncCollectionsFromCloudInternal(uid, token, forceApply = forceApplyCollections)
             collectionsOk = ok
 
+            val pullEpoch = progressDeleteEpoch
             val (rCode, rBody) = requestJson(
                 method = "GET",
                 url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&select=*",
@@ -2422,6 +2435,14 @@ object SupabaseSync {
                 }
             }
 
+            if (!shouldApplyProgressPull(pullEpoch, progressDeleteEpoch)) {
+                // A delete landed while this GET was in flight; the
+                // response still carries the deleted row. Discard
+                // it without caching the snapshot: the next poll
+                // re-pulls the post-delete state.
+                recordSyncSuccess("Tarik progres cloud")
+                return collectionsOk
+            }
             val snapStr = progSnap.toString()
             if (!forceApplyCollections && snapStr == lastProgressSnapshot) {
                 recordSyncSuccess("Tarik progres cloud")
