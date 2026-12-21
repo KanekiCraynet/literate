@@ -367,7 +367,7 @@ dependencies {
 // Coverage gate (ratchet): floor over unit-tested logic, set below the
 // measured coverage so normal code churn cannot flake it, but close
 // enough that deleting tests or landing a large untested module fails.
-// Measured 22 Dec 2026 after the Robolectric/JaCoCo fix below:
+// Measured 22 Dec 2026 after the Robolectric/JaCoCo fix in testOptions:
 // LINE 20.97%, BRANCH 15.99% (the earlier 12.57%/9.52% CI figure
 // undercounted every Robolectric-covered line).
 // Ratchet rule: when a PR raises measured coverage by >= 1 point, raise
