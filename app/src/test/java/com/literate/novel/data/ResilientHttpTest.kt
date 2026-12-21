@@ -6,6 +6,7 @@ import com.literate.novel.core.network.ResilientHttp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -78,6 +79,124 @@ class ResilientHttpTest {
             dohLookup = { listOf(InetAddress.getByName("127.0.0.1"), public) }
         )
         assertEquals(listOf(public), result)
+    }
+
+    @Test
+    fun `public image url allowed without allowlist or resolution`() {
+        // Provider CDNs vary; any public https host passes, and the
+        // check must not resolve (ISP-blocked system DNS).
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://cdn.example-cdn.net/cover/1.jpg"))
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://i3.nhentai.net/galleries/1/1.jpg"))
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://93.184.216.34/cover.jpg"))
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://[2606:4700:4700::1111]/cover.jpg"))
+    }
+
+    @Test
+    fun `private and non-canonical image urls rejected`() {
+        val rejected = listOf(
+            "http://cdn.example.net/cover.jpg",
+            "https://127.0.0.1/cover.jpg",
+            "https://10.0.0.5/cover.jpg",
+            "https://192.168.1.1/cover.jpg",
+            "https://172.16.0.9/cover.jpg",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.1.1/cover.jpg",
+            "https://0.0.0.0/cover.jpg",
+            "https://2130706433/cover.jpg",
+            "https://0x7f000001/cover.jpg",
+            "https://0177.0.0.1/cover.jpg",
+            "https://127.1/cover.jpg",
+            "https://[::1]/cover.jpg",
+            "https://[::ffff:127.0.0.1]/cover.jpg",
+            "https://[fd00::1]/cover.jpg",
+            "https://[fe80::1]/cover.jpg",
+            "https://localhost/cover.jpg",
+            "https://nas.local/cover.jpg",
+            "https://intranet/cover.jpg",
+            "https://user:pass@cdn.example.net/cover.jpg",
+            "https://cdn.example.net@127.0.0.1/cover.jpg",
+            "not a url",
+            ""
+        )
+        rejected.forEach { url ->
+            assertTrue("must reject $url", !ResilientHttp.isPublicHttpsUrl(url))
+        }
+    }
+
+    @Test
+    fun `private dns answers dropped, public kept`() {
+        val public = InetAddress.getByName("93.184.216.34")
+        val result = ResilientHttp.lookupPublic(
+            "cdn.example.net",
+            system = {
+                listOf(
+                    InetAddress.getByName("10.0.0.5"),
+                    InetAddress.getByName("100.64.1.1"),
+                    public
+                )
+            },
+            dohLookup = { throw AssertionError("DoH must not run") }
+        )
+        assertEquals(listOf(public), result)
+        // System DNS rebinding to only-private answers falls to DoH.
+        val viaDoh = ResilientHttp.lookupPublic(
+            "cdn.example.net",
+            system = { listOf(InetAddress.getByName("192.168.1.1")) },
+            dohLookup = { listOf(public) }
+        )
+        assertEquals(listOf(public), viaDoh)
+    }
+
+    /** Fake transport: answers from a script, records requested URLs. */
+    private fun scriptedClient(
+        requested: MutableList<String>,
+        script: (String) -> Pair<Int, Map<String, String>>
+    ): okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+        .followRedirects(false)
+        .addInterceptor { chain ->
+            val url = chain.request().url.toString()
+            requested.add(url)
+            val (code, headers) = script(url)
+            val builder = okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(code)
+                .message("scripted")
+                .body((if (code in 200..299) "img-bytes" else "").toResponseBody(null))
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            builder.build()
+        }
+        .build()
+
+    @Test
+    fun `image fetch follows public redirect`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedClient(requested) { url ->
+            if (url.contains("cdn-a.example")) {
+                302 to mapOf("Location" to "https://cdn-b.example/cover.jpg")
+            } else {
+                200 to emptyMap()
+            }
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client
+        )
+        assertEquals("img-bytes", bytes?.toString(Charsets.UTF_8))
+        assertEquals(2, requested.size)
+    }
+
+    @Test
+    fun `image fetch rejects redirect to private address before connecting`() {
+        val requested = mutableListOf<String>()
+        val client = scriptedClient(requested) {
+            302 to mapOf("Location" to "https://127.0.0.1/admin")
+        }
+        val bytes = ResilientHttp.getBytesPublic(
+            "https://cdn-a.example/cover.jpg", null, client
+        )
+        assertEquals(null, bytes)
+        // The private hop is revalidated and never requested.
+        assertEquals(listOf("https://cdn-a.example/cover.jpg"), requested)
     }
 
     @Test

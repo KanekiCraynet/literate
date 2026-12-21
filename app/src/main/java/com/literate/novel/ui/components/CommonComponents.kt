@@ -36,7 +36,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.literate.novel.core.network.SafeHttps
 import com.literate.novel.data.LiterateCache
-import com.literate.novel.data.readCappedBytes
 import com.literate.novel.data.readCappedText
 import com.literate.novel.data.sanitizeUrlForLog
 import com.literate.novel.ui.theme.*
@@ -548,6 +547,38 @@ private val bookCoverPalettes = listOf(
     listOf(Color(0xFF27272A), Color(0xFF09090B))
 )
 
+/**
+ * Referer many provider CDNs demand before serving an image, chosen
+ * by the image host (not substring-matching the whole URL, which a
+ * query string could spoof). Unknown hosts get a same-site Referer:
+ * many CDNs (e.g. komiktap) reject hotlinks without one.
+ */
+internal fun imageRefererFor(url: String): String? {
+    val host = runCatching { java.net.URL(url).host?.lowercase() }
+        .getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+    return when {
+        host == "nhentai.net" || host.endsWith(".nhentai.net") ->
+            "https://nhentai.net/"
+        host.contains("mangasusuku") -> "https://mangasusuku.com/"
+        host.contains("shinigami") -> "https://s1.shinigami.mx/"
+        host.contains("readdetectiveconan.com") || host.contains("mangapill") ->
+            "https://mangapill.com/"
+        host.contains("komiku") -> "https://komiku.org/"
+        host.contains("pstatic.net") || host.contains("webtoons.com") ->
+            "https://www.webtoons.com/"
+        host.contains("weebcentral.com") || host.contains("compsci88.com") ||
+            host.contains("lastation.us") -> "https://weebcentral.com/"
+        host.contains("komikindo") || host.endsWith(".lol") ||
+            host.endsWith(".asia") -> "https://komikindo.ch/"
+        host.contains("wurmz.net") || host.contains("klikcdn.com") ||
+            host.contains("uqni.net") -> "https://wurmz.net/"
+        host.contains("sakuranovel.id") -> "https://sakuranovel.id/"
+        host.contains("wikia.nocookie.net") || host.contains("fandom.com") ->
+            "https://www.fandom.com/"
+        else -> "https://$host/"
+    }
+}
+
 @Composable
 fun NetworkImage(
     url: String,
@@ -600,15 +631,17 @@ fun NetworkImage(
                         ImageCache.resolveCoverUrl(fallbackTitle)
                     } else ""
 
-                    val isNhentaiCdn = runCatching {
-                        val h = java.net.URL(targetUrl).host?.lowercase().orEmpty()
-                        h == "nhentai.net" || h.endsWith(".nhentai.net")
-                    }.getOrDefault(false)
-                    // SafeHttps validation resolves via system DNS first,
-                    // which is exactly what an ISP block breaks; nhentai
-                    // CDN hosts go through ResilientHttp (DoH fallback,
-                    // allowlist-pinned) instead.
-                    if (targetUrl.isBlank() || (!isNhentaiCdn && !SafeHttps.isSafeExternalHttpsUrl(targetUrl))) return@withContext null
+                    // Every provider image goes through ResilientHttp
+                    // (system DNS, DoH fallback when the ISP blocks
+                    // it). SafeHttps validation resolved via system
+                    // DNS first, which is exactly what an ISP block
+                    // breaks, so only nhentai covers loaded there.
+                    // No host allowlist: CDNs vary per provider/cover.
+                    // isPublicHttpsUrl + private-answer-dropping DNS
+                    // + per-redirect revalidation are the SSRF guard.
+                    if (targetUrl.isBlank() ||
+                        !com.literate.novel.core.network.ResilientHttp.isPublicHttpsUrl(targetUrl)
+                    ) return@withContext null
 
                     val targetCacheKey = if (highRes) "hd_$targetUrl" else targetUrl
                     ImageCache.getDisk(targetCacheKey)?.let {
@@ -617,80 +650,16 @@ fun NetworkImage(
                     }
 
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
-                        if (isNhentaiCdn) {
-                            val b = com.literate.novel.core.network.ResilientHttp.getBytes(
-                                targetUrl, setOf("*.nhentai.net"), referer = "https://nhentai.net/"
+                        val b = com.literate.novel.core.network.ResilientHttp.getBytesPublic(
+                            targetUrl, referer = imageRefererFor(targetUrl)
+                        )
+                        if (b == null) {
+                            android.util.Log.d(
+                                "LITERATE_NET",
+                                "IMG ERR ${com.literate.novel.core.network.ResilientHttp.lastBytesFailure} | ${sanitizeUrlForLog(targetUrl)}"
                             )
-                            if (b == null) {
-                                android.util.Log.d(
-                                    "LITERATE_NET",
-                                    "IMG ERR ${com.literate.novel.core.network.ResilientHttp.lastBytesFailure} | ${sanitizeUrlForLog(targetUrl)}"
-                                )
-                            }
-                            return@withPermit b
                         }
-                        var downloaded: ByteArray? = null
-                        for (attempt in 0..1) {
-                            val conn = SafeHttps.openSafeHttpsConnection(targetUrl, configure = { c ->
-                                c.connectTimeout = 9000
-                                c.readTimeout = 14000
-                                c.setRequestProperty(
-                                    "User-Agent",
-                                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
-                                )
-                                c.setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
-                                if (targetUrl.contains("nhentai.net")) {
-                                    c.setRequestProperty("Referer", "https://nhentai.net/")
-                                } else if (targetUrl.contains("mangasusuku")) {
-                                    c.setRequestProperty("Referer", "https://mangasusuku.com/")
-                                } else if (targetUrl.contains("shinigami")) {
-                                    c.setRequestProperty("Referer", "https://s1.shinigami.mx/")
-                                } else if (targetUrl.contains("readdetectiveconan.com") || targetUrl.contains("mangapill")) {
-                                    c.setRequestProperty("Referer", "https://mangapill.com/")
-                                } else if (targetUrl.contains("komiku")) {
-                                    c.setRequestProperty("Referer", "https://komiku.org/")
-                                } else if (targetUrl.contains("pstatic.net") || targetUrl.contains("webtoons.com")) {
-                                    c.setRequestProperty("Referer", "https://www.webtoons.com/")
-                                } else if (targetUrl.contains("weebcentral.com") || targetUrl.contains("compsci88.com") || targetUrl.contains("lastation.us")) {
-                                    c.setRequestProperty("Referer", "https://weebcentral.com/")
-                                } else if (targetUrl.contains("komikindo") || targetUrl.contains(".lol/") || targetUrl.contains(".asia/")) {
-                                    c.setRequestProperty("Referer", "https://komikindo.ch/")
-                                } else if (targetUrl.contains("wurmz.net") || targetUrl.contains("klikcdn.com") || targetUrl.contains("uqni.net")) {
-                                    c.setRequestProperty("Referer", "https://wurmz.net/")
-                                } else if (targetUrl.contains("sakuranovel.id")) {
-                                    c.setRequestProperty("Referer", "https://sakuranovel.id/")
-                                } else if (targetUrl.contains("wikia.nocookie.net") || targetUrl.contains("fandom.com")) {
-                                    c.setRequestProperty("Referer", "https://www.fandom.com/")
-                                } else {
-                                    // Generic fallback: many CDNs (e.g. komiktap)
-                                    // reject hotlinks without a same-site Referer.
-                                    runCatching {
-                                        val host = java.net.URL(targetUrl).host
-                                        if (!host.isNullOrBlank()) {
-                                            c.setRequestProperty("Referer", "https://$host/")
-                                        }
-                                    }
-                                }
-                                c.doInput = true
-                            }) ?: continue
-                            try {
-                                // Already connected by openSafeHttpsConnection;
-                                // a second connect() is a no-op.
-                                val code = conn.responseCode
-                                if (code in 200..299) {
-                                    downloaded = conn.inputStream.use { it.readCappedBytes() }
-                                    break
-                                } else {
-                                    android.util.Log.d("LITERATE_NET", "IMG HTTP $code: ${sanitizeUrlForLog(targetUrl)}")
-                                }
-                            } catch (e: Exception) {
-                                android.util.Log.d("LITERATE_NET", "IMG ERR ${e.javaClass.simpleName}: ${e.message} | ${sanitizeUrlForLog(targetUrl)}")
-                            } finally {
-                                conn.disconnect()
-                            }
-                            if (attempt == 0) kotlinx.coroutines.delay(350)
-                        }
-                        downloaded
+                        b
                     } ?: return@withContext null
                     decodeDownsampledBitmap(
                         bytes,
