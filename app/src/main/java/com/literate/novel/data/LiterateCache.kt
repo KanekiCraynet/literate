@@ -48,8 +48,17 @@ object LiterateCache {
     internal fun isAdultImageKey(key: String): Boolean =
         key.contains("nhentai.net") || key.contains("mangasusuku")
 
-    private fun adultWriteBlocked(isAdult: Boolean): Boolean =
-        isAdult && adultWritesBlocked
+    private fun adultWriteBlocked(isAdult: Boolean): Boolean {
+        if (!isAdult || !adultWritesBlocked) return false
+        // A minor who turns 18 while the process stays alive
+        // unlocks by date alone, with no transition call: the
+        // live gate state wins over the stale block flag.
+        if (AgeGate.isAdult()) {
+            adultWritesBlocked = false
+            return false
+        }
+        return true
+    }
 
     /** Gate unlocked again: adult cache writes may resume. */
     fun onGateUnlocked() {

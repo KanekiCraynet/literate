@@ -114,6 +114,19 @@ class AdultCachePurgeTest {
     }
 
     @Test
+    fun `adult gate state overrides stale write block`() {
+        // Turns-18-in-process case: block flag set, gate adult.
+        val c = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        c.add(Calendar.YEAR, -25)
+        assertTrue(AgeGate.setBirthDate(c.timeInMillis))
+        LiterateCache.purgeForGateLockNow()
+        LiterateCache.putCachedApiResponse("nhentai_detail_3", "{}")
+        assertEquals(
+            "{}", LiterateCache.getCachedApiResponse("nhentai_detail_3")
+        )
+    }
+
+    @Test
     fun `adult export blocked per file while locked`() {
         assertTrue(
             DownloadManager.adultExportBlocked(
