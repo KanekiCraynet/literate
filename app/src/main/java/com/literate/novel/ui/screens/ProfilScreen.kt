@@ -1037,6 +1037,14 @@ private fun DownloadFolderSection() {
             color = TextMuted,
             fontSize = 12.sp
         )
+        DownloadManager.downloadError?.let { error ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = error,
+                color = Color(0xFFFF8A80),
+                fontSize = 12.sp
+            )
+        }
         DownloadManager.exportError?.let { error ->
             Spacer(modifier = Modifier.height(6.dp))
             Text(
