@@ -25,11 +25,13 @@ object SyosetsuApi {
     }.getOrDefault(false)
 
     internal fun isChapterListHtml(ncode: String): (String) -> Boolean = { raw ->
-        raw.contains("/$ncode/")
+        raw.contains("/$ncode/") && !ProviderPayload.isErrorPage(raw)
     }
 
     internal fun isChapterContentHtml(raw: String): Boolean =
-        raw.contains("js-novel-text") || raw.contains("id=\"novel_honbun\"")
+        (raw.contains("js-novel-text") ||
+            raw.contains("id=\"novel_honbun\"")) &&
+            !ProviderPayload.isErrorPage(raw)
 
     private fun httpGet(url: String, allowedHosts: Set<String> = ALLOWED_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
