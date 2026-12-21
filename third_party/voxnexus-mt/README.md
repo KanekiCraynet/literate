@@ -26,7 +26,9 @@ voxnexus-mt.h.
 Requires Android 9 (API 28)+; armeabi-v7a needs NEON + VFPv4.
 To update: download the new release packages, verify SHA256SUMS,
 replace the files above, bump the version in this file and in
-VoxNexusEngine.kt.
+VoxNexusEngine.kt, and regenerate `third_party/binary-artifacts.sha256`
+(command in `.github/workflows/binary-provenance.yml`) in the same PR —
+CI pins every `.so` to that manifest.
 
 ## Why all of these ship (decision, 21 Dec 2026 review)
 

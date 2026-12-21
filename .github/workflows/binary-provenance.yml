@@ -1,0 +1,58 @@
+# Binary provenance — the repo ships 18 prebuilt .so files (VoxNexus
+# engine, see third_party/voxnexus-mt/README.md) plus gradle-wrapper.jar.
+# OpenSSF Scorecard flags checked-in binaries because a swapped binary
+# is invisible in review. This gate pins every binary to the SHA-256 in
+# third_party/binary-artifacts.sha256: replacing a binary without
+# updating the manifest in the same PR fails CI, and adding a binary
+# that is not in the manifest fails too. Updating a binary therefore
+# always shows up as an explicit hash change a reviewer can check
+# against the upstream release SHA256SUMS.
+#
+# Regenerate after a legitimate binary update:
+#   { find app/src/main/jniLibs -name '*.so' | sort; \
+#     echo gradle/wrapper/gradle-wrapper.jar; } \
+#     | xargs sha256sum > third_party/binary-artifacts.sha256
+
+name: Binary provenance
+
+on:
+  pull_request:
+    paths:
+      - "app/src/main/jniLibs/**"
+      - "gradle/wrapper/gradle-wrapper.jar"
+      - "third_party/binary-artifacts.sha256"
+      - ".github/workflows/binary-provenance.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "app/src/main/jniLibs/**"
+      - "gradle/wrapper/gradle-wrapper.jar"
+      - "third_party/binary-artifacts.sha256"
+      - ".github/workflows/binary-provenance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-hashes:
+    name: Verify binary hashes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Every pinned binary matches its SHA-256
+        run: sha256sum -c third_party/binary-artifacts.sha256
+
+      - name: No unpinned binary in the tree
+        run: |
+          pinned=$(cut -c67- third_party/binary-artifacts.sha256 | sort)
+          present=$({ find app/src/main/jniLibs -name '*.so'; \
+                      echo gradle/wrapper/gradle-wrapper.jar; } | sort)
+          if [ "$pinned" != "$present" ]; then
+            echo "Binary set and manifest differ:"
+            diff <(echo "$pinned") <(echo "$present") || true
+            exit 1
+          fi
+          echo "All $(echo "$present" | wc -l) binaries are pinned."

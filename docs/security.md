@@ -41,6 +41,15 @@ who obtains a release keystore or its password.
   and token permissions; published to the Security tab.
 - **CodeQL** — static analysis for injection, hardcoded secrets and
   similar issues in Java/Kotlin.
+- **Binary provenance** — the 18 prebuilt VoxNexus `.so` files and
+  `gradle-wrapper.jar` are pinned by SHA-256 in
+  `third_party/binary-artifacts.sha256`; CI fails if a binary changes
+  without a matching manifest update, or if a new binary appears
+  unpinned. Provenance of the `.so` set itself (upstream release,
+  version, what was copied) is documented in
+  `third_party/voxnexus-mt/README.md`. This mitigates the Scorecard
+  "binary artifacts" finding without removing the engine, which the
+  owner has decided stays.
 
 ## What is still open
 
