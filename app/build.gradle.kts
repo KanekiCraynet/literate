@@ -77,7 +77,10 @@ android {
     // Android 16 (API 36): edge-to-edge is enforced (target 35+),
     // predictive back is the default, and portrait/resizeable
     // restrictions are ignored on large screens (sw >= 600dp).
-    compileSdk = 36
+    // compileSdk 37 is required by okhttp-android 5.5.1 AAR metadata
+    // (minCompileSdk=37); compile-time only, targetSdk stays 36 so
+    // runtime behaviour is unchanged.
+    compileSdk = 37
     // Only the VoxNexus JNI shim is compiled here; the engine itself is
     // the prebuilt voxnexus-mt.cpp v0.1.3 release in jniLibs/<abi>/.
     ndkVersion = "27.0.12077973"
