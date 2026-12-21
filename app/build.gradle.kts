@@ -351,8 +351,16 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
 }
 
-// Coverage gate (ratchet): loose floor over unit-tested logic; raise the
-// minimum as coverage grows, never lower it to make a PR pass.
+// Coverage gate (ratchet): floor over unit-tested logic, set below the
+// measured coverage so normal code churn cannot flake it, but close
+// enough that deleting tests or landing a large untested module fails.
+// Measured on main (CI artifact, 22 Dec 2026): LINE 12.57%, BRANCH 9.52%.
+// Ratchet rule: when a PR raises measured coverage by >= 1 point, raise
+// the floor by about half the gain in the same PR; never lower the
+// floor to make a PR pass — add tests or split the change instead.
+// Compose screens/dialogs and Activity glue dominate the uncovered
+// lines and need instrumented tests (none yet); the floor therefore
+// tracks the JVM/Robolectric-testable share, not a vanity target.
 val coverageExcludes = listOf(
     "**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/Manifest*.*",
     "**/*Test*.*", "android/**/*.*"
@@ -383,7 +391,12 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
             limit {
                 counter = "LINE"
                 value = "COVEREDRATIO"
-                minimum = "0.03".toBigDecimal()
+                minimum = "0.11".toBigDecimal()
+            }
+            limit {
+                counter = "BRANCH"
+                value = "COVEREDRATIO"
+                minimum = "0.08".toBigDecimal()
             }
         }
     }
