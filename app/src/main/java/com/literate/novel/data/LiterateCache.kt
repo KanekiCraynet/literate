@@ -48,6 +48,42 @@ object LiterateCache {
         }
 
     /**
+     * Detail payloads (chapter lists) refresh on the detail TTL,
+     * not the 24h catalog TTL: ComicRepository re-checks detail
+     * after 6h, but the provider cache underneath used to serve
+     * the same 24h-old response, so new chapters stayed hidden
+     * for up to a day (21 Dec 2026 re-check). Every provider
+     * detail cache key carries "_detail_" by convention
+     * (keiyoushi_komiku_detail_*, shinigami_detail_*,
+     * sanka_*_detail_*, mangapill_detail_*, ...), so the TTL
+     * class is decided in this one place instead of plumbing a
+     * parameter through every source in the registry.
+     */
+    internal const val DETAIL_API_TTL_MS = 6L * 60 * 60 * 1000
+
+    // Chapter-list payloads that do not carry "_detail_" in
+    // their key: they hold the same chapter list the detail
+    // refresh is trying to freshen, so they share its TTL.
+    private val CHAPTER_LIST_KEY_PREFIXES = listOf(
+        "shinigami_ch_",
+        "mangadex_feed_",
+        "kiryuu_chapters_",
+        "keiyoushi_webtoons_eps_",
+        "keiyoushi_wc_chapters_",
+        "sakura_chapters_",
+        "nf_chapters_"
+    )
+
+    internal fun apiTtlMsFor(cacheKey: String): Long =
+        if ("_detail_" in cacheKey ||
+            CHAPTER_LIST_KEY_PREFIXES.any { cacheKey.startsWith(it) }
+        ) {
+            DETAIL_API_TTL_MS
+        } else {
+            API_TTL_MS
+        }
+
+    /**
      * Serve decision for one API cache entry of age [ageMs]:
      * fresh within [ttlMs], stale only when [allowExpired] and
      * within [MAX_STALE_MS]. A negative age (clock moved back)
@@ -396,7 +432,9 @@ object LiterateCache {
         if (!file.exists()) return null
         val age = System.currentTimeMillis() - file.lastModified()
         if (!apiCacheServable(
-                age, allowExpired, maxStaleMs = maxStaleMsFor(cacheKey)
+                age, allowExpired,
+                ttlMs = apiTtlMsFor(cacheKey),
+                maxStaleMs = maxStaleMsFor(cacheKey)
             )
         ) {
             // Past the stale bound the entry is dead weight that
