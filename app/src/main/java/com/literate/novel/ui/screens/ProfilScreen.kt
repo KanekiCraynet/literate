@@ -2,6 +2,7 @@ package com.literate.novel.ui.screens
 
 import com.literate.novel.data.SupabaseSync
 import kotlinx.coroutines.launch
+import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +39,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.ComicItem
+import com.literate.novel.data.CrashReporter
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.DownloadManager
 import com.literate.novel.data.GuestStorage
@@ -63,6 +69,9 @@ import com.literate.novel.ui.components.ProfileMusicTrimmerSheet
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ProfilScreen(
@@ -698,6 +707,10 @@ fun ProfilScreen(
         }
 
         item {
+            CrashReportSection(onShowMessage = onShowMessage)
+        }
+
+        item {
             val accurateGenres = remember(
                 NovelRepository.novels.toList(),
                 NovelRepository.remoteNovels.toList(),
@@ -857,6 +870,141 @@ fun ProfilScreen(
 
 
 /**
+ * Local crash reports, shared by the signed-in profile and the guest
+ * prompt: crashes happen signed out too. Shown only when a report
+ * exists. Nothing is sent anywhere from here unless the user taps
+ * copy or share; reports live in private storage until deleted.
+ */
+@Composable
+private fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    var refreshKey by remember { mutableIntStateOf(0) }
+    val reports = remember(refreshKey) { CrashReporter.listReports(context) }
+    var openReport by remember { mutableStateOf<File?>(null) }
+    if (reports.isEmpty()) return
+
+    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        SectionHeader(title = "Laporan Crash (${reports.size})")
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "Aplikasi sempat berhenti tiba-tiba. Laporan tersimpan hanya di perangkat ini " +
+                "dan tidak terkirim ke mana pun. Bagikan ke pengembang bila ingin membantu perbaikan.",
+            color = TextMuted,
+            fontSize = 12.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        val dateFormat = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale("id", "ID")) }
+        reports.forEach { report ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { openReport = report },
+                color = CardDark,
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = dateFormat.format(Date(report.lastModified())),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${(report.length() + 1023) / 1024} KB ›",
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        Surface(
+            modifier = Modifier.clickable {
+                CrashReporter.deleteAllReports(context)
+                refreshKey++
+                onShowMessage("Semua laporan crash dihapus")
+            },
+            color = CardDark,
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = "Hapus semua laporan",
+                color = Color(0xFFFF8A80),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(22.dp))
+    }
+
+    openReport?.let { report ->
+        val reportText = remember(report) { CrashReporter.readReport(report) }
+        AlertDialog(
+            onDismissRequest = { openReport = null },
+            title = { Text("Laporan Crash", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        text = reportText,
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(reportText))
+                                onShowMessage("Laporan crash disalin")
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text("Salin", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Literate crash report")
+                                    putExtra(Intent.EXTRA_TEXT, reportText)
+                                }
+                                runCatching {
+                                    context.startActivity(
+                                        Intent.createChooser(send, "Bagikan laporan crash")
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text("Bagikan", fontSize = 12.sp) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { openReport = null }) { Text("Tutup") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    CrashReporter.deleteReport(report)
+                    openReport = null
+                    refreshKey++
+                    onShowMessage("Laporan crash dihapus")
+                }) { Text("Hapus", color = Color(0xFFFF8A80)) }
+            }
+        )
+    }
+}
+
+/**
  * Download-folder settings, shared by the signed-in profile and the
  * guest prompt: guests can download too, so the folder choice, export
  * errors, and the retry action must not hide behind sign-in.
@@ -1011,6 +1159,7 @@ private fun GuestProfilePrompt(
                 }
                 Spacer(modifier = Modifier.height(20.dp))
                 DownloadFolderSection()
+                CrashReportSection()
             }
         }
     }

@@ -1,0 +1,181 @@
+package com.literate.novel.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class CrashReporterTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    @Test
+    fun `sanitizer scrubs urls emails tokens and paths`() {
+        val dirty = "GET https://cdn.example.com/ch/1/page.jpg?sig=abc123 failed for " +
+            "user@mail.com with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0." +
+            "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c api_key=sk-live-123456 " +
+            "at /data/user/0/com.literate.novel/files/downloads/ch1 and content://media/external/42"
+        val clean = CrashReporter.sanitize(dirty)
+        assertFalse(clean.contains("cdn.example.com"))
+        assertFalse(clean.contains("sig=abc123"))
+        assertFalse(clean.contains("user@mail.com"))
+        assertFalse(clean.contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertFalse(clean.contains("sk-live-123456"))
+        assertFalse(clean.contains("/data/user/0"))
+        assertFalse(clean.contains("content://"))
+        assertTrue(clean.contains("[url]"))
+        assertTrue(clean.contains("[email]"))
+        assertTrue(clean.contains("[redacted]"))
+        assertTrue(clean.contains("[path]"))
+    }
+
+    @Test
+    fun `sanitizer keeps stack frames and plain messages readable`() {
+        val trace = "java.lang.IllegalStateException: token expired\n" +
+            "\tat com.literate.novel.data.DownloadManager.start(DownloadManager.kt:42)\n" +
+            "\tat com.literate.novel.MainActivity.onCreate(MainActivity.kt:100)"
+        assertEquals(trace, CrashReporter.sanitize(trace))
+    }
+
+    @Test
+    fun `report format carries version api device thread and stack`() {
+        val report = CrashReporter.formatReport(
+            nowMs = 1_766_000_000_000L,
+            appVersion = "1.3.16 (161)",
+            apiLevel = 34,
+            deviceModel = "samsung SM-A105G",
+            threadName = "main",
+            error = IllegalStateException("boom https://example.com/secret")
+        )
+        assertTrue(report.startsWith("Literate crash report"))
+        assertTrue(report.contains("Time: 2025-"))
+        assertTrue(report.contains("App version: 1.3.16 (161)"))
+        assertTrue(report.contains("Android API: 34"))
+        assertTrue(report.contains("Device: samsung SM-A105G"))
+        assertTrue(report.contains("Thread: main"))
+        assertTrue(report.contains("IllegalStateException: boom [url]"))
+        assertFalse(report.contains("example.com"))
+    }
+
+    @Test
+    fun `oversized report is capped at max bytes with truncation marker`() {
+        val huge = RuntimeException("x".repeat(200_000))
+        val report = CrashReporter.formatReport(
+            nowMs = 1_766_000_000_000L,
+            appVersion = "1.0 (1)",
+            apiLevel = 34,
+            deviceModel = "device",
+            threadName = "main",
+            error = huge
+        )
+        assertTrue(report.toByteArray(Charsets.UTF_8).size <= CrashReporter.MAX_REPORT_BYTES)
+        assertTrue(report.contains("[truncated]"))
+    }
+
+    @Test
+    fun `writeReport stores file and rotation caps count keeping newest`() {
+        val dir = temp.newFolder("crash-reports")
+        repeat(CrashReporter.MAX_REPORTS + 3) { i ->
+            val file = CrashReporter.writeReport(
+                dir, "main", RuntimeException("crash $i"),
+                nowMs = 1_000_000L + i * 1_000L,
+                appVersion = "1.0 (1)", apiLevel = 34, deviceModel = "device"
+            )
+            assertNotNull(file)
+            file!!.setLastModified(1_000_000L + i * 1_000L)
+        }
+        val remaining = CrashReporter.listReportsIn(dir)
+        assertEquals(CrashReporter.MAX_REPORTS, remaining.size)
+        // Newest (last written) survives; oldest three rotated out.
+        assertTrue(remaining.first().readText().contains("crash ${CrashReporter.MAX_REPORTS + 2}"))
+        assertFalse(remaining.any { it.readText().contains("crash 0") })
+    }
+
+    @Test
+    fun `rotation caps total bytes but never deletes the newest`() {
+        val dir = temp.newFolder("crash-reports")
+        repeat(4) { i ->
+            val file = File(dir, "crash-${1_000 + i}.txt")
+            file.writeBytes(ByteArray(100_000) { 'a'.code.toByte() })
+            file.setLastModified(1_000L + i)
+        }
+        CrashReporter.rotate(dir, maxReports = 10, maxTotalBytes = 250_000)
+        val remaining = CrashReporter.listReportsIn(dir)
+        assertEquals(2, remaining.size)
+        assertTrue(remaining.sumOf { it.length() } <= 250_000)
+        assertEquals("crash-1003.txt", remaining.first().name)
+
+        // A single oversized newest report stays: it is the one being offered.
+        val solo = temp.newFolder("solo")
+        val big = File(solo, "crash-2000.txt")
+        big.writeBytes(ByteArray(300_000) { 'a'.code.toByte() })
+        CrashReporter.rotate(solo, maxReports = 5, maxTotalBytes = 250_000)
+        assertTrue(big.exists())
+    }
+
+    @Test
+    fun `handler writes report and chains to previous handler`() {
+        val dir = temp.newFolder("crash-reports")
+        var chainedThread: Thread? = null
+        var chainedError: Throwable? = null
+        val previous = Thread.UncaughtExceptionHandler { thread, error ->
+            chainedThread = thread
+            chainedError = error
+        }
+        val error = RuntimeException("kaput")
+        CrashReporter.handler(dir, previous).uncaughtException(Thread.currentThread(), error)
+        assertEquals(Thread.currentThread(), chainedThread)
+        assertEquals(error, chainedError)
+        val reports = CrashReporter.listReportsIn(dir)
+        assertEquals(1, reports.size)
+        assertTrue(reports.first().readText().contains("kaput"))
+    }
+
+    @Test
+    fun `handler still chains when report cannot be written`() {
+        // A regular file where the directory should be: writes fail.
+        val notADir = temp.newFile("blocked")
+        var chained = false
+        val previous = Thread.UncaughtExceptionHandler { _, _ -> chained = true }
+        CrashReporter.handler(notADir, previous)
+            .uncaughtException(Thread.currentThread(), RuntimeException("kaput"))
+        assertTrue(chained)
+    }
+
+    @Test
+    fun `handler without previous handler does not throw`() {
+        val dir = temp.newFolder("crash-reports")
+        CrashReporter.handler(dir, null)
+            .uncaughtException(Thread.currentThread(), RuntimeException("kaput"))
+        assertEquals(1, CrashReporter.listReportsIn(dir).size)
+    }
+
+    @Test
+    fun `writeReport returns null instead of throwing on bad storage`() {
+        val notADir = temp.newFile("blocked")
+        assertNull(
+            CrashReporter.writeReport(
+                notADir, "main", RuntimeException("x"), nowMs = 1L,
+                appVersion = "1.0 (1)", apiLevel = 34, deviceModel = "device"
+            )
+        )
+    }
+
+    @Test
+    fun `deleteReport removes the file`() {
+        val dir = temp.newFolder("crash-reports")
+        val file = CrashReporter.writeReport(
+            dir, "main", RuntimeException("x"), nowMs = 5_000L,
+            appVersion = "1.0 (1)", apiLevel = 34, deviceModel = "device"
+        )!!
+        assertTrue(CrashReporter.deleteReport(file))
+        assertFalse(file.exists())
+        assertTrue(CrashReporter.listReportsIn(dir).isEmpty())
+    }
+}
