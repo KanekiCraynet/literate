@@ -367,7 +367,9 @@ dependencies {
 // Coverage gate (ratchet): floor over unit-tested logic, set below the
 // measured coverage so normal code churn cannot flake it, but close
 // enough that deleting tests or landing a large untested module fails.
-// Measured on main (CI artifact, 22 Dec 2026): LINE 12.57%, BRANCH 9.52%.
+// Measured 22 Dec 2026 after the Robolectric/JaCoCo fix below:
+// LINE 20.97%, BRANCH 15.99% (the earlier 12.57%/9.52% CI figure
+// undercounted every Robolectric-covered line).
 // Ratchet rule: when a PR raises measured coverage by >= 1 point, raise
 // the floor by about half the gain in the same PR; never lower the
 // floor to make a PR pass — add tests or split the change instead.
@@ -404,12 +406,12 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
             limit {
                 counter = "LINE"
                 value = "COVEREDRATIO"
-                minimum = "0.11".toBigDecimal()
+                minimum = "0.19".toBigDecimal()
             }
             limit {
                 counter = "BRANCH"
                 value = "COVEREDRATIO"
-                minimum = "0.08".toBigDecimal()
+                minimum = "0.14".toBigDecimal()
             }
         }
     }
