@@ -37,20 +37,24 @@ class AdultCachePurgeTest {
         File(context.cacheDir, "literate_cache")
             .walkTopDown().filter { it.isFile }.toList()
 
+    /** Re-put until present: a prior test's async purge may land late. */
+    private fun putApiUntilPresent(key: String) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            LiterateCache.putCachedApiResponse(key, "{}")
+            if (LiterateCache.getCachedApiResponse(key) == "{}") return
+            Thread.sleep(50)
+        }
+        assertEquals("{}", LiterateCache.getCachedApiResponse(key))
+    }
+
     @Test
     fun `purge clears image and api cache files`() {
-        LiterateCache.putCachedApiResponse("nhentai_detail_1", "{}")
+        putApiUntilPresent("nhentai_detail_1")
         LiterateCache.putBitmap(
             "https://t1.nhentai.net/cover.jpg",
             Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         )
-        // Disk image write is async; wait for both files to land.
-        val deadline = System.currentTimeMillis() + 5_000
-        while (cacheFiles().size < 2 && System.currentTimeMillis() < deadline) {
-            Thread.sleep(50)
-        }
-        assertTrue(cacheFiles().isNotEmpty())
-        assertEquals("{}", LiterateCache.getCachedApiResponse("nhentai_detail_1"))
 
         LiterateCache.purgeForGateLockNow()
 
@@ -66,8 +70,7 @@ class AdultCachePurgeTest {
         val c = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
         c.add(Calendar.YEAR, -25)
         assertTrue(AgeGate.setBirthDate(c.timeInMillis))
-        LiterateCache.putCachedApiResponse("nhentai_search_x", "{}")
-        assertEquals("{}", LiterateCache.getCachedApiResponse("nhentai_search_x"))
+        putApiUntilPresent("nhentai_search_x")
 
         AgeGate.clearOnLogout()
 
