@@ -29,6 +29,16 @@ class AdultCachePurgeTest {
         context.getSharedPreferences("literate_age_gate", Context.MODE_PRIVATE)
             .edit().clear().commit()
         AgeGate.init(context)
+        // LiterateCache binds its dirs once per process; another
+        // test class may have bound them to a different sandbox,
+        // while cacheFiles() below reads this context's cacheDir.
+        for (field in listOf(
+            "rootDir", "imagesDir", "apiDir", "coverMapFile"
+        )) {
+            LiterateCache.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(LiterateCache, null)
+        }
         LiterateCache.init(context)
         LiterateCache.onGateUnlocked()
         DownloadManager.init(context)
