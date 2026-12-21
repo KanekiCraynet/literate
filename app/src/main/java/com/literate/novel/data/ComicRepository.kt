@@ -46,6 +46,12 @@ object ComicRepository {
         for (c in GuestStorage.loadBookmarkedComicMetas()) {
             comicLookup.putIfAbsent(c.id, c)
         }
+        // Initial shelf snapshot may predate Room hydration (JSON
+        // fallback); re-read once Room state lands.
+        GuestStorage.addRoomHydrationListener {
+            val shelves = GuestStorage.loadComicBookshelves()
+            if (shelves != comicBookshelves) comicBookshelves = shelves
+        }
     }
 
     fun removeComicProgress(comicId: String) {

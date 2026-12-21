@@ -63,101 +63,193 @@ object GuestStorage {
             appFilesDir = context.applicationContext.filesDir
         }
         appContext = context.applicationContext
-        importLegacyProgressOnce()
-        importLegacyBookshelvesOnce()
+        hydrateRoomReadSource()
     }
 
     private var appContext: Context? = null
 
     fun appContextOrNull(): Context? = appContext
-    private val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Bookshelf Room writes (import, mirrors, logout clear) run on one
-    // serial writer so they commit in call order: a pending import cannot
-    // resurrect a removed item, and an older snapshot cannot overwrite a
-    // newer save.
+    // All Room progress/bookshelf work (hydration, mirrors, logout
+    // clear) runs on one serial writer so it commits in call order: a
+    // pending import cannot resurrect a removed item, and an older
+    // snapshot cannot overwrite a newer save.
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val bookshelfScope =
+    private val roomScope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
-    /** One-time import of the legacy JSON blob into Room. */
-    private fun importLegacyProgressOnce() {
-        val ctx = appContext ?: return
-        val p = prefs ?: return
-        if (p.getBoolean("room_progress_imported", false)) return
-        val legacy = loadReadingProgress()
-        dbScope.launch {
-            runCatching {
-                LiterateDatabase.get(ctx).readingProgressDao().insertIfAbsent(
-                    legacy.map { (id, prog) ->
-                        ReadingProgressEntity(
-                            itemId = id,
-                            itemType = if (id.startsWith("novel")) "novel" else "comic",
-                            currentChapter = prog.currentChapter,
-                            totalChapters = prog.totalChapters,
-                            lastReadText = prog.lastReadText,
-                            updatedAtMs = System.currentTimeMillis()
-                        )
-                    }
-                )
-                p.edit().putBoolean("room_progress_imported", true).apply()
-            }
-        }
+    // Room is the read source for progress/bookshelves; these caches
+    // hold the hydrated Room state for the synchronous load APIs.
+    // Null until hydration lands, when loads fall back to the legacy
+    // JSON blob. Every save updates its cache synchronously, writes
+    // JSON as fallback, and mirrors the full state to Room.
+    @Volatile private var progressCache: Map<String, ReadingProgress>? = null
+    @Volatile private var novelShelfCache: Map<String, BookshelfType>? = null
+    @Volatile private var comicShelfCache: Map<String, BookshelfType>? = null
+    private val progressGen = java.util.concurrent.atomic.AtomicInteger(0)
+    private val novelShelfGen = java.util.concurrent.atomic.AtomicInteger(0)
+    private val comicShelfGen = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile private var hydrationQueued = false
+    @Volatile private var hydrated = false
+    private val hydrationListeners =
+        java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /**
+     * Repositories snapshot shelves/progress synchronously at startup,
+     * before Room hydration can land; this lets them re-read once the
+     * Room state is in. Fires immediately if hydration already ran.
+     */
+    fun addRoomHydrationListener(listener: () -> Unit) {
+        hydrationListeners.add(listener)
+        if (hydrated) listener()
     }
 
-    /** Dual-write: Room is the source of truth, JSON stays as fallback. */
-    private fun mirrorProgressToRoom(map: Map<String, ReadingProgress>) {
+    /**
+     * Which copy wins at hydration. Legacy installs (pre read-source)
+     * and domains whose last Room mirror failed trust JSON: the old
+     * progress mirror was upsert-only, so Room can hold deleted rows
+     * and mislabeled itemTypes that JSON never had. Otherwise Room
+     * wins, with JSON as fallback when Room is empty (lost database,
+     * failed import) but JSON still has data.
+     */
+    internal fun <V> reconcileRoomState(
+        room: Map<String, V>,
+        json: Map<String, V>,
+        jsonWins: Boolean
+    ): Map<String, V> = when {
+        jsonWins -> json
+        room.isEmpty() -> json
+        else -> room
+    }
+
+    /**
+     * One-time legacy migration plus per-startup hydration: reconcile
+     * Room against JSON, write the winner back to Room (full replace,
+     * so deletions and the novel itemType label are repaired), then
+     * serve reads from the hydrated caches. Queued first on the serial
+     * writer; saves made while it runs bump their generation so their
+     * newer cache is never overwritten, and their full-state mirrors
+     * commit after this task and converge Room.
+     */
+    private fun hydrateRoomReadSource() {
         val ctx = appContext ?: return
-        dbScope.launch {
-            runCatching {
-                val dao = LiterateDatabase.get(ctx).readingProgressDao()
-                val now = System.currentTimeMillis()
-                map.forEach { (id, prog) ->
-                    dao.upsert(
-                        ReadingProgressEntity(
-                            itemId = id,
-                            itemType = if (id.startsWith("novel")) "novel" else "comic",
-                            currentChapter = prog.currentChapter,
-                            totalChapters = prog.totalChapters,
-                            lastReadText = prog.lastReadText,
-                            updatedAtMs = now
-                        )
+        val p = prefs ?: return
+        if (hydrationQueued) return
+        hydrationQueued = true
+        val genProgress = progressGen.get()
+        val genNovel = novelShelfGen.get()
+        val genComic = comicShelfGen.get()
+        val jsonProgress = loadReadingProgressJson()
+        val jsonNovels = loadShelfMap("bookshelves_json")
+        val jsonComics = loadShelfMap("comic_bookshelves_json")
+        roomScope.launch {
+            try {
+                val db = LiterateDatabase.get(ctx)
+                val legacy = !p.getBoolean("room_read_source_v1", false)
+
+                val progressDao = db.readingProgressDao()
+                val roomProgress = progressDao.getAll().associate {
+                    it.itemId to ReadingProgress(
+                        it.currentChapter, it.totalChapters, it.lastReadText
                     )
                 }
+                val progressJsonWins =
+                    legacy || p.getBoolean("room_progress_dirty", false)
+                val progress = reconcileRoomState(
+                    roomProgress, jsonProgress, progressJsonWins
+                )
+                if (progressJsonWins || progress != roomProgress) {
+                    mirrorProgressToRoom(progressDao, progress)
+                }
+
+                val shelfDao = db.bookshelfDao()
+                suspend fun reconcileShelf(
+                    itemType: String,
+                    json: Map<String, BookshelfType>
+                ): Map<String, BookshelfType> {
+                    val room = shelfDao.getByType(itemType).mapNotNull { row ->
+                        BookshelfType.entries.find { it.name == row.shelf }
+                            ?.let { row.itemId to it }
+                    }.toMap()
+                    val jsonWins = legacy ||
+                        p.getBoolean("room_bookshelves_dirty_$itemType", false)
+                    val winner = reconcileRoomState(room, json, jsonWins)
+                    if (jsonWins || winner != room) {
+                        mirrorBookshelvesToRoom(shelfDao, itemType, winner)
+                    }
+                    return winner
+                }
+                val novels = reconcileShelf("novel", jsonNovels)
+                val comics = reconcileShelf("comic", jsonComics)
+
+                p.edit()
+                    .putBoolean("room_read_source_v1", true)
+                    .putBoolean("room_progress_imported", true)
+                    .putBoolean("room_bookshelves_imported", true)
+                    .remove("room_progress_dirty")
+                    .remove("room_bookshelves_dirty_novel")
+                    .remove("room_bookshelves_dirty_comic")
+                    .apply()
+
+                var applied = false
+                if (progressGen.get() == genProgress) {
+                    progressCache = progress; applied = true
+                }
+                if (novelShelfGen.get() == genNovel) {
+                    novelShelfCache = novels; applied = true
+                }
+                if (comicShelfGen.get() == genComic) {
+                    comicShelfCache = comics; applied = true
+                }
+                hydrated = true
+                if (applied) hydrationListeners.forEach { it() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Room unreadable: JSON fallback keeps serving reads and
+                // the next init retries hydration/migration.
+                hydrationQueued = false
             }
         }
     }
 
     /**
-     * One-time import of legacy bookshelf JSON into Room, plus recovery:
-     * a mirror that failed sets a per-type dirty flag, and the next init
-     * re-mirrors that type from the current JSON. Queued first on the
-     * serial writer, so later saves and the logout clear commit after it.
+     * Full-state progress mirror: rows absent from [map] are deleted,
+     * so removals and clear-all reach Room. The progress map is
+     * novel-only (comic progress has its own store), so itemType is
+     * always "novel" — novel ids (nf_/syo_/cm_/slugs) never carried a
+     * "novel" prefix for the old heuristic to find.
      */
-    private fun importLegacyBookshelvesOnce() {
+    internal suspend fun mirrorProgressToRoom(
+        dao: com.literate.novel.data.db.ReadingProgressDao,
+        map: Map<String, ReadingProgress>
+    ) {
+        val now = System.currentTimeMillis()
+        dao.replaceAll(map.map { (id, prog) ->
+            ReadingProgressEntity(
+                itemId = id,
+                itemType = "novel",
+                currentChapter = prog.currentChapter,
+                totalChapters = prog.totalChapters,
+                lastReadText = prog.lastReadText,
+                updatedAtMs = now
+            )
+        })
+    }
+
+    private fun mirrorProgress(map: Map<String, ReadingProgress>) {
         val ctx = appContext ?: return
-        val p = prefs ?: return
-        val imported = p.getBoolean("room_bookshelves_imported", false)
-        val dirtyNovel = p.getBoolean("room_bookshelves_dirty_novel", false)
-        val dirtyComic = p.getBoolean("room_bookshelves_dirty_comic", false)
-        if (imported && !dirtyNovel && !dirtyComic) return
-        val novels = loadBookshelves()
-        val comics = loadComicBookshelves()
-        bookshelfScope.launch {
-            runCatching {
-                val dao = LiterateDatabase.get(ctx).bookshelfDao()
-                if (!imported) {
-                    importBookshelvesToRoom(dao, novels, comics)
-                    p.edit().putBoolean("room_bookshelves_imported", true).apply()
-                }
-                if (dirtyNovel) {
-                    mirrorBookshelvesToRoom(dao, "novel", novels)
-                    p.edit().remove("room_bookshelves_dirty_novel").apply()
-                }
-                if (dirtyComic) {
-                    mirrorBookshelvesToRoom(dao, "comic", comics)
-                    p.edit().remove("room_bookshelves_dirty_comic").apply()
-                }
+        val snapshot = map.toMap()
+        roomScope.launch {
+            try {
+                mirrorProgressToRoom(
+                    LiterateDatabase.get(ctx).readingProgressDao(), snapshot
+                )
+                prefs?.edit()?.remove("room_progress_dirty")?.apply()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                prefs?.edit()?.putBoolean("room_progress_dirty", true)?.apply()
             }
         }
     }
@@ -195,7 +287,7 @@ object GuestStorage {
         val ctx = appContext ?: return
         val snapshot = map.toMap()
         val dirtyKey = "room_bookshelves_dirty_$itemType"
-        bookshelfScope.launch {
+        roomScope.launch {
             try {
                 mirrorBookshelvesToRoom(
                     LiterateDatabase.get(ctx).bookshelfDao(), itemType, snapshot
@@ -457,21 +549,26 @@ object GuestStorage {
     }
 
     fun saveBookshelves(map: Map<String, BookshelfType>) {
+        novelShelfCache = map.toMap()
+        novelShelfGen.incrementAndGet()
         saveShelfMap("bookshelves_json", map)
         mirrorBookshelves("novel", map)
     }
 
+    /** Room-hydrated state once available; legacy JSON before that. */
     fun loadBookshelves(): Map<String, BookshelfType> {
-        return loadShelfMap("bookshelves_json")
+        return novelShelfCache ?: loadShelfMap("bookshelves_json")
     }
 
     fun saveComicBookshelves(map: Map<String, BookshelfType>) {
+        comicShelfCache = map.toMap()
+        comicShelfGen.incrementAndGet()
         saveShelfMap("comic_bookshelves_json", map)
         mirrorBookshelves("comic", map)
     }
 
     fun loadComicBookshelves(): Map<String, BookshelfType> {
-        return loadShelfMap("comic_bookshelves_json")
+        return comicShelfCache ?: loadShelfMap("comic_bookshelves_json")
     }
 
     fun saveBookmarkedComicMeta(comic: ComicItem) {
@@ -525,6 +622,8 @@ object GuestStorage {
     }
 
     fun saveReadingProgress(map: Map<String, ReadingProgress>) {
+        progressCache = map.toMap()
+        progressGen.incrementAndGet()
         val p = prefs ?: return
         val obj = JSONObject()
         for ((id, prog) in map) {
@@ -538,10 +637,14 @@ object GuestStorage {
             )
         }
         p.edit().putString("reading_progress_json", obj.toString()).apply()
-        mirrorProgressToRoom(map)
+        mirrorProgress(map)
     }
 
-    fun loadReadingProgress(): Map<String, ReadingProgress> {
+    /** Room-hydrated state once available; legacy JSON before that. */
+    fun loadReadingProgress(): Map<String, ReadingProgress> =
+        progressCache ?: loadReadingProgressJson()
+
+    private fun loadReadingProgressJson(): Map<String, ReadingProgress> {
         val raw = prefs?.getString("reading_progress_json", null) ?: return emptyMap()
         val result = mutableMapOf<String, ReadingProgress>()
         try {
@@ -1109,9 +1212,15 @@ object GuestStorage {
             }
         }
         editor.apply()
-        // Room holds a second bookshelf copy; clear both types. Queued on
-        // the serial writer after any pending import/mirror, so neither
-        // can repopulate the rows after logout.
+        // Room is the read source: clear its rows and the read caches,
+        // progress included, or the next hydration resurrects the
+        // previous account. Queued on the serial writer after any
+        // pending hydration/mirror, so neither can repopulate rows
+        // after logout.
+        progressCache = emptyMap(); progressGen.incrementAndGet()
+        novelShelfCache = emptyMap(); novelShelfGen.incrementAndGet()
+        comicShelfCache = emptyMap(); comicShelfGen.incrementAndGet()
+        mirrorProgress(emptyMap())
         mirrorBookshelves("novel", emptyMap())
         mirrorBookshelves("comic", emptyMap())
     }

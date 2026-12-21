@@ -45,6 +45,19 @@ interface ReadingProgressDao {
 
     @Query("DELETE FROM reading_progress WHERE itemId = :itemId")
     suspend fun delete(itemId: String)
+
+    @Query("DELETE FROM reading_progress")
+    suspend fun deleteAll()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<ReadingProgressEntity>)
+
+    /** Full-state replace, atomic: removals and clear-all mirror too. */
+    @Transaction
+    suspend fun replaceAll(entities: List<ReadingProgressEntity>) {
+        deleteAll()
+        if (entities.isNotEmpty()) upsertAll(entities)
+    }
 }
 
 @Entity(tableName = "bookshelves", primaryKeys = ["itemId", "itemType"])
