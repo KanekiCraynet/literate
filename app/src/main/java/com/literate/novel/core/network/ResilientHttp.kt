@@ -202,4 +202,59 @@ object ResilientHttp {
         @Suppress("UNREACHABLE_CODE")
         FetchResult(null, failure = FetchFailure.NETWORK)
     }
+
+    /** Binary variant for image CDNs on an allowlisted host: same DoH
+     *  fallback and retry, body capped at 10 MB. Returns null on any
+     *  failure so callers keep their existing fallback path. */
+    fun getBytes(url: String, allowedHosts: Set<String>, referer: String? = null): ByteArray? {
+        repeat(2) { attempt ->
+            var current = url
+            var hops = 0
+            while (true) {
+                if (!isAllowedUrl(current, allowedHosts)) return null
+                val response = try {
+                    client.newCall(
+                        Request.Builder().url(current)
+                            .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+                            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                            .apply { if (referer != null) header("Referer", referer) }
+                            .build()
+                    ).execute()
+                } catch (_: IOException) {
+                    break
+                }
+                val bytes = response.use { resp ->
+                    if (resp.code in 300..399) {
+                        val location = resp.header("Location")
+                        if (location.isNullOrBlank() || hops >= 5) return null
+                        hops++
+                        current = try {
+                            java.net.URL(java.net.URL(current), location).toString()
+                        } catch (_: Exception) { return null }
+                        return@use null
+                    }
+                    if (resp.code !in 200..299) return@use null
+                    try {
+                        resp.body?.byteStream()?.use { stream ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = stream.read(buf)
+                                if (n == -1) break
+                                total += n
+                                if (total > 10L * 1024 * 1024) throw IOException("body too large")
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                    } catch (_: IOException) { null }
+                }
+                if (bytes != null) return bytes
+                if (hops == 0 || current == url) break
+            }
+            if (attempt == 0) Thread.sleep(350)
+        }
+        return null
+    }
 }

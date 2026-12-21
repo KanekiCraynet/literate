@@ -600,7 +600,15 @@ fun NetworkImage(
                         ImageCache.resolveCoverUrl(fallbackTitle)
                     } else ""
 
-                    if (targetUrl.isBlank() || !SafeHttps.isSafeExternalHttpsUrl(targetUrl)) return@withContext null
+                    val isNhentaiCdn = runCatching {
+                        val h = java.net.URL(targetUrl).host?.lowercase().orEmpty()
+                        h == "nhentai.net" || h.endsWith(".nhentai.net")
+                    }.getOrDefault(false)
+                    // SafeHttps validation resolves via system DNS first,
+                    // which is exactly what an ISP block breaks; nhentai
+                    // CDN hosts go through ResilientHttp (DoH fallback,
+                    // allowlist-pinned) instead.
+                    if (targetUrl.isBlank() || (!isNhentaiCdn && !SafeHttps.isSafeExternalHttpsUrl(targetUrl))) return@withContext null
 
                     val targetCacheKey = if (highRes) "hd_$targetUrl" else targetUrl
                     ImageCache.getDisk(targetCacheKey)?.let {
@@ -609,6 +617,11 @@ fun NetworkImage(
                     }
 
                     val bytes = ImageCache.imageDownloadSemaphore.withPermit {
+                        if (isNhentaiCdn) {
+                            return@withPermit com.literate.novel.core.network.ResilientHttp.getBytes(
+                                targetUrl, setOf("*.nhentai.net"), referer = "https://nhentai.net/"
+                            )
+                        }
                         var downloaded: ByteArray? = null
                         for (attempt in 0..1) {
                             val conn = SafeHttps.openSafeHttpsConnection(targetUrl, configure = { c ->
