@@ -241,9 +241,19 @@ object BacaKomikApi {
         val images = json.optJSONArray("images") ?: return emptyList()
         val result = ArrayList<String>()
         for (i in 0 until images.length()) {
-            val imgUrl = images.optString(i).trim()
-                .ifBlank { images.optJSONObject(i)?.optString("url")?.trim().orEmpty() }
-            if (imgUrl.startsWith("http") && imgUrl !in result) result.add(imgUrl)
+            // Check the entry type first: optString() on an object
+            // returns its JSON text, never blank, so an ifBlank
+            // fallback to "url" could never run.
+            val imgUrl = when (val entry = images.opt(i)) {
+                is String -> entry.trim()
+                is JSONObject -> entry.optString("url").trim()
+                else -> ""
+            }
+            // A dropped entry would make this a partial page list
+            // that DownloadManager could certify as complete, so an
+            // unusable entry fails the whole list instead.
+            if (!imgUrl.startsWith("http")) return emptyList()
+            if (imgUrl !in result) result.add(imgUrl)
         }
         return result
     }

@@ -267,6 +267,21 @@ object DownloadManager {
                 val root = downloadsRoot ?: return@withContext false
                 saveStarted = true
                 val dir = File(root, "comics/$cId/$chId").apply { mkdirs() }
+                // Bind reusable page files to the exact page list they
+                // came from: if this attempt's list differs from the
+                // stored one (or none was stored), prior files cannot
+                // be trusted by position and are fetched again.
+                val sourceFile = File(dir, "source.json")
+                val sourceJson = JSONArray(pageUrls).toString()
+                val bound = runCatching {
+                    sourceFile.readText(Charsets.UTF_8)
+                }.getOrNull() == sourceJson
+                if (!bound) {
+                    dir.listFiles()
+                        ?.filter { it.name.startsWith("page_") }
+                        ?.forEach { it.delete() }
+                    sourceFile.writeText(sourceJson, Charsets.UTF_8)
+                }
                 val fileNames = JSONArray()
                 pageUrls.forEachIndexed { idx, imgUrl ->
                     if (!SafeHttps.isSafeExternalHttpsUrl(imgUrl)) return@forEachIndexed
@@ -293,13 +308,23 @@ object DownloadManager {
                                 c.setRequestProperty("Referer", "https://mangapill.com/")
                             }
                         } ?: return@forEachIndexed
+                        // Write via a temp file + rename so a failed
+                        // write (e.g. storage full) never leaves a
+                        // nonempty truncated page a retry would count
+                        // as complete.
+                        val tmpFile = File(dir, "$fname.tmp")
                         try {
                             if (conn.responseCode in 200..299) {
                                 val bytes = conn.inputStream.use { it.readCappedBytes() }
-                                outFile.writeBytes(bytes)
+                                tmpFile.writeBytes(bytes)
+                                if (outFile.exists() && outFile.length() == 0L) {
+                                    outFile.delete()
+                                }
+                                if (!tmpFile.renameTo(outFile)) tmpFile.delete()
                             }
                         } finally {
                             conn.disconnect()
+                            if (tmpFile.exists()) tmpFile.delete()
                         }
                     }
                     if (outFile.exists() && outFile.length() > 0) {

@@ -96,8 +96,7 @@ class BacaKomikApiTest {
             {"success":true,"title":"Fortis Sancta Chapter 22","images":[
               "https://cdn.example/001.webp",
               "https://cdn.example/002.webp",
-              "https://cdn.example/001.webp",
-              "not-a-url"
+              "https://cdn.example/001.webp"
             ],"navigation":{"next":null,"prev":"https:/bacakomik.cx/fortis-sancta-chapter-21/"}}
             """.trimIndent()
         )
@@ -106,5 +105,31 @@ class BacaKomikApiTest {
             BacaKomikApi.parseChapterPages(json)
         )
         assertTrue(BacaKomikApi.parseChapterPages(JSONObject("""{"success":true}""")).isEmpty())
+    }
+
+    @Test
+    fun `chapter json parses object image entries`() {
+        val json = JSONObject(
+            """{"success":true,"images":[{"url":"https://cdn.example/001.webp"}]}"""
+        )
+        assertEquals(
+            listOf("https://cdn.example/001.webp"),
+            BacaKomikApi.parseChapterPages(json)
+        )
+    }
+
+    @Test
+    fun `chapter json with an unusable entry fails the whole list`() {
+        // A partial list must not be certifiable as a complete
+        // offline download.
+        val json = JSONObject(
+            """
+            {"success":true,"images":[
+              "https://cdn.example/001.webp",
+              "not-a-url"
+            ]}
+            """.trimIndent()
+        )
+        assertTrue(BacaKomikApi.parseChapterPages(json).isEmpty())
     }
 }
