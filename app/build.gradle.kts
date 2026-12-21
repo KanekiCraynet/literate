@@ -74,7 +74,10 @@ val baseVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNu
 
 android {
     namespace = "com.literate.novel"
-    compileSdk = 34
+    // Android 16 (API 36): edge-to-edge is enforced (target 35+),
+    // predictive back is the default, and portrait/resizeable
+    // restrictions are ignored on large screens (sw >= 600dp).
+    compileSdk = 36
     // Only the VoxNexus JNI shim is compiled here; the engine itself is
     // the prebuilt voxnexus-mt.cpp v0.1.3 release in jniLibs/<abi>/.
     ndkVersion = "27.0.12077973"
@@ -89,7 +92,7 @@ android {
     defaultConfig {
         applicationId = "com.literate.novel"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 36
         versionCode = baseVersionCode * 10
         versionName = project.findProperty("versionName")?.toString()?.takeIf { it.isNotBlank() } ?: "1.0.3"
 

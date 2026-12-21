@@ -812,7 +812,9 @@ fun LiterateTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(BgDark)
-            .statusBarsPadding()
+            // Top + sides: status bar and display cutout (landscape
+            // large screens); bottom inset is the bottom bar's job.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -944,7 +946,7 @@ fun LiterateBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(SurfaceDark)
-            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
     ) {
         HorizontalDivider(color = DividerDark, thickness = 0.5.dp)
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {

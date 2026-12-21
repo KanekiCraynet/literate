@@ -45,7 +45,7 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 | Backend | Supabase (Auth, Postgres, Storage) over plain HTTPS — no Supabase SDK |
 | Translation | Google ML Kit Translate 17.0.3 |
 | Sign-in | AndroidX Credentials 1.3.0, Google ID 1.1.1, Play Services Auth 21.2.0 |
-| Minimum / target SDK | 24 / 34 (`compileSdk` 34, `applicationId` `com.literate.novel`) |
+| Minimum / target SDK | 24 / 36 (`compileSdk` 36, `applicationId` `com.literate.novel`) |
 
 ## Quick Start
 

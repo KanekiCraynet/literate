@@ -236,7 +236,7 @@ flowchart TD
   versions are declared inline in `app/build.gradle.kts`.
 - AGP 8.13.2, Gradle 9.5.0, Kotlin 2.4.21, bytecode target 17
   (`sourceCompatibility`/`jvmTarget` 17) on JDK 21, `compileSdk`/
-  `targetSdk` 34, `minSdk` 24, `applicationId` `com.literate.novel`.
+  `targetSdk` 36, `minSdk` 24, `applicationId` `com.literate.novel`.
   The bytecode target is 17, not 21: Kotlin 2.4 compiles
   type-checking `when` to a `SwitchBootstraps.typeSwitch`
   invokedynamic at JVM target 21+ (KT-78079), which D8 cannot desugar
