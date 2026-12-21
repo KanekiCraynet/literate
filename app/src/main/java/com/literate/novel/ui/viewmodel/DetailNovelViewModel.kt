@@ -224,6 +224,10 @@ class DetailNovelViewModel(
         { id, chapter ->
             DownloadManager.downloadNovelChapter(id, chapter)
         },
+    private val cancelDownload: (String, Int) -> Unit =
+        { id, chapterNumber ->
+            DownloadManager.cancelNovelDownload(id, chapterNumber)
+        },
     private val cachedSynopsisTranslation: (String) -> String? =
         { id ->
             LiterateCache.getCachedApiResponse(
@@ -381,12 +385,20 @@ class DetailNovelViewModel(
         viewModelScope.launch { loadChapters(id, true) }
     }
 
-    /** Download one chapter; result is a one-shot message. */
+    /**
+     * Download one chapter in the background (WorkManager); tapping
+     * again while it downloads cancels it. Result is a one-shot
+     * message; completion itself lands via the downloaded set.
+     */
     fun onDownloadChapter(chapter: ChapterItem) {
         val data = _uiState.value.data ?: return
-        if (chapter.number in data.downloadedChapters ||
-            chapter.number in data.downloadingChapters
-        ) {
+        if (chapter.number in data.downloadingChapters) {
+            cancelDownload(data.novel.id, chapter.number)
+            postMessage("Download ${chapter.title} dibatalkan")
+            reload()
+            return
+        }
+        if (chapter.number in data.downloadedChapters) {
             return
         }
         val id = data.novel.id
@@ -398,9 +410,9 @@ class DetailNovelViewModel(
             if (isActive) {
                 postMessage(
                     if (ok) {
-                        "${chapter.title} berhasil diunduh!"
+                        "Download ${chapter.title} dimulai di latar belakang"
                     } else {
-                        "Gagal mengunduh ${chapter.title}"
+                        "Gagal memulai download ${chapter.title}"
                     }
                 )
                 reload()

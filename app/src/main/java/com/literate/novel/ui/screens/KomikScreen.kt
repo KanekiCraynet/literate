@@ -822,6 +822,22 @@ fun ComicDetailScreen(
                                     color = MintPrimary,
                                     fontSize = 10.sp
                                 )
+                            } else if (isDownloading) {
+                                val progress = DownloadManager
+                                    .downloadProgress[
+                                        DownloadManager.comicWorkKey(
+                                            comic.id, ch.path
+                                        )
+                                    ] ?: -1f
+                                Text(
+                                    text = if (progress >= 0f) {
+                                        "Mengunduh ${(progress * 100).toInt()}% · ketuk untuk batal"
+                                    } else {
+                                        "Mengunduh di latar belakang · ketuk untuk batal"
+                                    },
+                                    color = MintPrimary,
+                                    fontSize = 10.sp
+                                )
                             }
                         }
 
@@ -831,12 +847,19 @@ fun ComicDetailScreen(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clickable {
-                                    if (!isDownloaded && !isDownloading) {
+                                    if (isDownloading) {
+                                        DownloadManager.cancelComicDownload(
+                                            comic.id, ch.path
+                                        )
+                                        onShowMessage(
+                                            "Download ${ch.title} dibatalkan"
+                                        )
+                                    } else if (!isDownloaded) {
                                         scope.launch {
                                             val ok = DownloadManager.downloadComicChapter(comic.id, ch)
                                             onShowMessage(
-                                                if (ok) "${ch.title} berhasil diunduh!"
-                                                else "Gagal mengunduh ${ch.title}"
+                                                if (ok) "Download ${ch.title} dimulai di latar belakang"
+                                                else "Gagal memulai download ${ch.title}"
                                             )
                                         }
                                     }
