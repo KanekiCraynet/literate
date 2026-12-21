@@ -81,6 +81,72 @@ class ResilientHttpTest {
     }
 
     @Test
+    fun `public image url allowed without allowlist or resolution`() {
+        // Provider CDNs vary; any public https host passes, and the
+        // check must not resolve (ISP-blocked system DNS).
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://cdn.example-cdn.net/cover/1.jpg"))
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://i3.nhentai.net/galleries/1/1.jpg"))
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://93.184.216.34/cover.jpg"))
+        assertTrue(ResilientHttp.isPublicHttpsUrl("https://[2606:4700:4700::1111]/cover.jpg"))
+    }
+
+    @Test
+    fun `private and non-canonical image urls rejected`() {
+        val rejected = listOf(
+            "http://cdn.example.net/cover.jpg",
+            "https://127.0.0.1/cover.jpg",
+            "https://10.0.0.5/cover.jpg",
+            "https://192.168.1.1/cover.jpg",
+            "https://172.16.0.9/cover.jpg",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.1.1/cover.jpg",
+            "https://0.0.0.0/cover.jpg",
+            "https://2130706433/cover.jpg",
+            "https://0x7f000001/cover.jpg",
+            "https://0177.0.0.1/cover.jpg",
+            "https://127.1/cover.jpg",
+            "https://[::1]/cover.jpg",
+            "https://[::ffff:127.0.0.1]/cover.jpg",
+            "https://[fd00::1]/cover.jpg",
+            "https://[fe80::1]/cover.jpg",
+            "https://localhost/cover.jpg",
+            "https://nas.local/cover.jpg",
+            "https://intranet/cover.jpg",
+            "https://user:pass@cdn.example.net/cover.jpg",
+            "https://cdn.example.net@127.0.0.1/cover.jpg",
+            "not a url",
+            ""
+        )
+        rejected.forEach { url ->
+            assertTrue("must reject $url", !ResilientHttp.isPublicHttpsUrl(url))
+        }
+    }
+
+    @Test
+    fun `private dns answers dropped, public kept`() {
+        val public = InetAddress.getByName("93.184.216.34")
+        val result = ResilientHttp.lookupPublic(
+            "cdn.example.net",
+            system = {
+                listOf(
+                    InetAddress.getByName("10.0.0.5"),
+                    InetAddress.getByName("100.64.1.1"),
+                    public
+                )
+            },
+            dohLookup = { throw AssertionError("DoH must not run") }
+        )
+        assertEquals(listOf(public), result)
+        // System DNS rebinding to only-private answers falls to DoH.
+        val viaDoh = ResilientHttp.lookupPublic(
+            "cdn.example.net",
+            system = { listOf(InetAddress.getByName("192.168.1.1")) },
+            dohLookup = { listOf(public) }
+        )
+        assertEquals(listOf(public), viaDoh)
+    }
+
+    @Test
     fun `real slug parsed from redirect final url`() {
         assertEquals(
             "affair-agency",

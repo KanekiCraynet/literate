@@ -57,10 +57,39 @@ object ResilientHttp {
             .build()
     }
 
-    internal fun isPublicAddress(addr: InetAddress): Boolean =
-        !addr.isLoopbackAddress && !addr.isLinkLocalAddress &&
-            !addr.isSiteLocalAddress && !addr.isAnyLocalAddress &&
-            !addr.isMulticastAddress
+    internal fun isPublicAddress(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isAnyLocalAddress ||
+            addr.isMulticastAddress
+        ) return false
+        val b = addr.address
+        return when (b.size) {
+            4 -> {
+                val a = b[0].toInt() and 0xFF
+                val c = b[1].toInt() and 0xFF
+                val d = b[2].toInt() and 0xFF
+                // 0/8 software, 100.64/10 CGNAT, 192.0.0/24 special,
+                // 192.0.2/24 + 198.51.100/24 + 203.0.113/24 documentation,
+                // 198.18/15 benchmarking, 240/4 reserved: none is a public
+                // image/provider host, and Java's isSiteLocalAddress
+                // misses several of them.
+                !(a == 0 || (a == 100 && c in 64..127) ||
+                    (a == 192 && c == 0 && d in setOf(0, 2)) ||
+                    (a == 198 && c == 51 && d == 100) ||
+                    (a == 203 && c == 0 && d == 113) ||
+                    (a == 198 && c in 18..19) || a >= 240)
+            }
+            16 -> {
+                val a = b[0].toInt() and 0xFF
+                val c = b[1].toInt() and 0xFF
+                // fc00::/7 unique-local (Java isSiteLocalAddress only
+                // covers the deprecated fec0::/10), 2001:db8::/32 docs.
+                !(a in 0xFC..0xFD || (a == 0x20 && c == 0x01 &&
+                    (b[2].toInt() and 0xFF) == 0x0D && (b[3].toInt() and 0xFF) == 0xB8))
+            }
+            else -> false
+        }
+    }
 
     /** System DNS first, DoH when it fails; private answers are dropped
      *  either way so a blocked/rebinding resolver cannot steer the
@@ -102,6 +131,58 @@ object ResilientHttp {
             return isPublicAddress(addr)
         }
         return true
+    }
+
+    /**
+     * Anti-SSRF check for URLs whose host cannot be allowlisted (image
+     * CDNs vary per provider and cover). https only, no credentials in
+     * the URL, no localhost/intranet names, and IP literals only in
+     * canonical form pointing at a public address — non-canonical
+     * forms (2130706433, 0x7f000001, 0177.0.0.1, 127.1) are rejected
+     * outright instead of canonicalized. Hostnames are NOT resolved
+     * here: system DNS may be the ISP-blocked part, and [fallbackDns]
+     * drops private answers from both system DNS and DoH, so a
+     * rebinding resolver still cannot steer the fetch to a local
+     * address. Applied to the start URL and every redirect hop.
+     */
+    internal fun isPublicHttpsUrl(url: String): Boolean {
+        val u = try { java.net.URL(url) } catch (_: Exception) { return false }
+        if (!u.protocol.equals("https", ignoreCase = true)) return false
+        if (!u.userInfo.isNullOrBlank()) return false
+        val host = u.host?.lowercase()?.removeSuffix(".")
+            ?.takeIf { it.isNotBlank() } ?: return false
+        if (host == "localhost" || host.endsWith(".localhost") ||
+            host.endsWith(".local") || host.endsWith(".internal")
+        ) return false
+        val bare = host.removePrefix("[").removeSuffix("]")
+        if (bare.contains(':')) {
+            // IPv6 literal (zone ids are link-local by definition).
+            if (bare.contains('%')) return false
+            val addr = try { InetAddress.getByName(bare) } catch (_: Exception) {
+                return false
+            }
+            return isPublicAddress(addr)
+        }
+        val labels = bare.split('.')
+        val numericLabel = Regex("0[xX][0-9a-fA-F]+|[0-9]+")
+        if (labels.all { numericLabel.matches(it) }) {
+            // IP-literal attempt: only a canonical dotted quad to a
+            // public address passes.
+            if (labels.size != 4) return false
+            val octets = labels.map { label ->
+                if (label.length > 1 && label.startsWith("0")) return false
+                label.toIntOrNull()?.takeIf { it in 0..255 } ?: return false
+            }
+            val addr = InetAddress.getByAddress(
+                ByteArray(4) { octets[it].toByte() }
+            )
+            return isPublicAddress(addr)
+        }
+        // Hostname: must be a dotted FQDN of DNS labels. Single-label
+        // names are intranet hosts, never public CDNs.
+        if (labels.size < 2) return false
+        val dnsLabel = Regex("[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?")
+        return labels.all { it.length in 1..63 && dnsLabel.matches(it) }
     }
 
     private val client: OkHttpClient by lazy {
@@ -260,12 +341,28 @@ object ResilientHttp {
     @Volatile var lastBytesFailure: String? = null
         private set
 
-    fun getBytes(url: String, allowedHosts: Set<String>, referer: String? = null): ByteArray? {
+    fun getBytes(url: String, allowedHosts: Set<String>, referer: String? = null): ByteArray? =
+        getBytesInternal(url, referer) { isAllowedUrl(it, allowedHosts) }
+
+    /**
+     * Binary GET for hosts that cannot be allowlisted (provider image
+     * CDNs): same DoH fallback, retry, and 10 MB cap as [getBytes],
+     * guarded by [isPublicHttpsUrl] on the start URL and every
+     * redirect hop instead of an allowlist.
+     */
+    fun getBytesPublic(url: String, referer: String? = null): ByteArray? =
+        getBytesInternal(url, referer) { isPublicHttpsUrl(it) }
+
+    private fun getBytesInternal(
+        url: String,
+        referer: String?,
+        isUrlAllowed: (String) -> Boolean
+    ): ByteArray? {
         repeat(2) { attempt ->
             var current = url
             var hops = 0
             while (true) {
-                if (!isAllowedUrl(current, allowedHosts)) return null
+                if (!isUrlAllowed(current)) return null
                 val response = try {
                     client.newCall(
                         Request.Builder().url(current)
