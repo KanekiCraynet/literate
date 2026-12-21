@@ -999,8 +999,10 @@ object ComicRepository {
         val current = getComicById(comicId) ?: return null
         // Chapters used to be final once loaded: a series that
         // gained chapters never showed them until the process died.
-        // Refresh after DETAIL_TTL_MS; the provider cache underneath
-        // (24h) still bounds how fresh the answer can be.
+        // Refresh after DETAIL_TTL_MS; the provider detail cache
+        // underneath shares the same 6h TTL (LiterateCache
+        // apiTtlMsFor), so the refresh can actually see new
+        // chapters instead of a 24h-old cached response.
         if (!shouldRefreshDetail(
                 current.chapters.isNotEmpty(),
                 detailLoadedAtMs[comicId] ?: 0L,

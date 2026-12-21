@@ -326,4 +326,51 @@ class ProviderPayloadTest {
             LiterateCache.maxStaleMsFor("stale_provider_probe")
         )
     }
+
+    @Test
+    fun `detail cache keys get the six hour ttl`() {
+        val hour = 60L * 60 * 1000
+        assertEquals(
+            6 * hour,
+            LiterateCache.apiTtlMsFor("keiyoushi_komiku_detail_ky_x")
+        )
+        assertEquals(
+            6 * hour,
+            LiterateCache.apiTtlMsFor("shinigami_detail_abc")
+        )
+        assertEquals(
+            6 * hour,
+            LiterateCache.apiTtlMsFor("sanka_bacakomik_detail_slug")
+        )
+        assertEquals(
+            24 * hour,
+            LiterateCache.apiTtlMsFor("keiyoushi_komiku_catalog")
+        )
+        // Chapter-list keys without "_detail_" share the TTL.
+        for (key in listOf(
+            "shinigami_ch_abc_1_",
+            "mangadex_feed_v2_abc_0",
+            "kiryuu_chapters_slug",
+            "keiyoushi_webtoons_eps_123",
+            "keiyoushi_wc_chapters_abc",
+            "sakura_chapters_v3_1_p1_n20",
+            "nf_chapters_slug_p1"
+        )) {
+            assertEquals(key, 6 * hour, LiterateCache.apiTtlMsFor(key))
+        }
+        // A 7h-old detail entry is past fresh; a catalog entry
+        // of the same age is not.
+        assertFalse(
+            LiterateCache.apiCacheServable(
+                7 * hour, false,
+                LiterateCache.apiTtlMsFor("mangapill_detail_x")
+            )
+        )
+        assertTrue(
+            LiterateCache.apiCacheServable(
+                7 * hour, false,
+                LiterateCache.apiTtlMsFor("mangapill_search_x")
+            )
+        )
+    }
 }
