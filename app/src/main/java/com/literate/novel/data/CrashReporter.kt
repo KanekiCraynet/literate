@@ -18,9 +18,12 @@ import java.util.TimeZone
  * sanitized text report into private app storage (filesDir), then the
  * previous handler runs so crash behaviour is unchanged. Nothing leaves
  * the device unless the user explicitly copies or shares a report from
- * the Profil screen. Reports carry no user id and no account data;
- * exception messages are scrubbed of URLs, emails, tokens, and paths
- * before they are written.
+ * the Profil screen. No user-id or account fields are added on purpose,
+ * and exception text is scrubbed best-effort (URLs, emails, cookie and
+ * authorization headers, tokens, UUIDs, phone numbers, paths) before it
+ * is written. Scrubbing cannot be complete: an exception message can
+ * still contain free text such as a title the user was reading, so a
+ * report should be reviewed before it is shared.
  */
 object CrashReporter {
 
@@ -174,19 +177,27 @@ object CrashReporter {
     }
 
     /**
-     * Scrub anything that could identify the user or leak a credential
-     * out of exception text: URLs (chapter links, signed URLs), emails,
-     * bearer/JWT/API tokens, key=value secrets, and absolute file paths
+     * Best-effort scrub of identifiers and credentials out of exception
+     * text: URLs and token query parameters, emails, Cookie/Set-Cookie
+     * and Authorization (Basic/Bearer) headers, JWT/API tokens,
+     * key=value secrets, UUIDs, phone numbers, and absolute file paths
      * (which embed the app data dir and sometimes user-chosen names).
+     * Free text that matches no known shape (e.g. a chapter title inside
+     * a message) can survive, so this is a reduction, not a guarantee.
      * Class and method names in stack frames contain none of these and
      * survive untouched.
      */
     internal fun sanitize(text: String): String {
         var out = text
+        out = COOKIE_HEADER.replace(out) { match -> "${match.groupValues[1]}: [redacted]" }
+        out = AUTH_HEADER.replace(out) { match -> "${match.groupValues[1]}: [redacted]" }
         out = SCHEME_URL.replace(out, "[url]")
+        out = QUERY_SECRET.replace(out) { match -> "${match.groupValues[1]}[redacted]" }
         out = EMAIL.replace(out, "[email]")
         out = JWT.replace(out, "[token]")
-        out = BEARER.replace(out, "Bearer [redacted]")
+        out = AUTH_SCHEME.replace(out) { match -> "${match.groupValues[1]} [redacted]" }
+        out = UUID.replace(out, "[uuid]")
+        out = PHONE.replace(out, "[phone]")
         out = SECRET_PAIR_QUOTED.replace(out) { match -> "${match.groupValues[1]}=[redacted]" }
         out = SECRET_PAIR.replace(out) { match -> "${match.groupValues[1]}=[redacted]" }
         out = ABSOLUTE_PATH.replace(out, "[path]")
@@ -218,10 +229,36 @@ object CrashReporter {
     // Bounded quantifiers throughout: an unbounded prefix scan over a
     // long letter run backtracks quadratically looking for its suffix,
     // which would hold up the previous crash handler.
+    // Whole header value to end of line: cookie values are
+    // semicolon-separated pairs and Set-Cookie carries attributes,
+    // so redacting one pair would leave the rest behind.
+    private val COOKIE_HEADER =
+        Regex("""(?im)\b(Set-Cookie|Cookie)\s*:\s*[^\r\n]*""")
+    private val AUTH_HEADER =
+        Regex("""(?im)\b(Authorization)\s*:\s*[^\r\n]*""")
     private val SCHEME_URL = Regex("""[a-zA-Z][a-zA-Z0-9+.-]{0,30}://\S+""")
     private val EMAIL = Regex("""[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,63}""")
     private val JWT = Regex("""eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}""")
-    private val BEARER = Regex("""(?i)\bbearer\s+\S+""")
+    // Basic credentials are base64 user:password; Bearer tokens may
+    // contain dots/dashes. Either way the whole credential goes.
+    private val AUTH_SCHEME =
+        Regex("""(?i)\b(Basic|Bearer)\s+[A-Za-z0-9+/=_.-]+""")
+    // Token parameters in a bare query/fragment string (a full URL is
+    // already replaced above). Neighbouring parameters survive.
+    private val QUERY_SECRET = Regex(
+        """(?i)([?&#;](?:access_token|refresh_token|id_token|token|api[_-]?key|apikey|auth|signature|sig|code)=)[^&\s#;]+"""
+    )
+    private val UUID = Regex(
+        """(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"""
+    )
+    // Phone numbers with a leading +/0 or separators; bare digit runs
+    // (timestamps, sizes, line numbers) and dates do not match.
+    private val PHONE = Regex(
+        """(?<![\w+])\+\d{1,3}[\s.-]\(?\d{2,4}\)?(?:[\s.-]\d{3,4}){2,3}(?!\d)""" +
+            """|(?<![\w])\(\d{3}\)\s?\d{3}[-\s]\d{4}(?!\d)""" +
+            """|(?<![\w])0\d{2,3}(?:[\s.-]\d{3,4}){2,3}(?!\d)""" +
+            """|(?<![\w])0\d{9,14}(?!\d)"""
+    )
     // Quoted JSON keys/values and compound names (refresh_token,
     // client_secret) included. Quoted values end at the closing
     // quote; unquoted values consume the whole non-space run so a

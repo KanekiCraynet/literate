@@ -219,4 +219,50 @@ class CrashReporterTest {
         assertFalse(file.exists())
         assertTrue(CrashReporter.listReportsIn(dir).isEmpty())
     }
+
+    @Test
+    fun `sanitizer scrubs cookie and authorization headers whole`() {
+        val dirty = "headers: Cookie: session=abc123; theme=dark\n" +
+            "Set-Cookie: refresh=xyz789; Path=/; HttpOnly\n" +
+            "Authorization: Basic dXNlcjpwYXNzd29yZA==\n" +
+            "Authorization: Bearer <redacted>" +
+            "retry with Basic dXNlcjpwYXNz and Bearer <redacted>"
+        val clean = CrashReporter.sanitize(dirty)
+        assertFalse(clean.contains("abc123"))
+        assertFalse(clean.contains("theme=dark"))
+        assertFalse(clean.contains("xyz789"))
+        assertFalse(clean.contains("dXNlcjpwYXNzd29yZA"))
+        assertFalse(clean.contains("dXNlcjpwYXNz"))
+        assertFalse(clean.contains("tok-123"))
+        assertFalse(clean.contains("tok-456"))
+        assertTrue(clean.contains("Cookie: [redacted]"))
+        assertTrue(clean.contains("Set-Cookie: [redacted]"))
+        assertTrue(clean.contains("Authorization: [redacted]"))
+        assertTrue(clean.contains("Basic [redacted]"))
+        assertTrue(clean.contains("Bearer [redacted]"))
+    }
+
+    @Test
+    fun `sanitizer scrubs uuid phone and bare token query`() {
+        val dirty = "user 550e8400-e29b-41d4-a716-446655440000 tel +62 812-3456-7890 " +
+            "alt 0812 3456 7890 office (555) 123-4567 " +
+            "callback ?access_token=sekrit123&next=/home#refresh_token=sekrit456 " +
+            "on 2026-12-21 version 1.3.20 size 12345678"
+        val clean = CrashReporter.sanitize(dirty)
+        assertFalse(clean.contains("550e8400"))
+        assertFalse(clean.contains("812-3456"))
+        assertFalse(clean.contains("0812"))
+        assertFalse(clean.contains("(555)"))
+        assertFalse(clean.contains("sekrit123"))
+        assertFalse(clean.contains("sekrit456"))
+        assertTrue(clean.contains("[uuid]"))
+        assertTrue(clean.contains("[phone]"))
+        assertTrue(clean.contains("access_token=<redacted>"))
+        // Neighbouring query parameter, date, version and plain
+        // numbers are not identifiers and survive.
+        assertTrue(clean.contains("next=/home"))
+        assertTrue(clean.contains("2026-12-21"))
+        assertTrue(clean.contains("1.3.20"))
+        assertTrue(clean.contains("12345678"))
+    }
 }
