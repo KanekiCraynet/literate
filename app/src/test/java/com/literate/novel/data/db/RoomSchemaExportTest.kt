@@ -57,12 +57,33 @@ class RoomSchemaExportTest {
         error("table $table not in exported schema")
     }
 
+    /**
+     * Highest exported version on disk. A version bump makes KSP
+     * write a new JSON during the build; without this check the pin
+     * tests below would keep reading the old files and pass while
+     * the new schema stays uncommitted.
+     */
+    private fun highestExportedVersion(dbClassName: String): Int {
+        val dir = listOf(File("schemas/$dbClassName"), File("app/schemas/$dbClassName"))
+            .firstOrNull { it.isDirectory }
+            ?: error("exported Room schema dir not found: $dbClassName")
+        return dir.listFiles { f -> f.extension == "json" }
+            ?.mapNotNull { it.nameWithoutExtension.toIntOrNull() }
+            ?.maxOrNull()
+            ?: error("no exported schemas in $dir")
+    }
+
     @Test
     fun `literate database schema v2 is exported and pinned`() {
         val db = schema("com.literate.novel.data.db.LiterateDatabase", 2)
         assertEquals(2, db.getInt("version"))
         assertEquals("6e5da41e273a3980c13b783bf22b2802", db.getString("identityHash"))
         assertEquals(setOf("reading_progress", "bookshelves"), tableNames(db))
+        assertEquals(
+            "newer schema exported but not pinned/committed",
+            2,
+            highestExportedVersion("com.literate.novel.data.db.LiterateDatabase")
+        )
     }
 
     @Test
@@ -71,6 +92,11 @@ class RoomSchemaExportTest {
         assertEquals(1, db.getInt("version"))
         assertEquals("2e7847a031fd23e6df64f33653efc65e", db.getString("identityHash"))
         assertEquals(setOf("catalog_cache"), tableNames(db))
+        assertEquals(
+            "newer schema exported but not pinned/committed",
+            1,
+            highestExportedVersion("com.literate.novel.data.db.CatalogCacheDatabase")
+        )
     }
 
     @Test
@@ -78,14 +104,24 @@ class RoomSchemaExportTest {
         val exported = schema("com.literate.novel.data.db.LiterateDatabase", 2)
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase("migration-test.db")
-        // A v1 database: only reading_progress (its createSql is
-        // unchanged in v2), with a row that must survive.
+        // A v1 database, frozen fixture: reading_progress exactly as
+        // v1 created it, hardcoded so the starting point cannot drift
+        // with the target schema (building it from the v2 export
+        // would pre-create any column a future migration must add).
         val helper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context)
                 .name("migration-test.db")
                 .callback(object : SupportSQLiteOpenHelper.Callback(1) {
                     override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL(createSql(exported, "reading_progress"))
+                        db.execSQL(
+                            "CREATE TABLE IF NOT EXISTS `reading_progress` " +
+                                "(`itemId` TEXT NOT NULL, `itemType` TEXT NOT NULL, " +
+                                "`currentChapter` INTEGER NOT NULL, " +
+                                "`totalChapters` INTEGER NOT NULL, " +
+                                "`lastReadText` TEXT NOT NULL, " +
+                                "`updatedAtMs` INTEGER NOT NULL, " +
+                                "PRIMARY KEY(`itemId`))"
+                        )
                     }
 
                     override fun onUpgrade(
