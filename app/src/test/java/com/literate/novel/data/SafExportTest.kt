@@ -101,4 +101,33 @@ class SafExportTest {
             )
         )
     }
+
+    @Test
+    fun `unique name never takes an existing file name`() {
+        assertEquals(
+            "page_000.jpg",
+            SafExport.uniqueName("page_000.jpg", listOf("page_001.jpg"))
+        )
+        // Same-named user file with different content: export goes
+        // to the first free numbered name, original untouched.
+        assertEquals(
+            "page_000 (1).jpg",
+            SafExport.uniqueName("page_000.jpg", listOf("page_000.jpg"))
+        )
+        assertEquals(
+            "page_000 (2).jpg",
+            SafExport.uniqueName(
+                "page_000.jpg",
+                listOf("page_000.jpg", "page_000 (1).jpg")
+            )
+        )
+        assertEquals(
+            "ch_1 (1).txt",
+            SafExport.uniqueName("ch_1.txt", setOf("ch_1.txt", "ch_1 (2).txt"))
+        )
+        assertEquals(
+            "README (1)",
+            SafExport.uniqueName("README", listOf("README"))
+        )
+    }
 }

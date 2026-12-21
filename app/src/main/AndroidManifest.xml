@@ -11,6 +11,9 @@
          build, which would drop the updater instead. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Re-arm notification alarms after reboot (they do not
+         survive it); see LiterateBootReceiver. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- WorkManager expedited chapter downloads run as a dataSync
          foreground service; Android 14 (targetSdk 34) requires the
@@ -85,6 +88,17 @@
         <receiver
             android:name=".notifications.LiterateNotificationReceiver"
             android:exported="false" />
+        <!-- BOOT_COMPLETED is a protected system broadcast; the
+             receiver must be exported to receive it. It only
+             re-arms alarms from persisted settings. -->
+        <receiver
+            android:name=".notifications.LiterateBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
         <!-- WorkManager foreground downloads: declare the dataSync
              type ChapterDownloadWorker passes to ForegroundInfo;
              without this override Android 14 rejects the FGS

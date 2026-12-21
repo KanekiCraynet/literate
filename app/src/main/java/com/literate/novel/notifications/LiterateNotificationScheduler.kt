@@ -12,25 +12,70 @@ object LiterateNotificationScheduler {
     private const val REQ_RECOMMENDATIONS = 2002
     private const val REQ_REMINDER = 2003
 
-    private const val CHAPTER_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    internal const val CHAPTER_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    internal const val CHAPTER_CATCH_UP_MS = 5L * 60L * 1000L
 
-    fun syncSchedule(context: Context, settings: NotificationSettings) {
+    private const val PREFS_SCHEDULE = "literate_notif_schedule_v1"
+    private const val KEY_CHAPTER_TRIGGER_MS = "chapter_trigger_ms"
+
+    /**
+     * Next chapter-check trigger. A stored future trigger is kept:
+     * [syncSchedule] runs on every app launch and every alarm, and
+     * recomputing `now + 6h` each time postponed the check forever
+     * for anyone opening the app more often than every 6 hours.
+     * An overdue stored trigger (device was off) catches up soon
+     * after boot instead of waiting another full interval; with no
+     * stored trigger the first check is one interval out.
+     */
+    internal fun nextChapterTriggerMs(
+        nowMs: Long,
+        storedMs: Long,
+        catchUpOverdue: Boolean
+    ): Long = when {
+        storedMs > nowMs -> storedMs
+        storedMs > 0L && catchUpOverdue -> nowMs + CHAPTER_CATCH_UP_MS
+        else -> nowMs + CHAPTER_CHECK_INTERVAL_MS
+    }
+
+    /**
+     * Re-arm all alarms from [settings]. Alarms do not survive a
+     * reboot, so this also runs from the BOOT_COMPLETED receiver
+     * ([catchUpOverdue] = true there). [chapterFired] clears the
+     * stored chapter trigger first so the next check is one
+     * interval after the one that just ran.
+     */
+    fun syncSchedule(
+        context: Context,
+        settings: NotificationSettings,
+        chapterFired: Boolean = false,
+        catchUpOverdue: Boolean = false
+    ) {
         val appCtx = context.applicationContext
         LiterateNotificationManager.ensureChannels(appCtx)
+        val prefs = appCtx.getSharedPreferences(PREFS_SCHEDULE, Context.MODE_PRIVATE)
 
         if (!settings.appNotification) {
+            prefs.edit().remove(KEY_CHAPTER_TRIGGER_MS).apply()
             cancelAll(appCtx)
             return
         }
 
         if (settings.newChapter) {
+            val stored = if (chapterFired) 0L else prefs.getLong(KEY_CHAPTER_TRIGGER_MS, 0L)
+            val triggerAtMs = nextChapterTriggerMs(
+                nowMs = System.currentTimeMillis(),
+                storedMs = stored,
+                catchUpOverdue = catchUpOverdue
+            )
+            prefs.edit().putLong(KEY_CHAPTER_TRIGGER_MS, triggerAtMs).apply()
             scheduleAt(
                 context = appCtx,
                 action = LiterateNotificationReceiver.ACTION_CHECK_NEW_CHAPTERS,
                 reqCode = REQ_CHAPTERS,
-                triggerAtMs = System.currentTimeMillis() + CHAPTER_CHECK_INTERVAL_MS
+                triggerAtMs = triggerAtMs
             )
         } else {
+            prefs.edit().remove(KEY_CHAPTER_TRIGGER_MS).apply()
             cancelAction(appCtx, LiterateNotificationReceiver.ACTION_CHECK_NEW_CHAPTERS, REQ_CHAPTERS)
         }
 

@@ -3,8 +3,11 @@ package com.literate.novel.data
 /**
  * Pure decisions for exporting a finished download into the user's SAF
  * folder: what MIME type / extension the exported copy carries, and
- * which existing children count as the same file (so a re-download
- * overwrites instead of piling up provider-renamed duplicates).
+ * which existing children count as the same file. An export never
+ * overwrites or deletes an existing child: a byte-identical copy
+ * already counts as exported, and a same-named file with different
+ * content (the user's own file, or an older export we cannot prove
+ * we own) keeps its name while the new copy gets a unique one.
  *
  * Comic pages are stored internally as `page_NNN.jpg` whatever bytes
  * the provider actually sent, so the exported name and MIME type must
@@ -118,5 +121,23 @@ internal object SafExport {
         val candidateBase = candidate.substringBeforeLast('.', candidate)
         return candidateBase == targetBase ||
             Regex("^${Regex.escape(targetBase)} \\(\\d+\\)$").matches(candidateBase)
+    }
+
+    /**
+     * First free variant of [displayName] given [existingNames]:
+     * the name itself when free, otherwise `base (1).ext`,
+     * `base (2).ext`, ... Existing files are never renamed or
+     * overwritten to make room.
+     */
+    fun uniqueName(displayName: String, existingNames: Collection<String>): String {
+        if (displayName !in existingNames) return displayName
+        val base = displayName.substringBeforeLast('.', displayName)
+        val ext = displayName.substringAfterLast('.', "")
+        var n = 1
+        while (true) {
+            val candidate = if (ext.isEmpty()) "$base ($n)" else "$base ($n).$ext"
+            if (candidate !in existingNames) return candidate
+            n++
+        }
     }
 }
