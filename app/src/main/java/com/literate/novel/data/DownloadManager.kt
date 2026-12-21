@@ -13,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.work.BackoffPolicy
@@ -320,6 +322,13 @@ object DownloadManager {
      */
     private fun observeDownloadWork(context: Context) {
         dmScope.launch {
+            // WorkInfos stay in the list after succeeding, so a
+            // plain "any SUCCEEDED" check would rescan the whole
+            // library on every later progress emission. Rescan
+            // only for work ids not seen succeeded before; the
+            // first emission after a restart still rescans once,
+            // which is what restores downloaded markers.
+            val knownSucceeded = mutableSetOf<java.util.UUID>()
             runCatching {
                 WorkManager.getInstance(context)
                     .getWorkInfosByTagFlow(WORK_TAG)
@@ -352,7 +361,9 @@ object DownloadManager {
                                     WorkInfo.State.SUCCEEDED -> {
                                         activeDownloads.remove(key)
                                         downloadProgress.remove(key)
-                                        succeeded = true
+                                        if (knownSucceeded.add(info.id)) {
+                                            succeeded = true
+                                        }
                                     }
                                     WorkInfo.State.FAILED,
                                     WorkInfo.State.CANCELLED -> {
@@ -361,6 +372,9 @@ object DownloadManager {
                                     }
                                 }
                             }
+                            knownSucceeded.retainAll(
+                                infos.map { it.id }.toSet()
+                            )
                             if (succeeded) {
                                 dmScope.launch { scanExistingDownloads() }
                             }
@@ -610,6 +624,8 @@ object DownloadManager {
         return try {
             val content = NovelRepository.loadChapterContent(novelId, chapter)
             if (content.isNullOrBlank()) return false
+            // Cancelled while fetching: do not save/export.
+            currentCoroutineContext().ensureActive()
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
@@ -778,6 +794,13 @@ object DownloadManager {
             if (pageUrls.isEmpty()) return false
             val savedOk = withContext(Dispatchers.IO) {
                 val root = downloadsRoot ?: return@withContext false
+                // The page loop below is blocking (sync HTTP per
+                // page), so WorkManager cancellation cannot
+                // interrupt it by itself: check between pages,
+                // before the swap, and during export. Waste after
+                // a cancel is bounded to the page in flight;
+                // staging cleanup in finally discards the rest.
+                val jobContext = currentCoroutineContext()
                 val parent = File(root, "comics/$cId").apply { mkdirs() }
                 val dir = File(parent, chId)
                 // Build in a staging directory and swap only when
@@ -797,6 +820,7 @@ object DownloadManager {
                     val fileNames = JSONArray()
                     var complete = true
                     pageUrls.forEachIndexed { idx, imgUrl ->
+                        jobContext.ensureActive()
                         val fname = "page_${idx.toString().padStart(3, '0')}.jpg"
                         val outFile = File(staging, fname)
                         val previous = File(dir, fname)
@@ -837,6 +861,7 @@ object DownloadManager {
                     ) {
                         return@withContext false
                     }
+                    jobContext.ensureActive()
                     // Swap staging into place; keep the old copy
                     // until the new one is fully in position.
                     val trash = File(parent, "$chId.old-${System.nanoTime()}")
@@ -850,6 +875,7 @@ object DownloadManager {
                     var exportFailed = 0
                     var exportTotal = 0
                     for (i in 0 until fileNames.length()) {
+                        jobContext.ensureActive()
                         val fname = fileNames.optString(i)
                         when (exportToUserFolder("comics/$cId/$chId/$fname", File(dir, fname))) {
                             ExportOutcome.FAILED -> { exportFailed++; exportTotal++ }

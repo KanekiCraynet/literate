@@ -112,9 +112,10 @@ class ChapterDownloadWorker(
         total: Int
     ): ForegroundInfo {
         ensureChannel(applicationContext)
+        val notificationId = notificationIdFor(id)
         val openApp = PendingIntent.getActivity(
             applicationContext,
-            NOTIFICATION_ID,
+            notificationId,
             Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE
@@ -143,12 +144,12 @@ class ChapterDownloadWorker(
                 .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
-                NOTIFICATION_ID,
+                notificationId,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
         } else {
-            ForegroundInfo(NOTIFICATION_ID, notification)
+            ForegroundInfo(notificationId, notification)
         }
     }
 
@@ -172,7 +173,17 @@ class ChapterDownloadWorker(
         const val MAX_ATTEMPTS = 3
 
         private const val CHANNEL_ID = "literate_downloads"
-        private const val NOTIFICATION_ID = 4201
+        private const val NOTIFICATION_ID_BASE = 4201
+
+        /**
+         * Stable per-work notification id: parallel chapter
+         * downloads must not overwrite each other's progress
+         * notification (and its chapter-specific cancel action).
+         * Derived from the work UUID, so retries of the same
+         * request keep the same notification.
+         */
+        internal fun notificationIdFor(workId: java.util.UUID): Int =
+            NOTIFICATION_ID_BASE + (workId.hashCode() and 0xFFFF)
 
         /** Retry while attempts remain; [runAttemptCount] starts at 0. */
         internal fun shouldRetry(runAttemptCount: Int): Boolean =

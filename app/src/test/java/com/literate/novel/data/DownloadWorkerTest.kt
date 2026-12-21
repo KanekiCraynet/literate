@@ -163,6 +163,25 @@ class DownloadWorkerTest {
     }
 
     @Test
+    fun `notification id is stable per work and distinct across work`() {
+        val a = java.util.UUID.fromString(
+            "123e4567-e89b-12d3-a456-426614174000"
+        )
+        val b = java.util.UUID.fromString(
+            "123e4567-e89b-12d3-a456-426614174001"
+        )
+        assertEquals(
+            ChapterDownloadWorker.notificationIdFor(a),
+            ChapterDownloadWorker.notificationIdFor(a)
+        )
+        assertTrue(
+            ChapterDownloadWorker.notificationIdFor(a) !=
+                ChapterDownloadWorker.notificationIdFor(b)
+        )
+        assertTrue(ChapterDownloadWorker.notificationIdFor(a) > 0)
+    }
+
+    @Test
     fun `progress data round trips done and total`() {
         val data = ChapterDownloadWorker.progressData(7, 20)
         assertEquals(
