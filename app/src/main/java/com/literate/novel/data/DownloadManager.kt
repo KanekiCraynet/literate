@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.invokeOnCancellation
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -810,8 +809,10 @@ object DownloadManager {
                 // stops the socket read (and data spend) at once.
                 val inFlightCall =
                     java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>()
-                val cancelHandle = jobContext.job.invokeOnCancellation {
-                    inFlightCall.get()?.cancel()
+                val cancelHandle = jobContext.job.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) {
+                        inFlightCall.get()?.cancel()
+                    }
                 }
                 val parent = File(root, "comics/$cId").apply { mkdirs() }
                 val dir = File(parent, chId)
