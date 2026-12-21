@@ -249,6 +249,150 @@ begin
 end
 $$;
 
+-- --- Birth-date lock: update, delete, and delete+insert all blocked. ---
+-- Bob (2222...) sets his birth date; the lock row is created server-side.
+set role authenticated;
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+update public.profiles set birth_date = '2000-01-15'
+ where user_id = '22222222-2222-2222-2222-222222222222';
+
+do $$
+begin
+  if (select age_verified_at from public.profiles
+       where user_id = '22222222-2222-2222-2222-222222222222') is null then
+    raise exception 'age_verified_at not stamped on first birth_date set';
+  end if;
+  -- Changing or clearing the locked date is rejected.
+  begin
+    update public.profiles set birth_date = '1990-01-15'
+     where user_id = '22222222-2222-2222-2222-222222222222';
+    raise exception 'locked birth_date was changed by update';
+  exception when insufficient_privilege then
+    null; -- expected: lock trigger
+  end;
+  begin
+    update public.profiles set birth_date = null
+     where user_id = '22222222-2222-2222-2222-222222222222';
+    raise exception 'locked birth_date was cleared by update';
+  exception when insufficient_privilege then
+    null;
+  end;
+  -- Deleting the profile to re-insert a fresh one is rejected.
+  begin
+    delete from public.profiles
+     where user_id = '22222222-2222-2222-2222-222222222222';
+    raise exception 'locked profile was deleted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  -- The lock table itself is not client-readable or writable.
+  begin
+    perform count(*) from public.birth_date_locks;
+    raise exception 'authenticated could read birth_date_locks';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    delete from public.birth_date_locks
+     where user_id = '22222222-2222-2222-2222-222222222222';
+    raise exception 'authenticated could delete birth_date_locks';
+  exception when insufficient_privilege then
+    null;
+  end;
+  -- Forging age_verified_at does not stick.
+  update public.profiles set age_verified_at = now() - interval '10 years'
+   where user_id = '22222222-2222-2222-2222-222222222222';
+  if (select age_verified_at from public.profiles
+       where user_id = '22222222-2222-2222-2222-222222222222')
+     < now() - interval '1 day' then
+    raise exception 'forged age_verified_at survived';
+  end if;
+  -- Ordinary profile edits still work with the lock in place.
+  update public.profiles set bio = 'still editable'
+   where user_id = '22222222-2222-2222-2222-222222222222';
+  if (select bio from public.profiles
+       where user_id = '22222222-2222-2222-2222-222222222222')
+     <> 'still editable' then
+    raise exception 'ordinary profile update broke under birth-date lock';
+  end if;
+end
+$$;
+reset role;
+
+-- Re-insert path: profile row absent but a lock already exists (e.g.
+-- support removed the profile row out-of-band). Client re-insert must
+-- match the lock or restore it, never replace it.
+insert into auth.users (id, raw_user_meta_data) values
+  ('66666666-6666-6666-6666-666666666666', '{"username":"dina"}');
+delete from public.profiles
+ where user_id = '66666666-6666-6666-6666-666666666666';
+insert into public.birth_date_locks (user_id, birth_date)
+values ('66666666-6666-6666-6666-666666666666', '2001-06-01');
+
+set role authenticated;
+set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
+do $$
+begin
+  begin
+    insert into public.profiles (user_id, username, birth_date)
+    values ('66666666-6666-6666-6666-666666666666', 'dina', '1995-06-01');
+    raise exception 're-insert with different birth_date accepted';
+  exception when insufficient_privilege then
+    null; -- expected: lock trigger
+  end;
+end
+$$;
+-- Re-insert without a birth date restores the locked one.
+insert into public.profiles (user_id, username)
+values ('66666666-6666-6666-6666-666666666666', 'dina');
+do $$
+begin
+  if (select birth_date from public.profiles
+       where user_id = '66666666-6666-6666-6666-666666666666')
+     <> '2001-06-01'::date then
+    raise exception 're-insert did not restore locked birth_date';
+  end if;
+end
+$$;
+reset role;
+
+-- A genuinely new account starts unlocked and may set its date on
+-- insert (profile deleted before any lock, then inserted with a date).
+insert into auth.users (id, raw_user_meta_data) values
+  ('77777777-7777-7777-7777-777777777777', '{"username":"eka"}');
+set role authenticated;
+set request.jwt.claim.sub = '77777777-7777-7777-7777-777777777777';
+delete from public.profiles
+ where user_id = '77777777-7777-7777-7777-777777777777';
+insert into public.profiles (user_id, username, birth_date)
+values ('77777777-7777-7777-7777-777777777777', 'eka', '1999-03-03');
+do $$
+begin
+  if (select age_verified_at from public.profiles
+       where user_id = '77777777-7777-7777-7777-777777777777') is null then
+    raise exception 'insert-time birth_date did not stamp age_verified_at';
+  end if;
+end
+$$;
+reset role;
+
+-- Account deletion still cascades through the lock (Bob + Dina).
+delete from auth.users
+ where id in ('22222222-2222-2222-2222-222222222222',
+              '66666666-6666-6666-6666-666666666666');
+do $$
+begin
+  if exists (select 1 from public.profiles
+              where user_id in ('22222222-2222-2222-2222-222222222222',
+                                '66666666-6666-6666-6666-666666666666'))
+     or exists (select 1 from public.birth_date_locks
+                 where user_id in ('22222222-2222-2222-2222-222222222222',
+                                   '66666666-6666-6666-6666-666666666666')) then
+    raise exception 'locked profile/lock survived account deletion';
+  end if;
+end
+$$;
+
 -- --- Catalog cache: public read, client writes denied. ---
 insert into public.catalog_cache (source, cache_key, item_type, payload, expires_at)
 values ('sanka', 'home', 'list', '{"items":[]}', now() + interval '1 hour');
