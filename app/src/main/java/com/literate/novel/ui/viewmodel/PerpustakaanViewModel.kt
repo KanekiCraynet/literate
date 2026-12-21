@@ -197,7 +197,10 @@ class PerpustakaanViewModel(
             NovelRepository.novels,
             NovelRepository.remoteNovels,
             ComicRepository.comicBookshelves,
-            SupabaseSync.collectionOrderVersion
+            SupabaseSync.collectionOrderVersion,
+            // Logout/login/unlock must reload even when no
+            // collection changed (adult covers after lock).
+            AgeGate.gateVersion
         )
     }.map { }
 ) : ViewModel() {
