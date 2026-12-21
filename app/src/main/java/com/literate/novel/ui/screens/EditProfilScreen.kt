@@ -765,6 +765,14 @@ fun EditProfilScreen(
                                     errorMsg = "Nama tidak boleh kosong."
                                     return@Button
                                 }
+                                // Same cap the database enforces; without
+                                // this the edit saves locally but every
+                                // profile push fails and a later pull
+                                // restores the old name.
+                                com.literate.novel.data.fullNameError(trimmed)?.let {
+                                    errorMsg = it
+                                    return@Button
+                                }
                                 NovelRepository.updateUserProfile(trimmed, profile.username, profile.email, profile.bio)
                                 val initialChar = trimmed.take(1).uppercase().ifBlank { "G" }
                                 NovelRepository.updateAvatar(initialChar, NovelRepository.avatarColor)
@@ -801,6 +809,10 @@ fun EditProfilScreen(
                                 }
                             }
                             EditProfileField.BIO -> {
+                                com.literate.novel.data.bioError(trimmed)?.let {
+                                    errorMsg = it
+                                    return@Button
+                                }
                                 NovelRepository.updateUserProfile(profile.name, profile.username, profile.email, trimmed)
                                 onShowMessage("Bio diperbarui!")
                                 editingField = null

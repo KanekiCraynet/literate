@@ -44,6 +44,81 @@ internal object SyncBackoff {
     }
 }
 
+/**
+ * Bounded PostgREST pull pagination. Collections/progress pulls used
+ * to fetch every row in one unbounded response; now they page at
+ * [PAGE_SIZE] and stop at [MAX_ROWS]. The cap fails the whole pull
+ * instead of applying a partial snapshot:
+ * applyCloudCollections/Progress treat the result as the full cloud
+ * state, so a truncated page set would read as mass deletion
+ * locally.
+ *
+ * Keyset (id cursor), not offset: with offset paging, a reorder on
+ * another device between page requests shifts rows across the page
+ * boundary and an unchanged row is silently skipped — then applied
+ * as a local deletion. Ids are immutable, so `id > cursor` pages
+ * can neither skip nor repeat an existing row; display order is
+ * restored client-side after the pull.
+ */
+internal object PullPagination {
+    const val PAGE_SIZE = 500
+    const val MAX_ROWS = 10_000
+
+    /**
+     * Collects pages via [fetch] (afterId, limit) until a short
+     * page. [idOf] extracts the immutable row id used as cursor.
+     * Returns null when a page fails ([fetch] returns null), the
+     * cursor does not advance, or the row cap is exceeded —
+     * callers must not apply a partial result.
+     */
+    fun <T> collect(
+        pageSize: Int = PAGE_SIZE,
+        maxRows: Int = MAX_ROWS,
+        idOf: (T) -> Long,
+        fetch: (afterId: Long?, limit: Int) -> List<T>?
+    ): List<T>? {
+        val all = mutableListOf<T>()
+        var cursor: Long? = null
+        while (true) {
+            val page = fetch(cursor, pageSize) ?: return null
+            all += page
+            if (all.size > maxRows) return null
+            if (page.size < pageSize) return all
+            val next = idOf(page.last())
+            if (cursor != null && next <= cursor) return null
+            cursor = next
+        }
+    }
+}
+
+/** Mirrors the profiles name/display_name cap in the size-cap
+ * migration, so signup fails with a readable message instead of a
+ * database error from the provisioning trigger. */
+internal const val MAX_FULL_NAME_LENGTH = 200
+
+// PostgreSQL char_length counts Unicode code points; Kotlin
+// String.length counts UTF-16 units, so an emoji outside the BMP
+// would count double here and valid names/bios would be rejected.
+private fun String.codePointLength(): Int =
+    codePointCount(0, length)
+
+internal fun fullNameError(fullName: String): String? =
+    if (fullName.trim().codePointLength() > MAX_FULL_NAME_LENGTH) {
+        "Nama terlalu panjang (maksimal $MAX_FULL_NAME_LENGTH karakter)."
+    } else {
+        null
+    }
+
+/** Mirrors the profiles.bio cap (initial schema) for profile edits. */
+internal const val MAX_BIO_LENGTH = 500
+
+internal fun bioError(bio: String): String? =
+    if (bio.trim().codePointLength() > MAX_BIO_LENGTH) {
+        "Bio terlalu panjang (maksimal $MAX_BIO_LENGTH karakter)."
+    } else {
+        null
+    }
+
 /** Failures keyed by operation: one step succeeding must not hide
  * another step's failure in the same sync (collections vs progress). */
 internal class SyncErrorTracker {
@@ -725,6 +800,9 @@ object SupabaseSync {
 
     suspend fun signUp(fullName: String, username: String, email: String, password: String): Result<AuthOutcome> = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+        fullNameError(fullName)?.let {
+            return@withContext Result.failure(IllegalStateException(it))
+        }
         try {
             val cleanUser = "@" + username.trim().removePrefix("@").lowercase()
             val avail = checkUsernameAvailable(cleanUser, excludeSelf = false)
@@ -2129,7 +2207,7 @@ object SupabaseSync {
         try {
             val (pCode, pBody) = requestJson(
                 method = "GET",
-                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*",
+                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*&limit=1",
                 bearer = token
             )
             if (pCode in 200..299) {
@@ -2218,7 +2296,8 @@ object SupabaseSync {
         try {
             val (sCode, sBody) = requestJson(
                 method = "GET",
-                url = "$baseUrl/rest/v1/user_settings?user_id=eq.$uid&select=*",
+                url = "$baseUrl/rest/v1/user_settings?user_id=eq.$uid" +
+                    "&select=app_settings_json,notification_settings_json,privacy_settings_json&limit=1",
                 bearer = token
             )
             if (sCode !in 200..299) {
@@ -2281,15 +2360,54 @@ object SupabaseSync {
     ): Pair<List<ComicItem>, Boolean> {
         val comicItems = mutableListOf<ComicItem>()
         try {
-            val (cCode, cBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&select=*&order=sort_order.asc,updated_at.desc",
-                bearer = token
-            )
-            if (cCode !in 200..299) {
-                recordSyncHttpError("Tarik koleksi cloud", cCode, cBody)
+            // Keyset-paged pull (see PullPagination): only the
+            // columns read below; display order is restored after.
+            var pageError: Pair<Int, String>? = null
+            val fetched = PullPagination.collect(
+                idOf = { row -> row?.optLong("id", -1L) ?: -1L }
+            ) { afterId, limit ->
+                val (code, body) = requestJson(
+                    method = "GET",
+                    url = "$baseUrl/rest/v1/collections?user_id=eq.$uid" +
+                        "&select=id,item_type,item_id,title,cover_url,sort_order,bookshelf,updated_at" +
+                        "&order=id.asc&limit=$limit" +
+                        (afterId?.let { "&id=gt.$it" } ?: ""),
+                    bearer = token
+                )
+                if (code !in 200..299) {
+                    pageError = code to body
+                    null
+                } else {
+                    val arr = JSONArray(body)
+                    // Keep nulls: page size must reflect the server
+                    // row count, not the parseable subset.
+                    (0 until arr.length()).map { arr.optJSONObject(it) }
+                }
+            }
+            if (fetched == null) {
+                val error = pageError
+                if (error != null) {
+                    recordSyncHttpError("Tarik koleksi cloud", error.first, error.second)
+                } else {
+                    recordSyncException(
+                        "Tarik koleksi cloud",
+                        IllegalStateException(
+                            "Koleksi cloud melebihi batas ${PullPagination.MAX_ROWS} baris"
+                        )
+                    )
+                }
                 return comicItems to false
             }
+
+            // Restore display order (was the server order before
+            // keyset paging): sort_order, then newest first.
+            val rows = fetched.sortedWith(
+                compareBy<JSONObject?> { it?.optInt("sort_order", 0) ?: 0 }
+                    .thenByDescending {
+                        parseCloudTimestampMs(it?.optString("updated_at", "") ?: "")
+                    }
+                    .thenBy { it?.optLong("id", 0L) ?: 0L }
+            )
 
             val novelItems = mutableListOf<Triple<String, String, String>>()
             val novelShelves = mutableMapOf<String, BookshelfType>()
@@ -2297,9 +2415,8 @@ object SupabaseSync {
             val orderedKeys = mutableListOf<String>()
             val snapshotBuilder = StringBuilder()
 
-            val arr = JSONArray(cBody)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
+            for ((i, row) in rows.withIndex()) {
+                val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
                 val itemId = obj.optString("item_id", "")
                 val title = obj.optString("title", "")
@@ -2381,13 +2498,41 @@ object SupabaseSync {
             collectionsOk = ok
 
             val pullEpoch = progressDeleteEpoch
-            val (rCode, rBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&select=*",
-                bearer = token
-            )
-            if (rCode !in 200..299) {
-                recordSyncHttpError("Tarik progres cloud", rCode, rBody)
+            // Keyset-paged pull (see PullPagination).
+            var pageError: Pair<Int, String>? = null
+            val rows = PullPagination.collect(
+                idOf = { row -> row?.optLong("id", -1L) ?: -1L }
+            ) { afterId, limit ->
+                val (code, body) = requestJson(
+                    method = "GET",
+                    url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid" +
+                        "&select=id,item_type,item_id,current_chapter,total_chapters,last_read_at,updated_at" +
+                        "&order=id.asc&limit=$limit" +
+                        (afterId?.let { "&id=gt.$it" } ?: ""),
+                    bearer = token
+                )
+                if (code !in 200..299) {
+                    pageError = code to body
+                    null
+                } else {
+                    val arr = JSONArray(body)
+                    // Keep nulls: page size must reflect the server
+                    // row count, not the parseable subset.
+                    (0 until arr.length()).map { arr.optJSONObject(it) }
+                }
+            }
+            if (rows == null) {
+                val error = pageError
+                if (error != null) {
+                    recordSyncHttpError("Tarik progres cloud", error.first, error.second)
+                } else {
+                    recordSyncException(
+                        "Tarik progres cloud",
+                        IllegalStateException(
+                            "Progres cloud melebihi batas ${PullPagination.MAX_ROWS} baris"
+                        )
+                    )
+                }
                 return false
             }
 
@@ -2395,9 +2540,8 @@ object SupabaseSync {
             val comicProgress = mutableListOf<GuestStorage.ComicProgressEntry>()
             val progSnap = StringBuilder()
 
-            val arr = JSONArray(rBody)
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
+            for (row in rows) {
+                val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
                 val itemId = obj.optString("item_id", "")
                 val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)
