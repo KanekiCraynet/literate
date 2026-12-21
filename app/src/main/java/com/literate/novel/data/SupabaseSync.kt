@@ -269,7 +269,7 @@ internal fun mergeNovelProgress(
  * late must not clear the newer write's marker.
  */
 internal class PendingProgressWrites {
-    data class Entry(val generation: Long, val deleted: Boolean)
+    data class Entry(val generation: Long, val deleted: Boolean, val failed: Boolean = false)
 
     private val entries = HashMap<String, Entry>()
 
@@ -298,11 +298,22 @@ internal class PendingProgressWrites {
     @Synchronized
     fun clear() = entries.clear()
 
-    /** Drop delete markers only; in-flight pushes keep theirs. */
+    /** A delete that finished with failure: marker stays, but is
+     * now abandonable via clearFailedDeletes. */
     @Synchronized
-    fun clearDeletes(): Int {
+    fun markDeleteFailed(key: String, generation: Long) {
+        val entry = entries[key] ?: return
+        if (entry.generation == generation && entry.deleted) {
+            entries[key] = entry.copy(failed = true)
+        }
+    }
+
+    /** Drop failed-delete markers only; running deletes and
+     * in-flight pushes keep theirs. */
+    @Synchronized
+    fun clearFailedDeletes(): Int {
         val before = entries.size
-        entries.entries.removeAll { it.value.deleted }
+        entries.entries.removeAll { it.value.deleted && it.value.failed }
         return before - entries.size
     }
 }
@@ -360,7 +371,7 @@ object SupabaseSync {
         // retry left to land the delete (Greptile PR #94). The
         // cloud row may then reappear locally, which is the honest
         // outcome of abandoning the delete.
-        if (pendingProgress.clearDeletes() > 0) lastProgressSnapshot = ""
+        if (pendingProgress.clearFailedDeletes() > 0) lastProgressSnapshot = ""
         lastSyncError = syncErrors.clear()
     }
 
@@ -1927,8 +1938,18 @@ object SupabaseSync {
                 // marker so pulls do not resurrect the progress
                 // meanwhile. A newer local write (push) or the
                 // retry's own marker replaces it.
-                if (deleted && pendingProgress.clearIfCurrent(key, generation)) {
-                    lastProgressSnapshot = ""
+                if (deleted) {
+                    if (pendingProgress.clearIfCurrent(key, generation)) {
+                        lastProgressSnapshot = ""
+                    }
+                } else if (!failedWrites.isCurrent(key, generation)) {
+                    // Dismissed while running: no retry stands, so
+                    // the marker must not block pulls forever.
+                    if (pendingProgress.clearIfCurrent(key, generation)) {
+                        lastProgressSnapshot = ""
+                    }
+                } else {
+                    pendingProgress.markDeleteFailed(key, generation)
                 }
                 pausePollingForProgressWrite()
             }

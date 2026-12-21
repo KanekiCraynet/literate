@@ -125,10 +125,15 @@ class SyncProgressMergeTest {
         assertEquals(setOf("a"), pending.idsFor("comic", deleted = false))
         assertTrue(pending.clearIfCurrent("progress:comic:a", generation = 4L))
         assertTrue(pending.idsFor("comic", deleted = false).isEmpty())
-        // Dismissing sync errors abandons failed deletes: delete
-        // markers drop, in-flight push markers stay.
+        // Dismissing sync errors abandons failed deletes only:
+        // a still-running delete keeps its marker (a pull must not
+        // restore the row before the DELETE commits), and in-flight
+        // push markers stay.
         pending.mark("progress:comic:z", generation = 5L, deleted = false)
-        assertEquals(1, pending.clearDeletes())
+        assertEquals(0, pending.clearFailedDeletes())
+        assertEquals(setOf("b"), pending.idsFor("comic", deleted = true))
+        pending.markDeleteFailed("progress:comic:b", generation = 2L)
+        assertEquals(1, pending.clearFailedDeletes())
         assertTrue(pending.idsFor("comic", deleted = true).isEmpty())
         assertEquals(setOf("z"), pending.idsFor("comic", deleted = false))
         pending.clear()
