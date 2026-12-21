@@ -145,6 +145,14 @@ class AdultCachePurgeTest {
     @Test
     fun `adult download locked while gate locked, kept for unlock`() {
         // Real downloaded chapter on disk: manifest + valid page.
+        // downloadsRoot is set once per process and may point at
+        // another test sandbox; pin it to this context.
+        DownloadManager.javaClass.getDeclaredField("downloadsRoot")
+            .apply { isAccessible = true }
+            .set(
+                DownloadManager,
+                File(context.filesDir, "literate_downloads")
+            )
         val chapterDir = File(
             context.filesDir,
             "literate_downloads/comics/nh_123/nh_ch_123"
