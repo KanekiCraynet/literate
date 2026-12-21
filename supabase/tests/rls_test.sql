@@ -257,7 +257,12 @@ update public.profiles set birth_date = '2000-01-15'
  where user_id = '22222222-2222-2222-2222-222222222222';
 
 do $$
+declare
+  expected_verified_at timestamptz;
 begin
+  select age_verified_at into expected_verified_at
+    from public.profiles
+   where user_id = '22222222-2222-2222-2222-222222222222';
   if (select age_verified_at from public.profiles
        where user_id = '22222222-2222-2222-2222-222222222222') is null then
     raise exception 'age_verified_at not stamped on first birth_date set';
@@ -299,13 +304,21 @@ begin
   exception when insufficient_privilege then
     null;
   end;
-  -- Forging age_verified_at does not stick.
+  -- Forging age_verified_at (past or future) does not stick: the
+  -- lock's exact timestamp is restored every time.
   update public.profiles set age_verified_at = now() - interval '10 years'
    where user_id = '22222222-2222-2222-2222-222222222222';
   if (select age_verified_at from public.profiles
        where user_id = '22222222-2222-2222-2222-222222222222')
-     < now() - interval '1 day' then
-    raise exception 'forged age_verified_at survived';
+     is distinct from expected_verified_at then
+    raise exception 'forged past age_verified_at survived';
+  end if;
+  update public.profiles set age_verified_at = now() + interval '10 years'
+   where user_id = '22222222-2222-2222-2222-222222222222';
+  if (select age_verified_at from public.profiles
+       where user_id = '22222222-2222-2222-2222-222222222222')
+     is distinct from expected_verified_at then
+    raise exception 'forged future age_verified_at survived';
   end if;
   -- Ordinary profile edits still work with the lock in place.
   update public.profiles set bio = 'still editable'

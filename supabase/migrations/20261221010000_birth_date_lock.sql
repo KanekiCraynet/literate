@@ -36,6 +36,13 @@ revoke all on public.birth_date_locks from public, anon, authenticated;
 grant select, insert, update, delete on public.birth_date_locks
   to service_role;
 
+-- Block profile writes for the rest of this transaction (the migrate
+-- workflow applies each file --single-transaction): without it, a
+-- birth_date first set after the backfill snapshot but before the new
+-- trigger lands would get no lock row. SHARE ROW EXCLUSIVE blocks
+-- insert/update/delete while reads continue.
+lock table public.profiles in share row exclusive mode;
+
 -- Backfill locks for birth dates already set before this migration.
 insert into public.birth_date_locks (user_id, birth_date, locked_at)
 select user_id, birth_date, coalesce(age_verified_at, now())
@@ -76,7 +83,23 @@ begin
     from public.birth_date_locks
    where user_id = new.user_id;
 
-  if found then
+  if not found and tg_op = 'UPDATE' and old.birth_date is not null then
+    -- A dated profile with no lock row (set before this migration in a
+    -- window the backfill could not see): the existing value is the
+    -- lock, never a free first set.
+    insert into public.birth_date_locks (user_id, birth_date, locked_at)
+    values (new.user_id, old.birth_date,
+            coalesce(old.age_verified_at, now()))
+    on conflict (user_id) do nothing
+    returning * into locked;
+    if locked.user_id is null then
+      select * into locked
+        from public.birth_date_locks
+       where user_id = new.user_id;
+    end if;
+  end if;
+
+  if locked.user_id is not null then
     if new.birth_date is null and tg_op = 'INSERT' then
       -- Re-provisioning a deleted profile restores the locked value.
       new.birth_date := locked.birth_date;
