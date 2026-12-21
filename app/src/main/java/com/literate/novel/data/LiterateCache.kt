@@ -472,7 +472,17 @@ object LiterateCache {
         clearAll()
     }
 
+    /**
+     * Test seam: when set, clearAll runs this before deleting
+     * anything, so a test can hold the async purge open and
+     * prove adult reads are blocked while files still exist.
+     * Always null in production.
+     */
+    @Volatile
+    internal var clearAllBarrierForTest: (() -> Unit)? = null
+
     fun clearAll() {
+        clearAllBarrierForTest?.invoke()
         ramImages.evictAll()
         coverUrlMap.clear()
         try {

@@ -155,40 +155,59 @@ class AdultCachePurgeTest {
     @Test
     fun `adult reads stop as soon as purge starts`() {
         putApiUntilPresent("nhentai_detail_readblock")
+        val coverKey = "https://t1.nhentai.net/cover.jpg"
         LiterateCache.putBitmap(
-            "https://t1.nhentai.net/cover.jpg",
+            coverKey,
             Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         )
-        // Async purge: files may still exist when this returns,
-        // but adult reads must already be blocked.
-        LiterateCache.purgeForGateLock()
-        assertNull(
+        LiterateCache.putCachedCoverUrl("nh_123", coverKey)
+        // Seeded entries are readable before the purge, and the
+        // bitmap reached disk (its write is async).
+        assertEquals(
+            "{}",
             LiterateCache.getCachedApiResponse(
                 "nhentai_detail_readblock"
             )
         )
-        assertNull(
-            LiterateCache.getBitmapFromRam(
-                "https://t1.nhentai.net/cover.jpg"
-            )
-        )
-        assertNull(
-            LiterateCache.getBitmapFromDisk(
-                "https://t1.nhentai.net/cover.jpg"
-            )
-        )
-        // Non-adult reads are unaffected by the block itself
-        // (the purge deletes the whole disposable cache, so
-        // re-put and read back).
+        assertTrue(LiterateCache.getBitmapFromRam(coverKey) != null)
         val deadline = System.currentTimeMillis() + 5_000
-        var served: String? = null
+        var onDisk = false
         while (System.currentTimeMillis() < deadline) {
-            LiterateCache.putCachedApiResponse("ky_readblock", "{}")
-            served = LiterateCache.getCachedApiResponse("ky_readblock")
-            if (served == "{}") break
+            // Fresh RAM eviction would hide a missing disk copy;
+            // the file existing is what the guard must cover.
+            onDisk = cacheFiles().size >= 2
+            if (onDisk) break
             Thread.sleep(50)
         }
-        assertEquals("{}", served)
+        assertTrue("seeded cache files on disk", onDisk)
+        assertEquals(coverKey, LiterateCache.getCachedCoverUrl("nh_123"))
+
+        // Hold the async deletion open: reads must already be
+        // blocked while every file still exists.
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        LiterateCache.clearAllBarrierForTest = {
+            entered.countDown()
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        try {
+            LiterateCache.purgeForGateLock()
+            assertTrue(
+                entered.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            )
+            assertTrue(cacheFiles().isNotEmpty())
+            assertNull(
+                LiterateCache.getCachedApiResponse(
+                    "nhentai_detail_readblock"
+                )
+            )
+            assertNull(LiterateCache.getBitmapFromRam(coverKey))
+            assertNull(LiterateCache.getBitmapFromDisk(coverKey))
+            assertNull(LiterateCache.getCachedCoverUrl("nh_123"))
+        } finally {
+            release.countDown()
+            LiterateCache.clearAllBarrierForTest = null
+        }
         LiterateCache.onGateUnlocked()
     }
 
