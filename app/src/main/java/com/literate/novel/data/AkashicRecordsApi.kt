@@ -32,15 +32,18 @@ object AkashicRecordsApi {
     // Error pages / truncated JSON used to be stored raw and then
     // served forever through the allowExpired fallback.
     internal fun isWpPostJson(raw: String): Boolean =
-        runCatching { JSONObject(raw).optString("content", "").isNotBlank() }
-            .getOrDefault(false)
+        runCatching {
+            val obj = JSONObject(raw)
+            !ProviderPayload.hasErrorEnvelope(obj) &&
+                obj.optString("content", "").isNotBlank()
+        }.getOrDefault(false)
 
     internal fun isWpListJson(raw: String): Boolean =
-        runCatching { JSONObject(raw).optJSONArray("posts") != null }
-            .getOrDefault(false)
+        ProviderPayload.isJsonArrayField(raw, "posts")
 
     internal fun isDarkTranslationHtml(raw: String): Boolean =
-        raw.contains("class=\"entry-content")
+        raw.contains("class=\"entry-content") &&
+            !ProviderPayload.isErrorPage(raw)
 
     private fun httpGetJson(url: String, allowedHosts: Set<String> = WP_API_HOSTS): String? {
         if (!isAllowedHost(url, allowedHosts)) return null
