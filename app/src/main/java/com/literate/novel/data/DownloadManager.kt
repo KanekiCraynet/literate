@@ -207,11 +207,9 @@ object DownloadManager {
                             ?.forEach { export("novels/${novelDir.name}/${it.name}", it) }
                     }
                 File(root, "comics").listFiles()?.filter { it.isDirectory }
-                    // Locked gate: adult downloads are not copied
-                    // out to the user's folder either.
-                    ?.filter {
-                        !adultDownloadLocked(it.name, AgeGate.isAdult())
-                    }
+                    // Adult downloads are never copied out to
+                    // the user's folder (see adultExportBlocked).
+                    ?.filter { !AgeGate.isAdultItem(it.name) }
                     ?.forEach { comicDir ->
                         comicDir.listFiles()
                             ?.filter { it.isDirectory && !isTempChapterDirName(it.name) }
@@ -255,22 +253,24 @@ object DownloadManager {
      * the real bytes (see [SafExport]).
      */
     /**
-     * Adult export gate at the shared boundary: checked per
-     * file, so a logout mid-retry (or mid-download) stops adult
-     * pages copying out to a folder outside the age gate, even
-     * for directories accepted before the lock.
+     * Adult downloads never export to the user's SAF folder,
+     * locked or unlocked. A copy in a user folder sits outside
+     * the age gate: after logout/lock it stayed readable in any
+     * file manager while the internal copy was access-locked
+     * (21 Dec 2026 re-check). Adult chapters live only in
+     * internal storage, where the gate controls access; the
+     * export retry and the per-file check here share this rule.
+     * Copies exported by older versions cannot be told apart
+     * from the user's own files and are not deleted.
      */
-    internal fun adultExportBlocked(
-        relativePath: String,
-        adultUnlocked: Boolean
-    ): Boolean {
+    internal fun adultExportBlocked(relativePath: String): Boolean {
         val parts = relativePath.split('/')
         return parts.size >= 2 && parts[0] == "comics" &&
-            adultDownloadLocked(parts[1], adultUnlocked)
+            AgeGate.isAdultItem(parts[1])
     }
 
     private fun exportToUserFolder(relativePath: String, source: File): ExportOutcome {
-        if (adultExportBlocked(relativePath, AgeGate.isAdult())) {
+        if (adultExportBlocked(relativePath)) {
             return ExportOutcome.SKIPPED
         }
         val ctx = appContext ?: return ExportOutcome.SKIPPED
@@ -1408,6 +1408,15 @@ object DownloadManager {
                     }
                     if (exportTotal > 0) {
                         reportExport(exportFailed, exportTotal)
+                    } else if (AgeGate.isAdultItem(comicId) &&
+                        exportTreeUri() != null
+                    ) {
+                        // Not silent: the chapter is in the app
+                        // only, by policy, not by a failed copy.
+                        exportError = "Chapter dewasa hanya " +
+                            "tersimpan di aplikasi, tidak disalin " +
+                            "ke folder download, supaya tetap di " +
+                            "dalam gerbang usia."
                     }
                     DownloadOutcome.SUCCESS
                 } finally {

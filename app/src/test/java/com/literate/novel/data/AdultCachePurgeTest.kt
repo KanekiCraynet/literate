@@ -29,6 +29,16 @@ class AdultCachePurgeTest {
         context.getSharedPreferences("literate_age_gate", Context.MODE_PRIVATE)
             .edit().clear().commit()
         AgeGate.init(context)
+        // LiterateCache binds its dirs once per process; another
+        // test class may have bound them to a different sandbox,
+        // while cacheFiles() below reads this context's cacheDir.
+        for (field in listOf(
+            "rootDir", "imagesDir", "apiDir", "coverMapFile"
+        )) {
+            LiterateCache.javaClass.getDeclaredField(field)
+                .apply { isAccessible = true }
+                .set(LiterateCache, null)
+        }
         LiterateCache.init(context)
         LiterateCache.onGateUnlocked()
         DownloadManager.init(context)
@@ -127,32 +137,88 @@ class AdultCachePurgeTest {
     }
 
     @Test
-    fun `adult export blocked per file while locked`() {
+    fun `adult export blocked per file even while unlocked`() {
+        // A SAF copy sits outside the age gate, so adult pages
+        // never export, locked or unlocked.
         assertTrue(
             DownloadManager.adultExportBlocked(
-                "comics/nh_123/nh_ch_123/page_000.jpg", adultUnlocked = false
+                "comics/nh_123/nh_ch_123/page_000.jpg"
             )
         )
         assertTrue(
             DownloadManager.adultExportBlocked(
-                "comics/ms_x/ch-1/page_000.jpg", adultUnlocked = false
+                "comics/ms_x/ch-1/page_000.jpg"
             )
         )
         assertFalse(
             DownloadManager.adultExportBlocked(
-                "comics/nh_123/nh_ch_123/page_000.jpg", adultUnlocked = true
+                "comics/ky_a/ch-1/page_000.jpg"
             )
         )
         assertFalse(
             DownloadManager.adultExportBlocked(
-                "comics/ky_a/ch-1/page_000.jpg", adultUnlocked = false
+                "novels/nf_a/ch_1.txt"
             )
         )
-        assertFalse(
-            DownloadManager.adultExportBlocked(
-                "novels/nf_a/ch_1.txt", adultUnlocked = false
+    }
+
+    @Test
+    fun `adult reads stop as soon as purge starts`() {
+        putApiUntilPresent("nhentai_detail_readblock")
+        val coverKey = "https://t1.nhentai.net/cover.jpg"
+        LiterateCache.putBitmap(
+            coverKey,
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        )
+        LiterateCache.putCachedCoverUrl("nh_123", coverKey)
+        // Seeded entries are readable before the purge, and the
+        // bitmap reached disk (its write is async).
+        assertEquals(
+            "{}",
+            LiterateCache.getCachedApiResponse(
+                "nhentai_detail_readblock"
             )
         )
+        assertTrue(LiterateCache.getBitmapFromRam(coverKey) != null)
+        val deadline = System.currentTimeMillis() + 5_000
+        var onDisk = false
+        while (System.currentTimeMillis() < deadline) {
+            // Fresh RAM eviction would hide a missing disk copy;
+            // the file existing is what the guard must cover.
+            onDisk = cacheFiles().size >= 2
+            if (onDisk) break
+            Thread.sleep(50)
+        }
+        assertTrue("seeded cache files on disk", onDisk)
+        assertEquals(coverKey, LiterateCache.getCachedCoverUrl("nh_123"))
+
+        // Hold the async deletion open: reads must already be
+        // blocked while every file still exists.
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        LiterateCache.clearAllBarrierForTest = {
+            entered.countDown()
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        try {
+            LiterateCache.purgeForGateLock()
+            assertTrue(
+                entered.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            )
+            assertTrue(cacheFiles().isNotEmpty())
+            assertNull(
+                LiterateCache.getCachedApiResponse(
+                    "nhentai_detail_readblock"
+                )
+            )
+            assertNull(LiterateCache.getBitmapFromRam(coverKey))
+            assertNull(LiterateCache.getBitmapFromDisk(coverKey))
+            assertNull(LiterateCache.getCachedCoverUrl("nh_123"))
+        } finally {
+            release.countDown()
+            LiterateCache.clearAllBarrierForTest = null
+        }
+        LiterateCache.onGateUnlocked()
     }
 
     @Test
