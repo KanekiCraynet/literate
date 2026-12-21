@@ -272,7 +272,7 @@ object CrashReporter {
     // query parameters scrubbed above) keep their original shape
     // instead of being rewritten to key=[redacted].
     private val SECRET_PAIR = Regex(
-        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*(?!\[redacted\])(?:(?![,&#][\w-]{0,40}[:=])\S)+"""
+        """(?i)"?([\w-]{0,32}(?:token|secret|password|passwd|api[_-]?key|apikey|authorization))"?\s*[:=]\s*(?!\[redacted\](?:$|[\s,&#;"')\]]))(?:(?![,&#][\w-]{0,40}[:=])\S)+"""
     )
     private val ABSOLUTE_PATH = Regex("""(?:/[\w.@-]{1,64}){2,32}/?""")
     private val LONG_BLOB = Regex("""\b[A-Za-z0-9+/=_-]{48,}\b""")

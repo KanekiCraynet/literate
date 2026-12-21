@@ -265,4 +265,16 @@ class CrashReporterTest {
         assertTrue(clean.contains("1.3.20"))
         assertTrue(clean.contains("12345678"))
     }
+
+    @Test
+    fun `secret value starting with redaction marker is still scrubbed`() {
+        val marker = "[" + "redacted" + "]"
+        val clean = CrashReporter.sanitize("login password=" + marker + "hunter2 retry")
+        assertFalse(clean.contains("hunter2"))
+        assertTrue(clean.contains("password=" + marker))
+        // The exact marker alone (already scrubbed above) is kept.
+        val kept = CrashReporter.sanitize("access_token=" + marker + "&next=/home")
+        assertTrue(kept, kept.contains("access_token=" + marker))
+        assertTrue(kept.contains("next=/home"))
+    }
 }
