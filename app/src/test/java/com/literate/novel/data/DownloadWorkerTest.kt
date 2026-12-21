@@ -208,6 +208,11 @@ class DownloadWorkerTest {
         assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 500"))
         assertEquals(transient, DownloadManager.classifyPageFailure("HTTP 403"))
         assertEquals(transient, DownloadManager.classifyPageFailure(null))
+        // Over-cap page never fits: permanent, no 10 MB re-downloads.
+        assertEquals(
+            permanent,
+            DownloadManager.classifyPageFailure("BODY_TOO_LARGE")
+        )
     }
 
     @Test
@@ -311,6 +316,80 @@ class DownloadWorkerTest {
                 ChapterDownloadWorker.notificationIdFor(b)
         )
         assertTrue(ChapterDownloadWorker.notificationIdFor(a) > 0)
+    }
+
+    @Test
+    fun `notification ids do not collide on 16-bit hash prefix`() {
+        // These UUIDs share the low 16 bits of hashCode: the old
+        // 16-bit mask gave them the same notification id.
+        val a = java.util.UUID(0L, 1L)
+        val b = java.util.UUID(0L, 1L + 65536L)
+        assertEquals(
+            a.hashCode() and 0xFFFF, b.hashCode() and 0xFFFF
+        )
+        assertTrue(
+            ChapterDownloadWorker.notificationIdFor(a) !=
+                ChapterDownloadWorker.notificationIdFor(b)
+        )
+        assertTrue(
+            ChapterDownloadWorker.failureNotificationIdFor(a) !=
+                ChapterDownloadWorker.notificationIdFor(a)
+        )
+        assertTrue(ChapterDownloadWorker.notificationIdFor(a) > 1004)
+    }
+
+    @Test
+    fun `huge title and path enqueue via payload file, input stays small`() =
+        runBlocking {
+            val hugeTitle = "T".repeat(20_000)
+            val hugePath = "/" + "p".repeat(20_000)
+            val chapter = ComicChapter(1, hugeTitle, hugePath)
+            // Used to throw past WorkManager's 10 KB Data cap.
+            assertTrue(
+                DownloadManager.downloadComicChapter("comic-huge", chapter)
+            )
+            val key = DownloadManager.comicWorkKey("comic-huge", hugePath)
+            assertTrue(key.length <= 180)
+            val payload = DownloadWorkPayloadStore.read(context, key)
+            assertEquals(hugeTitle, payload?.title)
+            assertEquals(hugePath, payload?.path)
+            val input = workDataOf(
+                ChapterDownloadWorker.KEY_KIND to
+                    ChapterDownloadWorker.KIND_COMIC,
+                ChapterDownloadWorker.KEY_WORK_KEY to key
+            )
+            assertTrue(input.toByteArray().size < 10_240)
+            DownloadManager.cancelComicDownload("comic-huge", hugePath)
+        }
+
+    @Test
+    fun `worker reads payload file and deletes it on terminal failure`() {
+        val key = DownloadManager.novelWorkKey("novel-payload-xyz", 1)
+        assertTrue(
+            DownloadWorkPayloadStore.write(
+                context, key,
+                DownloadWorkPayload(
+                    kind = ChapterDownloadWorker.KIND_NOVEL,
+                    id = "novel-payload-xyz",
+                    title = "Chapter 1",
+                    number = 1,
+                    postId = null,
+                    externalUrl = null,
+                    path = ""
+                )
+            )
+        )
+        val input = workDataOf(
+            ChapterDownloadWorker.KEY_KIND to
+                ChapterDownloadWorker.KIND_NOVEL,
+            ChapterDownloadWorker.KEY_WORK_KEY to key
+        )
+        val worker = TestListenableWorkerBuilder<ChapterDownloadWorker>(
+            context
+        ).setInputData(input).setRunAttemptCount(0).build()
+        val result = worker.startWork().get()
+        assertTrue(result is ListenableWorker.Result.Failure)
+        assertEquals(null, DownloadWorkPayloadStore.read(context, key))
     }
 
     @Test
