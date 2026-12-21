@@ -234,7 +234,25 @@ object DownloadManager {
      * written under a unique name. The exported name/MIME follow
      * the real bytes (see [SafExport]).
      */
+    /**
+     * Adult export gate at the shared boundary: checked per
+     * file, so a logout mid-retry (or mid-download) stops adult
+     * pages copying out to a folder outside the age gate, even
+     * for directories accepted before the lock.
+     */
+    internal fun adultExportBlocked(
+        relativePath: String,
+        adultUnlocked: Boolean
+    ): Boolean {
+        val parts = relativePath.split('/')
+        return parts.size >= 2 && parts[0] == "comics" &&
+            adultDownloadLocked(parts[1], adultUnlocked)
+    }
+
     private fun exportToUserFolder(relativePath: String, source: File): ExportOutcome {
+        if (adultExportBlocked(relativePath, AgeGate.isAdult())) {
+            return ExportOutcome.SKIPPED
+        }
         val ctx = appContext ?: return ExportOutcome.SKIPPED
         val tree = exportTreeUri() ?: return ExportOutcome.SKIPPED
         return try {

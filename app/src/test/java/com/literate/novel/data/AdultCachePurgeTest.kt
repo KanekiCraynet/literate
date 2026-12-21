@@ -30,6 +30,7 @@ class AdultCachePurgeTest {
             .edit().clear().commit()
         AgeGate.init(context)
         LiterateCache.init(context)
+        LiterateCache.onGateUnlocked()
         DownloadManager.init(context)
     }
 
@@ -86,18 +87,87 @@ class AdultCachePurgeTest {
     }
 
     @Test
+    fun `adult writes after purge are blocked until unlock`() {
+        putApiUntilPresent("nhentai_detail_2")
+        LiterateCache.purgeForGateLockNow()
+        // A request from the adult session finishing now must not
+        // write its response/cover back into the purged cache.
+        LiterateCache.putCachedApiResponse("nhentai_detail_2", "{}")
+        LiterateCache.putCachedApiResponse("sanka_mangasusuku_detail_x", "{}")
+        LiterateCache.putBitmap(
+            "https://t1.nhentai.net/cover.jpg",
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        )
+        assertNull(LiterateCache.getCachedApiResponse("nhentai_detail_2"))
+        assertNull(
+            LiterateCache.getCachedApiResponse("sanka_mangasusuku_detail_x")
+        )
+        assertNull(
+            LiterateCache.getBitmapFromRam("https://t1.nhentai.net/cover.jpg")
+        )
+        // Non-adult writes still work while locked.
+        LiterateCache.putCachedApiResponse("ky_catalog", "{}")
+        assertEquals("{}", LiterateCache.getCachedApiResponse("ky_catalog"))
+        // Unlocking resumes adult writes.
+        LiterateCache.onGateUnlocked()
+        putApiUntilPresent("nhentai_detail_2")
+    }
+
+    @Test
+    fun `adult export blocked per file while locked`() {
+        assertTrue(
+            DownloadManager.adultExportBlocked(
+                "comics/nh_123/nh_ch_123/page_000.jpg", adultUnlocked = false
+            )
+        )
+        assertTrue(
+            DownloadManager.adultExportBlocked(
+                "comics/ms_x/ch-1/page_000.jpg", adultUnlocked = false
+            )
+        )
+        assertFalse(
+            DownloadManager.adultExportBlocked(
+                "comics/nh_123/nh_ch_123/page_000.jpg", adultUnlocked = true
+            )
+        )
+        assertFalse(
+            DownloadManager.adultExportBlocked(
+                "comics/ky_a/ch-1/page_000.jpg", adultUnlocked = false
+            )
+        )
+        assertFalse(
+            DownloadManager.adultExportBlocked(
+                "novels/nf_a/ch_1.txt", adultUnlocked = false
+            )
+        )
+    }
+
+    @Test
     fun `adult download locked while gate locked, kept for unlock`() {
+        // Real downloaded chapter on disk: manifest + valid page.
+        val chapterDir = File(
+            context.filesDir,
+            "literate_downloads/comics/nh_123/nh_ch_123"
+        ).apply { mkdirs() }
+        val png = java.io.ByteArrayOutputStream().also { out ->
+            Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+                .compress(Bitmap.CompressFormat.PNG, 100, out)
+        }.toByteArray()
+        File(chapterDir, "page_000.jpg").writeBytes(png)
+        File(chapterDir, "manifest.json").writeText("[\"page_000.jpg\"]")
         DownloadManager.downloadedComicChapters["nh_123"] = setOf("nh_ch_123")
         DownloadManager.downloadedComicChapters["ky_a"] = setOf("ch-1")
         try {
             // Gate locked (no birth date): adult download invisible
-            // and unservable, non-adult download untouched.
+            // and unservable, non-adult download untouched, files
+            // kept on disk.
             assertFalse(
                 DownloadManager.isComicChapterDownloaded("nh_123", "nh_ch_123")
             )
             assertNull(
                 DownloadManager.getDownloadedComicPages("nh_123", "nh_ch_123")
             )
+            assertTrue(File(chapterDir, "page_000.jpg").isFile)
             assertTrue(
                 DownloadManager.isComicChapterDownloaded("ky_a", "ch-1")
             )
@@ -111,16 +181,21 @@ class AdultCachePurgeTest {
                 DownloadManager.adultDownloadLocked("ky_a", adultUnlocked = false)
             )
 
-            // Unlock: the kept download is reported again.
+            // Unlock: the kept download is reported and served again.
             val c = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
             c.add(Calendar.YEAR, -25)
             assertTrue(AgeGate.setBirthDate(c.timeInMillis))
             assertTrue(
                 DownloadManager.isComicChapterDownloaded("nh_123", "nh_ch_123")
             )
+            val pages =
+                DownloadManager.getDownloadedComicPages("nh_123", "nh_ch_123")
+            assertEquals(1, pages?.size)
+            assertTrue(pages!!.first().endsWith("page_000.jpg"))
         } finally {
             DownloadManager.downloadedComicChapters.remove("nh_123")
             DownloadManager.downloadedComicChapters.remove("ky_a")
+            chapterDir.deleteRecursively()
         }
     }
 }

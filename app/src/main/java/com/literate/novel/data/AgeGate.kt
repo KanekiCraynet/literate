@@ -82,7 +82,8 @@ object AgeGate {
         gateVersion++
         // A server date that locks the gate (underage account)
         // must not keep the previous session's adult caches.
-        if (!isAdult()) purgeAdultCaches()
+        if (isAdult()) LiterateCache.onGateUnlocked()
+        else purgeAdultCaches()
         return true
     }
 
@@ -95,6 +96,7 @@ object AgeGate {
         if (owner.isNotBlank()) return null
         p.edit().putString("birth_date_owner", userId).apply()
         gateVersion++
+        if (isAdult()) LiterateCache.onGateUnlocked()
         return date
     }
 
@@ -128,7 +130,8 @@ object AgeGate {
         )
         prefs()?.edit()?.putString("birth_date", iso)?.putString("birth_date_owner", currentOwnerId())?.apply()
         gateVersion++
-        if (!isAdult()) purgeAdultCaches()
+        if (isAdult()) LiterateCache.onGateUnlocked()
+        else purgeAdultCaches()
         return true
     }
 }

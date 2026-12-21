@@ -14,6 +14,9 @@ import org.json.JSONArray
  * a locked session.
  */
 object CatalogCache {
+    // Serializes store vs purge: an adult catalog store already
+    // in flight at logout must not insert after the purge delete.
+    private val storePurgeMutex = kotlinx.coroutines.sync.Mutex()
     private val purgeScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() +
             kotlinx.coroutines.Dispatchers.IO
@@ -37,7 +40,16 @@ object CatalogCache {
      */
     fun purgeAdultAsync() {
         val dao = dao() ?: return
-        purgeScope.launch { runCatching { purgeAdultFrom(dao) } }
+        purgeScope.launch {
+            runCatching {
+                storePurgeMutex.lock()
+                try {
+                    purgeAdultFrom(dao)
+                } finally {
+                    storePurgeMutex.unlock()
+                }
+            }
+        }
     }
 
     internal suspend fun purgeAdultFrom(dao: CatalogCacheDao) =
@@ -45,7 +57,16 @@ object CatalogCache {
 
     suspend fun store(cacheKey: String, items: List<ComicItem>) {
         val dao = dao() ?: return
-        runCatching { storeTo(dao, cacheKey, items) }
+        runCatching {
+            storePurgeMutex.lock()
+            try {
+                // Adult rows fetched by the previous session are
+                // dropped when the gate has since locked.
+                storeTo(dao, cacheKey, items, AgeGate.isAdult())
+            } finally {
+                storePurgeMutex.unlock()
+            }
+        }
     }
 
     internal suspend fun loadFrom(
@@ -70,12 +91,15 @@ object CatalogCache {
     internal suspend fun storeTo(
         dao: CatalogCacheDao,
         cacheKey: String,
-        items: List<ComicItem>
+        items: List<ComicItem>,
+        adultAllowed: Boolean = true
     ) {
         val now = System.currentTimeMillis()
+        val visible = if (adultAllowed) items
+        else items.filterNot { AgeGate.isAdultItem(it.id) }
         dao.replaceByKey(
             cacheKey,
-            items.take(MAX_ROWS_PER_KEY).mapIndexed { index, item ->
+            visible.take(MAX_ROWS_PER_KEY).mapIndexed { index, item ->
                 CatalogCacheEntity(
                     cacheKey = cacheKey,
                     position = index,

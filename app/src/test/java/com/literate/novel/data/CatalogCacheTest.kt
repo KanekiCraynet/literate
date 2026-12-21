@@ -68,6 +68,20 @@ class CatalogCacheTest {
     }
 
     @Test
+    fun `store while locked drops adult rows from in-flight fetch`() = runBlocking {
+        val dao = dao()
+        CatalogCache.storeTo(
+            dao, "k1",
+            listOf(item("ky_a", "A"), item("ms_x", "X"), item("nh_y", "Y")),
+            adultAllowed = false
+        )
+        assertEquals(
+            listOf("ky_a"),
+            CatalogCache.loadFrom(dao, "k1", adult = true).map { it.id }
+        )
+    }
+
+    @Test
     fun `replace by key drops stale rows, other keys untouched`() = runBlocking {
         val dao = dao()
         CatalogCache.storeTo(dao, "k1", listOf(item("ky_a", "A"), item("ky_b", "B")))
