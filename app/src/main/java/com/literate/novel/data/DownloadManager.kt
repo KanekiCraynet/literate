@@ -81,11 +81,27 @@ object DownloadManager {
     /** Tag on every chapter download work request. */
     internal const val WORK_TAG = "literate_chapter_download"
 
-    internal fun novelWorkKey(novelId: String, chapterNumber: Int): String =
-        "novel_${safeKey(novelId)}_$chapterNumber"
+    /**
+     * Work keys double as unique-work names and tags, so they
+     * must stay small even for a pathological id/path: past the
+     * bound the variable part is hashed. Short keys keep the
+     * readable legacy format, so queued work from before this
+     * change still matches cancel/observer keys.
+     */
+    internal fun novelWorkKey(novelId: String, chapterNumber: Int): String {
+        val plain = "novel_${safeKey(novelId)}_$chapterNumber"
+        return if (plain.length <= MAX_WORK_KEY_LENGTH) plain
+        else "novel_${LiterateCache.sha256Hex(novelId).take(32)}_$chapterNumber"
+    }
 
-    internal fun comicWorkKey(comicId: String, chapterPath: String): String =
-        "comic_${safeKey(comicId)}_${safeKey(chapterPath)}"
+    internal fun comicWorkKey(comicId: String, chapterPath: String): String {
+        val plain = "comic_${safeKey(comicId)}_${safeKey(chapterPath)}"
+        return if (plain.length <= MAX_WORK_KEY_LENGTH) plain
+        else "comic_${safeKey(comicId).take(48)}_" +
+            LiterateCache.sha256Hex(chapterPath).take(32)
+    }
+
+    private const val MAX_WORK_KEY_LENGTH = 180
 
     /**
      * Last SAF export failure, shown in Profil under the download
@@ -387,6 +403,7 @@ object DownloadManager {
         downloadsRoot = root
         dmScope.launch {
             root.mkdirs()
+            DownloadWorkPayloadStore.pruneStale(context.applicationContext)
             scanExistingDownloads()
         }
         observeDownloadWork(context.applicationContext)
@@ -793,20 +810,48 @@ object DownloadManager {
      */
     suspend fun downloadNovelChapter(novelId: String, chapter: ChapterItem): Boolean {
         val key = novelWorkKey(novelId, chapter.number)
+        return enqueueWithPayload(
+            key,
+            DownloadWorkPayload(
+                kind = ChapterDownloadWorker.KIND_NOVEL,
+                id = novelId,
+                title = chapter.title,
+                number = chapter.number,
+                postId = chapter.postId,
+                externalUrl = chapter.externalUrl,
+                path = ""
+            )
+        )
+    }
+
+    /**
+     * Persist the payload to a file, then enqueue work whose
+     * input Data carries only kind + work key (both small and
+     * bounded). A long title/path/URL in input Data used to
+     * throw past WorkManager's 10 KB Data cap and crash.
+     */
+    private suspend fun enqueueWithPayload(
+        key: String,
+        payload: DownloadWorkPayload
+    ): Boolean {
+        val ctx = appContext ?: return false
+        val written = withContext(Dispatchers.IO) {
+            DownloadWorkPayloadStore.write(ctx, key, payload)
+        }
+        if (!written) {
+            withContext(Dispatchers.Main) {
+                downloadError =
+                    "Download gagal dimulai: data chapter tidak bisa disimpan."
+            }
+            return false
+        }
         return enqueueChapterDownload(
             key,
             chapterWorkRequest(
                 key,
                 workDataOf(
-                    ChapterDownloadWorker.KEY_KIND to
-                        ChapterDownloadWorker.KIND_NOVEL,
-                    ChapterDownloadWorker.KEY_ID to novelId,
-                    ChapterDownloadWorker.KEY_TITLE to chapter.title,
-                    ChapterDownloadWorker.KEY_NUMBER to chapter.number,
-                    ChapterDownloadWorker.KEY_POST_ID to
-                        (chapter.postId ?: -1),
-                    ChapterDownloadWorker.KEY_EXTERNAL_URL to
-                        (chapter.externalUrl ?: "")
+                    ChapterDownloadWorker.KEY_KIND to payload.kind,
+                    ChapterDownloadWorker.KEY_WORK_KEY to key
                 )
             )
         )
@@ -998,18 +1043,16 @@ object DownloadManager {
      */
     suspend fun downloadComicChapter(comicId: String, chapter: ComicChapter): Boolean {
         val key = comicWorkKey(comicId, chapter.path)
-        return enqueueChapterDownload(
+        return enqueueWithPayload(
             key,
-            chapterWorkRequest(
-                key,
-                workDataOf(
-                    ChapterDownloadWorker.KEY_KIND to
-                        ChapterDownloadWorker.KIND_COMIC,
-                    ChapterDownloadWorker.KEY_ID to comicId,
-                    ChapterDownloadWorker.KEY_TITLE to chapter.title,
-                    ChapterDownloadWorker.KEY_NUMBER to chapter.number,
-                    ChapterDownloadWorker.KEY_PATH to chapter.path
-                )
+            DownloadWorkPayload(
+                kind = ChapterDownloadWorker.KIND_COMIC,
+                id = comicId,
+                title = chapter.title,
+                number = chapter.number,
+                postId = null,
+                externalUrl = null,
+                path = chapter.path
             )
         )
     }
@@ -1029,7 +1072,10 @@ object DownloadManager {
         lastBytesFailure: String?
     ): DownloadOutcome =
         if (lastBytesFailure == "HTTP 404" ||
-            lastBytesFailure == "HTTP 410"
+            lastBytesFailure == "HTTP 410" ||
+            // A page past the 10 MB cap will never fit it;
+            // retrying re-downloads 10 MB per attempt for nothing.
+            lastBytesFailure == "BODY_TOO_LARGE"
         ) {
             DownloadOutcome.PERMANENT_FAILURE
         } else {

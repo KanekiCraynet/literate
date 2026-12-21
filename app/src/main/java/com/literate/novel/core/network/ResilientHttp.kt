@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
 
-enum class FetchFailure { DNS, PRIVATE_DNS, CAPTIVE_PORTAL, TLS, TIMEOUT, HTTP, BLOCK_PAGE, NETWORK, EMPTY }
+enum class FetchFailure { DNS, PRIVATE_DNS, CAPTIVE_PORTAL, TLS, TIMEOUT, HTTP, BLOCK_PAGE, NETWORK, EMPTY, TOO_LARGE }
 
 data class FetchResult(
     val body: String?,
@@ -47,6 +47,7 @@ data class FetchResult(
         FetchFailure.HTTP -> "Tahap HTTP: $source mengembalikan error $httpCode. Coba lagi nanti."
         FetchFailure.BLOCK_PAGE -> "Tahap HTTP: $source mengembalikan halaman blokir, bukan data. Jaringan mungkin memblokir sumber ini."
         FetchFailure.EMPTY -> "Tahap data: $source menjawab tanpa data chapter."
+        FetchFailure.TOO_LARGE -> "Tahap data: respons $source melebihi batas ukuran, jadi tidak diulang."
         else -> "Tahap jaringan ke $source gagal. Periksa koneksi, lalu coba lagi."
     }
 }
@@ -404,8 +405,78 @@ object ResilientHttp {
             head.contains("access denied") && head.contains("<html")
     }
 
-    /** Retry only transient failures: timeout, network, HTTP 5xx/429. */
-    internal fun withRetry(attempts: Int = 3, block: (Int) -> FetchResult): FetchResult {
+    /** Body past the size cap: retrying only re-downloads it. */
+    internal class BodyTooLargeException : IOException("body too large")
+
+    internal const val MAX_BODY_BYTES = 10L * 1024 * 1024
+
+    /** Longest Retry-After honoured inline; beyond it, no retry. */
+    internal const val MAX_RETRY_AFTER_MS = 30_000L
+
+    /**
+     * Read a response body under the cap. A declared
+     * Content-Length past the cap fails before downloading;
+     * a lying/absent one is cut while streaming.
+     */
+    internal fun readBodyCapped(
+        body: okhttp3.ResponseBody?,
+        maxBytes: Long = MAX_BODY_BYTES
+    ): ByteArray {
+        if (body == null) return ByteArray(0)
+        if (body.contentLength() > maxBytes) throw BodyTooLargeException()
+        return body.byteStream().use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val n = stream.read(buf)
+                if (n == -1) break
+                total += n
+                if (total > maxBytes) throw BodyTooLargeException()
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    /**
+     * Retry-After as delay millis: delta-seconds or HTTP-date.
+     * Null when absent/unparseable.
+     */
+    internal fun retryAfterMs(
+        header: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long? {
+        val value = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        value.toLongOrNull()?.let { seconds ->
+            return if (seconds < 0) null else seconds * 1000
+        }
+        val dateMs = runCatching {
+            java.text.SimpleDateFormat(
+                "EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US
+            ).parse(value)?.time
+        }.getOrNull() ?: return null
+        return (dateMs - nowMs).coerceAtLeast(0)
+    }
+
+    private fun headersMap(resp: okhttp3.Response): Map<String, String> =
+        resp.headers.toMultimap()
+            .mapKeys { it.key.lowercase() }
+            .mapValues { it.value.firstOrNull().orEmpty() }
+
+    /**
+     * Retry only transient failures: timeout, network, HTTP
+     * 5xx/429. TOO_LARGE never retries (each attempt would
+     * re-download the cap). A 429 waits at least its
+     * Retry-After; past [MAX_RETRY_AFTER_MS] it does not retry
+     * at all instead of hammering sooner than the server asked
+     * or blocking the thread longer.
+     */
+    internal fun withRetry(
+        attempts: Int = 3,
+        sleeper: (Long) -> Unit = { Thread.sleep(it) },
+        block: (Int) -> FetchResult
+    ): FetchResult {
         var last: FetchResult = FetchResult(null, failure = FetchFailure.NETWORK)
         for (i in 0 until attempts) {
             last = block(i)
@@ -414,7 +485,15 @@ object ResilientHttp {
                 last.failure == FetchFailure.NETWORK ||
                 (last.failure == FetchFailure.HTTP && (last.httpCode >= 500 || last.httpCode == 429))
             if (!retryable || i == attempts - 1) return last
-            Thread.sleep(400L shl i)
+            var delayMs = 400L shl i
+            if (last.httpCode == 429) {
+                val retryAfter = retryAfterMs(last.headers["retry-after"])
+                if (retryAfter != null) {
+                    if (retryAfter > MAX_RETRY_AFTER_MS) return last
+                    delayMs = maxOf(delayMs, retryAfter)
+                }
+            }
+            sleeper(delayMs)
         }
         return last
     }
@@ -465,26 +544,27 @@ object ResilientHttp {
                     }
                     return@use
                 }
+                if (resp.code !in 200..299) {
+                    // Error body is never read (a huge 429/5xx
+                    // body must not be downloaded to be discarded);
+                    // headers ride along for Retry-After.
+                    recordFailure(FetchFailure.HTTP, current, resp.code)
+                    return@withRetry FetchResult(
+                        null, resp.code, FetchFailure.HTTP, current,
+                        headersMap(resp)
+                    )
+                }
                 val body = try {
-                    resp.body?.byteStream()?.use { stream ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(16 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n == -1) break
-                            total += n
-                            if (total > 10L * 1024 * 1024) throw IOException("body too large")
-                            out.write(buf, 0, n)
-                        }
-                        out.toString(Charsets.UTF_8.name())
-                    }
+                    readBodyCapped(resp.body)
+                        .toString(Charsets.UTF_8)
+                        .takeIf { it.isNotEmpty() }
+                } catch (e: BodyTooLargeException) {
+                    recordFailure(FetchFailure.TOO_LARGE, current, resp.code)
+                    return@withRetry FetchResult(
+                        null, resp.code, FetchFailure.TOO_LARGE, current
+                    )
                 } catch (e: IOException) {
                     return@withRetry FetchResult(null, resp.code, classify(e), current)
-                }
-                if (resp.code !in 200..299) {
-                    recordFailure(FetchFailure.HTTP, current, resp.code)
-                    return@withRetry FetchResult(null, resp.code, FetchFailure.HTTP, current)
                 }
                 if (body.isNullOrBlank()) {
                     recordFailure(FetchFailure.EMPTY, current)
@@ -494,7 +574,7 @@ object ResilientHttp {
                     recordFailure(FetchFailure.BLOCK_PAGE, current)
                     return@withRetry FetchResult(null, resp.code, FetchFailure.BLOCK_PAGE, current)
                 }
-                return@withRetry FetchResult(body, resp.code, null, current, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
+                return@withRetry FetchResult(body, resp.code, null, current, headersMap(resp))
             }
         }
         @Suppress("UNREACHABLE_CODE")
@@ -528,26 +608,24 @@ object ResilientHttp {
             return FetchResult(null, failure = failure, finalUrl = url)
         }
         return response.use { resp ->
+            if (resp.code !in 200..299) {
+                return@use FetchResult(
+                    null, resp.code, FetchFailure.HTTP, url,
+                    headersMap(resp)
+                )
+            }
             val body = try {
-                resp.body?.byteStream()?.use { stream ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val n = stream.read(buf)
-                        if (n == -1) break
-                        total += n
-                        if (total > 10L * 1024 * 1024) throw IOException("body too large")
-                        out.write(buf, 0, n)
-                    }
-                    out.toString(Charsets.UTF_8.name())
-                }
+                readBodyCapped(resp.body).toString(Charsets.UTF_8)
+                    .takeIf { it.isNotEmpty() }
+            } catch (e: BodyTooLargeException) {
+                return@use FetchResult(
+                    null, resp.code, FetchFailure.TOO_LARGE, url
+                )
             } catch (e: IOException) {
                 return@use FetchResult(null, resp.code, classify(e), url)
             }
-            if (resp.code !in 200..299) FetchResult(null, resp.code, FetchFailure.HTTP, url)
-            else if (body.isNullOrBlank()) FetchResult(null, resp.code, FetchFailure.EMPTY, url)
-            else FetchResult(body, resp.code, null, url, resp.headers.toMultimap().mapKeys { it.key.lowercase() }.mapValues { it.value.firstOrNull().orEmpty() })
+            if (body.isNullOrBlank()) FetchResult(null, resp.code, FetchFailure.EMPTY, url)
+            else FetchResult(body, resp.code, null, url, headersMap(resp))
         }
     }
 
@@ -639,6 +717,10 @@ object ResilientHttp {
         }
         var failure: String? = null
         repeat(2) { attempt ->
+            // Only transient failures earn the second attempt:
+            // a 4xx or an over-cap body would just re-download.
+            var retryable = false
+            var retryDelayMs = 350L
             if (isCancelled()) return BytesResult(null, failure)
             var current = url
             var hops = 0
@@ -662,6 +744,8 @@ object ResilientHttp {
                     failure = "$kind ${e.javaClass.simpleName}"
                     lastBytesFailure = failure
                     recordFailure(kind, current)
+                    retryable = kind == FetchFailure.TIMEOUT ||
+                        kind == FetchFailure.NETWORK
                     break
                 }
                 var redirected = false
@@ -684,32 +768,47 @@ object ResilientHttp {
                         failure = "HTTP ${resp.code}"
                         lastBytesFailure = failure
                         recordFailure(FetchFailure.HTTP, current, resp.code)
+                        retryable = resp.code >= 500 || resp.code == 429
+                        if (resp.code == 429) {
+                            val retryAfter =
+                                retryAfterMs(resp.header("Retry-After"))
+                            if (retryAfter != null) {
+                                if (retryAfter > MAX_RETRY_AFTER_MS) {
+                                    // Do not retry sooner than the
+                                    // server asked, nor block longer.
+                                    retryable = false
+                                } else {
+                                    retryDelayMs =
+                                        maxOf(retryDelayMs, retryAfter)
+                                }
+                            }
+                        }
                         return@use null
                     }
                     try {
-                        resp.body?.byteStream()?.use { stream ->
-                            val out = java.io.ByteArrayOutputStream()
-                            val buf = ByteArray(16 * 1024)
-                            var total = 0L
-                            while (true) {
-                                val n = stream.read(buf)
-                                if (n == -1) break
-                                total += n
-                                if (total > 10L * 1024 * 1024) throw IOException("body too large")
-                                out.write(buf, 0, n)
-                            }
-                            out.toByteArray()
-                        }
+                        readBodyCapped(resp.body)
+                    } catch (e: BodyTooLargeException) {
+                        failure = "BODY_TOO_LARGE"
+                        lastBytesFailure = failure
+                        recordFailure(FetchFailure.TOO_LARGE, current, resp.code)
+                        retryable = false
+                        null
                     } catch (e: IOException) {
                         failure = "NETWORK ${e.javaClass.simpleName}"
                         lastBytesFailure = failure
+                        retryable = true
                         null
                     }
                 }
                 if (bytes != null) return BytesResult(bytes, null)
                 if (!redirected) break
             }
-            if (attempt == 0) Thread.sleep(350)
+            if (attempt == 0) {
+                if (!retryable || isCancelled()) {
+                    return BytesResult(null, failure)
+                }
+                Thread.sleep(retryDelayMs)
+            }
         }
         return BytesResult(null, failure)
     }
