@@ -69,7 +69,9 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/tests/00_auth_stub.sql
           for f in supabase/migrations/*.sql; do
             echo "Applying $f"
-            psql -v ON_ERROR_STOP=1 -f "$f"
+            # Same transactional apply as the DB Migrate workflow;
+            # migrations may LOCK TABLE inside their transaction.
+            psql -v ON_ERROR_STOP=1 --single-transaction -f "$f"
           done
 
       - name: Run RLS test (two users + anon)
