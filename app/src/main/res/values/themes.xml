@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- No android:statusBarColor / navigationBarColor: both are
+         ignored for edge-to-edge windows at targetSdk 35+ (and
+         deprecated in API 35). MainActivity.enableEdgeToEdge sets
+         transparent bars; screens pad with safeDrawing insets. -->
     <style name="Theme.Literate" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#000000</item>
-        <item name="android:navigationBarColor">#111119</item>
         <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

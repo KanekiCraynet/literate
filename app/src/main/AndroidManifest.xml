@@ -3,6 +3,12 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Play policy risk if ever published there: REQUEST_INSTALL_PACKAGES
+         is restricted to apps whose core purpose is installing packages.
+         Kept deliberately: Literate is sideload-distributed and its
+         in-app updater (AppUpdater) installs the signed update APK.
+         Removing it would break self-update; revisit only for a Play
+         build, which would drop the updater instead. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -13,6 +19,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- Downloads/backups in user storage. Modern Android scopes these:
          media images on 13+, legacy storage only up to its last version. -->
+    <!-- Play policy risk if ever published there: READ_MEDIA_IMAGES
+         needs a core photo/media use case; the photo picker is the
+         Play-preferred path. Kept for now (avatar/banner picking);
+         migrating those pickers to PickVisualMedia would let this
+         permission and its runtime request be removed entirely. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -31,9 +42,22 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Literate"
         android:usesCleartextTraffic="false">
+        <!-- screenOrientation=portrait still applies on phones, but
+             Android 16 ignores orientation/resizeable restrictions on
+             large screens (smallest width >= 600dp) at targetSdk 36,
+             so tablets/foldables can rotate. configChanges keeps the
+             single-activity Compose UI (remember-only navigation
+             state) alive across that rotation instead of resetting
+             to Beranda; Compose recomposes for the new size.
+             enableOnBackInvokedCallback: predictive back. All back
+             paths are Compose BackHandler (OnBackPressedDispatcher),
+             no onBackPressed override, so the gesture animates and
+             commits through the same handlers. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:enableOnBackInvokedCallback="true"
             android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:theme="@style/Theme.Literate">

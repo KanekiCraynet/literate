@@ -2,6 +2,8 @@ package com.literate.novel
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -79,6 +81,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge-to-edge (enforced at targetSdk 35+): draw behind the
+        // system bars with transparent bars; every screen pads with
+        // safeDrawing insets (top/bottom bars, drawer, readers) and
+        // the Scaffold content uses WindowInsets.safeDrawing + IME.
+        // Dark style = light icons, matching the always-dark theme.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
 
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
@@ -291,8 +302,7 @@ fun LiterateApp(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
+                        .safeDrawingPadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 16.dp)
                 ) {
@@ -569,12 +579,25 @@ fun LiterateApp(
                 }
             },
             snackbarHost = { SnackbarHost(snackbarHostState) },
+            // Explicit: content insets cover system bars + cutout on
+            // the sides the top/bottom bars do not already pad, and
+            // the full top/bottom when a bar is hidden (sub-screens).
+            contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = BgDark
         ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    // Consume what innerPadding already covers so
+                    // imePadding below only adds the part of the
+                    // keyboard height beyond it, not the full IME
+                    // inset on top of the bottom-bar/nav padding.
+                    .consumeWindowInsets(innerPadding)
+                    // Edge-to-edge windows no longer resize for the
+                    // keyboard; pad content above the IME instead
+                    // (search field/list stay visible while typing).
+                    .imePadding()
                     .background(BgDark)
             ) {
                 com.literate.novel.data.ProfileMusicPlayerHost()

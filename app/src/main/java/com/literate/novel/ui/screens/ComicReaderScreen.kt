@@ -321,6 +321,10 @@ fun ComicReaderScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
+            // Side cutout (landscape large screens) must not cover
+            // pages, including fullscreen where the bars are hidden;
+            // top/bottom insets stay with the bars below.
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
 
         if (!isFullscreen) {

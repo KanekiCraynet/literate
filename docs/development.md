@@ -7,7 +7,7 @@ How to build, test and lint LITERATE locally. CI runs the same commands
 
 - **JDK 21** (Temurin). CI uses Temurin 21 — use the same major
   locally so behaviour matches.
-- **Android SDK** with API level 34. Set `ANDROID_HOME` (or
+- **Android SDK** with API level 36. Set `ANDROID_HOME` (or
   `ANDROID_SDK_ROOT`), or let Android Studio manage it.
 - **Android Studio** (Ladybug or newer) is the easiest way to work on
   the app; the command line below works without it.
