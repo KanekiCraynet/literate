@@ -480,7 +480,10 @@ fun ComicDetailScreen(
         ?: comic.chapters.firstOrNull()?.number
         ?: 1
 
-    LaunchedEffect(comicId) {
+    // gateVersion in the key: unlocking while this detail is
+    // open reloads it (adult detail was refused while locked),
+    // instead of waiting for a re-entry.
+    LaunchedEffect(comicId, com.literate.novel.data.AgeGate.gateVersion) {
         ComicRepository.loadDetailIfNeeded(comicId)
     }
 

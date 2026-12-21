@@ -47,6 +47,22 @@ object LiterateCache {
             MAX_STALE_MS
         }
 
+     * Detail payloads (chapter lists) refresh on the detail TTL,
+     * not the 24h catalog TTL: ComicRepository re-checks detail
+     * after 6h, but the provider cache underneath used to serve
+     * the same 24h-old response, so new chapters stayed hidden
+     * for up to a day (21 Dec 2026 re-check). Every provider
+     * detail cache key carries "_detail_" by convention
+     * (keiyoushi_komiku_detail_*, shinigami_detail_*,
+     * sanka_*_detail_*, mangapill_detail_*, ...), so the TTL
+     * class is decided in this one place instead of plumbing a
+     * parameter through every source in the registry.
+     */
+    internal const val DETAIL_API_TTL_MS = 6L * 60 * 60 * 1000
+
+    internal fun apiTtlMsFor(cacheKey: String): Long =
+        if ("_detail_" in cacheKey) DETAIL_API_TTL_MS else API_TTL_MS
+
     /**
      * Serve decision for one API cache entry of age [ageMs]:
      * fresh within [ttlMs], stale only when [allowExpired] and
@@ -396,7 +412,9 @@ object LiterateCache {
         if (!file.exists()) return null
         val age = System.currentTimeMillis() - file.lastModified()
         if (!apiCacheServable(
-                age, allowExpired, maxStaleMs = maxStaleMsFor(cacheKey)
+                age, allowExpired,
+                ttlMs = apiTtlMsFor(cacheKey),
+                maxStaleMs = maxStaleMsFor(cacheKey)
             )
         ) {
             // Past the stale bound the entry is dead weight that

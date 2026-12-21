@@ -1,6 +1,5 @@
 package com.literate.novel.data
 
-import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -324,6 +323,38 @@ class ProviderPayloadTest {
         assertEquals(
             LiterateCache.MAX_STALE_MS,
             LiterateCache.maxStaleMsFor("stale_provider_probe")
+
+    fun `detail cache keys get the six hour ttl`() {
+        val hour = 60L * 60 * 1000
+        assertEquals(
+            6 * hour,
+            LiterateCache.apiTtlMsFor("keiyoushi_komiku_detail_ky_x")
+        )
+        assertEquals(
+            6 * hour,
+            LiterateCache.apiTtlMsFor("shinigami_detail_abc")
+        )
+        assertEquals(
+            6 * hour,
+            LiterateCache.apiTtlMsFor("sanka_bacakomik_detail_slug")
+        )
+        assertEquals(
+            24 * hour,
+            LiterateCache.apiTtlMsFor("keiyoushi_komiku_catalog")
+        )
+        // A 7h-old detail entry is past fresh; a catalog entry
+        // of the same age is not.
+        assertFalse(
+            LiterateCache.apiCacheServable(
+                7 * hour, false,
+                LiterateCache.apiTtlMsFor("mangapill_detail_x")
+            )
+        )
+        assertTrue(
+            LiterateCache.apiCacheServable(
+                7 * hour, false,
+                LiterateCache.apiTtlMsFor("mangapill_search_x")
+            )
         )
     }
 }
