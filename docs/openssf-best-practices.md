@@ -1,17 +1,16 @@
 # OpenSSF Best Practices badge — status
 
-Honest status as of 22 December 2026: **not yet registered, no badge
-claimed.** The project is not listed on
-[bestpractices.dev](https://www.bestpractices.dev/) (checked via its
-public projects API), and registration requires the repository owner
-to sign in with GitHub and answer the criteria questionnaire — that
-step cannot be done by automation or on the owner's behalf, and a
-badge image must not be added to the README before registration
-exists.
+Status as of 22 December 2026: **passing (100%)**, project
+[18507](https://www.bestpractices.dev/projects/18507) on
+bestpractices.dev, achieved 22 December 2026. The badge is shown in
+the README. Sections: Basics 13/13, Change Control 9/9, Reporting
+8/8, Quality 13/13, Security 16/16, Analysis 8/8.
 
-## Readiness against the passing criteria
+The `no_leaked_credentials` criterion was answered from the owner's
+confirmation (22 December 2026) that the old keystore password in
+early git history has been rotated and is no longer valid.
 
-Evidence already in the repository:
+## Evidence in the repository
 
 | Area | Evidence |
 | --- | --- |
@@ -25,21 +24,17 @@ Evidence already in the repository:
 | Supply chain | Actions pinned to full SHAs (enforced), wrapper validation, Scorecard workflow, binary provenance hashes |
 | Fuzzing | Jazzer targets for the SafeHttps parser, weekly fuzzing run (`docs/fuzzing.md`) |
 
-Known gaps to answer honestly in the questionnaire:
+## Honest gaps that remain (suggested-level, not passing blockers)
 
-- Single maintainer; code review is Greptile plus CI gates, there is
-  no second human approver (branch protection cannot require one
-  without blocking the owner).
-- `androidTest` instrumented tests: none yet.
+- Single maintainer; code review is Greptile/CodeRabbit plus CI
+  gates, there is no second human approver (branch protection
+  cannot require one without blocking the owner).
+- `androidTest` instrumented tests: none yet, so `test_most` is
+  unmet.
+- Warnings are not yet treated as errors (`warnings_strict` unmet)
+  and assertions are not force-enabled in dynamic analysis.
 - Fuzzing covers the pure-JVM security parser, not yet the provider
   HTML/JSON parsers (see `docs/fuzzing.md`).
 
-## Owner step to register
-
-1. Sign in at <https://www.bestpractices.dev/> with the GitHub account
-   that owns this repository.
-2. Add the project URL `https://github.com/KanekiCraynet/literate`.
-3. Answer the passing-level questionnaire using the evidence table
-   above; mark the known gaps as they are.
-4. Once a project ID exists, add the badge to `README.md` with that
-   ID and update this page. Until then, no badge.
+Keep this page and the questionnaire in sync: when a gap closes or
+a practice changes, update both.

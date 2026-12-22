@@ -5,6 +5,7 @@
 [![CI](https://github.com/KanekiCraynet/literate/actions/workflows/ci.yml/badge.svg)](https://github.com/KanekiCraynet/literate/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/KanekiCraynet/literate)](https://github.com/KanekiCraynet/literate/releases/latest)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/KanekiCraynet/literate/badge)](https://securityscorecards.dev/viewer/?uri=github.com/KanekiCraynet/literate)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18507/badge)](https://www.bestpractices.dev/projects/18507)
 
 **LITERATE** is an Android reader for novels, light novels, manga, manhwa, manhua and
 webtoons, built with Kotlin and Jetpack Compose. It aggregates catalogues from many
@@ -40,19 +41,19 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 | --- | --- |
 | Language | Kotlin 2.4.21 |
 | UI | Jetpack Compose (BOM 2024.09.02), Material 3 |
-| Build | Android Gradle Plugin 8.5.2, Gradle 9.5.0, JDK 21, bytecode target 17 |
+| Build | Android Gradle Plugin 8.13.2, Gradle 9.5.0, JDK 21, bytecode target 17 |
 | Concurrency | Kotlin Coroutines 1.8.1 |
 | Backend | Supabase (Auth, Postgres, Storage) over plain HTTPS — no Supabase SDK |
 | Translation | Google ML Kit Translate 17.0.3 |
 | Sign-in | AndroidX Credentials 1.3.0, Google ID 1.1.1, Play Services Auth 21.2.0 |
-| Minimum / target SDK | 24 / 36 (`compileSdk` 36, `applicationId` `com.literate.novel`) |
+| Minimum / target SDK | 24 / 36 (`compileSdk` 37, `applicationId` `com.literate.novel`) |
 
 ## Quick Start
 
 ### Requirements
 
 - JDK 21 (Temurin — the same major CI uses; JDK 17 does not compile this project)
-- Android SDK with API level 36
+- Android SDK with API level 37
 - A Supabase project and a Google OAuth client — only for cloud features; the
   app also works in guest mode without them
 

@@ -34,7 +34,9 @@ security fixes, and modest improvements. Large changes are best discussed first.
 
 ## Verifying your change
 
-The repository has no automated test suite yet. The CI workflow runs
+The repository has an automated unit-test suite (445+ tests under
+`app/src/test`, plus Jazzer fuzz targets for the SafeHttps parser).
+The CI workflow runs
 four parallel jobs — action pin-check, `./gradlew :app:lintDebug`,
 `./gradlew :app:testDebugUnitTest` and `./gradlew :app:assembleDebug` — and
 all four must pass. Run the same commands locally before pushing:
@@ -84,7 +86,7 @@ maintainer; please do not merge your own pull requests.
 
 ## Licence
 
-This repository has no licence file, so contributions are accepted under the
-same terms as the repository itself: all rights reserved by the owner. By
-submitting a pull request you agree that your contribution may be used in the
-project under those terms.
+This project is licensed under the Apache License 2.0 — see
+[LICENSE](LICENSE). By submitting a pull request you agree that your
+contribution is licensed under the same terms. Third-party components
+keep their own licences.
