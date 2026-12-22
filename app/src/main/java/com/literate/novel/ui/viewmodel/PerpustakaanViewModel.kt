@@ -197,6 +197,7 @@ class PerpustakaanViewModel(
         listOf(
             NovelRepository.novels,
             NovelRepository.remoteNovels,
+            NovelRepository.legacyOfflineVersion,
             ComicRepository.comicBookshelves,
             SupabaseSync.collectionOrderVersion,
             // Logout/login/unlock must reload even when no

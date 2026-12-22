@@ -929,6 +929,25 @@ object DownloadManager {
         valid
     }
 
+    /** SHA-256 of the saved body, distinguishing URL-free
+     * recovery copies that share a numbered slot over time. */
+    fun downloadedChapterFingerprint(
+        novelId: String,
+        chapterNumber: Int
+    ): String? = synchronized(novelDownloadLock) {
+        val root = downloadsRoot ?: return@synchronized null
+        try {
+            val body = File(
+                root,
+                "novels/${safeKey(baseNovelId(novelId))}/" +
+                    "ch_$chapterNumber.txt"
+            ).readText(Charsets.UTF_8)
+            LiterateCache.sha256Hex(body)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
         activeDownloads[novelWorkKey(novelId, chapterNumber)] == true
 

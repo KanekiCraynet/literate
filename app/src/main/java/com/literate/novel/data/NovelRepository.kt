@@ -17,6 +17,9 @@ object NovelRepository {
 
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
     private val removedLegacyOffline = mutableSetOf<String>()
+    /** Observable bump so library reloads after dismissal. */
+    var legacyOfflineVersion by mutableStateOf(0)
+        private set
     private val savedProgress = mutableMapOf<String, ReadingProgress>()
     private val savedReviewsByNovel = mutableMapOf<String, MutableList<ReviewItem>>()
     val commentsByNovel = mutableStateMapOf<String, List<CommentItem>>()
@@ -650,13 +653,9 @@ object NovelRepository {
                 // Removal is per dismissed copy, not per novel:
                 // a later displaced download must reappear.
                 val visibleDisplaced = displaced.filter { number ->
-                    val shownUrl = if (DownloadManager
-                            .downloadedChapterHashValid(id, number)
-                    ) {
-                        DownloadManager
-                            .downloadedChapterIdentity(id, number)
-                    } else null
-                    "$syntheticId#$number#${shownUrl ?: "legacy"}" !in
+                    val fingerprint = DownloadManager
+                        .downloadedChapterFingerprint(id, number)
+                    "$syntheticId#$number#${fingerprint ?: "legacy"}" !in
                         removedLegacyOffline
                 }.toSet()
                 if (visibleDisplaced.isEmpty()) null else {
@@ -665,18 +664,14 @@ object NovelRepository {
                         title = base.title + " (offline lama)",
                         status = "Offline",
                         chapters = visibleDisplaced.size,
+                        // Offline contract: no URL, so a disk
+                        // miss can never become a provider fetch.
                         chaptersList = visibleDisplaced.sorted().map { number ->
                             ChapterItem(
                                 number = number,
                                 title = "Chapter $number",
-                                // Stale binding: offline contract,
-                                // no URL, body stays readable.
-                                externalUrl = if (DownloadManager
-                                        .downloadedChapterHashValid(id, number)
-                                ) {
-                                    DownloadManager
-                                        .downloadedChapterIdentity(id, number)
-                                } else null
+                                offlineFingerprint = DownloadManager
+                                    .downloadedChapterFingerprint(id, number)
                             )
                         },
                         readingProgress = savedProgress[syntheticId],
@@ -750,7 +745,7 @@ object NovelRepository {
                     ?.forEach { chapter ->
                         removedLegacyOffline +=
                             "$novelId#${chapter.number}#" +
-                            (chapter.externalUrl ?: "legacy")
+                            (chapter.offlineFingerprint ?: "legacy")
                     }
             } else {
                 removedLegacyOffline.removeAll {
@@ -758,6 +753,7 @@ object NovelRepository {
                 }
             }
             GuestStorage.saveRemovedLegacyOffline(removedLegacyOffline)
+            legacyOfflineVersion++
         }
         if (shelf != null) {
             savedBookshelves[novelId] = shelf

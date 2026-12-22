@@ -10,7 +10,9 @@ data class ChapterItem(
     val readTime: String = "",
     val postId: Int? = null,
     val content: String? = null,
-    val externalUrl: String? = null
+    val externalUrl: String? = null,
+    /** Body fingerprint for device-local recovery copies. */
+    val offlineFingerprint: String? = null
 )
 
 @Immutable
