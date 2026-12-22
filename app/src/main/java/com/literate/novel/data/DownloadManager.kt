@@ -866,7 +866,8 @@ object DownloadManager {
         return if (externalUrl.isNullOrBlank()) {
             true // offline path, legacy copies included
         } else {
-            identity == externalUrl
+            identity == externalUrl &&
+                downloadedChapterHashValid(novelId, chapterNumber)
         }
     }
 
@@ -885,6 +886,29 @@ object DownloadManager {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Body still matches the hash bound in its sidecar (or the
+     * sidecar predates hashes). Same validity decision as read. */
+    fun downloadedChapterHashValid(
+        novelId: String,
+        chapterNumber: Int
+    ): Boolean = synchronized(novelDownloadLock) {
+        val root = downloadsRoot ?: return@synchronized false
+        val dir = File(root, "novels/${safeKey(baseNovelId(novelId))}")
+        val boundHash = try {
+            File(dir, "ch_$chapterNumber.url").readText(Charsets.UTF_8)
+                .lineSequence().drop(1).firstOrNull()?.trim()
+        } catch (_: Exception) {
+            null
+        }
+        if (boundHash.isNullOrBlank()) return@synchronized true
+        val body = try {
+            File(dir, "ch_$chapterNumber.txt").readText(Charsets.UTF_8)
+        } catch (_: Exception) {
+            return@synchronized false
+        }
+        boundHash == LiterateCache.sha256Hex(body)
     }
 
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
@@ -927,7 +951,8 @@ object DownloadManager {
                     null
                 }
             }
-            if (!boundHash.isNullOrBlank() &&
+            if (isEnglishNovelId(novelId) &&
+                !boundHash.isNullOrBlank() &&
                 boundHash != LiterateCache.sha256Hex(body)
             ) {
                 // Stale binding: catalog requests reject, offline

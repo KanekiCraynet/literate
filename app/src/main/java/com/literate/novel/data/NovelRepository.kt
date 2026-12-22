@@ -16,6 +16,7 @@ object NovelRepository {
         private set
 
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
+    private val removedLegacyOffline = mutableSetOf<String>()
     private val savedProgress = mutableMapOf<String, ReadingProgress>()
     private val savedReviewsByNovel = mutableMapOf<String, MutableList<ReviewItem>>()
     val commentsByNovel = mutableStateMapOf<String, List<CommentItem>>()
@@ -43,6 +44,7 @@ object NovelRepository {
 
         savedBookshelves.clear()
         savedBookshelves.putAll(GuestStorage.loadBookshelves())
+        removedLegacyOffline.addAll(GuestStorage.loadRemovedLegacyOffline())
 
         savedProgress.clear()
         savedProgress.putAll(GuestStorage.loadReadingProgress())
@@ -616,10 +618,15 @@ object NovelRepository {
                         .downloadedChapterIdentity(id, number)
                     identity == null || base.chaptersList
                         .firstOrNull { it.number == number }
-                        ?.externalUrl != identity
+                        ?.externalUrl != identity ||
+                        !DownloadManager.downloadedChapterHashValid(
+                            id, number
+                        )
                 }.toSet()
-                if (displaced.isEmpty()) null else {
-                    val syntheticId = "legacy_offline__$id"
+                val syntheticId = "legacy_offline__$id"
+                if (displaced.isEmpty() ||
+                    syntheticId in removedLegacyOffline
+                ) null else {
                     base.copy(
                         id = syntheticId,
                         title = base.title + " (offline lama)",
@@ -634,9 +641,11 @@ object NovelRepository {
                             )
                         },
                         readingProgress = savedProgress[syntheticId],
-                        // No default Saved shelf: removing the
-                        // card must stay removed after reload.
+                        // Selectable on first upgrade; explicit
+                        // removal is tracked separately so the
+                        // card does not reappear after reload.
                         bookshelf = savedBookshelves[syntheticId]
+                            ?: BookshelfType.WANT_TO_READ
                     )
                 }
             }
@@ -687,6 +696,14 @@ object NovelRepository {
     }
 
     fun updateBookshelf(novelId: String, shelf: BookshelfType?) {
+        if (novelId.startsWith("legacy_offline__")) {
+            if (shelf == null) {
+                removedLegacyOffline += novelId
+            } else {
+                removedLegacyOffline -= novelId
+            }
+            GuestStorage.saveRemovedLegacyOffline(removedLegacyOffline)
+        }
         if (shelf != null) {
             savedBookshelves[novelId] = shelf
         } else {
