@@ -147,7 +147,7 @@ internal object RueNovelApi : NovelProvider {
             val cats = Regex(
                 "<category>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</category>"
             ).findAll(item).map { htmlText(it.groupValues[1]) }
-                .filter { it.isNotBlank() && it.lowercase() !in genericSlugs }
+                .filter { it.isNotBlank() && it.lowercase().replace(" ", "-") !in genericSlugs }
                 .toList()
             RssItem(title, link, cats)
         }.toList()

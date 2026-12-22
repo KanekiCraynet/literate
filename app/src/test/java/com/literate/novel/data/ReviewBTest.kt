@@ -42,7 +42,7 @@ class ReviewBTest {
         assertFalse(ProviderPayload.isHtml("<html>cf challenge</html>", "chapter-item"))
         assertTrue(
             ProviderPayload.isHtml(
-                """<html><a class="chapter-item">x</a></html>""",
+                """<html><body>${"x".repeat(220)}<a class="chapter-item">x</a></body></html>""",
                 "chapter-item"
             )
         )

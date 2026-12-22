@@ -148,7 +148,7 @@ class NovelProvidersTest {
 
         val content = KakuyomuApi.parseContent(
             """<div class="widget-episodeBody js-episode-body">
-               <p id="p1">本文の段落です。十分な長さがあります。物語はここから始まります。</p>
+               <p id="p1">本文の段落です。十分な長さがあります。物語はここから始まります。主人公は静かに目を開けました。</p>
                <p class="blank"></p><p id="p2">二つ目。</p></div>"""
         )
         assertTrue(content!!.contains("本文"))
