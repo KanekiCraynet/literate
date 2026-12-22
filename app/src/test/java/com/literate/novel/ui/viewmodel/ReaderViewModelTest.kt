@@ -166,7 +166,8 @@ class ReaderViewModelTest {
             logReader = { isError, message ->
                 fake.logs += isError to message
             },
-            readerChanges = { fake.changes }
+            readerChanges = { fake.changes },
+            splitDispatcher = UnconfinedTestDispatcher()
         )
     }
 
@@ -202,14 +203,8 @@ class ReaderViewModelTest {
         val fake = Fake()
         fake.exactNovel = novel()
         val vm = entered(fake, initialChapter = 2)
-        // Split runs on Dispatchers.Default, off the main thread
-        // (ANR fix): wait for it to publish.
-        val deadline = System.currentTimeMillis() + 5_000
-        while (vm.uiState.value.chapterParagraphs.isEmpty() &&
-            System.currentTimeMillis() < deadline
-        ) {
-            Thread.sleep(10)
-        }
+        // Split runs on the injected split dispatcher (Default
+        // in production, unconfined here), off the main thread.
         assertEquals(
             listOf("Isi chapter 2", "Paragraf dua"),
             vm.uiState.value.chapterParagraphs

@@ -16,6 +16,7 @@ import com.literate.novel.data.ReaderScrollPosition
 import com.literate.novel.data.WordReplaceRule
 import com.literate.novel.data.sanitizeUrlForLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
@@ -313,7 +314,11 @@ class ReaderViewModel(
                 DownloadManager.activeDownloads.toMap()
             )
         }.map { }
-    }
+    },
+    // Paragraph split runs here, never on the main thread
+    // (ANR, 22 Dec 2026); tests inject an unconfined dispatcher.
+    private val splitDispatcher: CoroutineDispatcher =
+        Dispatchers.Default
 ) : ViewModel() {
 
     private val _uiState: MutableStateFlow<ReaderUiState>
@@ -539,7 +544,7 @@ class ReaderViewModel(
      */
     private fun publishParagraphs(text: String, generation: Int) {
         val seq = ++paragraphSeq
-        val job = viewModelScope.launch(Dispatchers.Default) {
+        val job = viewModelScope.launch(splitDispatcher) {
             val paragraphs = splitParagraphs(text)
             withContext(Dispatchers.Main) {
                 if (generation == loadGeneration && seq == paragraphSeq &&
@@ -912,7 +917,7 @@ class ReaderViewModel(
                     return@launch
                 }
                 if (!nextText.isNullOrBlank()) {
-                    val nextParas = withContext(Dispatchers.Default) {
+                    val nextParas = withContext(splitDispatcher) {
                         splitParagraphs(nextText).map {
                             if (rules.isEmpty()) it
                             else applyWordReplacements(it, rules)
