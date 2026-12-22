@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.CatalogWindow
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.LiterateIcons
@@ -39,6 +40,7 @@ fun JelajahScreen(
     var selectedStatus by remember { mutableStateOf("Semua") }
     var showFilters by remember { mutableStateOf(initialGenre != "Semua") }
     var isActionLoading by remember { mutableStateOf(false) }
+    var visibleLimit by remember { mutableStateOf(CatalogWindow.PAGE_SIZE) }
     val listState = remember { androidx.compose.foundation.lazy.LazyListState() }
     val scope = rememberCoroutineScope()
 
@@ -55,6 +57,7 @@ fun JelajahScreen(
     )
 
     LaunchedEffect(searchQuery, selectedGenre, selectedStatus) {
+        visibleLimit = CatalogWindow.PAGE_SIZE
         val q = searchQuery.trim()
         if (q.length == 1) return@LaunchedEffect
         if (q.isNotBlank()) delay(180) else delay(100)
@@ -106,7 +109,6 @@ fun JelajahScreen(
                 .filter { it.second >= 60 }
                 .sortedByDescending { it.second }
                 .map { it.first }
-                .take(12)
         } else {
             merged
         }
@@ -338,14 +340,14 @@ fun JelajahScreen(
             } else if (combinedNovels.isEmpty()) {
                 item {
                     Text(
-                        text = "Novel tidak ditemukan.",
+                        text = if (NovelRepository.remoteError) "Gagal memuat katalog. Periksa koneksi lalu coba lagi." else "Novel tidak ditemukan.",
                         color = TextMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 20.dp)
                     )
                 }
             } else {
-                val rows = combinedNovels.chunked(3)
+                val rows = combinedNovels.take(visibleLimit).chunked(3)
                 items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowItems ->
                     Row(
                         modifier = Modifier
@@ -369,7 +371,9 @@ fun JelajahScreen(
 
             item {
                 Spacer(modifier = Modifier.height(8.dp))
-                if (NovelRepository.isLoadingRemote && combinedNovels.isNotEmpty()) {
+                if (NovelRepository.isLoadingRemote && combinedNovels.isNotEmpty() &&
+                    CatalogWindow.needsFetch(visibleLimit, combinedNovels.size)
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -382,13 +386,21 @@ fun JelajahScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                } else if (NovelRepository.hasMoreRemote) {
+                } else if (CatalogWindow.hasMore(
+                        visibleLimit, combinedNovels.size,
+                        NovelRepository.hasMoreRemote
+                    )
+                ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp)
                             .clickable {
-                                scope.launch {
+                                val needsFetch = CatalogWindow.needsFetch(
+                                    visibleLimit, combinedNovels.size
+                                )
+                                visibleLimit = CatalogWindow.next(visibleLimit)
+                                if (needsFetch) scope.launch {
                                     NovelRepository.loadRemoteNovels(
                                         search = searchQuery,
                                         genre = selectedGenre,
@@ -407,7 +419,7 @@ fun JelajahScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Muat Lebih Banyak Novel",
+                                text = "Muat lagi",
                                 color = MintSecondary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold

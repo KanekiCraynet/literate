@@ -275,4 +275,41 @@ class KomikViewModelTest {
             calls
         )
     }
+
+    @Test
+    fun `load more reveals loaded rows before fetching remote`() {
+        val vm = viewModel()
+        dispatcher.scheduler.advanceTimeBy(100)
+        dispatcher.scheduler.runCurrent()
+        calls.clear()
+        val comics = (1..45).map { i ->
+            ComicItem(
+                id = "c$i", title = "C$i", type = ComicType.MANGA,
+                path = "c$i", coverUrl = "", status = "Ongoing",
+                genres = emptyList()
+            )
+        }
+        catalog.value = KomikCatalogSnapshot(
+            comics = comics, hasMoreCatalog = true
+        )
+        dispatcher.scheduler.runCurrent()
+        assertEquals(30, vm.uiState.value.visibleLimit)
+
+        // 45 loaded, 30 visible: reveal only, no network fetch.
+        vm.onLoadMore()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(60, vm.uiState.value.visibleLimit)
+        assertTrue(calls.isEmpty())
+
+        // Window past loaded end: next tap fetches a remote page.
+        vm.onLoadMore()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(90, vm.uiState.value.visibleLimit)
+        assertEquals(1, calls.size)
+        assertFalse(calls.single().reset)
+
+        // Filter change resets the window to the first 30.
+        vm.onGenreSelected("Action")
+        assertEquals(30, vm.uiState.value.visibleLimit)
+    }
 }
