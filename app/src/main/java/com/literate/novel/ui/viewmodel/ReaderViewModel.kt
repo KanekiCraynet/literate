@@ -16,6 +16,9 @@ import com.literate.novel.data.ReaderScrollPosition
 import com.literate.novel.data.WordReplaceRule
 import com.literate.novel.data.sanitizeUrlForLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +94,10 @@ data class ReaderUiState(
     val data: ReaderData,
     val currentChapterNumber: Int,
     val chapterText: String? = null,
+    // Paragraphs split off the main thread by the ViewModel:
+    // splitting the whole growing partial text in composition on
+    // every ML Kit window froze the reader (ANR, 22 Dec 2026).
+    val chapterParagraphs: List<String> = emptyList(),
     val appendedChapters: List<AppendedChapter> = emptyList(),
     val isAppendingNext: Boolean = false,
     val isLoadingContent: Boolean = true,
@@ -307,7 +314,11 @@ class ReaderViewModel(
                 DownloadManager.activeDownloads.toMap()
             )
         }.map { }
-    }
+    },
+    // Paragraph split runs here, never on the main thread
+    // (ANR, 22 Dec 2026); tests inject an unconfined dispatcher.
+    private val splitDispatcher: CoroutineDispatcher =
+        Dispatchers.Default
 ) : ViewModel() {
 
     private val _uiState: MutableStateFlow<ReaderUiState>
@@ -332,6 +343,7 @@ class ReaderViewModel(
     // state already points at the incoming chapter, so the guard
     // cannot read the current chapter text.
     private var paragraphsChapter: Int? = null
+    private var paragraphSeq = 0
     private var savedScroll: ReaderScrollPosition? = null
     // True while the composable still owes this chapter a
     // scroll restore: decided when the chapter becomes
@@ -413,6 +425,7 @@ class ReaderViewModel(
                 currentChapterNumber =
                     initialChapterNumber.coerceAtLeast(1),
                 chapterText = null,
+                chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
                 isAppendingNext = false,
                 isLoadingContent = true,
@@ -477,6 +490,7 @@ class ReaderViewModel(
         _uiState.update { state ->
             state.copy(
                 chapterText = null,
+                chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
                 isAppendingNext = false,
                 // Revisit first frame (before onEntry runs)
@@ -521,6 +535,32 @@ class ReaderViewModel(
         if (_uiState.value.data.novel == null) return
         loadStarted = true
         startLoad()
+    }
+
+
+    /**
+     * Split [text] into paragraphs off the main thread and publish
+     * only if no newer partial/final text superseded it meanwhile.
+     */
+    private fun publishParagraphs(text: String, generation: Int) {
+        val seq = ++paragraphSeq
+        // Parent stays on Main so backgroundJobs bookkeeping and
+        // its completion handler never race Main-thread access;
+        // only the split itself runs on splitDispatcher.
+        val job = viewModelScope.launch {
+            val paragraphs = withContext(splitDispatcher) {
+                splitParagraphs(text)
+            }
+            if (generation == loadGeneration && seq == paragraphSeq &&
+                isActive
+            ) {
+                _uiState.update {
+                    it.copy(chapterParagraphs = paragraphs)
+                }
+            }
+        }
+        backgroundJobs += job
+        job.invokeOnCompletion { backgroundJobs -= job }
     }
 
     /**
@@ -599,9 +639,7 @@ class ReaderViewModel(
                     if (generation == loadGeneration &&
                         !_uiState.value.loadFinished && isActive
                     ) {
-                        if (splitParagraphs(partialText)
-                                .isNotEmpty()
-                        ) {
+                        if (partialText.isNotBlank()) {
                             paragraphsChapter = chapterNumber
                         }
                         _uiState.update {
@@ -611,16 +649,29 @@ class ReaderViewModel(
                                 loadError = false
                             )
                         }
+                        publishParagraphs(partialText, generation)
                     }
                 }
                 if (generation != loadGeneration) return@launch
                 if (!loaded.isNullOrBlank()) {
-                    if (splitParagraphs(loaded).isNotEmpty()) {
+                    if (loaded.isNotBlank()) {
                         paragraphsChapter = chapterNumber
                     }
+                    // Split off Main, then publish text, paragraphs
+                    // and loadFinished together: scroll restore
+                    // keys on loadFinished + paragraph count, and
+                    // an async split after loadFinished let it
+                    // clamp to a stale partial count. Bumping the
+                    // sequence drops any pending partial publish.
+                    ++paragraphSeq
+                    val paragraphs = withContext(splitDispatcher) {
+                        splitParagraphs(loaded)
+                    }
+                    if (generation != loadGeneration) return@launch
                     _uiState.update {
                         it.copy(
                             chapterText = loaded,
+                            chapterParagraphs = paragraphs,
                             loadFinished = true,
                             loadError = false
                         )
@@ -665,6 +716,7 @@ class ReaderViewModel(
                     _uiState.update {
                         it.copy(
                             chapterText = null,
+                            chapterParagraphs = emptyList(),
                             loadFinished = true,
                             loadError = true
                         )
@@ -682,6 +734,7 @@ class ReaderViewModel(
                     _uiState.update {
                         it.copy(
                             chapterText = null,
+                            chapterParagraphs = emptyList(),
                             loadFinished = true,
                             loadError = true
                         )
@@ -726,6 +779,7 @@ class ReaderViewModel(
             it.copy(
                 currentChapterNumber = chapterNumber,
                 chapterText = null,
+                chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
                 isLoadingContent = true,
                 loadFinished = false,
@@ -843,7 +897,7 @@ class ReaderViewModel(
         if (!isActive || state.isLoadingContent ||
             state.isAppendingNext ||
             !state.data.appSettings.autoNextChapterScroll ||
-            splitParagraphs(state.chapterText).isEmpty()
+            state.chapterText.isNullOrBlank()
         ) {
             return
         }
@@ -877,11 +931,12 @@ class ReaderViewModel(
                     return@launch
                 }
                 if (!nextText.isNullOrBlank()) {
-                    val nextParas = splitParagraphs(nextText)
-                        .map {
+                    val nextParas = withContext(splitDispatcher) {
+                        splitParagraphs(nextText).map {
                             if (rules.isEmpty()) it
                             else applyWordReplacements(it, rules)
                         }
+                    }
                     if (nextParas.isNotEmpty()) {
                         _uiState.update { current ->
                             if (current.appendedChapters.any {

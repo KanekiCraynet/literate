@@ -166,7 +166,8 @@ class ReaderViewModelTest {
             logReader = { isError, message ->
                 fake.logs += isError to message
             },
-            readerChanges = { fake.changes }
+            readerChanges = { fake.changes },
+            splitDispatcher = UnconfinedTestDispatcher()
         )
     }
 
@@ -195,6 +196,19 @@ class ReaderViewModelTest {
         assertEquals(listOf(Triple("a", 2, false)), fake.progress)
         assertEquals("Chapter 2", state.translatedChapterTitle)
         assertTrue(fake.translateCalls.isEmpty())
+    }
+
+    @Test
+    fun paragraphsArePublishedPreSplit() {
+        val fake = Fake()
+        fake.exactNovel = novel()
+        val vm = entered(fake, initialChapter = 2)
+        // Split runs on the injected split dispatcher (Default
+        // in production, unconfined here), off the main thread.
+        assertEquals(
+            listOf("Isi chapter 2", "Paragraf dua"),
+            vm.uiState.value.chapterParagraphs
+        )
     }
 
     @Test

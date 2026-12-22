@@ -83,7 +83,7 @@ object ComicRepository {
             GuestStorage.saveBookmarkedComicMeta(comic)
         }
         comicBookshelves = next
-        GuestStorage.saveComicBookshelves(next)
+        GuestStorage.saveComicBookshelves(next, durable = shelf == null)
         SupabaseSync.pushCollectionItem("comic", comic.id, comic.title, comic.coverUrl, shelf)
     }
 

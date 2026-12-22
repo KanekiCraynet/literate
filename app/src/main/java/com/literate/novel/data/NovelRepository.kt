@@ -626,7 +626,7 @@ object NovelRepository {
 
     fun removeNovelProgress(novelId: String) {
         savedProgress.remove(novelId)
-        GuestStorage.saveReadingProgress(savedProgress)
+        GuestStorage.saveReadingProgress(savedProgress, durable = true)
         val updater: (Novel) -> Novel = { n ->
             if (n.id == novelId) n.copy(readingProgress = null) else n
         }
@@ -641,10 +641,14 @@ object NovelRepository {
         } else {
             savedBookshelves.remove(novelId)
             savedProgress.remove(novelId)
-            GuestStorage.saveReadingProgress(savedProgress)
+            GuestStorage.saveReadingProgress(
+                savedProgress, durable = true
+            )
             SupabaseSync.deleteReadingProgress("novel", novelId)
         }
-        GuestStorage.saveBookshelves(savedBookshelves)
+        GuestStorage.saveBookshelves(
+            savedBookshelves, durable = shelf == null
+        )
 
         val inLocal = novels.any { it.id == novelId }
         if (inLocal) {

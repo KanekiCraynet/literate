@@ -200,6 +200,11 @@ object GuestStorage {
     // generation check and then publish over a concurrent save/clear.
     private val cacheLock = Any()
 
+    // Serializes generation check + JSON commit on the writer with
+    // the logout clear's generation bump + removal commit, so an
+    // admitted save cannot restore JSON after logout removed it.
+    private val commitLock = Any()
+
     // Room is the read source for progress/bookshelves; these caches
     // hold the hydrated Room state for the synchronous load APIs.
     // Null until hydration lands, when loads fall back to the legacy
@@ -283,16 +288,24 @@ object GuestStorage {
         val genProgress = progressGen.get()
         val genNovel = novelShelfGen.get()
         val genComic = comicShelfGen.get()
-        val dirtyShelfGenAtStart = mapOf(
-            "novel" to p.getLong("room_bookshelves_dirty_gen_novel", 0L),
-            "comic" to p.getLong("room_bookshelves_dirty_gen_comic", 0L)
-        )
-        val jsonProgress = loadReadingProgressJson()
-        val jsonNovels = loadShelfMap("bookshelves_json")
-        val jsonComics = loadShelfMap("comic_bookshelves_json")
         roomScope.launch {
           roomMutex.withLock {
             try {
+                // Read JSON inside the queued block, after earlier
+                // queued saves commit: a snapshot captured before
+                // queuing could roll a retry hydration back over a
+                // save that persisted while this task waited.
+                val dirtyShelfGenAtStart = mapOf(
+                    "novel" to p.getLong(
+                        "room_bookshelves_dirty_gen_novel", 0L
+                    ),
+                    "comic" to p.getLong(
+                        "room_bookshelves_dirty_gen_comic", 0L
+                    )
+                )
+                val jsonProgress = loadReadingProgressJson()
+                val jsonNovels = loadShelfMap("bookshelves_json")
+                val jsonComics = loadShelfMap("comic_bookshelves_json")
                 val db = LiterateDatabase.get(ctx)
                 val legacy = !p.getBoolean("room_read_source_v1", false)
 
@@ -413,29 +426,35 @@ object GuestStorage {
     }
 
     private fun mirrorProgress(map: Map<String, ReadingProgress>, gen: Int) {
-        val ctx = appContext ?: return
         val snapshot = map.toMap()
         roomScope.launch {
-          roomMutex.withLock {
-            try {
-                mirrorProgressToRoom(
-                    LiterateDatabase.get(ctx).readingProgressDao(), snapshot
-                )
-                // Clear the dirty marker only if no newer save has
-                // claimed it since; that save's mirror clears its own.
-                val p = prefs
-                if (p != null &&
-                    p.getLong("room_progress_dirty_gen", 0L) == gen.toLong()
-                ) {
-                    p.edit().remove("room_progress_dirty_gen").apply()
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Dirty marker was committed before queueing; the next
-                // hydration reconciles from JSON.
+            roomMutex.withLock { mirrorProgressLocked(snapshot, gen) }
+        }
+    }
+
+    /** Caller holds [roomMutex] on the serial writer thread. */
+    private suspend fun mirrorProgressLocked(
+        snapshot: Map<String, ReadingProgress>,
+        gen: Int
+    ) {
+        val ctx = appContext ?: return
+        try {
+            mirrorProgressToRoom(
+                LiterateDatabase.get(ctx).readingProgressDao(), snapshot
+            )
+            // Clear the dirty marker only if no newer save has
+            // claimed it since; that save's mirror clears its own.
+            val p = prefs
+            if (p != null &&
+                p.getLong("room_progress_dirty_gen", 0L) == gen.toLong()
+            ) {
+                p.edit().remove("room_progress_dirty_gen").apply()
             }
-          }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Dirty marker was committed before queueing; the next
+            // hydration reconciles from JSON.
         }
     }
 
@@ -473,26 +492,35 @@ object GuestStorage {
         map: Map<String, BookshelfType>,
         gen: Int
     ) {
-        val ctx = appContext ?: return
         val snapshot = map.toMap()
-        val dirtyGenKey = "room_bookshelves_dirty_gen_$itemType"
         roomScope.launch {
-          roomMutex.withLock {
-            try {
-                mirrorBookshelvesToRoom(
-                    LiterateDatabase.get(ctx).bookshelfDao(), itemType, snapshot
-                )
-                val p = prefs
-                if (p != null && p.getLong(dirtyGenKey, 0L) == gen.toLong()) {
-                    p.edit().remove(dirtyGenKey).apply()
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Dirty marker was committed before queueing; the next
-                // hydration reconciles this type from JSON.
+            roomMutex.withLock {
+                mirrorBookshelvesLocked(itemType, snapshot, gen)
             }
-          }
+        }
+    }
+
+    /** Caller holds [roomMutex] on the serial writer thread. */
+    private suspend fun mirrorBookshelvesLocked(
+        itemType: String,
+        snapshot: Map<String, BookshelfType>,
+        gen: Int
+    ) {
+        val ctx = appContext ?: return
+        val dirtyGenKey = "room_bookshelves_dirty_gen_$itemType"
+        try {
+            mirrorBookshelvesToRoom(
+                LiterateDatabase.get(ctx).bookshelfDao(), itemType, snapshot
+            )
+            val p = prefs
+            if (p != null && p.getLong(dirtyGenKey, 0L) == gen.toLong()) {
+                p.edit().remove(dirtyGenKey).apply()
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Dirty marker was committed before queueing; the next
+            // hydration reconciles this type from JSON.
         }
     }
 
@@ -719,21 +747,27 @@ object GuestStorage {
     // Room mirror is queued: if the process dies in between, the next
     // hydration sees the marker and trusts JSON instead of stale Room
     // rows (which would resurrect cleared shelves).
-    private fun saveShelfMap(
-        key: String,
-        map: Map<String, BookshelfType>,
-        dirtyGenKey: String,
-        gen: Int
-    ) {
-        val p = prefs ?: return
+    private fun serializeShelfMap(
+        map: Map<String, BookshelfType>
+    ): String {
         val obj = JSONObject()
         for ((id, shelf) in map) {
             obj.put(id, shelf.name)
         }
-        p.edit()
-            .putString(key, obj.toString())
-            .putLong(dirtyGenKey, gen.toLong())
-            .commit()
+        return obj.toString()
+    }
+
+    /** Caller holds [commitLock] and has validated [gen]. */
+    private fun commitShelfMap(
+        key: String,
+        json: String,
+        dirtyGenKey: String,
+        gen: Int
+    ) {
+        prefs?.edit()
+            ?.putString(key, json)
+            ?.putLong(dirtyGenKey, gen.toLong())
+            ?.commit()
     }
 
     private fun loadShelfMap(key: String): Map<String, BookshelfType> {
@@ -753,15 +787,63 @@ object GuestStorage {
         return result
     }
 
-    fun saveBookshelves(map: Map<String, BookshelfType>) {
+    fun saveBookshelves(
+        map: Map<String, BookshelfType>,
+        durable: Boolean = false
+    ) {
+        val snapshot = map.toMap()
         val gen = synchronized(cacheLock) {
-            novelShelfCache = map.toMap()
+            novelShelfCache = snapshot
             novelShelfGen.incrementAndGet()
         }
-        saveShelfMap(
-            "bookshelves_json", map, "room_bookshelves_dirty_gen_novel", gen
-        )
-        mirrorBookshelves("novel", map, gen)
+        // JSON serialize + commit + Room mirror run on the serial
+        // writer, never the caller's (main) thread: a synchronous
+        // commit on every progress update froze the reader (ANR,
+        // 22 Dec 2026). Order is preserved: dirty marker commits
+        // with the JSON before the mirror, inside the same queued
+        // job, so process death mid-queue leaves the previous
+        // consistent JSON+Room pair instead of stale Room trusted.
+        // Durable saves (library removal) commit synchronously
+        // before returning, as before the ANR change, so a removal
+        // the UI already showed cannot resurrect after process
+        // death; only their Room mirror stays queued.
+        if (durable) {
+            val json = serializeShelfMap(snapshot)
+            synchronized(commitLock) {
+                if (novelShelfGen.get() == gen) {
+                    commitShelfMap(
+                        "bookshelves_json", json,
+                        "room_bookshelves_dirty_gen_novel", gen
+                    )
+                }
+            }
+            mirrorBookshelves("novel", snapshot, gen)
+            return
+        }
+        roomScope.launch {
+            roomMutex.withLock {
+                val json = serializeShelfMap(snapshot)
+                // Superseded (newer save or logout clear) while
+                // queued: writing now would resurrect stale data
+                // over the clear's synchronous JSON removal. The
+                // check and commit hold commitLock so logout
+                // cannot slip its removal between them.
+                val admitted = synchronized(commitLock) {
+                    if (novelShelfGen.get() != gen) {
+                        false
+                    } else {
+                        commitShelfMap(
+                            "bookshelves_json", json,
+                            "room_bookshelves_dirty_gen_novel", gen
+                        )
+                        true
+                    }
+                }
+                if (admitted) {
+                    mirrorBookshelvesLocked("novel", snapshot, gen)
+                }
+            }
+        }
     }
 
     /** Room-hydrated state once available; legacy JSON before that. */
@@ -769,16 +851,47 @@ object GuestStorage {
         return novelShelfCache ?: loadShelfMap("bookshelves_json")
     }
 
-    fun saveComicBookshelves(map: Map<String, BookshelfType>) {
+    fun saveComicBookshelves(
+        map: Map<String, BookshelfType>,
+        durable: Boolean = false
+    ) {
+        val snapshot = map.toMap()
         val gen = synchronized(cacheLock) {
-            comicShelfCache = map.toMap()
+            comicShelfCache = snapshot
             comicShelfGen.incrementAndGet()
         }
-        saveShelfMap(
-            "comic_bookshelves_json", map,
-            "room_bookshelves_dirty_gen_comic", gen
-        )
-        mirrorBookshelves("comic", map, gen)
+        if (durable) {
+            val json = serializeShelfMap(snapshot)
+            synchronized(commitLock) {
+                if (comicShelfGen.get() == gen) {
+                    commitShelfMap(
+                        "comic_bookshelves_json", json,
+                        "room_bookshelves_dirty_gen_comic", gen
+                    )
+                }
+            }
+            mirrorBookshelves("comic", snapshot, gen)
+            return
+        }
+        roomScope.launch {
+            roomMutex.withLock {
+                val json = serializeShelfMap(snapshot)
+                val admitted = synchronized(commitLock) {
+                    if (comicShelfGen.get() != gen) {
+                        false
+                    } else {
+                        commitShelfMap(
+                            "comic_bookshelves_json", json,
+                            "room_bookshelves_dirty_gen_comic", gen
+                        )
+                        true
+                    }
+                }
+                if (admitted) {
+                    mirrorBookshelvesLocked("comic", snapshot, gen)
+                }
+            }
+        }
     }
 
     fun loadComicBookshelves(): Map<String, BookshelfType> {
@@ -851,31 +964,66 @@ object GuestStorage {
         return list
     }
 
-    fun saveReadingProgress(map: Map<String, ReadingProgress>) {
+    fun saveReadingProgress(
+        map: Map<String, ReadingProgress>,
+        durable: Boolean = false
+    ) {
+        val snapshot = map.toMap()
         val gen = synchronized(cacheLock) {
-            progressCache = map.toMap()
+            progressCache = snapshot
             progressGen.incrementAndGet()
         }
-        val p = prefs ?: return
-        val obj = JSONObject()
-        for ((id, prog) in map) {
-            obj.put(
-                id,
-                JSONObject().apply {
-                    put("currentChapter", prog.currentChapter)
-                    put("totalChapters", prog.totalChapters)
-                    put("lastReadText", prog.lastReadText)
-                    put("updatedAtMs", prog.updatedAtMs)
-                }
-            )
+        // Serialize + commit + mirror on the serial writer, never
+        // the caller's (main) thread (ANR, 22 Dec 2026). The dirty
+        // marker still commits with the JSON before the mirror,
+        // inside the same queued job, so process death mid-queue
+        // leaves the previous consistent JSON+Room pair trusted
+        // instead of stale Room; only the newest progress update
+        // can be lost, like apply(). Durable saves (library
+        // removal) commit synchronously before returning instead.
+        fun serialize(): String {
+            val obj = JSONObject()
+            for ((id, prog) in snapshot) {
+                obj.put(
+                    id,
+                    JSONObject().apply {
+                        put("currentChapter", prog.currentChapter)
+                        put("totalChapters", prog.totalChapters)
+                        put("lastReadText", prog.lastReadText)
+                        put("updatedAtMs", prog.updatedAtMs)
+                    }
+                )
+            }
+            return obj.toString()
         }
-        // Dirty marker commits with the JSON, before the mirror is
-        // queued, so process death cannot leave stale Room trusted.
-        p.edit()
-            .putString("reading_progress_json", obj.toString())
-            .putLong("room_progress_dirty_gen", gen.toLong())
-            .commit()
-        mirrorProgress(map, gen)
+        // Generation check + commit under commitLock, serialized
+        // against the logout clear: an admitted save either
+        // commits before the clear's removal or is superseded.
+        fun commitIfCurrent(json: String): Boolean =
+            synchronized(commitLock) {
+                if (progressGen.get() != gen) {
+                    false
+                } else {
+                    prefs?.edit()
+                        ?.putString("reading_progress_json", json)
+                        ?.putLong("room_progress_dirty_gen", gen.toLong())
+                        ?.commit()
+                    true
+                }
+            }
+        if (durable) {
+            if (commitIfCurrent(serialize())) {
+                mirrorProgress(snapshot, gen)
+            }
+            return
+        }
+        roomScope.launch {
+            roomMutex.withLock {
+                if (commitIfCurrent(serialize())) {
+                    mirrorProgressLocked(snapshot, gen)
+                }
+            }
+        }
     }
 
     /** Room-hydrated state once available; legacy JSON before that. */
@@ -1522,21 +1670,33 @@ object GuestStorage {
         // after logout. Dirty markers commit with the JSON removals:
         // death before the queued Room clears still leaves JSON (now
         // empty) trusted over the previous account's rows.
-        val gens = synchronized(cacheLock) {
-            progressCache = emptyMap()
-            novelShelfCache = emptyMap()
-            comicShelfCache = emptyMap()
-            Triple(
-                progressGen.incrementAndGet(),
-                novelShelfGen.incrementAndGet(),
-                comicShelfGen.incrementAndGet()
-            )
+        // Generation bump + removal commit hold commitLock so a
+        // writer save admitted before the bump commits first and
+        // is then removed, and one admitted after is superseded.
+        val gens = synchronized(commitLock) {
+            val bumped = synchronized(cacheLock) {
+                progressCache = emptyMap()
+                novelShelfCache = emptyMap()
+                comicShelfCache = emptyMap()
+                Triple(
+                    progressGen.incrementAndGet(),
+                    novelShelfGen.incrementAndGet(),
+                    comicShelfGen.incrementAndGet()
+                )
+            }
+            editor
+                .putLong("room_progress_dirty_gen", bumped.first.toLong())
+                .putLong(
+                    "room_bookshelves_dirty_gen_novel",
+                    bumped.second.toLong()
+                )
+                .putLong(
+                    "room_bookshelves_dirty_gen_comic",
+                    bumped.third.toLong()
+                )
+                .commit()
+            bumped
         }
-        editor
-            .putLong("room_progress_dirty_gen", gens.first.toLong())
-            .putLong("room_bookshelves_dirty_gen_novel", gens.second.toLong())
-            .putLong("room_bookshelves_dirty_gen_comic", gens.third.toLong())
-            .commit()
         mirrorProgress(emptyMap(), gens.first)
         mirrorBookshelves("novel", emptyMap(), gens.second)
         mirrorBookshelves("comic", emptyMap(), gens.third)
