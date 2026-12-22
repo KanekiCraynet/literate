@@ -25,6 +25,7 @@ import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.AppUpdateCard
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.SectionHeader
+import com.literate.novel.ui.components.VoxNexusModelCard
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -191,8 +192,10 @@ fun InformasiAkunScreen(
                 }
             )
             Spacer(modifier = Modifier.height(6.dp))
+            VoxNexusModelCard(onShowMessage = onShowMessage)
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Powered by VoxNexus. Modul terjemahan di perangkat yang sedang disiapkan memakai model VoxNexus-MT-0.6B yang tunduk pada VoxNexus MT Community License 1.0 dan Gemma Terms of Use; teks lengkap ada di Bantuan, Tentang Literate, Lisensi VoxNexus & Gemma.",
+                text = "Powered by VoxNexus. Modul terjemahan di perangkat memakai model VoxNexus-MT-0.6B yang tunduk pada VoxNexus MT Community License 1.0 dan Gemma Terms of Use; teks lengkap ada di Bantuan, Tentang Literate, Lisensi VoxNexus & Gemma.",
                 color = TextMuted,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
