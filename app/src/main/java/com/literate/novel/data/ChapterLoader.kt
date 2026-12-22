@@ -37,6 +37,12 @@ internal class ChapterLoader(
     private val appSettings: AppSettings get() = appSettingsProvider()
 
     private val inflightChapterJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
+    // In-flight chapter content by novel+chapter: preload, auto-append
+    // and a direct open of the same chapter share one fetch/parse/
+    // translate instead of duplicating the whole load (ANR audit
+    // 22 Dec 2026: preload and append ran the same chapter twice).
+    private val inflightContentJobs = ConcurrentHashMap<String, Deferred<String?>>()
+    private val inflightContentLock = Any()
     private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
     private val loadedChapterPages = mutableMapOf<String, Int>()
     private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
@@ -200,13 +206,42 @@ internal class ChapterLoader(
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): String? {
+        val key = "$novelId#${chapter.number}"
+        val deferred = synchronized(inflightContentLock) {
+            inflightContentJobs[key]?.takeIf { it.isActive }
+                ?: repoScope.async {
+                    loadChapterContentInternal(novelId, chapter, onPartial)
+                }.also { created ->
+                    inflightContentJobs[key] = created
+                    created.invokeOnCompletion {
+                        inflightContentJobs.remove(key, created)
+                    }
+                }
+        }
+        // Awaiting a shared load: cancelling this caller (leaving the
+        // reader) does not cancel the load other callers still need.
+        // A deduped caller with onPartial receives the final text
+        // instead of partials; the first caller owns the partials.
+        return deferred.await()
+    }
+
+    private suspend fun loadChapterContentInternal(
+        novelId: String,
+        chapter: ChapterItem,
+        onPartial: ((String) -> Unit)? = null
+    ): String? = withContext(Dispatchers.IO) {
+        // Provider fetch + HTML parse + translation never run on the
+        // caller's thread: ReaderViewModel calls from the main
+        // thread, and parsing a large chapter page there froze the
+        // reader (ANR, 22 Dec 2026). onPartial is dispatched to Main
+        // by AutoTranslator itself.
         // Downloaded text wins even for removed providers: what the
         // user already saved stays readable offline.
         DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)
-            ?.let { return it }
-        chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
+            ?.let { return@withContext it }
+        chapter.content?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
-            ?: return null
+            ?: return@withContext null
         if (extUrl.startsWith("scribd://")) {
             val body = withTimeoutOrNull(20000L) {
                 ScribdApi.fetchChapterContent(extUrl)
@@ -215,14 +250,14 @@ internal class ChapterLoader(
                 if (extUrl.startsWith("scribd://888585392/") &&
                     appSettings.autoTranslateId
                 ) {
-                    return AutoTranslator.translateEnToId(
+                    return@withContext AutoTranslator.translateEnToId(
                         body,
                         cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
                     )
                 }
-                return body
+                return@withContext body
             }
-            return null
+            return@withContext null
         }
         // Route by exact allowlisted host, never by substring:
         // "evil.com/?x=kakuyomu.jp" must not dispatch as Kakuyomu.
@@ -230,7 +265,7 @@ internal class ChapterLoader(
         // fetched at all.
         val provider = NovelProviders.byHost(extUrl)
         val isSyosetsu = isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS)
-        if (provider == null && !isSyosetsu) return null
+        if (provider == null && !isSyosetsu) return@withContext null
         val raw = withTimeoutOrNull(30000L) {
             runCatching {
                 if (isSyosetsu) {
@@ -240,10 +275,10 @@ internal class ChapterLoader(
                 }
             }.getOrNull()
         }
-        if (raw.isNullOrBlank()) return null
+        if (raw.isNullOrBlank()) return@withContext null
         val needsTranslation = isSyosetsu || provider?.needsTranslation == true
-        if (!needsTranslation || !appSettings.autoTranslateId) return raw
-        return AutoTranslator.translateEnToId(
+        if (!needsTranslation || !appSettings.autoTranslateId) return@withContext raw
+        return@withContext AutoTranslator.translateEnToId(
             raw,
             cacheKey = "${novelId}_ch${chapter.number}",
             onPartial = onPartial

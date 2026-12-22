@@ -175,12 +175,10 @@ fun ReaderScreen(
     val currentChapter = chapters.getOrNull(currentIndex)
     val isLoadingChaptersForThis = data.isLoadingChapters
 
-    val paragraphs = remember(uiState.chapterText, wordRules) {
-        val raw = uiState.chapterText
-            ?.split(Regex("""\n+"""))
-            ?.map { it.trim() }
-            ?.filter { it.isNotBlank() }
-            ?: emptyList()
+    // Paragraphs arrive pre-split from the ViewModel (split off
+    // the main thread); composition only applies word rules.
+    val paragraphs = remember(uiState.chapterParagraphs, wordRules) {
+        val raw = uiState.chapterParagraphs
         if (wordRules.isEmpty()) raw
         else raw.map { applyWordReplacements(it, wordRules) }
     }

@@ -198,6 +198,25 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun paragraphsArePublishedPreSplit() {
+        val fake = Fake()
+        fake.exactNovel = novel()
+        val vm = entered(fake, initialChapter = 2)
+        // Split runs on Dispatchers.Default, off the main thread
+        // (ANR fix): wait for it to publish.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (vm.uiState.value.chapterParagraphs.isEmpty() &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(
+            listOf("Isi chapter 2", "Paragraf dua"),
+            vm.uiState.value.chapterParagraphs
+        )
+    }
+
+    @Test
     fun progressivePartialTextShowsBeforeFinal() {
         val fake = Fake()
         fake.exactNovel = novel()

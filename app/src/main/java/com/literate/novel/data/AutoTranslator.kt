@@ -471,6 +471,10 @@ object AutoTranslator {
             if (mlCur.isNotEmpty()) mlBatches.add(mlCur.toString())
 
             val out = ArrayList<Translated>(mlBatches.size)
+            // Incremental partial: append only the new window instead
+            // of re-joining the whole chapter on every window
+            // (quadratic copying on long chapters, ANR audit).
+            val partialBuilder = StringBuilder()
             var start = 0
             while (start < mlBatches.size) {
                 val windowSize = if (start == 0) 1 else 3
@@ -494,7 +498,13 @@ object AutoTranslator {
                 }
                 out.addAll(translatedSlice)
                 if (onPartial != null && end < mlBatches.size) {
-                    val partial = out.joinToString("\n\n") { it.text }
+                    for (piece in translatedSlice) {
+                        if (partialBuilder.isNotEmpty()) {
+                            partialBuilder.append("\n\n")
+                        }
+                        partialBuilder.append(piece.text)
+                    }
+                    val partial = partialBuilder.toString()
                     withContext(Dispatchers.Main) {
                         onPartial(partial)
                     }
