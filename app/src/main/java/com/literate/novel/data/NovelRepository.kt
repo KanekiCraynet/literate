@@ -624,15 +624,21 @@ object NovelRepository {
                         )
                 }.toSet()
                 val syntheticId = "legacy_offline__$id"
-                if (displaced.isEmpty() ||
-                    syntheticId in removedLegacyOffline
-                ) null else {
+                // Removal is per dismissed copy, not per novel:
+                // a later displaced download must reappear.
+                val visibleDisplaced = displaced.filter { number ->
+                    val identity = DownloadManager
+                        .downloadedChapterIdentity(id, number)
+                    "$syntheticId#$number#${identity ?: "legacy"}" !in
+                        removedLegacyOffline
+                }.toSet()
+                if (visibleDisplaced.isEmpty()) null else {
                     base.copy(
                         id = syntheticId,
                         title = base.title + " (offline lama)",
                         status = "Offline",
-                        chapters = displaced.size,
-                        chaptersList = displaced.sorted().map { number ->
+                        chapters = visibleDisplaced.size,
+                        chaptersList = visibleDisplaced.sorted().map { number ->
                             ChapterItem(
                                 number = number,
                                 title = "Chapter $number",
@@ -669,12 +675,12 @@ object NovelRepository {
                     releaseYear = 0,
                     synopsis = "Chapter terdownload dari provider lama, " +
                         "tersedia offline.",
+                    // No URL: offline contract reads the saved
+                    // body even if its binding went stale.
                     chaptersList = chapters.sorted().map { number ->
                         ChapterItem(
                             number = number,
-                            title = "Chapter $number",
-                            externalUrl = DownloadManager
-                                .downloadedChapterIdentity(id, number)
+                            title = "Chapter $number"
                         )
                     },
                     readingProgress = savedProgress[id],
@@ -696,11 +702,22 @@ object NovelRepository {
     }
 
     fun updateBookshelf(novelId: String, shelf: BookshelfType?) {
+        // Capture before tombstoning so cloud collection deletion
+        // still resolves the entry.
+        val captured = getNovelById(novelId)
         if (novelId.startsWith("legacy_offline__")) {
             if (shelf == null) {
-                removedLegacyOffline += novelId
+                val baseId = novelId.removePrefix("legacy_offline__")
+                captured?.chaptersList?.forEach { chapter ->
+                    val identity = DownloadManager
+                        .downloadedChapterIdentity(baseId, chapter.number)
+                    removedLegacyOffline +=
+                        "$novelId#${chapter.number}#${identity ?: "legacy"}"
+                }
             } else {
-                removedLegacyOffline -= novelId
+                removedLegacyOffline.removeAll {
+                    it.startsWith("$novelId#")
+                }
             }
             GuestStorage.saveRemovedLegacyOffline(removedLegacyOffline)
         }
@@ -739,7 +756,7 @@ object NovelRepository {
                 remoteNovels = remoteNovels.map { if (it.id == novelId) updated else it }
             }
         }
-        getNovelById(novelId)?.let { n ->
+        (captured ?: getNovelById(novelId))?.let { n ->
             SupabaseSync.pushCollectionItem("novel", novelId, n.title, n.coverUrl, shelf)
         }
         refreshFavoriteGenres()

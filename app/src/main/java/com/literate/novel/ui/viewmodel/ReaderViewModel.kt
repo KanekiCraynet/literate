@@ -725,6 +725,7 @@ class ReaderViewModel(
                             ) +
                             " listSize=${latestChapters.size}"
                     )
+                    ++paragraphSeq
                     _uiState.update {
                         it.copy(
                             chapterText = null,
@@ -743,6 +744,7 @@ class ReaderViewModel(
                         "Reader exception novelId=$novelId: " +
                             "${e.javaClass.simpleName}: ${e.message}"
                     )
+                    ++paragraphSeq
                     _uiState.update {
                         it.copy(
                             chapterText = null,

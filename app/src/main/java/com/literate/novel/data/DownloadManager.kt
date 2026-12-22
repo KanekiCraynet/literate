@@ -849,21 +849,23 @@ object DownloadManager {
         }
     }
 
-    internal fun isEnglishNovelId(novelId: String): Boolean =
-        novelId.startsWith("nv_") || novelId.startsWith("lnt_") ||
-            novelId.startsWith("lnai_")
+    internal fun isEnglishNovelId(novelId: String): Boolean {
+        val base = baseNovelId(novelId)
+        return base.startsWith("nv_") || base.startsWith("lnt_") ||
+            base.startsWith("lnai_")
+    }
 
     fun isNovelChapterDownloaded(
         novelId: String,
         chapterNumber: Int,
         externalUrl: String? = null
-    ): Boolean {
+    ): Boolean = synchronized(novelDownloadLock) {
         if (downloadedNovelChapters[safeKey(baseNovelId(novelId))]
                 ?.contains(chapterNumber) != true
-        ) return false
+        ) return@synchronized false
         if (!isEnglishNovelId(novelId)) return true
         val identity = downloadedChapterIdentity(novelId, chapterNumber)
-        return if (externalUrl.isNullOrBlank()) {
+        if (externalUrl.isNullOrBlank()) {
             true // offline path, legacy copies included
         } else {
             identity == externalUrl &&
