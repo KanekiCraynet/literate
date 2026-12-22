@@ -191,6 +191,14 @@ fun InformasiAkunScreen(
                 }
             )
             Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Powered by VoxNexus. Model VoxNexus-MT-0.6B tunduk pada VoxNexus MT Community License 1.0 dan Gemma Terms of Use; teks lengkap ada di Bantuan, Tentang Literate, Lisensi VoxNexus & Gemma.",
+                color = TextMuted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             SettingToggleCard(
                 title = "Pra-muat Bab Berikutnya",
                 subtitle = "Siapkan bab selanjutnya di latar belakang agar bebas jeda.",

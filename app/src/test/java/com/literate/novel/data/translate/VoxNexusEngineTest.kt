@@ -139,6 +139,42 @@ class VoxNexusEngineTest {
         }
     }
 
+    // License compliance (22 Dec 2026): distributing the model
+    // requires verbatim copies of the VoxNexus license, Gemma
+    // Terms, and the unmodified NOTICE in the product legal
+    // notices, plus "Powered by VoxNexus" attribution and the
+    // USD 1,000,000 threshold / registration notice for
+    // commercial recipients. Pin asset hashes so a cleanup or
+    // edit cannot silently break compliance.
+    @Test
+    fun voxNexusLicenseAssetsArePinnedAndAttributionShown() {
+        val expected = mapOf(
+            "LICENSE" to "e7dfddce21a6631b28db9f4641e9e57adda3ec77d8f7fad17dc2d7b0b4a36370",
+            "GEMMA_TERMS" to "8f14717ad1cb6e783cae8dc238640e5e15315ca0cbccba58dd96cc8da5b117a8",
+            "NOTICE" to "5d65145c1310e96fc41de454f509c698d6b7562f7dae5c7ff3ffa0f6cf553d8a"
+        )
+        val dir = findUpwards("app/src/main/assets/licenses/voxnexus")
+        for ((name, hash) in expected) {
+            val file = File(dir, name)
+            assertTrue("$name missing", file.isFile)
+            val actual = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(file.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            assertEquals("$name changed from official copy", hash, actual)
+        }
+        val about = findUpwards(
+            "app/src/main/java/com/literate/novel/ui/screens/BantuanScreen.kt"
+        ).readText()
+        assertTrue(about.contains("Powered by VoxNexus"))
+        assertTrue(about.contains("USD 1.000.000"))
+        assertTrue(about.contains("voxnexus.ai/community-license/register"))
+        assertTrue(about.contains("licenses/voxnexus/"))
+        val settings = findUpwards(
+            "app/src/main/java/com/literate/novel/ui/screens/InformasiAkunScreen.kt"
+        ).readText()
+        assertTrue(settings.contains("Powered by VoxNexus"))
+    }
+
     private fun findUpwards(relative: String): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {
