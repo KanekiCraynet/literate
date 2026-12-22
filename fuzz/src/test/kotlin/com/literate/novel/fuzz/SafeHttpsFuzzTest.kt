@@ -22,10 +22,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 class SafeHttpsFuzzTest {
 
     @FuzzTest(maxDuration = "2m")
-    fun fuzzPublicHttpsUrl(rawInput: String?) {
-        // Jazzer passes null for the empty input; Kotlin non-null
-        // parameters would NPE in the intrinsic check before the body.
-        val input = rawInput ?: ""
+    fun fuzzPublicHttpsUrl(rawInput: ByteArray) {
+        // ByteArray + explicit UTF-8 decode: Jazzer's structured
+        // deserializer would not deliver the plain-text seed corpus to
+        // a String parameter as the intended strings.
+        val input = String(rawInput, Charsets.UTF_8)
         if (input.length > 8192) return
         // Must never throw, whatever bytes the catalogue/redirect gave us.
         val accepted = SafeHttps.isPublicHttpsUrl(input)
@@ -93,8 +94,8 @@ class SafeHttpsFuzzTest {
     }
 
     @FuzzTest(maxDuration = "1m")
-    fun fuzzSensitiveHeader(rawInput: String?) {
-        val input = rawInput ?: ""
+    fun fuzzSensitiveHeader(rawInput: ByteArray) {
+        val input = String(rawInput, Charsets.UTF_8)
         if (input.length > 1024) return
         val lower = input.lowercase()
         val markers = listOf(
