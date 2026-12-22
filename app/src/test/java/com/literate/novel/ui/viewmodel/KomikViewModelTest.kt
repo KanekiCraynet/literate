@@ -304,7 +304,7 @@ class KomikViewModelTest {
         // Window past loaded end: next tap fetches a remote page.
         vm.onLoadMore()
         dispatcher.scheduler.runCurrent()
-        assertEquals(90, vm.uiState.value.visibleLimit)
+        assertEquals(75, vm.uiState.value.visibleLimit)
         assertEquals(1, calls.size)
         assertFalse(calls.single().reset)
 

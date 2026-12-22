@@ -9,8 +9,11 @@ class CatalogWindowTest {
     @Test
     fun `window starts at 30 and grows by 30`() {
         assertEquals(30, CatalogWindow.PAGE_SIZE)
-        assertEquals(60, CatalogWindow.next(30))
-        assertEquals(90, CatalogWindow.next(60))
+        assertEquals(60, CatalogWindow.next(30, 90))
+        assertEquals(90, CatalogWindow.next(60, 90))
+        // Window overshot loaded rows: anchor to loaded count
+        // so one tap reveals at most 30 new rows.
+        assertEquals(75, CatalogWindow.next(60, 45))
     }
 
     @Test

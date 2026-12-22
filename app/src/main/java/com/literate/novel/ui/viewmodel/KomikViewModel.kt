@@ -204,7 +204,7 @@ class KomikViewModel(
         // fetch a remote page once the window reaches the end
         // of what is loaded.
         _uiState.update {
-            it.copy(visibleLimit = CatalogWindow.next(it.visibleLimit))
+            it.copy(visibleLimit = CatalogWindow.next(it.visibleLimit, it.catalog.comics.size))
         }
         if (!CatalogWindow.needsFetch(
                 state.visibleLimit, state.catalog.comics.size

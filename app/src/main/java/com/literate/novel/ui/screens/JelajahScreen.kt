@@ -399,7 +399,7 @@ fun JelajahScreen(
                                 val needsFetch = CatalogWindow.needsFetch(
                                     visibleLimit, combinedNovels.size
                                 )
-                                visibleLimit = CatalogWindow.next(visibleLimit)
+                                visibleLimit = CatalogWindow.next(visibleLimit, combinedNovels.size)
                                 if (needsFetch) scope.launch {
                                     NovelRepository.loadRemoteNovels(
                                         search = searchQuery,
