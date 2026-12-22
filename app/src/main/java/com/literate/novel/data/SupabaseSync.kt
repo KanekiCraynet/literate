@@ -859,7 +859,9 @@ object SupabaseSync {
                             else -> return@mapIndexedNotNull null
                         }
                         val itemId = key.drop(2)
-                        if (itemId.isBlank()) return@mapIndexedNotNull null
+                        if (itemId.isBlank() ||
+                            itemId.startsWith("legacy_offline__")
+                        ) return@mapIndexedNotNull null
                         async {
                             val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
                             val encId = java.net.URLEncoder.encode(itemId, "UTF-8")

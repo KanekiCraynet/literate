@@ -648,9 +648,13 @@ object NovelRepository {
                 // Removal is per dismissed copy, not per novel:
                 // a later displaced download must reappear.
                 val visibleDisplaced = displaced.filter { number ->
-                    val identity = DownloadManager
-                        .downloadedChapterIdentity(id, number)
-                    "$syntheticId#$number#${identity ?: "legacy"}" !in
+                    val shownUrl = if (DownloadManager
+                            .downloadedChapterHashValid(id, number)
+                    ) {
+                        DownloadManager
+                            .downloadedChapterIdentity(id, number)
+                    } else null
+                    "$syntheticId#$number#${shownUrl ?: "legacy"}" !in
                         removedLegacyOffline
                 }.toSet()
                 if (visibleDisplaced.isEmpty()) null else {
@@ -728,19 +732,24 @@ object NovelRepository {
         SupabaseSync.deleteReadingProgress("novel", novelId)
     }
 
-    fun updateBookshelf(novelId: String, shelf: BookshelfType?) {
+    fun updateBookshelf(
+        novelId: String,
+        shelf: BookshelfType?,
+        dismissedChapters: List<ChapterItem>? = null
+    ) {
         // Capture before tombstoning so cloud collection deletion
         // still resolves the entry.
         val captured = getNovelById(novelId)
         if (novelId.startsWith("legacy_offline__")) {
             if (shelf == null) {
-                val baseId = novelId.removePrefix("legacy_offline__")
-                captured?.chaptersList?.forEach { chapter ->
-                    val identity = DownloadManager
-                        .downloadedChapterIdentity(baseId, chapter.number)
-                    removedLegacyOffline +=
-                        "$novelId#${chapter.number}#${identity ?: "legacy"}"
-                }
+                // Dismiss exactly the copies on the selected card
+                // snapshot, never copies displaced afterwards.
+                (dismissedChapters ?: captured?.chaptersList)
+                    ?.forEach { chapter ->
+                        removedLegacyOffline +=
+                            "$novelId#${chapter.number}#" +
+                            (chapter.externalUrl ?: "legacy")
+                    }
             } else {
                 removedLegacyOffline.removeAll {
                     it.startsWith("$novelId#")

@@ -784,7 +784,7 @@ fun ProfilScreen(
                             selectedCollectionKeys.forEach { key ->
                                 when (val payload = collectionItemMap[key]?.payload) {
                                     is ComicItem -> ComicRepository.updateComicBookshelf(payload, null)
-                                    is Novel -> NovelRepository.updateBookshelf(payload.id, null)
+                                    is Novel -> NovelRepository.updateBookshelf(payload.id, null, payload.chaptersList)
                                 }
                             }
                             collectionOrderKeys.removeAll(selectedCollectionKeys)

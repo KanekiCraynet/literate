@@ -652,7 +652,7 @@ fun LiterateApp(
                                             showMessage("Bacaan tetap ditandai selesai & tersimpan")
                                         }
                                         com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
-                                            NovelRepository.updateBookshelf(novel.id, null)
+                                            NovelRepository.updateBookshelf(novel.id, null, novel.chaptersList)
                                             showMessage("Dihapus dari daftar simpan")
                                         }
                                         else -> {
@@ -870,7 +870,7 @@ fun LiterateApp(
                                             showMessage("Bacaan tetap ditandai selesai & tersimpan")
                                         }
                                         com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
-                                            NovelRepository.updateBookshelf(novel.id, null)
+                                            NovelRepository.updateBookshelf(novel.id, null, novel.chaptersList)
                                             showMessage("Dihapus dari daftar simpan")
                                         }
                                         else -> {
