@@ -45,7 +45,7 @@ private fun parseEnglishContent(text: String): String? {
 }
 
 /** Shared WordPress category=series / post=chapter provider. */
-private abstract class WpCategoryNovelProvider(
+internal abstract class WpCategoryNovelProvider(
     override val prefix: String,
     override val displayName: String,
     override val hosts: Set<String>,
