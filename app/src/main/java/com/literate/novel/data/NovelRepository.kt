@@ -300,8 +300,16 @@ object NovelRepository {
         items: List<Triple<String, String, String>>,
         shelves: Map<String, BookshelfType>
     ) {
+        // Device-local recovery shelves survive cloud refresh:
+        // they are never uploaded, so cloud has no copy.
+        val localLegacyShelves = savedBookshelves.filterKeys {
+            it.startsWith("legacy_offline__")
+        }
         savedBookshelves.clear()
-        savedBookshelves.putAll(shelves)
+        savedBookshelves.putAll(shelves.filterKeys {
+            !it.startsWith("legacy_offline__")
+        })
+        savedBookshelves.putAll(localLegacyShelves)
         GuestStorage.saveBookshelves(savedBookshelves)
 
         val existingIds = novels.map { it.id }.toSet()
@@ -329,10 +337,10 @@ object NovelRepository {
             )
         }
         novels = (novels + extraNovels).map { n ->
-            n.copy(bookshelf = shelves[n.id])
+            n.copy(bookshelf = savedBookshelves[n.id])
         }
         remoteNovels = remoteNovels.map { n ->
-            n.copy(bookshelf = shelves[n.id])
+            n.copy(bookshelf = savedBookshelves[n.id])
         }
         refreshFavoriteGenres()
     }
@@ -598,8 +606,15 @@ object NovelRepository {
     }
 
     fun getNovelById(id: String): Novel? =
-        novels.find { it.id == id } ?: remoteNovels.find { it.id == id }
-            ?: offlineDownloadNovels().find { it.id == id }
+        // Synthetic aliases are derived from current downloads;
+        // a stored/promoted copy goes stale as chapters change.
+        if (id.startsWith("legacy_offline__")) {
+            offlineDownloadNovels().find { it.id == id }
+        } else {
+            novels.find { it.id == id }
+                ?: remoteNovels.find { it.id == id }
+                ?: offlineDownloadNovels().find { it.id == id }
+        }
 
     /**
      * Offline-only entries for downloaded chapters whose provider

@@ -1106,6 +1106,7 @@ object DownloadManager {
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
                 val identity = File(dir, "ch_${chapter.number}.url")
+                var identityFailed = false
                 val written = synchronized(novelDownloadLock) {
                 // Replacing text for a different source chapter:
                 // invalidate the old binding first (verified), so
@@ -1151,7 +1152,10 @@ object DownloadManager {
                             LiterateCache.sha256Hex(content)
                     ) && isEnglishNovelId(novelId)
                 ) {
-                    return@withContext false
+                    // Body is durable: still index/export below so
+                    // it is discoverable offline; worker retry
+                    // republishes identity. Not a success yet.
+                    identityFailed = true
                 }
                 true
                 }
@@ -1161,9 +1165,17 @@ object DownloadManager {
                 if (outcome != ExportOutcome.SKIPPED) {
                     reportExport(if (outcome == ExportOutcome.FAILED) 1 else 0, 1)
                 }
-                true
+                !identityFailed
             }
-            if (savedOk) {
+            // Index even when identity publication failed: the
+            // durable body must be discoverable for recovery.
+            val bodyOnDisk = withContext(Dispatchers.IO) {
+                val root = downloadsRoot
+                root != null && File(
+                    root, "novels/$sId/ch_${chapter.number}.txt"
+                ).exists()
+            }
+            if (savedOk || bodyOnDisk) {
                 withContext(Dispatchers.Main) {
                     val cur = downloadedNovelChapters[sId].orEmpty()
                     downloadedNovelChapters[sId] = cur + chapter.number
