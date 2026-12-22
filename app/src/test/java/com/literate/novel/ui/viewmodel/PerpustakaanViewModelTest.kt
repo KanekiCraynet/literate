@@ -110,7 +110,7 @@ class PerpustakaanViewModelTest {
     ) = PerpustakaanViewModel(
         loadLibrary = load,
         refreshCollections = { refreshes += Unit },
-        removeNovelFromSaved = { removedNovels += it },
+        removeNovelFromSaved = { removedNovels += it.id },
         removeComicFromSaved = { removedComics += it.id },
         persistSavedOrder = { persistedOrders += it },
         ensureComicRegistered = { opened += it.comicId },
