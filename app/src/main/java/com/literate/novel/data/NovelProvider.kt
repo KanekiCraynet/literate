@@ -15,7 +15,7 @@ import java.net.URLEncoder
 internal data class NovelPage(val novels: List<Novel>, val hasNext: Boolean)
 
 internal interface NovelProvider {
-    /** Id prefix, e.g. "ng_" for NovelGratis. */
+    /** Id prefix, e.g. "rue_" for RueNovel. */
     val prefix: String
     val displayName: String
     /** Exact hosts chapter content may be fetched from. */
@@ -34,12 +34,14 @@ internal interface NovelProvider {
 
 internal object NovelProviders {
     val all: List<NovelProvider> = listOf(
-        NovelGratisApi,
         KakuyomuApi,
         IndoWebNovelApi,
         RanahNovelApi,
         KaoriTranslationApi,
-        RueNovelApi
+        RueNovelApi,
+        NovelVibesApi,
+        LightNovelsTranslationsApi,
+        LightNovelsAiApi
     )
 
     fun byId(novelId: String): NovelProvider? =

@@ -9,8 +9,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Parser regression for the six replacement novel providers
- * (22 Dec 2026 swap) plus removed-provider safety: old ids and
+ * Parser regression for the replacement novel providers
+ * (22 Dec 2026 swaps) plus removed-provider safety: old ids and
  * old hosts must resolve to nothing, never crash or dispatch.
  * Fixtures mirror the live structures verified that day.
  */
@@ -19,9 +19,9 @@ class NovelProvidersTest {
 
     @Test
     fun `registry has six providers with distinct prefixes`() {
-        assertEquals(6, NovelProviders.all.size)
+        assertEquals(8, NovelProviders.all.size)
         assertEquals(
-            listOf("ng_", "kk_", "iw_", "rn_", "kt_", "rue_"),
+            listOf("kk_", "iw_", "rn_", "kt_", "rue_", "nv_", "lnt_", "lnai_"),
             NovelProviders.all.map { it.prefix }
         )
     }
@@ -29,12 +29,13 @@ class NovelProvidersTest {
     @Test
     fun `removed provider ids and hosts resolve to nothing`() {
         for (oldId in listOf(
-            "nf_shadow-slave", "sn_123", "cm_akashic", "lp_umineko",
+            "ng_sooho", "nf_shadow-slave", "sn_123", "cm_akashic", "lp_umineko",
             "zk_mushoku", "reverend", "lotm"
         )) {
             assertNull(oldId, NovelProviders.byId(oldId))
         }
         for (oldUrl in listOf(
+            "https://novelgratis.com/sooho/chapter-1",
             "https://novelfire.net/book/x/chapter-1",
             "https://sakuranovel.id/x",
             "https://zerokaito.blogspot.com/2024/01/x.html",
@@ -65,53 +66,6 @@ class NovelProvidersTest {
             "Mushoku Tensei: Redudancy",
             KaoriTranslationApi.slugOf(id)
         )
-    }
-
-    @Test
-    fun `novelgratis catalog detail content parse`() {
-        val catalog = NovelGratisApi.parseCatalog(
-            """
-            <a href="/daftar-pustaka/sooho" class="novel-card reveal">
-              <div class="novel-cover">
-                <img src="https://cdn.example/sooho.jpg">
-                <span class="novel-tag end">Tamat</span>
-                <span class="novel-count">242</span>
-                <h3 class="novel-title">Sooho</h3>
-                <span class="novel-genre-badge genre-c0">Action</span>
-              </div>
-            </a>
-            """.trimIndent()
-        )
-        assertEquals(1, catalog.size)
-        assertEquals("ng_sooho", catalog[0].id)
-        assertEquals("Completed", catalog[0].status)
-        assertEquals(242, catalog[0].chapters)
-
-        val detail = NovelGratisApi.parseDetail(
-            "sooho",
-            """
-            <div class="novel-detail-cover"><img src="https://cdn.example/sooho.jpg"></div>
-            <div class="detail-genre-row"><a href="/genre/action">Action</a></div>
-            <h1>Sooho</h1>
-            <span class="novel-status-text completed">Tamat</span>
-            <span>Rilis 2018</span>
-            <span><strong>Author:</strong> <a href="/author/x">Gang Chul</a></span>
-            <div class="synopsis"><p>Sinopsis panjang.</p></div>
-            <a class="chapter-item" href="/sooho/chapter-2" data-chapter-id="2">
-              <span class="chapter-item-title">Chapter 2</span></a>
-            <a class="chapter-item" href="/sooho/chapter-1" data-chapter-id="1">
-              <span class="chapter-item-title">Chapter 1</span></a>
-            """.trimIndent()
-        )
-        assertEquals(listOf(1, 2), detail!!.chaptersList.map { it.number })
-        assertEquals("Gang Chul", detail.author)
-
-        val content = NovelGratisApi.parseContent(
-            """<article class="reader-fallback"><h1>Chapter 1</h1>
-               <p>Paragraf pertama yang cukup panjang untuk lolos.</p>
-               <p>Paragraf kedua.</p></article>"""
-        )
-        assertTrue(content!!.contains("Paragraf pertama"))
     }
 
     @Test
@@ -346,5 +300,73 @@ class NovelProvidersTest {
         )
         assertTrue(content!!.contains("[[IMG:https://img.example/a.jpg]]"))
         assertTrue(content.contains("sesudah ilustrasi"))
+    }
+
+    @Test
+    fun `english wp providers parse and reject premium`() {
+        val cats = NovelVibesApi.parseCategories(
+            """[{"id":600,"name":"Series A","slug":"series-a","count":866},
+                {"id":1,"name":"Blog","slug":"blog","count":583}]"""
+        )
+        assertEquals(1, cats.size)
+        val posts = NovelVibesApi.parsePosts(
+            """[{"slug":"a-1","title":{"rendered":"A 01"},
+                "link":"https://novelvibes.com/a-1/","featured_media":7}]"""
+        )
+        assertEquals("A 01", posts[0].title)
+        assertNull(
+            NovelVibesApi.parseRestContent(
+                """[{"title":{"rendered":"A 34🔐"},"content":
+                    {"rendered":"<p>Premium Content Login to buy access</p>"}}]"""
+            )
+        )
+        val free = NovelVibesApi.parseRestContent(
+            """[{"title":{"rendered":"A 01"},"content":
+                {"rendered":"<p>English chapter body long enough to read.</p>"}}]"""
+        )
+        assertTrue(free!!.contains("English chapter"))
+        assertTrue(NovelVibesApi.needsTranslation)
+        assertTrue(LightNovelsAiApi.needsTranslation)
+    }
+
+    @Test
+    fun `lightnovelsai html content and premium rejection`() {
+        val free = LightNovelsAiApi.parseHtmlContent(
+            """<div class="entry-content"><p>Translated English paragraph
+               that is long enough for the reader.</p></div>"""
+        )
+        assertTrue(free!!.contains("Translated English"))
+        assertNull(
+            LightNovelsAiApi.parseHtmlContent(
+                """<div class="entry-content"><p>Preview text here.</p>
+                   <p>This is a PREMIUM chapter. Subscribe to our PREMIUM
+                   membership plan to read it now.</p></div>"""
+            )
+        )
+    }
+
+    @Test
+    fun `lightnovelstranslations catalog detail content parse`() {
+        val catalog = LightNovelsTranslationsApi.parseCatalog(
+            """<a href="https://lightnovelstranslations.com/novel/faceless-dropout/">
+               <img src="https://cdn.example/f.jpg" alt="Faceless Dropout"></a>"""
+        )
+        assertEquals(1, catalog.size)
+        assertEquals("lnt_faceless-dropout", catalog[0].id)
+        val detail = LightNovelsTranslationsApi.parseDetail(
+            "faceless-dropout",
+            """<meta property="og:title" content="Faceless Dropout">
+               <meta property="og:image" content="https://cdn.example/f.jpg">
+               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/001-out/">1</a>
+               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/002-next/">2</a>
+               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/feed/">rss</a>"""
+        )
+        assertEquals(2, detail!!.chaptersList.size)
+        val content = LightNovelsTranslationsApi.parseContent(
+            """<div class="text_story"><p>English story paragraph that is
+               long enough for the reader to enjoy.</p></div>"""
+        )
+        assertTrue(content!!.contains("English story"))
+        assertTrue(LightNovelsTranslationsApi.needsTranslation)
     }
 }
