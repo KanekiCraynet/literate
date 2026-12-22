@@ -7,8 +7,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * One replacement novel source (22 Dec 2026 provider swap). The six
- * new providers share this contract so NovelRepository dispatches by
+ * One replacement novel source (22 Dec 2026 provider swap). The replacement
+ * providers share this contract so NovelRepository dispatches by
  * id prefix / chapter host instead of growing a branch per source.
  * Syosetsu keeps its own API object and is merged alongside these.
  */
@@ -20,7 +20,7 @@ internal interface NovelProvider {
     val displayName: String
     /** Exact hosts chapter content may be fetched from. */
     val hosts: Set<String>
-    /** True when chapter text is Japanese and needs auto-translate. */
+    /** True when chapter text is not Indonesian and needs auto-translate. */
     val needsTranslation: Boolean get() = false
 
     suspend fun fetchCatalog(page: Int, query: String): NovelPage

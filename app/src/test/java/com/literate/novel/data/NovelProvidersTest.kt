@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 class NovelProvidersTest {
 
     @Test
-    fun `registry has six providers with distinct prefixes`() {
+    fun `registry has eight providers with distinct prefixes`() {
         assertEquals(8, NovelProviders.all.size)
         assertEquals(
             listOf("kk_", "iw_", "rn_", "kt_", "rue_", "nv_", "lnt_", "lnai_"),
@@ -357,11 +357,20 @@ class NovelProvidersTest {
             "faceless-dropout",
             """<meta property="og:title" content="Faceless Dropout">
                <meta property="og:image" content="https://cdn.example/f.jpg">
-               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/001-out/">1</a>
-               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/002-next/">2</a>
-               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/feed/">rss</a>"""
+               <a href="https://lightnovelstranslations.com/novel/faceless-dropout/002-next/">Latest release</a>
+               <li id="lnt-chapter-1" data-chapter-id="1" class="chapter-item chapter-1 unlock"><span>1:</span><a href="https://lightnovelstranslations.com/novel/faceless-dropout/001-out/" title="1 Out">1 Out</a></li>
+               <li id="lnt-chapter-2" data-chapter-id="2" class="chapter-item chapter-2 unlock"><span>2:</span><a href="https://lightnovelstranslations.com/novel/faceless-dropout/002-next/" title="2 Next">2 Next</a></li>
+               <li id="lnt-chapter-3" data-chapter-id="3" class="chapter-item chapter-3 lock"><span>3:</span><a href="https://lightnovelstranslations.com/novel/faceless-dropout/003-vip/" title="3 VIP">3 VIP</a></li>"""
         )
         assertEquals(2, detail!!.chaptersList.size)
+        assertEquals("1 Out", detail.chaptersList[0].title)
+        assertNull(
+            LightNovelsTranslationsApi.parseContent(
+                """<div class="text_story"><p>Preview paragraph here.</p>
+                   <p>Full chapter released in 2 days. Read this chapter
+                   early, ahead of public release.</p></div>"""
+            )
+        )
         val content = LightNovelsTranslationsApi.parseContent(
             """<div class="text_story"><p>English story paragraph that is
                long enough for the reader to enjoy.</p></div>"""
