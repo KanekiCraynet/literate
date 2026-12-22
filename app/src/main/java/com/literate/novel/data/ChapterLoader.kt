@@ -273,7 +273,9 @@ internal class ChapterLoader(
         // by AutoTranslator itself.
         // Downloaded text wins even for removed providers: what the
         // user already saved stays readable offline.
-        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)
+        DownloadManager.getDownloadedNovelChapterText(
+            novelId, chapter.number, chapter.externalUrl
+        )
             ?.let { return@withContext it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }

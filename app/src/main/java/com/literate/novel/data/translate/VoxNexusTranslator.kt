@@ -43,11 +43,20 @@ object VoxNexusTranslator {
                 val callerJob = currentCoroutineContext()[kotlinx.coroutines.Job]
                 // onCancelling: plain invokeOnCompletion fires only
                 // after the native block returns, too late to stop it.
+                // Guard: dispose() does not wait for a handler
+                // already running; without this a late handler
+                // could cancel the next request on the same engine.
+                val cancelGuard = Any()
+                var cancelArmed = true
                 @OptIn(InternalCoroutinesApi::class)
                 val cancelHandle = callerJob?.invokeOnCompletion(
                     onCancelling = true
                 ) { cause ->
-                    if (cause is CancellationException) active.cancel()
+                    if (cause is CancellationException) {
+                        synchronized(cancelGuard) {
+                            if (cancelArmed) active.cancel()
+                        }
+                    }
                 }
                 try {
                     for (chunk in chunks) {
@@ -89,6 +98,7 @@ object VoxNexusTranslator {
                         }
                     }
                 } finally {
+                    synchronized(cancelGuard) { cancelArmed = false }
                     cancelHandle?.dispose()
                 }
                 completed.joinToString("\n\n").takeIf { it.isNotBlank() }

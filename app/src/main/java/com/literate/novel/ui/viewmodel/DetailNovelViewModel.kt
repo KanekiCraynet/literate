@@ -199,7 +199,7 @@ class DetailNovelViewModel(
             downloadedChapters = resolved?.chaptersList.orEmpty()
                 .filter {
                     DownloadManager.isNovelChapterDownloaded(
-                        resolved!!.id, it.number
+                        resolved!!.id, it.number, it.externalUrl
                     )
                 }.map { it.number }.toSet(),
             downloadingChapters = resolved?.chaptersList.orEmpty()

@@ -233,7 +233,7 @@ class ReaderViewModel(
             downloadedChapters = novel?.chaptersList.orEmpty()
                 .filter {
                     DownloadManager.isNovelChapterDownloaded(
-                        id, it.number
+                        id, it.number, it.externalUrl
                     )
                 }.map { it.number }.toSet(),
             downloadingChapters = novel?.chaptersList.orEmpty()
@@ -1057,10 +1057,9 @@ class ReaderViewModel(
         }
         val novel = state.data.novel ?: return
         val chapters = novel.chaptersList
-        val totalCh = novel.chapters.coerceAtLeast(1)
-        val lastChNum = chapters.lastOrNull()?.number ?: totalCh
-        val atFinalChapter = visibleChapterNumber >= totalCh ||
-            visibleChapterNumber >= lastChNum
+        val lastChNum = chapters.lastOrNull()?.number
+            ?: novel.chapters.coerceAtLeast(1)
+        val atFinalChapter = visibleChapterNumber >= lastChNum
         if (atFinalChapter) {
             updateReadingProgress(
                 novelId, visibleChapterNumber, true

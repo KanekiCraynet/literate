@@ -718,6 +718,18 @@ object DownloadManager {
                     ?.mapNotNull { f ->
                         Regex("^ch_(\\d+)\\.txt$").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
                     }
+                    // English providers renumbered from filtered
+                    // ordinals to stable source numbers: a legacy
+                    // number-only file cannot prove which source
+                    // chapter it holds, so it does not count as
+                    // downloaded until re-saved with its identity
+                    // sidecar.
+                    ?.filter { num ->
+                        !isEnglishNovelId(nd.name) ||
+                            File(nd, "ch_$num.url").let {
+                                it.isFile && it.length() > 0
+                            }
+                    }
                     ?.toSet()
                     .orEmpty()
                 if (nums.isNotEmpty()) foundNovels[nd.name] = nums
@@ -842,13 +854,52 @@ object DownloadManager {
         }
     }
 
-    fun isNovelChapterDownloaded(novelId: String, chapterNumber: Int): Boolean =
-        downloadedNovelChapters[safeKey(novelId)]?.contains(chapterNumber) == true
+    internal fun isEnglishNovelId(novelId: String): Boolean =
+        novelId.startsWith("nv_") || novelId.startsWith("lnt_") ||
+            novelId.startsWith("lnai_")
+
+    fun isNovelChapterDownloaded(
+        novelId: String,
+        chapterNumber: Int,
+        externalUrl: String? = null
+    ): Boolean {
+        if (downloadedNovelChapters[safeKey(novelId)]
+                ?.contains(chapterNumber) != true
+        ) return false
+        if (!isEnglishNovelId(novelId)) return true
+        return downloadedChapterIdentity(novelId, chapterNumber) != null &&
+            (externalUrl == null ||
+                downloadedChapterIdentity(novelId, chapterNumber) == externalUrl)
+    }
+
+    private fun downloadedChapterIdentity(
+        novelId: String,
+        chapterNumber: Int
+    ): String? {
+        val root = downloadsRoot ?: return null
+        val file = File(
+            root, "novels/${safeKey(novelId)}/ch_$chapterNumber.url"
+        )
+        return try {
+            file.readText(Charsets.UTF_8).trim().takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
         activeDownloads[novelWorkKey(novelId, chapterNumber)] == true
 
-    fun getDownloadedNovelChapterText(novelId: String, chapterNumber: Int): String? {
+    fun getDownloadedNovelChapterText(
+        novelId: String,
+        chapterNumber: Int,
+        externalUrl: String? = null
+    ): String? {
+        // Identity check for renumbered English providers: never
+        // serve a number-keyed file for a different source chapter.
+        if (isEnglishNovelId(novelId) &&
+            downloadedChapterIdentity(novelId, chapterNumber) != externalUrl
+        ) return null
         val root = downloadsRoot ?: return null
         val file = File(root, "novels/${safeKey(novelId)}/ch_$chapterNumber.txt")
         if (!file.exists()) return null
@@ -981,6 +1032,17 @@ object DownloadManager {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
+                // Identity sidecar first: a crash after this point
+                // leaves no trusted text, never text bound to the
+                // wrong source chapter.
+                val identity = File(dir, "ch_${chapter.number}.url")
+                if (!chapter.externalUrl.isNullOrBlank() &&
+                    !LiterateCache.writeTextAtomically(
+                        identity, chapter.externalUrl
+                    )
+                ) {
+                    return@withContext false
+                }
                 // Atomic staging+rename: a crash/full disk mid-write
                 // must not leave a truncated chapter that the scan
                 // later counts as downloaded, nor destroy the good
@@ -1027,6 +1089,7 @@ object DownloadManager {
         val root = downloadsRoot ?: return
         val sId = safeKey(novelId)
         File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
+        File(root, "novels/$sId/ch_$chapterNumber.url").delete()
         val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
         downloadedNovelChapters[sId] = cur
     }

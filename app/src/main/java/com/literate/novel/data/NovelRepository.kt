@@ -488,7 +488,14 @@ object NovelRepository {
 
     fun updateReadingProgress(novelId: String, chapterNumber: Int, isChapterFinished: Boolean = false) {
         val target = getNovelById(novelId) ?: return
-        val clamped = chapterNumber.coerceIn(1, target.chapters.coerceAtLeast(1))
+        // Chapter numbers can be sparse (locked source chapters
+        // filtered out): clamp to the last visible number, not
+        // the visible count.
+        val lastNumber = target.chaptersList.lastOrNull()?.number
+            ?: target.chapters
+        val clamped = chapterNumber.coerceIn(
+            1, maxOf(target.chapters, lastNumber).coerceAtLeast(1)
+        )
         val newProgress = ReadingProgress(
             currentChapter = clamped,
             totalChapters = target.chapters,
@@ -497,7 +504,7 @@ object NovelRepository {
         )
         val isCompleted = target.status.equals("Completed", ignoreCase = true) ||
             target.status.equals("Tamat", ignoreCase = true)
-        val isLastChapter = clamped >= target.chapters && !hasMoreChapters(novelId)
+        val isLastChapter = clamped >= lastNumber && !hasMoreChapters(novelId)
         val newShelf: BookshelfType? = when {
             isLastChapter && isChapterFinished && (target.bookshelf != null || isCompleted) -> BookshelfType.READ
             target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
