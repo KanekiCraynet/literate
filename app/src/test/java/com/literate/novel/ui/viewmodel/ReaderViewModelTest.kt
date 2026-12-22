@@ -43,8 +43,7 @@ class ReaderViewModelTest {
         chapterCount: Int = 3,
         totalChapters: Int = chapterCount,
         titles: Map<Int, String> = emptyMap(),
-        postIds: Boolean = false,
-        sakuraSeriId: Int? = null
+        postIds: Boolean = false
     ) = Novel(
         id = id,
         title = "Novel $id",
@@ -64,8 +63,7 @@ class ReaderViewModelTest {
                 title = titles[it] ?: "Chapter $it",
                 postId = if (postIds) it * 10 else null
             )
-        },
-        sakuraSeriId = sakuraSeriId
+        }
     )
 
     private class Fake {
@@ -81,10 +79,6 @@ class ReaderViewModelTest {
         val chapterListCalls = mutableListOf<Boolean>()
         var loadChaptersHandler: suspend (Boolean) -> Boolean =
             { true }
-        val sakuraCalls = mutableListOf<Triple<Int, Int, Int>>()
-        var sakuraHandler:
-            suspend (Int, Int, Int) -> List<ChapterItem> =
-            { _, _, _ -> emptyList() }
         val contentCalls = mutableListOf<Pair<String, ChapterItem>>()
         var contentHandler:
             suspend (ChapterItem, ((String) -> Unit)?) -> String? =
@@ -139,10 +133,6 @@ class ReaderViewModelTest {
                 fake.chapterListCalls += nextPage
                 fake.loadChaptersHandler(nextPage)
             },
-            fetchSakuraChapters = { seriId, page, perPage ->
-                fake.sakuraCalls += Triple(seriId, page, perPage)
-                fake.sakuraHandler(seriId, page, perPage)
-            },
             loadChapterContent = { id, chapter, onPartial ->
                 fake.contentCalls += id to chapter
                 fake.contentHandler(chapter, onPartial)
@@ -150,7 +140,7 @@ class ReaderViewModelTest {
             updateReadingProgress = { id, chapter, finished ->
                 fake.progress += Triple(id, chapter, finished)
             },
-            preloadChapter = { fake.preloads += it },
+            preloadChapter = { _, chapter -> fake.preloads += chapter.number },
             downloadChapter = { _, chapter ->
                 fake.downloads += chapter.number
                 fake.downloadHandler(chapter)
@@ -447,21 +437,17 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun sakuraPageResolvesChapterWithoutPostId() {
+    fun chapterListLoadResolvesDeepChapter() {
         val fake = Fake()
-        fake.exactNovel = novel(
-            chapterCount = 1, totalChapters = 50, sakuraSeriId = 42
-        )
+        fake.exactNovel = novel(chapterCount = 0, totalChapters = 50)
         fake.dataNovel = fake.exactNovel
-        fake.sakuraHandler = { _, _, _ ->
-            (26..50).map {
-                ChapterItem(it, "Chapter $it", postId = it)
-            }
+        fake.loadChaptersHandler = {
+            fake.exactNovel = novel(chapterCount = 50)
+            true
         }
         val vm = entered(fake, initialChapter = 30)
-        assertEquals(listOf(Triple(42, 2, 25)), fake.sakuraCalls)
+        assertEquals(listOf(false), fake.chapterListCalls)
         assertEquals(30, fake.contentCalls[0].second.number)
-        assertEquals(30, fake.contentCalls[0].second.postId)
         assertEquals(
             "Isi chapter 30\n\nParagraf dua",
             vm.uiState.value.chapterText
@@ -473,7 +459,7 @@ class ReaderViewModelTest {
         val fake = Fake()
         fake.exactNovel = novel(postIds = true)
         entered(fake)
-        assertEquals(listOf(20), fake.preloads)
+        assertEquals(listOf(2), fake.preloads)
 
         val fake2 = Fake()
         fake2.exactNovel = novel(postIds = true)

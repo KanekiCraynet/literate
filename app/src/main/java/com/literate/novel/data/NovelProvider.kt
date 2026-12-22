@@ -1,0 +1,200 @@
+package com.literate.novel.data
+
+import com.literate.novel.core.network.ResilientHttp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+/**
+ * One replacement novel source (22 Dec 2026 provider swap). The six
+ * new providers share this contract so NovelRepository dispatches by
+ * id prefix / chapter host instead of growing a branch per source.
+ * Syosetsu keeps its own API object and is merged alongside these.
+ */
+internal data class NovelPage(val novels: List<Novel>, val hasNext: Boolean)
+
+internal interface NovelProvider {
+    /** Id prefix, e.g. "ng_" for NovelGratis. */
+    val prefix: String
+    val displayName: String
+    /** Exact hosts chapter content may be fetched from. */
+    val hosts: Set<String>
+    /** True when chapter text is Japanese and needs auto-translate. */
+    val needsTranslation: Boolean get() = false
+
+    suspend fun fetchCatalog(page: Int, query: String): NovelPage
+    suspend fun fetchDetail(slug: String): Novel?
+    suspend fun fetchContent(url: String): String?
+
+    fun novelId(slug: String): String = prefix + encodeSlug(slug)
+    fun slugOf(novelId: String): String =
+        decodeSlug(novelId.removePrefix(prefix))
+}
+
+internal object NovelProviders {
+    val all: List<NovelProvider> = listOf(
+        NovelGratisApi,
+        KakuyomuApi,
+        IndoWebNovelApi,
+        RanahNovelApi,
+        KaoriTranslationApi,
+        RueNovelApi
+    )
+
+    fun byId(novelId: String): NovelProvider? =
+        all.firstOrNull { novelId.startsWith(it.prefix) }
+
+    fun byHost(url: String): NovelProvider? =
+        all.firstOrNull { isAllowedHost(url, it.hosts) }
+}
+
+internal fun encodeSlug(slug: String): String =
+    URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
+
+internal fun decodeSlug(encoded: String): String =
+    runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+
+internal fun encodeQuery(query: String): String =
+    URLEncoder.encode(query.trim(), "UTF-8")
+
+private const val PROVIDER_UA =
+    "Mozilla/5.0 (Linux; Android 11; SM-A107F) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+/**
+ * Cached GET through the resilient stack. [validate] is the payload
+ * shape the parser needs; a challenge/error page is never cached.
+ */
+internal suspend fun providerGet(
+    cacheKey: String,
+    url: String,
+    hosts: Set<String>,
+    validate: (String) -> Boolean
+): String? = withContext(Dispatchers.IO) {
+    if (!isAllowedHost(url, hosts)) return@withContext null
+    LiterateCache.cachedApiResponse(cacheKey, validate) {
+        ResilientHttp.getText(
+            url, hosts,
+            mapOf(
+                "User-Agent" to PROVIDER_UA,
+                "Accept" to "text/html,application/json"
+            )
+        ).body
+    }
+}
+
+internal fun htmlValidator(vararg markers: String): (String) -> Boolean =
+    { raw -> ProviderPayload.isHtml(raw, *markers) }
+
+internal fun jsonArrayValidator(): (String) -> Boolean =
+    { raw -> ProviderPayload.isJsonArray(raw) }
+
+internal fun decodeEntities(raw: String): String {
+    var out = raw
+        .replace("&nbsp;", " ")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+    out = Regex("""&#(\d+);""").replace(out) { m ->
+        m.groupValues[1].toIntOrNull()?.let { code ->
+            runCatching { String(Character.toChars(code)) }.getOrNull()
+        } ?: m.value
+    }
+    out = Regex("""&#x([0-9a-fA-F]+);""").replace(out) { m ->
+        m.groupValues[1].toIntOrNull(16)?.let { code ->
+            runCatching { String(Character.toChars(code)) }.getOrNull()
+        } ?: m.value
+    }
+    return out.replace("&amp;", "&")
+}
+
+/** Visible text of an HTML fragment, whitespace collapsed. */
+internal fun htmlText(fragment: String): String = decodeEntities(
+    fragment
+        .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+        .replace(Regex("""</p\s*>""", RegexOption.IGNORE_CASE), "\n\n")
+        .replace(Regex("<[^>]+>"), " ")
+).replace(Regex("[ \t]+"), " ")
+    .replace(Regex("\n[ \t]+"), "\n")
+    .replace(Regex("\n{3,}"), "\n\n")
+    .trim()
+
+/** Paragraphs of a chapter body fragment, blank spacers dropped. */
+internal fun htmlParagraphs(fragment: String): String {
+    val scoped = fragment
+        .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
+    val paragraphs = Regex("""<p[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
+        .findAll(scoped)
+        .map { htmlText(it.groupValues[1]) }
+        .filter { it.isNotBlank() }
+        .toList()
+    if (paragraphs.isNotEmpty()) return paragraphs.joinToString("\n\n")
+    return htmlText(scoped)
+}
+
+/** Inner HTML of the first element whose opening tag matches [openTag]. */
+internal fun scopedHtml(html: String, openTag: Regex, closeTag: String): String? {
+    val open = openTag.find(html) ?: return null
+    val start = open.range.last + 1
+    val end = html.indexOf(closeTag, start, ignoreCase = true)
+    if (end <= start) return null
+    return html.substring(start, end)
+}
+
+internal fun absoluteUrl(base: String, raw: String): String {
+    val clean = decodeEntities(raw.trim())
+    return when {
+        clean.startsWith("https://") || clean.startsWith("http://") -> clean
+        clean.startsWith("//") -> "https:$clean"
+        clean.startsWith("/") -> base.trimEnd('/') + clean
+        clean.isBlank() -> ""
+        else -> base.trimEnd('/') + "/" + clean
+    }
+}
+
+internal fun providerNovel(
+    provider: NovelProvider,
+    slug: String,
+    title: String,
+    coverUrl: String = "",
+    status: String = "Ongoing",
+    chapters: Int = 0,
+    genres: List<String> = emptyList(),
+    author: String = "Unknown",
+    language: String,
+    synopsis: String = "",
+    chaptersList: List<ChapterItem> = emptyList(),
+    rating: Double = 0.0,
+    releaseYear: Int = 0
+): Novel = Novel(
+    id = provider.novelId(slug),
+    title = title,
+    coverUrl = coverUrl,
+    rating = rating,
+    totalVotes = 0,
+    status = status,
+    chapters = chapters.coerceAtLeast(chaptersList.size),
+    genres = genres.ifEmpty { listOf("Novel") },
+    author = author.ifBlank { "Unknown" },
+    originalLanguage = language,
+    releaseYear = releaseYear,
+    synopsis = synopsis.ifBlank {
+        "Novel dari ${provider.displayName}, dibaca langsung dari sumbernya."
+    },
+    chaptersList = chaptersList
+)
+
+/** Chapter number from a title like "Chapter 12", "Bab 3", "Vol 2 Chapter 5". */
+internal fun chapterNumberOf(title: String, fallback: Int): Int {
+    val match = Regex(
+        """(?:chapter|bab|episode|ep\.?)\s*(\d+)""",
+        RegexOption.IGNORE_CASE
+    ).find(title) ?: Regex("""(\d+)""").find(title)
+    return match?.groupValues?.get(1)?.toIntOrNull() ?: fallback
+}

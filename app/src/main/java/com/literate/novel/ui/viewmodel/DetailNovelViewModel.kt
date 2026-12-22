@@ -213,7 +213,7 @@ class DetailNovelViewModel(
     private val loadChapters:
         suspend (String, Boolean) -> Boolean =
         { id, nextPage ->
-            NovelRepository.loadSakuraChaptersIfNeeded(id, nextPage)
+            NovelRepository.loadChaptersIfNeeded(id, nextPage)
         },
     private val toggleReviewHelpful: (String, String) -> Unit =
         { id, reviewId ->

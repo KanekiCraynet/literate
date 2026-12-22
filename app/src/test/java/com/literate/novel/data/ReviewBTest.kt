@@ -34,15 +34,17 @@ class ReviewBTest {
 
     // --- Provider cache validators (poison must not validate) ---
     @Test
-    fun `wp validators reject error pages and truncated json`() {
-        assertTrue(AkashicRecordsApi.isWpPostJson("""{"content":"<p>x</p>"}"""))
-        assertFalse(AkashicRecordsApi.isWpPostJson("""{"content":""}"""))
-        assertFalse(AkashicRecordsApi.isWpPostJson("<html>blocked</html>"))
-        assertTrue(AkashicRecordsApi.isWpListJson("""{"posts":[]}"""))
-        assertFalse(AkashicRecordsApi.isWpListJson("""{"error":"not found"}"""))
-        assertFalse(AkashicRecordsApi.isDarkTranslationHtml("<html>cf challenge</html>"))
+    fun `provider payload validators reject error pages`() {
+        assertTrue(ProviderPayload.isJsonArray("""[{"id":1}]"""))
+        assertFalse(ProviderPayload.isJsonArray("<html>blocked</html>"))
+        assertTrue(ProviderPayload.isJsonObjectField("""{"feed":{}}""", "feed"))
+        assertFalse(ProviderPayload.isJsonObjectField("""{"error":"x"}""", "feed"))
+        assertFalse(ProviderPayload.isHtml("<html>cf challenge</html>", "chapter-item"))
         assertTrue(
-            AkashicRecordsApi.isDarkTranslationHtml("""<div class="entry-content">x</div>""")
+            ProviderPayload.isHtml(
+                """<html><a class="chapter-item">x</a></html>""",
+                "chapter-item"
+            )
         )
     }
 

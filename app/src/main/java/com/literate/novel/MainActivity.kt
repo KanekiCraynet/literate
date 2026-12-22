@@ -197,7 +197,6 @@ fun LiterateApp(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(Unit) {
-        NovelRepository.loadBundledSakuraCatalogAsync()
         AppUpdater.checkForUpdate(context)
     }
 
