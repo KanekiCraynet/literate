@@ -280,6 +280,20 @@ fun BantuanScreen(
                         fontSize = 12.sp,
                         lineHeight = 18.sp
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Powered by VoxNexus",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Modul terjemahan di perangkat yang sedang disiapkan memakai model VoxNexus-MT-0.6B di bawah VoxNexus MT Community License 1.0 dan Gemma Terms of Use. Penggunaan komersial gratis untuk organisasi dengan pendapatan tahunan tidak melebihi USD 1.000.000 dan wajib registrasi sebelum penggunaan komersial pertama di voxnexus.ai/community-license/register. Organisasi di atas batas itu memerlukan Enterprise License.",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
                 }
             }
 
@@ -294,6 +308,11 @@ fun BantuanScreen(
                 title = "Kebijakan Privasi",
                 onClick = { legalDialogType = "privacy" }
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            LegalMenuRow(
+                title = "Lisensi VoxNexus & Gemma",
+                onClick = { legalDialogType = "voxnexus" }
+            )
 
             Spacer(modifier = Modifier.height(30.dp))
         }
@@ -301,8 +320,19 @@ fun BantuanScreen(
 
     if (legalDialogType != null) {
         val isTerms = legalDialogType == "terms"
-        val title = if (isTerms) "Terms & Conditions" else "Privacy Policy"
-        val body = if (isTerms) {
+        val title = when (legalDialogType) {
+            "terms" -> "Terms & Conditions"
+            "voxnexus" -> "Lisensi VoxNexus & Gemma"
+            else -> "Privacy Policy"
+        }
+        val body = if (legalDialogType == "voxnexus") {
+            listOf("NOTICE", "LICENSE", "GEMMA_TERMS").joinToString("\n\n") { name ->
+                runCatching {
+                    context.assets.open("licenses/voxnexus/$name")
+                        .bufferedReader().use { it.readText() }
+                }.getOrDefault("$name tidak dapat dimuat.")
+            }
+        } else if (isTerms) {
             """
             Last Updated: November 2026
 

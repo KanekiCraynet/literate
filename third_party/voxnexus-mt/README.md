@@ -5,6 +5,14 @@ Native translation engine from voxnexus-mt.cpp v0.1.3
 in this directory. The model weights are not here and never ship in the
 APK; VoxNexus-MT-0.6B Q4_0 (346 MiB) is a separate optional download
 under the VoxNexus MT Community License 1.0 plus Gemma Terms.
+Verbatim copies of that license, the Gemma Terms, and the
+unmodified NOTICE ship in the APK legal notices at
+`app/src/main/assets/licenses/voxnexus/` and are shown in
+Bantuan > Tentang Literate > Lisensi VoxNexus & Gemma, with
+"Powered by VoxNexus" attribution and the USD 1,000,000
+revenue threshold / registration notice. Commercial-use
+registration is the owner's declaration and must be completed
+before the translation module is released to users.
 
 Files copied verbatim from the official release packages
 `voxnexus-mt-v0.1.3-android-armeabi-v7a.tar.gz` and
