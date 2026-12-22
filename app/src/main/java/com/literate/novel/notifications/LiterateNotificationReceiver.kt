@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LiterateCache
-import com.literate.novel.data.NovelGratisApi
+import com.literate.novel.data.IndoWebNovelApi
 import com.literate.novel.data.NovelProviders
 import com.literate.novel.data.NovelRepository
 import kotlinx.coroutines.CoroutineScope
@@ -113,7 +113,7 @@ class LiterateNotificationReceiver : BroadcastReceiver() {
             .filter { it.id !in shelves && it.id !in progress }
             .ifEmpty {
                 withTimeoutOrNull(8000L) {
-                    runCatching { NovelGratisApi.fetchCatalog(1, "").novels }
+                    runCatching { IndoWebNovelApi.fetchCatalog(1, "").novels }
                         .getOrDefault(emptyList())
                 }.orEmpty()
             }

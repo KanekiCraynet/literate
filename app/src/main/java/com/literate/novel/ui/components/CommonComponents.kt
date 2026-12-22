@@ -597,7 +597,6 @@ internal fun imageRefererFor(url: String): String? {
             host.endsWith(".asia") -> "https://komikindo.ch/"
         host.contains("wurmz.net") || host.contains("klikcdn.com") ||
             host.contains("uqni.net") -> "https://wurmz.net/"
-        host.contains("novelgratis.com") -> "https://novelgratis.com/"
         host.contains("ranahnovel.com") -> "https://ranahnovel.com/"
         host.contains("indowebnovel.id") -> "https://indowebnovel.id/"
         host.contains("kakuyomu.jp") -> "https://kakuyomu.jp/"
