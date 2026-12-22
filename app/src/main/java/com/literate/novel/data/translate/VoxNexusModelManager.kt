@@ -67,6 +67,8 @@ object VoxNexusModelManager {
     @Volatile private var modelFile: File? = null
     @Volatile private var partialFile: File? = null
     @Volatile private var markerFile: File? = null
+    private fun importTempFile(): File? =
+        partialFile?.let { File(it.parentFile, "$MODEL_FILE_NAME.import.part") }
     private var job: Job? = null
     @Volatile private var activeConnection: java.net.HttpURLConnection? = null
 
@@ -76,6 +78,7 @@ object VoxNexusModelManager {
         modelFile = File(dir, MODEL_FILE_NAME)
         partialFile = File(dir, "$MODEL_FILE_NAME.part")
         markerFile = File(dir, "$MODEL_FILE_NAME.verified")
+        importTempFile()?.delete() // stale import temp from a killed process
         refresh()
     }
 
@@ -123,9 +126,11 @@ object VoxNexusModelManager {
                 try {
                     importFrom(openInput)
                 } catch (ce: CancellationException) {
+                    importTempFile()?.delete()
                     refresh()
                     throw ce
                 } catch (e: Exception) {
+                    importTempFile()?.delete()
                     fail(e.message ?: "Impor model gagal")
                 }
             }
@@ -139,6 +144,7 @@ object VoxNexusModelManager {
                 VoxNexusTranslator.closeEngine()
                 modelFile?.delete()
                 partialFile?.delete()
+                importTempFile()?.delete()
                 markerFile?.delete()
                 refresh()
             }
@@ -197,7 +203,7 @@ object VoxNexusModelManager {
     private suspend fun importFrom(openInput: () -> InputStream?) {
         val base = partialFile ?: error("Model manager belum diinisialisasi")
         base.parentFile?.mkdirs()
-        val partial = File(base.parentFile, "$MODEL_FILE_NAME.import.part")
+        val partial = importTempFile() ?: error("Model manager belum diinisialisasi")
         _state.value = State(Phase.IMPORTING, 0L)
         val input = openInput() ?: error("File model tidak dapat dibuka")
         input.use { stream ->
