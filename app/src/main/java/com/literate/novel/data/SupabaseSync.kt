@@ -750,11 +750,9 @@ object SupabaseSync {
         sortOrder: Int = 0
     ) {
         if (!hasSession) return
-        // Device-local recovery entry: never sync as collection
-        // (deletion below still cleans any pre-guard cloud row).
-        if (itemId.startsWith("legacy_offline__") &&
-            bookshelf != null
-        ) return
+        // Device-local recovery entry: never disclose to cloud,
+        // including dismissal deletes.
+        if (itemId.startsWith("legacy_offline__")) return
         if (bookshelf == null) {
             // Separate resends per delete: if the collection delete
             // lands but the progress delete fails, retry must resend
@@ -852,7 +850,9 @@ object SupabaseSync {
                 val token = currentAccessToken()
                 if (uid.isBlank() || token.isBlank()) return@launch
                 coroutineScope {
-                    orderedKeys.mapIndexedNotNull { idx, key ->
+                    orderedKeys.filterNot {
+                        it.drop(2).startsWith("legacy_offline__")
+                    }.mapIndexedNotNull { idx, key ->
                         val itemType = when {
                             key.startsWith("c_") -> "comic"
                             key.startsWith("n_") -> "novel"
@@ -908,6 +908,7 @@ object SupabaseSync {
     }
 
     fun deleteReadingProgress(itemType: String, itemId: String) {
+        if (itemId.startsWith("legacy_offline__")) return
         collectionOrderVersion++
         val key = "progress:$itemType:$itemId"
         // A debounced push for this item must not resurrect the row

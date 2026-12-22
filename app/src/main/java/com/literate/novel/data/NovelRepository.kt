@@ -540,7 +540,9 @@ object NovelRepository {
         }
         if (novels.any { it.id == novelId }) {
             novels = novels.map(updater)
-        } else {
+        } else if (!novelId.startsWith("legacy_offline__")) {
+            // Synthesized offline cards stay derived, never
+            // promoted into the ordinary novel list.
             val updated = updater(target)
             novels = novels + updated
             remoteNovels = remoteNovels.map(updater)
@@ -781,7 +783,7 @@ object NovelRepository {
                     )
                 } else it
             }
-        } else {
+        } else if (!novelId.startsWith("legacy_offline__")) {
             val remote = remoteNovels.find { it.id == novelId }
             if (remote != null) {
                 val updated = remote.copy(
