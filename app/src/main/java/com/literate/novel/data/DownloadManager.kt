@@ -35,6 +35,9 @@ import java.io.File
 
 object DownloadManager {
     private var downloadsRoot: File? = null
+    // Identity+body snapshot lock: reader and writer replacement
+    // sequence must not interleave.
+    private val novelDownloadLock = Any()
 
     /**
      * Why a download body ended. The worker retries only
@@ -718,18 +721,10 @@ object DownloadManager {
                     ?.mapNotNull { f ->
                         Regex("^ch_(\\d+)\\.txt$").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
                     }
-                    // English providers renumbered from filtered
-                    // ordinals to stable source numbers: a legacy
-                    // number-only file cannot prove which source
-                    // chapter it holds, so it does not count as
-                    // downloaded until re-saved with its identity
-                    // sidecar.
-                    ?.filter { num ->
-                        !isEnglishNovelId(nd.name) ||
-                            File(nd, "ch_$num.url").let {
-                                it.isFile && it.length() > 0
-                            }
-                    }
+                    // Legacy English files without identity stay
+                    // in the map for the separate offline path;
+                    // catalog identity checks below keep them from
+                    // being bound to a current chapter URL.
                     ?.toSet()
                     .orEmpty()
                 if (nums.isNotEmpty()) foundNovels[nd.name] = nums
@@ -867,9 +862,12 @@ object DownloadManager {
                 ?.contains(chapterNumber) != true
         ) return false
         if (!isEnglishNovelId(novelId)) return true
-        return downloadedChapterIdentity(novelId, chapterNumber) != null &&
-            (externalUrl == null ||
-                downloadedChapterIdentity(novelId, chapterNumber) == externalUrl)
+        val identity = downloadedChapterIdentity(novelId, chapterNumber)
+        return if (externalUrl.isNullOrBlank()) {
+            true // offline path, legacy copies included
+        } else {
+            identity == externalUrl
+        }
     }
 
     fun downloadedChapterIdentity(
@@ -894,22 +892,20 @@ object DownloadManager {
         novelId: String,
         chapterNumber: Int,
         externalUrl: String? = null
-    ): String? {
-        // Identity check for renumbered English providers: never
-        // serve a number-keyed file for a different source chapter.
-        if (isEnglishNovelId(novelId)) {
-            val identity = downloadedChapterIdentity(novelId, chapterNumber)
-                ?: return null
-            // Offline entries may not know the URL; a stored
-            // identity alone proves this file was bound at save.
-            if (!externalUrl.isNullOrBlank() && identity != externalUrl) {
-                return null
-            }
+    ): String? = synchronized(novelDownloadLock) {
+        if (isEnglishNovelId(novelId) && !externalUrl.isNullOrBlank()) {
+            // Catalog request: only an identity-bound copy for
+            // exactly this source chapter may serve. Legacy
+            // unidentified copies stay readable through the
+            // offline path (no URL), never bound to a catalog URL.
+            if (downloadedChapterIdentity(novelId, chapterNumber) !=
+                externalUrl
+            ) return@synchronized null
         }
-        val root = downloadsRoot ?: return null
+        val root = downloadsRoot ?: return@synchronized null
         val file = File(root, "novels/${safeKey(novelId)}/ch_$chapterNumber.txt")
-        if (!file.exists()) return null
-        return try {
+        if (!file.exists()) return@synchronized null
+        try {
             file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
@@ -1039,6 +1035,7 @@ object DownloadManager {
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
                 val identity = File(dir, "ch_${chapter.number}.url")
+                val written = synchronized(novelDownloadLock) {
                 // Replacing text for a different source chapter:
                 // invalidate the old binding first (verified), so
                 // a failed text write can never certify the old
@@ -1071,6 +1068,9 @@ object DownloadManager {
                 ) {
                     return@withContext false
                 }
+                true
+                }
+                if (!written) return@withContext false
                 val outcome =
                     exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
                 if (outcome != ExportOutcome.SKIPPED) {
