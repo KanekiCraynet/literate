@@ -47,7 +47,10 @@ internal object KaoriTranslationApi : NovelProvider {
                 "?alt=json&max-results=$CHUNK&start-index=$start"
             val raw = providerGet(
                 "kt_detail_${slug.hashCode()}_$start", url, hosts
-            ) { ProviderPayload.isJsonObjectField(it, "feed") } ?: break
+            ) { ProviderPayload.isJsonObjectField(it, "feed") }
+                // A failed later page must not publish the newest
+                // chunk renumbered from 1 as the complete list.
+                ?: return null
             val parsed = parseFeed(raw)
             total = parsed.first
             if (parsed.second.isEmpty()) break

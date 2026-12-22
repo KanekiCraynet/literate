@@ -99,7 +99,7 @@ internal object RueNovelApi : NovelProvider {
             val raw = providerGet(
                 "rue_detail_${categoryId}_$page", url, hosts,
                 jsonArrayValidator()
-            ) ?: break
+            ) ?: return if (page == 1) base else null
             val parsed = parsePosts(raw)
             if (parsed.isEmpty()) break
             for (post in parsed) {
@@ -188,11 +188,11 @@ internal object RueNovelApi : NovelProvider {
         val chapters = items.mapIndexed { index, item ->
             val postSlug = item.link.trimEnd('/').substringAfterLast('/')
             ChapterItem(
-                number = chapterNumberOf(item.title, index + 1),
+                number = index + 1,
                 title = item.title,
                 externalUrl = "$BASE/wp-json/wp/v2/posts?slug=$postSlug"
             )
-        }.distinctBy { it.number }.sortedBy { it.number }
+        }
         return providerNovel(
             this, "rss:$name", name,
             chapters = chapters.size, language = LANG,

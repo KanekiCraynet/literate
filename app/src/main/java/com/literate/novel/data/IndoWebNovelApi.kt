@@ -94,13 +94,15 @@ internal object IndoWebNovelApi : NovelProvider {
             .distinctBy { it.second }
             .toList()
             .reversed()
+        // Title numbers repeat (fractions, per-volume restarts);
+        // reader numbers are sequential, URLs are the identity.
         val chapters = chapterLinks.mapIndexed { index, (chapterTitle, url) ->
             ChapterItem(
-                number = chapterNumberOf(chapterTitle, index + 1),
+                number = index + 1,
                 title = chapterTitle.ifBlank { "Chapter ${index + 1}" },
                 externalUrl = url
             )
-        }.distinctBy { it.number }.sortedBy { it.number }
+        }
         return providerNovel(
             this, slug, title,
             coverUrl = absoluteUrl(BASE, cover),

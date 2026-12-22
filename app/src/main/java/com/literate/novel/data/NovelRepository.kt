@@ -909,6 +909,45 @@ object NovelRepository {
 
     fun getNovelById(id: String): Novel? =
         novels.find { it.id == id } ?: remoteNovels.find { it.id == id }
+            ?: offlineDownloadNovels().find { it.id == id }
+
+    /**
+     * Offline-only entries for downloaded chapters whose provider
+     * left the catalog (22 Dec 2026 swap): saved text stays
+     * reachable in the library without reviving retired network
+     * providers. Chapter bodies resolve from disk first.
+     */
+    fun offlineDownloadNovels(): List<Novel> {
+        val known = (novels + remoteNovels).map { it.id }.toSet()
+        return DownloadManager.downloadedNovelChapters.entries
+            .filter { (id, chapters) -> id !in known && chapters.isNotEmpty() }
+            .map { (id, chapters) ->
+                Novel(
+                    id = id,
+                    title = id.substringAfter('_')
+                        .replace('-', ' ').replace('_', ' ')
+                        .trim().ifBlank { id }
+                        .replaceFirstChar { it.uppercase() },
+                    coverUrl = "",
+                    rating = 0.0,
+                    totalVotes = 0,
+                    status = "Offline",
+                    chapters = chapters.size,
+                    genres = listOf("Novel"),
+                    author = "Unknown",
+                    originalLanguage = "Offline",
+                    releaseYear = 0,
+                    synopsis = "Chapter terdownload dari provider lama, " +
+                        "tersedia offline.",
+                    chaptersList = chapters.sorted().map { number ->
+                        ChapterItem(number = number, title = "Chapter $number")
+                    },
+                    readingProgress = savedProgress[id],
+                    bookshelf = savedBookshelves[id]
+                        ?: BookshelfType.WANT_TO_READ
+                )
+            }
+    }
 
     fun removeNovelProgress(novelId: String) {
         savedProgress.remove(novelId)

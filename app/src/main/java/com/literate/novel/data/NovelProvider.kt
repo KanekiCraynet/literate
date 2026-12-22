@@ -124,27 +124,65 @@ internal fun htmlText(fragment: String): String = decodeEntities(
     .replace(Regex("\n{3,}"), "\n\n")
     .trim()
 
-/** Paragraphs of a chapter body fragment, blank spacers dropped. */
+/** Paragraphs of a chapter body fragment, blank spacers dropped.
+ * Illustrations keep their place as [[IMG:url]] entries, the
+ * format the reader already renders. */
 internal fun htmlParagraphs(fragment: String): String {
     val scoped = fragment
         .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
-    val paragraphs = Regex("""<p[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
-        .findAll(scoped)
-        .map { htmlText(it.groupValues[1]) }
-        .filter { it.isNotBlank() }
-        .toList()
-    if (paragraphs.isNotEmpty()) return paragraphs.joinToString("\n\n")
+    val blocks = ArrayList<String>()
+    val token = Regex(
+        """<p[^>]*>([\s\S]*?)</p>|<img[^>]+src="([^"]+)"[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    for (m in token.findAll(scoped)) {
+        val img = m.groupValues[2]
+        if (img.isNotBlank()) {
+            blocks.add("[[IMG:${decodeEntities(img)}]]")
+            continue
+        }
+        val inner = m.groupValues[1]
+        val innerImg = Regex("""<img[^>]+src="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
+            .find(inner)?.groupValues?.get(1)
+        val text = htmlText(inner)
+        if (text.isNotBlank()) blocks.add(text)
+        if (!innerImg.isNullOrBlank()) {
+            blocks.add("[[IMG:${decodeEntities(innerImg)}]]")
+        }
+    }
+    if (blocks.isNotEmpty()) return blocks.joinToString("\n\n")
     return htmlText(scoped)
 }
 
-/** Inner HTML of the first element whose opening tag matches [openTag]. */
+/** Inner HTML of the first element whose opening tag matches
+ * [openTag], counting nested elements of the same tag so a nested
+ * div (image wrapper) does not cut the chapter short. */
 internal fun scopedHtml(html: String, openTag: Regex, closeTag: String): String? {
     val open = openTag.find(html) ?: return null
+    val tagName = Regex("""<([a-zA-Z][a-zA-Z0-9]*)""")
+        .find(open.value)?.groupValues?.get(1)?.lowercase()
+        ?: return null
     val start = open.range.last + 1
-    val end = html.indexOf(closeTag, start, ignoreCase = true)
-    if (end <= start) return null
-    return html.substring(start, end)
+    val tagRegex = Regex(
+        """</?$tagName(?:\\s[^>]*)?/?>""", RegexOption.IGNORE_CASE
+    )
+    var depth = 1
+    for (m in tagRegex.findAll(html, start)) {
+        val tag = m.value
+        when {
+            tag.startsWith("</") -> {
+                depth--
+                if (depth == 0) {
+                    return html.substring(start, m.range.first)
+                        .takeIf { it.isNotBlank() }
+                }
+            }
+            tag.endsWith("/>") -> Unit
+            else -> depth++
+        }
+    }
+    return null
 }
 
 internal fun absoluteUrl(base: String, raw: String): String {

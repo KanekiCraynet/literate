@@ -334,4 +334,17 @@ class NovelProvidersTest {
         assertEquals(1, rss.size)
         assertEquals(listOf("Yuusha Party"), rss[0].categories)
     }
+
+    @Test
+    fun `nested div and illustrations survive chapter parsing`() {
+        val content = KaoriTranslationApi.parseContent(
+            """<div class="post-body entry-content">
+               <p>Paragraf pembuka yang cukup panjang untuk lolos.</p>
+               <div class="separator"><img src="https://img.example/a.jpg"></div>
+               <p>Paragraf sesudah ilustrasi tetap terbaca user.</p>
+               </div>"""
+        )
+        assertTrue(content!!.contains("[[IMG:https://img.example/a.jpg]]"))
+        assertTrue(content.contains("sesudah ilustrasi"))
+    }
 }
