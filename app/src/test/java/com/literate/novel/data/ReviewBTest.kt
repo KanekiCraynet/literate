@@ -37,7 +37,7 @@ class ReviewBTest {
     fun `provider payload validators reject error pages`() {
         assertTrue(ProviderPayload.isJsonArray("""[{"id":1}]"""))
         assertFalse(ProviderPayload.isJsonArray("<html>blocked</html>"))
-        assertTrue(ProviderPayload.isJsonObjectField("""{"feed":{}}""", "feed"))
+        assertTrue(ProviderPayload.isJsonObjectField("""{"feed":{"entry":[]}}""", "feed"))
         assertFalse(ProviderPayload.isJsonObjectField("""{"error":"x"}""", "feed"))
         assertFalse(ProviderPayload.isHtml("<html>cf challenge</html>", "chapter-item"))
         assertTrue(

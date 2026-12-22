@@ -7,7 +7,8 @@ import java.net.URLEncoder
  * Kaori Translation (kaoritranslation.blogspot.com), Blogger fan
  * translation verified live 22 Dec 2026. Series are Blogger labels;
  * catalog/search group recent feed entries by label, detail reads
- * the label feed in 10-post chunks (full-content feed is heavy),
+ * the label summary feed in 50-post chunks (full-content feed is
+ * heavy; summary verified live 22 Dec 2026),
  * chapter body comes from the post page .post-body.
  */
 internal object KaoriTranslationApi : NovelProvider {
@@ -16,13 +17,13 @@ internal object KaoriTranslationApi : NovelProvider {
     override val hosts = setOf("kaoritranslation.blogspot.com")
     private const val BASE = "https://kaoritranslation.blogspot.com"
     private const val LANG = "Bahasa Indonesia (Kaori Translation)"
-    private const val CHUNK = 10
+    private const val CHUNK = 50
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
         val start = (p - 1) * CHUNK + 1
         val url = buildString {
-            append("$BASE/feeds/posts/default?alt=json&max-results=$CHUNK")
+            append("$BASE/feeds/posts/summary?alt=json&max-results=$CHUNK")
             append("&start-index=$start")
             if (query.isNotBlank()) append("&q=${encodeQuery(query)}")
         }
@@ -41,8 +42,8 @@ internal object KaoriTranslationApi : NovelProvider {
         val entries = ArrayList<FeedEntry>()
         var total = Int.MAX_VALUE
         var start = 1
-        while (entries.size < total && start <= 500) {
-            val url = "$BASE/feeds/posts/default/-/$encoded" +
+        while (entries.size < total && start <= 1000) {
+            val url = "$BASE/feeds/posts/summary/-/$encoded" +
                 "?alt=json&max-results=$CHUNK&start-index=$start"
             val raw = providerGet(
                 "kt_detail_${slug.hashCode()}_$start", url, hosts

@@ -9,7 +9,11 @@ import org.json.JSONObject
  * chapters are posts in the category. The plain _fields parameter
  * trips their WAF; the _fields[] form passes and keeps payloads
  * light. HTML pages sit behind an interstitial from datacenter IPs,
- * so everything goes through WP REST.
+ * so everything goes through WP REST. Sister host luinovel.site
+ * served the interstitial on every path checked 22 Dec 2026 and is
+ * deliberately not a host. When WP REST itself times out, the RSS
+ * feed (verified live that day) is the catalog/detail fallback;
+ * chapter bodies still resolve through WP REST by post slug.
  */
 internal object RueNovelApi : NovelProvider {
     override val prefix = "rue_"
@@ -65,6 +69,7 @@ internal object RueNovelApi : NovelProvider {
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
         val categories = fetchCategories()
+        if (categories.isEmpty()) return fetchCatalogRss(p, query)
         val filtered = if (query.isBlank()) categories else categories.filter {
             it.optString("name").contains(query, ignoreCase = true)
         }
@@ -76,6 +81,9 @@ internal object RueNovelApi : NovelProvider {
     }
 
     override suspend fun fetchDetail(slug: String): Novel? {
+        if (slug.startsWith("rss:")) {
+            return fetchDetailRss(slug.removePrefix("rss:"))
+        }
         // slug is the WP category id.
         val categoryId = slug.toIntOrNull() ?: return null
         val category = fetchCategories()
@@ -114,6 +122,80 @@ internal object RueNovelApi : NovelProvider {
         return base.copy(
             coverUrl = cover,
             chapters = chapters.size,
+            chaptersList = chapters
+        )
+    }
+
+
+    // --- RSS fallback (WP REST unreachable) ---
+
+    internal data class RssItem(
+        val title: String,
+        val link: String,
+        val categories: List<String>
+    )
+
+    internal fun parseRss(raw: String): List<RssItem> {
+        return Regex("<item>([\\s\\S]*?)</item>").findAll(raw).mapNotNull { m ->
+            val item = m.groupValues[1]
+            fun tag(name: String): String = Regex(
+                "<$name>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</$name>"
+            ).find(item)?.groupValues?.get(1)?.let(::htmlText).orEmpty()
+            val title = tag("title")
+            val link = tag("link")
+            if (title.isBlank() || link.isBlank()) return@mapNotNull null
+            val cats = Regex(
+                "<category>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</category>"
+            ).findAll(item).map { htmlText(it.groupValues[1]) }
+                .filter { it.isNotBlank() && it.lowercase() !in genericSlugs }
+                .toList()
+            RssItem(title, link, cats)
+        }.toList()
+    }
+
+    private suspend fun fetchRss(): List<RssItem> {
+        val raw = providerGet("rue_rss", "$BASE/feed/", hosts) {
+            it.contains("<rss") && it.contains("<item>")
+        } ?: return emptyList()
+        return parseRss(raw)
+    }
+
+    private suspend fun fetchCatalogRss(page: Int, query: String): NovelPage {
+        if (page > 1) return NovelPage(emptyList(), false)
+        val series = LinkedHashMap<String, Int>()
+        for (item in fetchRss()) {
+            for (cat in item.categories) {
+                series[cat] = (series[cat] ?: 0) + 1
+            }
+        }
+        val novels = series.entries
+            .filter { query.isBlank() || it.key.contains(query, true) }
+            .map { (name, count) ->
+                providerNovel(
+                    this, "rss:$name", name,
+                    chapters = count, language = LANG
+                )
+            }
+        return NovelPage(novels, false)
+    }
+
+    private suspend fun fetchDetailRss(name: String): Novel? {
+        if (name.isBlank()) return null
+        val items = fetchRss()
+            .filter { name in it.categories && !isLockedTitle(it.title) }
+            .reversed()
+        if (items.isEmpty()) return null
+        val chapters = items.mapIndexed { index, item ->
+            val postSlug = item.link.trimEnd('/').substringAfterLast('/')
+            ChapterItem(
+                number = chapterNumberOf(item.title, index + 1),
+                title = item.title,
+                externalUrl = "$BASE/wp-json/wp/v2/posts?slug=$postSlug"
+            )
+        }.distinctBy { it.number }.sortedBy { it.number }
+        return providerNovel(
+            this, "rss:$name", name,
+            chapters = chapters.size, language = LANG,
             chaptersList = chapters
         )
     }

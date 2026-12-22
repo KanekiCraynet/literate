@@ -148,7 +148,7 @@ class NovelProvidersTest {
 
         val content = KakuyomuApi.parseContent(
             """<div class="widget-episodeBody js-episode-body">
-               <p id="p1">本文の段落です。十分な長さがあります。</p>
+               <p id="p1">本文の段落です。十分な長さがあります。物語はここから始まります。</p>
                <p class="blank"></p><p id="p2">二つ目。</p></div>"""
         )
         assertTrue(content!!.contains("本文"))
@@ -285,7 +285,7 @@ class NovelProvidersTest {
 
         val content = KaoriTranslationApi.parseContent(
             """<div class="post-body entry-content">
-               <p>Isi terjemahan Kaori yang cukup panjang.</p>
+               <p>Isi terjemahan Kaori yang cukup panjang untuk dibaca user.</p>
                </div>"""
         )
         assertTrue(content!!.contains("Kaori"))
@@ -319,8 +319,19 @@ class NovelProvidersTest {
         )
         val content = RueNovelApi.parseContent(
             """[{"content":{"rendered":
-              "<p>Isi chapter RueNovel yang cukup panjang.</p>"}}]"""
+              "<p>Isi chapter RueNovel yang cukup panjang untuk dibaca user.</p>"}}]"""
         )
         assertTrue(content!!.contains("RueNovel"))
+
+        val rss = RueNovelApi.parseRss(
+            """<rss><channel><item>
+              <title>Yuusha Chapter 1</title>
+              <link>https://ruenovel.site/yuusha-chapter-1/</link>
+              <category><![CDATA[Yuusha Party]]></category>
+              <category><![CDATA[Light Novel]]></category>
+              </item></channel></rss>"""
+        )
+        assertEquals(1, rss.size)
+        assertEquals(listOf("Yuusha Party"), rss[0].categories)
     }
 }

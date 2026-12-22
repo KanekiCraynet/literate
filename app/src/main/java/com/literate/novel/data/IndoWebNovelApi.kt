@@ -49,7 +49,7 @@ internal object IndoWebNovelApi : NovelProvider {
 
     internal fun parseCatalog(html: String): List<Novel> {
         val item = Regex(
-            """<a href="https://indowebnovel\.id/series/([a-z0-9][a-z0-9\-]*)/" title="([^"]+)"[^>]*>([\s\S]{0,1200}?)</a>""",
+            """<a\s+href="https://indowebnovel\.id/series/([a-z0-9][a-z0-9\-]*)/"[^>]*?\stitle="([^"]+)"[^>]*>([\s\S]{0,1200}?)</a>""",
             RegexOption.IGNORE_CASE
         )
         return item.findAll(html).mapNotNull { m ->
