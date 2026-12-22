@@ -132,7 +132,6 @@ object ImageCache {
             if (missingCoverKeys.contains(cleanKey)) return@withPermit ""
 
             var found = fetchAniListCover(cleanTitle)
-                .ifBlank { fetchNovelFireCover(cleanTitle) }
                 .ifBlank { fetchMangaUpdatesCover(cleanTitle) }
                 .ifBlank { fetchKitsuCover(cleanTitle) }
                 .ifBlank { fetchMangaDexCover(cleanTitle) }
@@ -144,7 +143,6 @@ object ImageCache {
                 val enTitle = translateTitleToEn(cleanTitle)
                 if (enTitle.isNotBlank() && !enTitle.equals(cleanTitle, ignoreCase = true)) {
                     found = fetchAniListCover(enTitle)
-                        .ifBlank { fetchNovelFireCover(enTitle) }
                         .ifBlank { fetchMangaUpdatesCover(enTitle) }
                         .ifBlank { fetchKitsuCover(enTitle) }
                         .ifBlank { fetchGoogleBooksCover(enTitle) }
@@ -409,45 +407,6 @@ object ImageCache {
         }
     }
 
-    private fun fetchNovelFireCover(title: String): String {
-        val encoded = URLEncoder.encode(title, "UTF-8")
-        // Fixed host; routed through the safe connection so redirects are
-        // re-validated per hop instead of followed blindly.
-        val conn = SafeHttps.openSafeHttpsConnection("https://novelfire.net/search?keyword=$encoded") { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 5000
-            c.readTimeout = 5000
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
-        } ?: return ""
-        return try {
-            if (conn.responseCode in 200..299) {
-                val html = conn.inputStream.use { it.readCappedText() }
-                val blocks = html.split("""<li class="novel-item">""")
-                val queryTokens = title.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
-                for (i in 1 until blocks.size.coerceAtMost(5)) {
-                    val block = blocks[i]
-                    val cardTitle = (Regex("""<h4[^>]*class="[^"]*novel-title[^"]*"[^>]*>\s*([^<]+?)\s*</h4>""").find(block)?.groupValues?.get(1)
-                        ?: Regex("""title="([^"]+)"""").find(block)?.groupValues?.get(1)).orEmpty().lowercase()
-                    val matched = queryTokens.isEmpty() ||
-                        queryTokens.count { cardTitle.contains(it) } >= ((queryTokens.size + 1) / 2).coerceAtLeast(1)
-                    if (!matched) continue
-                    val raw = Regex("""(?:data-src|src)="([^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"""").find(block)?.groupValues?.get(1)?.trim().orEmpty()
-                    val cover = when {
-                        raw.startsWith("http") -> raw
-                        raw.startsWith("/") -> "https://novelfire.net$raw"
-                        else -> ""
-                    }
-                    if (cover.isNotBlank()) return cover
-                }
-                ""
-            } else ""
-        } catch (_: Exception) {
-            ""
-        } finally {
-            conn.disconnect()
-        }
-    }
-
     private fun translateTitleToEn(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
         // Fixed host; routed through the safe connection so redirects are
@@ -638,7 +597,11 @@ internal fun imageRefererFor(url: String): String? {
             host.endsWith(".asia") -> "https://komikindo.ch/"
         host.contains("wurmz.net") || host.contains("klikcdn.com") ||
             host.contains("uqni.net") -> "https://wurmz.net/"
-        host.contains("sakuranovel.id") -> "https://sakuranovel.id/"
+        host.contains("novelgratis.com") -> "https://novelgratis.com/"
+        host.contains("ranahnovel.com") -> "https://ranahnovel.com/"
+        host.contains("indowebnovel.id") -> "https://indowebnovel.id/"
+        host.contains("kakuyomu.jp") -> "https://kakuyomu.jp/"
+        host.contains("ruenovel.site") -> "https://ruenovel.site/"
         host.contains("wikia.nocookie.net") || host.contains("fandom.com") ->
             "https://www.fandom.com/"
         else -> "https://$host/"

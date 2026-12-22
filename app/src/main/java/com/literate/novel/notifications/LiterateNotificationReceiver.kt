@@ -5,7 +5,8 @@ import android.content.Context
 import android.content.Intent
 import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LiterateCache
-import com.literate.novel.data.NovelFireApi
+import com.literate.novel.data.NovelGratisApi
+import com.literate.novel.data.NovelProviders
 import com.literate.novel.data.NovelRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,10 +73,12 @@ class LiterateNotificationReceiver : BroadcastReceiver() {
             val prevCount = statePrefs.getInt(knownKey, novel.chapters)
             var latestCount = novel.chapters
 
-            if (novel.id.startsWith("nf_")) {
-                val slug = novel.id.removePrefix("nf_")
-                val detail = withTimeoutOrNull(5000L) {
-                    NovelFireApi.fetchDetail(slug)
+            val provider = NovelProviders.byId(novel.id)
+            if (provider != null) {
+                val detail = withTimeoutOrNull(15000L) {
+                    runCatching {
+                        provider.fetchDetail(provider.slugOf(novel.id))
+                    }.getOrNull()
                 }
                 if (detail != null && detail.chapters > latestCount) {
                     latestCount = detail.chapters
@@ -109,7 +112,10 @@ class LiterateNotificationReceiver : BroadcastReceiver() {
             .distinctBy { it.id }
             .filter { it.id !in shelves && it.id !in progress }
             .ifEmpty {
-                withTimeoutOrNull(4000L) { NovelFireApi.fetchPopularNovels(1) }.orEmpty()
+                withTimeoutOrNull(8000L) {
+                    runCatching { NovelGratisApi.fetchCatalog(1, "").novels }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
             }
 
         val picked = candidates.firstOrNull { n ->

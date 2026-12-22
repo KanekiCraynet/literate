@@ -13,7 +13,6 @@ import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ReaderPrefs
 import com.literate.novel.data.ReaderScrollPosition
-import com.literate.novel.data.SakuraNovelApi
 import com.literate.novel.data.WordReplaceRule
 import com.literate.novel.data.sanitizeUrlForLog
 import kotlinx.coroutines.CancellationException
@@ -243,14 +242,7 @@ class ReaderViewModel(
     private val loadChapters:
         suspend (String, Boolean) -> Boolean =
         { id, nextPage ->
-            NovelRepository.loadSakuraChaptersIfNeeded(id, nextPage)
-        },
-    private val fetchSakuraChapters:
-        suspend (Int, Int, Int) -> List<ChapterItem> =
-        { seriId, page, perPage ->
-            SakuraNovelApi.fetchChaptersForSeri(
-                seriId, page = page, perPage = perPage
-            ).chapters
+            NovelRepository.loadChaptersIfNeeded(id, nextPage)
         },
     private val loadChapterContent:
         suspend (String, ChapterItem, ((String) -> Unit)?) -> String? =
@@ -262,8 +254,8 @@ class ReaderViewModel(
         { id, chapter, finished ->
             NovelRepository.updateReadingProgress(id, chapter, finished)
         },
-    private val preloadChapter: suspend (Int) -> Unit =
-        { postId -> SakuraNovelApi.fetchChapterContent(postId) },
+    private val preloadChapter: suspend (String, ChapterItem) -> Unit =
+        { id, chapter -> NovelRepository.loadChapterContent(id, chapter) },
     private val downloadChapter:
         suspend (String, ChapterItem) -> Boolean =
         { id, chapter ->
@@ -534,8 +526,7 @@ class ReaderViewModel(
     /**
      * Chapter load, replicating the pre-ViewModel effect exactly:
      * chapter-list backfill (fire-and-forget for direct Syosetu,
-     * awaited otherwise), Sakura page resolution when the target
-     * has no post id, progressive partial text, progress update
+     * awaited otherwise), progressive partial text, progress update
      * and next-chapter preload on success, error state on blank
      * or exception. Cancellation is not a failure.
      */
@@ -554,14 +545,9 @@ class ReaderViewModel(
         loadJob = viewModelScope.launch {
             try {
                 var latestNovel = getNovelExact(novelId)
-                val wpSeriId = latestNovel?.sakuraSeriId
-                    ?: novelId.removePrefix("sn_").toIntOrNull()
                 val isDirectSyo = novelId.startsWith("syo_")
                 val needsChapterList =
-                    latestNovel?.chaptersList.isNullOrEmpty() ||
-                        (wpSeriId != null &&
-                            latestNovel?.chaptersList.orEmpty()
-                                .none { it.postId != null })
+                    latestNovel?.chaptersList.isNullOrEmpty()
                 if (needsChapterList) {
                     if (isDirectSyo) {
                         val job = viewModelScope.launch {
@@ -598,18 +584,6 @@ class ReaderViewModel(
                             "https://ncode.syosetu.com/$ncode/" +
                                 "$chapterNumber/"
                     )
-                }
-                if ((targetCh == null || targetCh.postId == null) &&
-                    wpSeriId != null
-                ) {
-                    val targetPage = ((chapterNumber - 1) / 25) + 1
-                    val indexInPage = (chapterNumber - 1) % 25
-                    val pageChapters = fetchSakuraChapters(
-                        wpSeriId, targetPage, 25
-                    )
-                    targetCh = pageChapters.getOrNull(indexInPage)
-                        ?: pageChapters.firstOrNull()
-                        ?: targetCh
                 }
                 if (generation != loadGeneration) return@launch
 
@@ -664,12 +638,11 @@ class ReaderViewModel(
                     }
                     if (_uiState.value.data.appSettings
                             .autoPreloadNext &&
-                        nextCh?.postId != null
+                        nextCh != null
                     ) {
-                        val postId = nextCh.postId
                         val job = viewModelScope.launch {
                             try {
-                                preloadChapter(postId)
+                                preloadChapter(novelId, nextCh)
                             } catch (_: Exception) {
                                 // Cache warm-up only, as before.
                             }

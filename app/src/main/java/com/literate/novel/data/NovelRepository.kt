@@ -13,13 +13,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 
 object NovelRepository {
 
     var novels by mutableStateOf(
-        bundledInitialNovels + ZeroKaitoApi.getCoreCatalog()
+        bundledInitialNovels
     )
         private set
 
@@ -29,7 +28,6 @@ object NovelRepository {
     val commentsByNovel = mutableStateMapOf<String, List<CommentItem>>()
 
     private var guestInitialized = false
-    private var bundledLoaded = false
 
     fun initGuestData() {
         if (guestInitialized) return
@@ -111,89 +109,9 @@ object NovelRepository {
         )
     }
 
-    suspend fun loadBundledSakuraCatalogAsync() {
-        if (bundledLoaded) return
-        bundledLoaded = true
-        val added = withContext(Dispatchers.IO) {
-            val rawJson = LiterateCache.readAssetText("sakura_catalog.json") ?: return@withContext emptyList<Novel>()
-            parseBundledSakuraJson(rawJson)
-        }
-        if (added.isNotEmpty()) {
-            val existingTitles = novels.map { it.title.lowercase() }.toMutableSet()
-            val deduped = added.filter { existingTitles.add(it.title.lowercase()) }.map { applySavedState(it) }
-            if (deduped.isNotEmpty()) {
-                novels = novels + deduped
-            }
-        }
-    }
-
-    private fun parseBundledSakuraJson(rawJson: String): List<Novel> {
-        return try {
-            val arr = JSONArray(rawJson)
-            val added = ArrayList<Novel>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val wpId = obj.optInt("id", 0)
-                if (wpId == 0) continue
-                val title = obj.optString("name", "")
-                    .replace("&#8217;", "’")
-                    .replace("&#8216;", "‘")
-                    .replace("&#038;", "&")
-                    .replace("&amp;", "&")
-                    .trim()
-                if (title.isBlank()) continue
-
-                val chapterCount = obj.optInt("count", 1).coerceAtLeast(1)
-                val rawDesc = obj.optString("description", "").replace(Regex("<[^>]*>"), "").trim()
-                val synopsis = rawDesc.ifBlank {
-                    "Novel terjemahan Bahasa Indonesia dengan total $chapterCount chapter."
-                }
-                val lower = title.lowercase()
-                val genres = mutableListOf<String>()
-                if (lower.contains("hero") || lower.contains("sword") || lower.contains("knight") || lower.contains("hunter") || lower.contains("academy")) genres.add("Action")
-                if (lower.contains("villain") || lower.contains("kill") || lower.contains("demon") || lower.contains("dark") || lower.contains("death")) genres.add("Dark")
-                if (lower.contains("mystery") || lower.contains("secret") || lower.contains("shadow") || lower.contains("regression")) genres.add("Mystery")
-                if (lower.contains("cultivat") || lower.contains("immortal") || lower.contains("martial") || lower.contains("murim")) genres.add("Xianxia")
-                if (lower.contains("mech") || lower.contains("system") || lower.contains("game")) genres.add("Sci-Fi")
-                if (lower.contains("flirt") || lower.contains("love") || lower.contains("heroine") || lower.contains("senior") || lower.contains("comedy")) genres.add("Comedy")
-                if (genres.isEmpty() || !genres.contains("Fantasy")) genres.add(0, "Fantasy")
-
-                val status = if (
-                    rawDesc.contains("Tamat", ignoreCase = true) ||
-                    rawDesc.contains("Completed", ignoreCase = true) ||
-                    title.contains("[Tamat]", ignoreCase = true) ||
-                    title.contains("[End]", ignoreCase = true)
-                ) "Completed" else "Ongoing"
-
-                added.add(
-                    Novel(
-                        id = "sn_$wpId",
-                        title = title,
-                        coverUrl = "asset://covers/sn_$wpId.jpg",
-                        rating = 0.0,
-                        totalVotes = 0,
-                        status = status,
-                        chapters = chapterCount,
-                        genres = genres.take(3),
-                        author = "Unknown",
-                        originalLanguage = "Bahasa Indonesia (TL)",
-                        releaseYear = 2024,
-                        synopsis = synopsis,
-                        chaptersList = emptyList(),
-                        reviews = emptyList(),
-                        sakuraSeriId = wpId
-                    )
-                )
-            }
-            added
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
     var remoteNovels by mutableStateOf<List<Novel>>(emptyList())
         private set
-    var remoteTotalCount by mutableStateOf(478)
+    var remoteTotalCount by mutableStateOf(0)
         private set
     var hasMoreRemote by mutableStateOf(true)
         private set
@@ -232,99 +150,72 @@ object NovelRepository {
         remoteError = false
         try {
             val nextPage = currentRemotePage + 1
-            val searchTrimmed = search.trim()
-            val nfQuery = if (searchTrimmed.isNotBlank()) {
-                val aliases = SearchAliasHelper.getCuratedAliases(searchTrimmed)
-                aliases.firstOrNull { !it.equals(searchTrimmed, ignoreCase = true) && it.length > 3 } ?: searchTrimmed
-            } else ""
-
-            val isSearch = searchTrimmed.isNotBlank()
-            val reqTimeout = if (isSearch) 5000L else 10000L
-            var zkResults = emptyList<Novel>()
-            val (result, nfResults, syoResults) = coroutineScope {
-                val snTask = async {
-                    withTimeoutOrNull(reqTimeout) {
-                        SakuraNovelApi.fetchNovels(
-                            page = nextPage,
-                            perPage = if (isSearch) 8 else 20,
-                            search = search.ifBlank { null }
-                        )
+            val query = search.trim()
+            val isSearch = query.isNotBlank()
+            // Six replacement providers plus Syosetsu, in parallel
+            // with a per-provider timeout: one slow source must not
+            // stall the whole catalog.
+            val pages = coroutineScope {
+                val providerTasks = NovelProviders.all.map { provider ->
+                    async {
+                        withTimeoutOrNull(12000L) {
+                            runCatching {
+                                provider.fetchCatalog(nextPage, query)
+                            }.getOrNull()
+                        }
                     }
-                }
-                val nfTask = async {
-                    withTimeoutOrNull(reqTimeout) {
-                        if (isSearch && nextPage == 1) {
-                            NovelFireApi.searchNovels(nfQuery)
-                                .distinctBy { it.id }
-                                .take(10)
-                        } else if (!isSearch) {
-                            NovelFireApi.fetchPopularNovels(nextPage)
-                        } else emptyList()
-                    }.orEmpty()
                 }
                 val syoTask = async {
-                    withTimeoutOrNull(reqTimeout) {
-                        if (isSearch && nextPage == 1) {
-                            SyosetsuApi.searchNovels(nfQuery, limit = 8)
-                        } else if (!isSearch) {
-                            SyosetsuApi.fetchPopularNovels(page = nextPage, perPage = 20)
-                        } else emptyList()
+                    withTimeoutOrNull(12000L) {
+                        runCatching {
+                            if (isSearch) {
+                                if (nextPage == 1) {
+                                    SyosetsuApi.searchNovels(query, limit = 8)
+                                } else emptyList()
+                            } else {
+                                SyosetsuApi.fetchPopularNovels(
+                                    page = nextPage, perPage = 20
+                                )
+                            }
+                        }.getOrDefault(emptyList())
                     }.orEmpty()
                 }
-                val zkTask = if (nextPage == 1) async {
-                    withTimeoutOrNull(if (isSearch) 1500L else 8000L) { ZeroKaitoApi.fetchAllCatalog() }.orEmpty()
-                } else null
-                val snRes = snTask.await()
-                val nfRes = nfTask.await()
-                val syoRes = syoTask.await()
-                zkResults = zkTask?.await().orEmpty()
-                Triple(snRes, nfRes, syoRes)
+                providerTasks.map { it.await() } to syoTask.await()
             }
             if (myRequestId != activeRequestId) return
-
-            val mergedRemote = (zkResults + syoResults + result?.novels.orEmpty() + nfResults)
-            if (result == null && nfResults.isEmpty() && syoResults.isEmpty() && zkResults.isEmpty()) {
+            val providerPages = pages.first.filterNotNull()
+            val mergedRemote = providerPages.flatMap { it.novels } + pages.second
+            if (mergedRemote.isEmpty()) {
                 hasMoreRemote = false
-                remoteError = true
+                if (reset && !isSearch) remoteError = true
                 return
             }
-
-            if (mergedRemote.isNotEmpty()) {
-                val sortedIncoming = mergedRemote.sortedByDescending { it.chapters }
-                val existingByNorm = remoteNovels.associateBy { SearchAliasHelper.normalize(it.title) }.toMutableMap()
-                val existingLocalTitles = novels.map { SearchAliasHelper.normalize(it.title) }.toSet()
-
-                val toAdd = mutableListOf<Novel>()
-                for (n in sortedIncoming) {
-                    val key = SearchAliasHelper.normalize(n.title)
-                    val matchGenre = genre == "Semua" || n.genres.any { it.equals(genre, ignoreCase = true) }
-                    val matchStatus = status == "Semua" || n.status.equals(status, ignoreCase = true)
-                    if (!matchGenre || !matchStatus) continue
-
-                    val prev = existingByNorm[key]
-                    if (prev != null) {
-                        if (n.chapters > prev.chapters) {
-                            existingByNorm[key] = applySavedState(n)
-                        }
-                    } else if (key !in existingLocalTitles) {
-                        val applied = applySavedState(n)
-                        existingByNorm[key] = applied
-                        toAdd.add(applied)
+            val existingByNorm = remoteNovels
+                .associateBy { SearchAliasHelper.normalize(it.title) }
+                .toMutableMap()
+            val existingLocalTitles = novels
+                .map { SearchAliasHelper.normalize(it.title) }.toSet()
+            for (n in mergedRemote) {
+                val normKey = SearchAliasHelper.normalize(n.title)
+                val matchGenre = genre == "Semua" ||
+                    n.genres.any { it.equals(genre, ignoreCase = true) }
+                val matchStatus = status == "Semua" ||
+                    n.status.equals(status, ignoreCase = true)
+                if (!matchGenre || !matchStatus) continue
+                val prev = existingByNorm[normKey]
+                if (prev != null) {
+                    if (n.chapters > prev.chapters) {
+                        existingByNorm[normKey] = applySavedState(n)
                     }
-                }
-                remoteNovels = existingByNorm.values.toList()
-                currentRemotePage = nextPage
-                hasMoreRemote = !isSearch && (result?.hasNextPage == true || nfResults.isNotEmpty() || syoResults.isNotEmpty())
-                val totalCnt = result?.totalCount ?: 0
-                if (totalCnt > 0) {
-                    remoteTotalCount = totalCnt
-                }
-            } else {
-                hasMoreRemote = false
-                if (reset && search.isBlank()) {
-                    remoteError = true
+                } else if (normKey !in existingLocalTitles) {
+                    existingByNorm[normKey] = applySavedState(n)
                 }
             }
+            remoteNovels = existingByNorm.values.toList()
+            currentRemotePage = nextPage
+            hasMoreRemote = providerPages.any { it.hasNext } ||
+                (!isSearch && pages.second.isNotEmpty())
+            remoteTotalCount = remoteNovels.size
         } finally {
             if (myRequestId == activeRequestId) {
                 isLoadingRemote = false
@@ -341,87 +232,54 @@ object NovelRepository {
     fun isLoadingChaptersFor(novelId: String): Boolean = loadingChapterNovels[novelId] == true
     fun hasMoreChapters(novelId: String): Boolean = hasMoreChaptersMap[novelId] == true
 
-    suspend fun loadSakuraChaptersIfNeeded(novelId: String, loadNextPage: Boolean = false): Boolean {
+    /**
+     * Load the chapter list (and detail metadata) for [novelId].
+     * Replacement providers return detail + chapters in one fetch;
+     * Syosetsu pages its chapter list. Ids from removed providers
+     * resolve to nothing: saved progress for them stays stored but
+     * never renders or crashes.
+     */
+    suspend fun loadChaptersIfNeeded(
+        novelId: String,
+        loadNextPage: Boolean = false
+    ): Boolean {
         val target = getNovelById(novelId) ?: return false
-        if (novelId.startsWith("zk_")) {
-            if (target.chaptersList.isNotEmpty()) return true
+        val provider = NovelProviders.byId(novelId)
+        if (provider != null) {
+            if (target.chaptersList.isNotEmpty() && !loadNextPage) return true
+            if (loadNextPage) return false // detail fetch is complete
             inflightChapterJobs[novelId]?.let { activeJob ->
                 if (activeJob.isActive) return activeJob.await()
             }
             loadingChapterNovels[novelId] = true
             val deferred = repoScope.async {
                 try {
-                    val (chList, thumbCover) = withTimeoutOrNull(30000L) {
-                        ZeroKaitoApi.fetchChapters(novelId) { partial, pThumb ->
-                            repoScope.launch(Dispatchers.Main) {
-                                val updater: (Novel) -> Novel = { n ->
-                                    if (n.id == novelId && n.chaptersList.size < partial.size) {
-                                        n.copy(
-                                            coverUrl = n.coverUrl.ifBlank { pThumb.orEmpty() },
-                                            chapters = maxOf(n.chapters, partial.size),
-                                            chaptersList = partial
-                                        )
-                                    } else n
-                                }
-                                novels = novels.map(updater)
-                                remoteNovels = remoteNovels.map(updater)
-                            }
-                        }
-                    } ?: (emptyList<ChapterItem>() to null)
+                    val detail = withTimeoutOrNull(45000L) {
+                        runCatching {
+                            provider.fetchDetail(provider.slugOf(novelId))
+                        }.getOrNull()
+                    }
                     withContext(Dispatchers.Main) {
-                        if (chList.isNotEmpty()) {
+                        if (detail != null && detail.chaptersList.isNotEmpty()) {
                             hasMoreChaptersMap[novelId] = false
                             val updater: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
-                                    n.copy(
-                                        coverUrl = n.coverUrl.ifBlank { thumbCover.orEmpty() },
-                                        chapters = chList.size,
-                                        chaptersList = chList
+                                    applySavedState(
+                                        detail.copy(
+                                            coverUrl = detail.coverUrl
+                                                .ifBlank { n.coverUrl },
+                                            rating = if (detail.rating > 0) {
+                                                detail.rating
+                                            } else n.rating
+                                        )
                                     )
                                 } else n
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
-                            reconcileOngoingShelfOnChapterUpdate(novelId, chList.size)
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                } finally {
-                    withContext(Dispatchers.Main) {
-                        loadingChapterNovels[novelId] = false
-                        inflightChapterJobs.remove(novelId)
-                    }
-                }
-            }
-            inflightChapterJobs[novelId] = deferred
-            return deferred.await()
-        }
-        if ((novelId.startsWith("cm_") && novelId != "cm_knightsmagic") ||
-            novelId == "nf_konosuba-gods-blessing-on-this-wonderful-world-light-novel-vol-1-17" ||
-            novelId == "nf_overlord-wn" ||
-            novelId == "nf_86-eighty-six"
-        ) {
-            if (target.chaptersList.isNotEmpty()) return true
-            inflightChapterJobs[novelId]?.let { activeJob ->
-                if (activeJob.isActive) return activeJob.await()
-            }
-            loadingChapterNovels[novelId] = true
-            val deferred = repoScope.async {
-                try {
-                    val chList = withTimeoutOrNull(15000L) {
-                        AkashicRecordsApi.fetchChaptersForNovel(novelId)
-                    }.orEmpty()
-                    withContext(Dispatchers.Main) {
-                        if (chList.isNotEmpty()) {
-                            hasMoreChaptersMap[novelId] = false
-                            val updater: (Novel) -> Novel = { n ->
-                                if (n.id == novelId) n.copy(chapters = chList.size, chaptersList = chList) else n
-                            }
-                            novels = novels.map(updater)
-                            remoteNovels = remoteNovels.map(updater)
-                            reconcileOngoingShelfOnChapterUpdate(novelId, chList.size)
+                            reconcileOngoingShelfOnChapterUpdate(
+                                novelId, detail.chapters
+                            )
                             true
                         } else false
                     }
@@ -435,15 +293,14 @@ object NovelRepository {
             inflightChapterJobs[novelId] = deferred
             return deferred.await()
         }
-        if (novelId.startsWith("syo_") || novelId == "cm_knightsmagic") {
-            val ncode = if (novelId == "cm_knightsmagic") "n3556o" else novelId.removePrefix("syo_")
+        if (novelId.startsWith("syo_")) {
+            val ncode = novelId.removePrefix("syo_")
             inflightChapterJobs[novelId]?.let { activeJob ->
                 if (activeJob.isActive) return activeJob.await()
             }
             val currentPage = loadedChapterPages[novelId] ?: 0
             if (!loadNextPage && currentPage > 0) return true
             if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
-
             val nextPage = currentPage + 1
             loadingChapterNovels[novelId] = true
             val deferred = repoScope.async {
@@ -467,27 +324,40 @@ object NovelRepository {
                                                 "Chapter $num",
                                                 "—",
                                                 "8 min read",
-                                                externalUrl = "https://ncode.syosetu.com/$ncode/$num/"
+                                                externalUrl =
+                                                    "https://ncode.syosetu.com/$ncode/$num/"
                                             )
                                         }
                                     }
-                                    val merged = byNum.values.sortedBy { it.number }
-                                    n.copy(chaptersList = merged)
+                                    n.copy(
+                                        chaptersList = byNum.values
+                                            .sortedBy { it.number }
+                                    )
                                 } else n
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
-
                             repoScope.launch {
-                                val translated = SyosetsuApi.translateChapterTitlesInBackground(ncode, nextPage, chList)
+                                val translated = SyosetsuApi
+                                    .translateChapterTitlesInBackground(
+                                        ncode, nextPage, chList
+                                    )
                                 if (!translated.isNullOrEmpty()) {
                                     withContext(Dispatchers.Main) {
                                         val titleUpdater: (Novel) -> Novel = { n ->
                                             if (n.id == novelId) {
-                                                val byNum = LinkedHashMap<Int, ChapterItem>()
-                                                for (c in n.chaptersList) byNum[c.number] = c
-                                                for (c in translated) byNum[c.number] = c
-                                                n.copy(chaptersList = byNum.values.sortedBy { it.number })
+                                                val byNum =
+                                                    LinkedHashMap<Int, ChapterItem>()
+                                                for (c in n.chaptersList) {
+                                                    byNum[c.number] = c
+                                                }
+                                                for (c in translated) {
+                                                    byNum[c.number] = c
+                                                }
+                                                n.copy(
+                                                    chaptersList = byNum.values
+                                                        .sortedBy { it.number }
+                                                )
                                             } else n
                                         }
                                         novels = novels.map(titleUpdater)
@@ -508,243 +378,9 @@ object NovelRepository {
             inflightChapterJobs[novelId] = deferred
             return deferred.await()
         }
-        if (novelId == "lp_umineko") {
-            if (target.chaptersList.isNotEmpty()) return true
-            inflightChapterJobs[novelId]?.let { activeJob ->
-                if (activeJob.isActive) return activeJob.await()
-            }
-            loadingChapterNovels[novelId] = true
-            val deferred = repoScope.async {
-                try {
-                    val chList = withTimeoutOrNull(15000L) { UminekoApi.fetchChapters() }.orEmpty()
-                    withContext(Dispatchers.Main) {
-                        if (chList.isNotEmpty()) {
-                            hasMoreChaptersMap[novelId] = false
-                            val updater: (Novel) -> Novel = { n ->
-                                if (n.id == novelId) n.copy(chapters = chList.size, chaptersList = chList) else n
-                            }
-                            novels = novels.map(updater)
-                            remoteNovels = remoteNovels.map(updater)
-                            reconcileOngoingShelfOnChapterUpdate(novelId, chList.size)
-                            true
-                        } else false
-                    }
-                } finally {
-                    withContext(Dispatchers.Main) {
-                        loadingChapterNovels[novelId] = false
-                        inflightChapterJobs.remove(novelId)
-                    }
-                }
-            }
-            inflightChapterJobs[novelId] = deferred
-            return deferred.await()
-        }
-        if ((novelId.startsWith("nf_") && target.sakuraSeriId == null) || novelId == "reverend") {
-            val slug = if (novelId == "reverend") "reverend-insanity" else novelId.removePrefix("nf_")
-            inflightChapterJobs[novelId]?.let { activeJob ->
-                if (activeJob.isActive) return activeJob.await()
-            }
-            val currentPage = loadedChapterPages[novelId] ?: 0
-            if (!loadNextPage && currentPage > 0) return true
-            if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
-
-            val nextPage = currentPage + 1
-            loadingChapterNovels[novelId] = true
-            val deferred = repoScope.async {
-                try {
-                    val needDetail = nextPage == 1 &&
-                        (target.author == "Unknown" || target.synopsis.isBlank() || target.synopsis.startsWith("Light Novel lengkap") || target.chapters <= 100)
-                    val (detail, chPair) = coroutineScope {
-                        val dTask = async {
-                            if (needDetail) withTimeoutOrNull(10000L) { NovelFireApi.fetchDetail(slug) } else null
-                        }
-                        val cTask = async {
-                            withTimeoutOrNull(9000L) {
-                                NovelFireApi.fetchChapters(slug, page = nextPage)
-                            } ?: (emptyList<ChapterItem>() to false)
-                        }
-                        dTask.await() to cTask.await()
-                    }
-                    val (chList, hasMore) = chPair
-                    withContext(Dispatchers.Main) {
-                        if (chList.isNotEmpty()) {
-                            loadedChapterPages[novelId] = nextPage
-                            val updater: (Novel) -> Novel = { n ->
-                                if (n.id == novelId) {
-                                    val baseMerged = if (nextPage == 1) chList else {
-                                        val seen = n.chaptersList.map { it.number }.toSet()
-                                        n.chaptersList + chList.filter { it.number !in seen }
-                                    }
-                                    val totalCh = if (hasMore) {
-                                        maxOf(detail?.chapters ?: n.chapters, baseMerged.size)
-                                    } else {
-                                        baseMerged.size
-                                    }
-                                    val fullList = if (hasMore && nextPage == 1 && totalCh > baseMerged.size) {
-                                        // Guessed tail URLs are only
-                                        // sound when the fetched list
-                                        // itself proves the scheme:
-                                        // every fetched chapter URL is
-                                        // /book/<slug>/chapter-<its own
-                                        // number>. A shifted scheme
-                                        // (URL number != chapter number)
-                                        // must be fetched, not guessed:
-                                        // guessing served the wrong
-                                        // chapter under a right title.
-                                        val schemeVerified = baseMerged.isNotEmpty() &&
-                                            baseMerged.all { ch ->
-                                                ch.externalUrl ==
-                                                    "https://novelfire.net/book/$slug/chapter-${ch.number}"
-                                            }
-                                        if (schemeVerified) {
-                                            val existingNums = baseMerged.map { it.number }.toHashSet()
-                                            val tail = ArrayList<ChapterItem>(totalCh - baseMerged.size)
-                                            for (num in 1..totalCh) {
-                                                if (num !in existingNums) {
-                                                    tail.add(
-                                                        ChapterItem(
-                                                            number = num,
-                                                            title = "Chapter $num",
-                                                            reads = "",
-                                                            readTime = "LN",
-                                                            externalUrl = "https://novelfire.net/book/$slug/chapter-$num"
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                            (baseMerged + tail).sortedBy { it.number }
-                                        } else baseMerged
-                                    } else {
-                                        baseMerged
-                                    }
-                                    n.copy(
-                                        author = detail?.author ?: n.author,
-                                        synopsis = detail?.synopsis ?: n.synopsis,
-                                        genres = detail?.genres ?: n.genres,
-                                        status = detail?.status ?: n.status,
-                                        chapters = totalCh,
-                                        chaptersList = fullList
-                                    )
-                                } else n
-                            }
-                            novels = novels.map(updater)
-                            remoteNovels = remoteNovels.map(updater)
-                            // Keep paging when the guessed tail was
-                            // refused (unverified URL scheme): the
-                            // remaining chapters must be fetched.
-                            val after = getNovelById(novelId)
-                            hasMoreChaptersMap[novelId] =
-                                hasMore && after != null &&
-                                    after.chaptersList.size < after.chapters
-                            reconcileOngoingShelfOnChapterUpdate(novelId, getNovelById(novelId)?.chapters ?: 0)
-                            true
-                        } else {
-                            if (loadNextPage) hasMoreChaptersMap[novelId] = false
-                            false
-                        }
-                    }
-                } finally {
-                    withContext(Dispatchers.Main) { loadingChapterNovels[novelId] = false }
-                    inflightChapterJobs.remove(novelId)
-                }
-            }
-            inflightChapterJobs[novelId] = deferred
-            return deferred.await()
-        }
-        val wpId = target.sakuraSeriId ?: novelId.removePrefix("sn_").toIntOrNull() ?: return false
-
-        inflightChapterJobs[novelId]?.let { activeJob ->
-            if (activeJob.isActive) {
-                return activeJob.await()
-            }
-        }
-
-        val currentPage = loadedChapterPages[novelId] ?: 0
-        if (!loadNextPage && currentPage > 0) return true
-        if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
-
-        val nextPage = currentPage + 1
-        loadingChapterNovels[novelId] = true
-
-        val deferred = repoScope.async {
-            try {
-                val perPage = 100
-                val result = withTimeoutOrNull(15000L) {
-                    SakuraNovelApi.fetchChaptersForSeri(wpId, page = nextPage, perPage = perPage)
-                }
-                withContext(Dispatchers.Main) {
-                    if (result != null && result.chapters.isNotEmpty()) {
-                        loadedChapterPages[novelId] = nextPage
-                        hasMoreChaptersMap[novelId] = false
-                        val totalCh = maxOf(result.totalCount, target.chapters, result.chapters.size)
-                        val updater: (Novel) -> Novel = { n ->
-                            if (n.id == novelId) {
-                                val byNum = LinkedHashMap<Int, ChapterItem>()
-                                for (c in n.chaptersList) byNum[c.number] = c
-                                for (c in result.chapters) byNum[c.number] = c
-                                for (num in 1..totalCh) {
-                                    if (!byNum.containsKey(num)) {
-                                        byNum[num] = ChapterItem(
-                                            number = num,
-                                            title = "Chapter $num",
-                                            reads = "",
-                                            readTime = "8 min read"
-                                        )
-                                    }
-                                }
-                                n.copy(
-                                    chaptersList = byNum.values.sortedBy { it.number },
-                                    chapters = totalCh
-                                )
-                            } else n
-                        }
-                        novels = novels.map(updater)
-                        remoteNovels = remoteNovels.map(updater)
-                        reconcileOngoingShelfOnChapterUpdate(novelId, totalCh)
-
-                        if (nextPage == 1 && result.hasNextPage && totalCh > perPage) {
-                            val totalPages = ((totalCh + perPage - 1) / perPage).coerceAtMost(20)
-                            repoScope.launch {
-                                val extraChapters: List<ChapterItem> = coroutineScope {
-                                    (2..totalPages).map { p ->
-                                        async {
-                                            withTimeoutOrNull(15000L) {
-                                                SakuraNovelApi.fetchChaptersForSeri(wpId, page = p, perPage = perPage).chapters
-                                            }.orEmpty()
-                                        }
-                                    }.map { it.await() }.flatten()
-                                }
-                                if (extraChapters.isNotEmpty()) {
-                                    withContext(Dispatchers.Main) {
-                                        val bgUpdater: (Novel) -> Novel = { n ->
-                                            if (n.id == novelId) {
-                                                val byNum = LinkedHashMap<Int, ChapterItem>()
-                                                for (c in n.chaptersList) byNum[c.number] = c
-                                                for (c in extraChapters) byNum[c.number] = c
-                                                n.copy(chaptersList = byNum.values.sortedBy { it.number })
-                                            } else n
-                                        }
-                                        novels = novels.map(bgUpdater)
-                                        remoteNovels = remoteNovels.map(bgUpdater)
-                                    }
-                                }
-                            }
-                        }
-                        true
-                    } else {
-                        if (loadNextPage) hasMoreChaptersMap[novelId] = false
-                        false
-                    }
-                }
-            } finally {
-                withContext(Dispatchers.Main) {
-                    loadingChapterNovels[novelId] = false
-                }
-                inflightChapterJobs.remove(novelId)
-            }
-        }
-        inflightChapterJobs[novelId] = deferred
-        return deferred.await()
+        // Bundled entries with a preset chapter list (Scribd) and
+        // ids from removed providers land here.
+        return target.chaptersList.isNotEmpty()
     }
 
     suspend fun loadChapterContent(
@@ -752,99 +388,54 @@ object NovelRepository {
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): String? {
-        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)?.let { return it }
+        // Downloaded text wins even for removed providers: what the
+        // user already saved stays readable offline.
+        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)
+            ?.let { return it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
-        if (!chapter.externalUrl.isNullOrBlank()) {
-            val extUrl = chapter.externalUrl
-            // Route by exact host, never by substring: "evil.com/?x=novelfire.net"
-            // must not be dispatched as a NovelFire chapter.
-            if (isAllowedHost(extUrl, ZeroKaitoApi.ALLOWED_HOSTS)) {
-                val idBody = withTimeoutOrNull(18000L) {
-                    ZeroKaitoApi.fetchChapterContent(extUrl)
-                }
-                if (!idBody.isNullOrBlank()) return idBody
+        val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
+            ?: return null
+        if (extUrl.startsWith("scribd://")) {
+            val body = withTimeoutOrNull(20000L) {
+                ScribdApi.fetchChapterContent(extUrl)
             }
-            if (extUrl.startsWith("scribd://")) {
-                val body = withTimeoutOrNull(20000L) {
-                    ScribdApi.fetchChapterContent(extUrl)
+            if (!body.isNullOrBlank()) {
+                if (extUrl.startsWith("scribd://888585392/") &&
+                    appSettings.autoTranslateId
+                ) {
+                    return AutoTranslator.translateEnToId(
+                        body,
+                        cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
+                    )
                 }
-                if (!body.isNullOrBlank()) {
-                    if (extUrl.startsWith("scribd://888585392/") && appSettings.autoTranslateId) {
-                        return AutoTranslator.translateEnToId(
-                            body,
-                            cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
-                        )
-                    }
-                    return body
-                }
+                return body
             }
-            if (isAllowedHost(extUrl, AkashicRecordsApi.DARKTRANSLATION_HOSTS)) {
-                val idBody = withTimeoutOrNull(18000L) {
-                    AkashicRecordsApi.fetchDarkTranslationChapterContent(extUrl)
-                }
-                if (!idBody.isNullOrBlank()) return idBody
-            }
-            val rawEn = withTimeoutOrNull(18000L) {
-                when {
-                    isAllowedHost(extUrl, UminekoApi.ALLOWED_HOSTS) -> UminekoApi.fetchChapterContent(extUrl)
-                    isAllowedHost(extUrl, AkashicRecordsApi.WP_DISPATCH_HOSTS) ->
-                        AkashicRecordsApi.fetchChapterContent(extUrl)
-                    isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS) -> SyosetsuApi.fetchChapterContent(extUrl)
-                    extUrl.startsWith("wtrlab://") || extUrl.startsWith("fliphtml5://") ||
-                        isAllowedHost(extUrl, NovelFireApi.ALLOWED_HOSTS) ->
-                        NovelFireApi.fetchChapterContent(extUrl)
-                    // Any other host is NOT fetched: chapter content may only
-                    // come from the allowlisted novel sources above. The old
-                    // else-branch fetched arbitrary URLs as generic pages
-                    // (SSRF). Unknown hosts fall through to the Sakura /
-                    // local fallbacks below.
-                    else -> null
-                }
-            }
-            if (!rawEn.isNullOrBlank()) {
-                if (!appSettings.autoTranslateId) return rawEn
-                return AutoTranslator.translateEnToId(
-                    rawEn,
-                    cacheKey = "${novelId}_ch${chapter.number}",
-                    onPartial = onPartial
-                )
-            }
+            return null
         }
-        // Sakura fallthrough is only for Sakura-sourced novels. A
-        // failed Syosetsu/WP/NovelFire chapter must not be answered
-        // with a Sakura post (or a local sample) of another work
-        // just because a postId / numeric id happened to be present.
-        val novel = getNovelById(novelId)
-        val isSakuraNovel = novel?.sakuraSeriId != null || novelId.startsWith("sn_")
-        if (chapter.postId != null && isSakuraNovel) {
-            val fetched = withTimeoutOrNull(15000L) {
-                SakuraNovelApi.fetchChapterContent(chapter.postId)
-            }
-            if (!fetched.isNullOrBlank()) return fetched
-        }
-        val wpIdFallback = novel?.sakuraSeriId
-            ?: novelId.removePrefix("sn_").toIntOrNull().takeIf { novelId.startsWith("sn_") }
-        if (wpIdFallback != null && chapter.postId == null) {
-            val page = ((chapter.number - 1).coerceAtLeast(0) / 100) + 1
-            val pageRes = withTimeoutOrNull(12000L) {
-                SakuraNovelApi.fetchChaptersForSeri(wpIdFallback, page = page, perPage = 100)
-            }
-            // Match by chapter number exactly. The old positional fallback
-            // ((number - 1) % 100) could return a DIFFERENT chapter's postId
-            // and silently show the wrong chapter's content.
-            val matchedPostId = pageRes?.chapters
-                ?.firstOrNull { it.number == chapter.number }?.postId
-            if (matchedPostId != null) {
-                val fetched = withTimeoutOrNull(15000L) {
-                    SakuraNovelApi.fetchChapterContent(matchedPostId)
+        // Route by exact allowlisted host, never by substring:
+        // "evil.com/?x=kakuyomu.jp" must not dispatch as Kakuyomu.
+        // Unknown hosts (including every removed provider) are not
+        // fetched at all.
+        val provider = NovelProviders.byHost(extUrl)
+        val isSyosetsu = isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS)
+        if (provider == null && !isSyosetsu) return null
+        val raw = withTimeoutOrNull(30000L) {
+            runCatching {
+                if (isSyosetsu) {
+                    SyosetsuApi.fetchChapterContent(extUrl)
+                } else {
+                    provider!!.fetchContent(extUrl)
                 }
-                if (!fetched.isNullOrBlank()) return fetched
-            }
+            }.getOrNull()
         }
-        // Local samples exist only for their exact bundled novel ids.
-        return if (chapter.externalUrl.isNullOrBlank() && chapter.postId == null) {
-            LocalNovelChapters.getChapterContent(novelId, chapter.number)
-        } else null
+        if (raw.isNullOrBlank()) return null
+        val needsTranslation = isSyosetsu || provider?.needsTranslation == true
+        if (!needsTranslation || !appSettings.autoTranslateId) return raw
+        return AutoTranslator.translateEnToId(
+            raw,
+            cacheKey = "${novelId}_ch${chapter.number}",
+            onPartial = onPartial
+        )
     }
 
     var isLoggedIn by mutableStateOf(false)
@@ -1318,6 +909,45 @@ object NovelRepository {
 
     fun getNovelById(id: String): Novel? =
         novels.find { it.id == id } ?: remoteNovels.find { it.id == id }
+            ?: offlineDownloadNovels().find { it.id == id }
+
+    /**
+     * Offline-only entries for downloaded chapters whose provider
+     * left the catalog (22 Dec 2026 swap): saved text stays
+     * reachable in the library without reviving retired network
+     * providers. Chapter bodies resolve from disk first.
+     */
+    fun offlineDownloadNovels(): List<Novel> {
+        val known = (novels + remoteNovels).map { it.id }.toSet()
+        return DownloadManager.downloadedNovelChapters.entries
+            .filter { (id, chapters) -> id !in known && chapters.isNotEmpty() }
+            .map { (id, chapters) ->
+                Novel(
+                    id = id,
+                    title = id.substringAfter('_')
+                        .replace('-', ' ').replace('_', ' ')
+                        .trim().ifBlank { id }
+                        .replaceFirstChar { it.uppercase() },
+                    coverUrl = "",
+                    rating = 0.0,
+                    totalVotes = 0,
+                    status = "Offline",
+                    chapters = chapters.size,
+                    genres = listOf("Novel"),
+                    author = "Unknown",
+                    originalLanguage = "Offline",
+                    releaseYear = 0,
+                    synopsis = "Chapter terdownload dari provider lama, " +
+                        "tersedia offline.",
+                    chaptersList = chapters.sorted().map { number ->
+                        ChapterItem(number = number, title = "Chapter $number")
+                    },
+                    readingProgress = savedProgress[id],
+                    bookshelf = savedBookshelves[id]
+                        ?: BookshelfType.WANT_TO_READ
+                )
+            }
+    }
 
     fun removeNovelProgress(novelId: String) {
         savedProgress.remove(novelId)

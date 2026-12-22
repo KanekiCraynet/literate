@@ -75,7 +75,6 @@ data class Novel(
     val bookshelf: BookshelfType? = null,
     val isWeeklyPopular: Boolean = false,
     val weeklyRank: Int? = null,
-    val sakuraSeriId: Int? = null,
     val originalTitle: String = ""
 )
 

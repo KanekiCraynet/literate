@@ -165,7 +165,8 @@ class PerpustakaanViewModel(
         val progress = GuestStorage.loadAllComicProgress()
             .filter { adultUnlocked || !AgeGate.isAdultItem(it.comicId) }
         buildPerpustakaanData(
-            novels = NovelRepository.novels,
+            novels = NovelRepository.novels +
+                NovelRepository.offlineDownloadNovels(),
             remoteNovels = NovelRepository.remoteNovels,
             comicBookshelves = ComicRepository.comicBookshelves,
             bookmarkedComics = BookshelfType.entries
