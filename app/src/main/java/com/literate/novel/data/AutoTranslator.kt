@@ -195,9 +195,15 @@ object AutoTranslator {
             // Only a fully translated result may be cached. A partial
             // result (some chunks fell back to the source language)
             // is shown once, never stored as if complete.
-            fun cacheIfComplete(out: Translated) {
-                if (fullCacheKey != null && out.complete && out.text != trimmed) {
-                    LiterateCache.putValidatedApiResponse(fullCacheKey, out.text) {
+            // Fallback results cache under "std" even when the model
+            // is installed, so a transient VoxNexus failure never
+            // poisons the vox key with an online translation.
+            fun cacheIfComplete(out: Translated, tag: String = "std") {
+                val key = cacheKey?.takeIf { it.isNotBlank() }?.let {
+                    "tr_id_v7_${tag}_${it}_${LiterateCache.sha256Hex(trimmed)}"
+                }
+                if (key != null && out.complete && out.text != trimmed) {
+                    LiterateCache.putValidatedApiResponse(key, out.text) {
                         ProviderPayload.isText(it)
                     }
                 }
@@ -219,7 +225,7 @@ object AutoTranslator {
             if (!voxOut.isNullOrBlank() && voxOut != trimmed) {
                 ensureActive()
                 val out = Translated(voxOut, complete = true)
-                cacheIfComplete(out)
+                cacheIfComplete(out, tag = "vox")
                 return@withContext out
             }
 

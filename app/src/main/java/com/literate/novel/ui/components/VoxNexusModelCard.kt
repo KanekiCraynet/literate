@@ -130,13 +130,16 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                                     benchmarking = true
                                     benchmarkText = "Benchmark berjalan…"
                                     scope.launch {
-                                        val result = VoxNexusTranslator.benchmark()
-                                        benchmarkText = if (result == null) {
-                                            "Benchmark gagal; terjemahan cadangan tetap aktif."
-                                        } else {
-                                            "Benchmark: ${result.elapsedMs} ms — ${result.output}"
+                                        try {
+                                            val result = VoxNexusTranslator.benchmark()
+                                            benchmarkText = if (result == null) {
+                                                "Benchmark gagal; terjemahan cadangan tetap aktif."
+                                            } else {
+                                                "Benchmark: ${result.elapsedMs} ms — ${result.output}"
+                                            }
+                                        } finally {
+                                            benchmarking = false
                                         }
-                                        benchmarking = false
                                     }
                                 }
                             },

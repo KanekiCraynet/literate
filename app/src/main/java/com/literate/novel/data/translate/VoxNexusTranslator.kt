@@ -38,6 +38,7 @@ object VoxNexusTranslator {
                 val chunks = chunkParagraphs(text, sourceLang)
                 if (chunks.isEmpty()) return@withContext null
                 val completed = ArrayList<String>(chunks.size)
+                var lastPartialAt = 0L
                 val callerJob = currentCoroutineContext()[kotlinx.coroutines.Job]
                 val cancelHandle = callerJob?.invokeOnCompletion { cause ->
                     if (cause is CancellationException) active.cancel()
@@ -49,16 +50,21 @@ object VoxNexusTranslator {
                             completed.add(chunk)
                             continue
                         }
-                        val result = active.translateStreaming(chunk, sourceLang, "id") { partial ->
+                        val result = try {
+                            active.translateStreaming(chunk, sourceLang, "id") { partial ->
                             if (callerJob?.isCancelled == true) {
                                 false
                             } else {
-                                if (onPartial != null) {
-                                    val snapshot = (completed + partial).joinToString("\n\n")
-                                    onPartial(snapshot)
+                                val now = System.currentTimeMillis()
+                                if (onPartial != null && now - lastPartialAt >= 150) {
+                                    lastPartialAt = now
+                                    onPartial((completed + partial).joinToString("\n\n"))
                                 }
                                 true
                             }
+                            }
+                        } catch (_: IllegalStateException) {
+                            return@withContext null // engine closed mid-translate
                         }
                         val translated = result.getOrElse { error ->
                             if (callerJob?.isCancelled == true) {
@@ -97,7 +103,10 @@ object VoxNexusTranslator {
         return Benchmark((System.nanoTime() - started) / 1_000_000, output)
     }
 
-    fun closeEngine() {
+    /** Coordinated with translate(): never closes under a live chunk. */
+    suspend fun closeEngine() = mutex.withLock { closeEngineLocked() }
+
+    private fun closeEngineLocked() {
         engine?.cancel()
         engine?.close()
         engine = null
@@ -106,7 +115,7 @@ object VoxNexusTranslator {
 
     private fun engineFor(model: File): VoxNexusEngine? {
         engine?.takeIf { engineModelPath == model.absolutePath }?.let { return it }
-        closeEngine()
+        closeEngineLocked()
         val opened = VoxNexusEngine.open(model).getOrElse { error ->
             android.util.Log.e("LITERATE_NET", "VoxNexus open failed: ${error.message}")
             return null

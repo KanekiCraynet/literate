@@ -68,6 +68,7 @@ object VoxNexusModelManager {
     @Volatile private var partialFile: File? = null
     @Volatile private var markerFile: File? = null
     private var job: Job? = null
+    @Volatile private var activeConnection: java.net.HttpURLConnection? = null
 
     fun init(context: Context) {
         if (modelFile != null) return
@@ -111,6 +112,7 @@ object VoxNexusModelManager {
     }
 
     fun cancelDownload() {
+        activeConnection?.disconnect() // unblock a stalled read now
         job?.cancel()
     }
 
@@ -146,7 +148,14 @@ object VoxNexusModelManager {
     private suspend fun download() {
         val partial = partialFile ?: error("Model manager belum diinisialisasi")
         partial.parentFile?.mkdirs()
-        if (partial.length() >= MODEL_BYTES) partial.delete()
+        val existing = listOfNotNull(modelFile, partial).firstOrNull {
+            it.isFile && it.length() == MODEL_BYTES
+        }
+        if (existing != null) { // full file present: verify, never re-download
+            verifyAndInstall(existing)
+            return
+        }
+        if (partial.length() > MODEL_BYTES) partial.delete()
         var offset = if (partial.isFile) partial.length() else 0L
         _state.value = State(Phase.DOWNLOADING, offset)
         val conn = SafeHttps.openSafeHttpsConnection(
@@ -159,6 +168,7 @@ object VoxNexusModelManager {
                 if (offset > 0) c.setRequestProperty("Range", "bytes=$offset-")
             },
         ) ?: error("Tidak dapat membuka koneksi unduhan model")
+        activeConnection = conn
         try {
             when (conn.responseCode) {
                 200 -> offset = 0L // Server ignored Range; restart cleanly.
@@ -178,14 +188,16 @@ object VoxNexusModelManager {
                 }
             }
         } finally {
+            activeConnection = null
             conn.disconnect()
         }
         verifyAndInstall(partial)
     }
 
     private suspend fun importFrom(openInput: () -> InputStream?) {
-        val partial = partialFile ?: error("Model manager belum diinisialisasi")
-        partial.parentFile?.mkdirs()
+        val base = partialFile ?: error("Model manager belum diinisialisasi")
+        base.parentFile?.mkdirs()
+        val partial = File(base.parentFile, "$MODEL_FILE_NAME.import.part")
         _state.value = State(Phase.IMPORTING, 0L)
         val input = openInput() ?: error("File model tidak dapat dibuka")
         input.use { stream ->
@@ -235,8 +247,10 @@ object VoxNexusModelManager {
             "Checksum model tidak cocok; file dibuang"
         }
         VoxNexusTranslator.closeEngine()
-        if (model.exists()) model.delete()
-        check(partial.renameTo(model)) { "Model terverifikasi gagal dipasang" }
+        if (partial.absolutePath != model.absolutePath) {
+            if (model.exists()) model.delete()
+            check(partial.renameTo(model)) { "Model terverifikasi gagal dipasang" }
+        }
         markerFile?.writeText("${model.length()}:${model.lastModified()}:$MODEL_SHA256")
         _state.value = State(Phase.INSTALLED, MODEL_BYTES)
     }
