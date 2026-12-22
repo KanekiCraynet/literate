@@ -18,3 +18,7 @@ prd_aplikasi_rating_komunitas_novel.md
 test-pc.bat
 test-pc.ps1
 .supabase/
+
+# Jazzer generated corpus and fuzz module build output
+.cifuzz-corpus/
+/fuzz/build

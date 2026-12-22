@@ -20,5 +20,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Literate"
-include(":app")
+include(":app", ":fuzz")
 

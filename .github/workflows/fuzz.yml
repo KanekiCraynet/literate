@@ -1,0 +1,117 @@
+# Fuzzing — Jazzer coverage-guided fuzz targets for the SafeHttps
+# anti-SSRF parser (see fuzz/ and docs/fuzzing.md).
+#
+# Pull requests run regression mode: the per-method seed corpus plus
+# every saved crashing input, fast and deterministic. The weekly
+# schedule (and manual dispatch) runs real fuzzing mode; Jazzer
+# executes a single fuzz test per run, so each target is a matrix job
+# and one target crashing cannot starve the others that week. The
+# generated corpus is cached between scheduled runs so fuzzing does
+# not cold-start from the seeds every week.
+# A crash or violated invariant fails the job and the offending input
+# is uploaded as an artifact to commit into the regression corpus.
+
+name: Fuzz
+
+on:
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Jazzer regression corpus
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Regression corpus
+        run: ./gradlew :fuzz:test --stacktrace
+
+  fuzz:
+    name: Jazzer fuzz ${{ matrix.target }}
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzzPublicHttpsUrl
+          - fuzzPublicAddress
+          - fuzzSensitiveHeader
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Restore generated corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/.cifuzz-corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: |
+            fuzz-corpus-${{ matrix.target }}-
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Fuzz ${{ matrix.target }}
+        env:
+          JAZZER_FUZZ: "1"
+        run: >-
+          ./gradlew :fuzz:test
+          --tests "com.literate.novel.fuzz.SafeHttpsFuzzTest.${{ matrix.target }}"
+          --stacktrace
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-crashing-inputs-${{ matrix.target }}
+          path: fuzz/src/test/resources/com/literate/novel/fuzz/SafeHttpsFuzzTestInputs/${{ matrix.target }}/
+          if-no-files-found: ignore
+          retention-days: 7
