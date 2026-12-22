@@ -192,7 +192,7 @@ fun InformasiAkunScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Powered by VoxNexus. Model VoxNexus-MT-0.6B tunduk pada VoxNexus MT Community License 1.0 dan Gemma Terms of Use; teks lengkap ada di Bantuan, Tentang Literate, Lisensi VoxNexus & Gemma.",
+                text = "Powered by VoxNexus. Modul terjemahan di perangkat yang sedang disiapkan memakai model VoxNexus-MT-0.6B yang tunduk pada VoxNexus MT Community License 1.0 dan Gemma Terms of Use; teks lengkap ada di Bantuan, Tentang Literate, Lisensi VoxNexus & Gemma.",
                 color = TextMuted,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
