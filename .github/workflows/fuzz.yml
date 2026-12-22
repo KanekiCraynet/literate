@@ -1,0 +1,85 @@
+# Fuzzing — Jazzer coverage-guided fuzz targets for the SafeHttps
+# anti-SSRF parser (see fuzz/ and docs/fuzzing.md).
+#
+# Pull requests run regression mode: the seed corpus plus every saved
+# crashing input, fast and deterministic. The weekly schedule (and
+# manual dispatch) runs real fuzzing mode per target; Jazzer executes a
+# single fuzz test per run, so each target gets its own step.
+# A crash or violated invariant fails the job and the offending input
+# is uploaded as an artifact to commit into the regression corpus.
+
+name: Fuzz
+
+on:
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Jazzer fuzz targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+
+      - name: Regression corpus (pull requests)
+        if: github.event_name == 'pull_request'
+        run: ./gradlew :fuzz:test --stacktrace
+
+      - name: Fuzz URL parser
+        if: github.event_name != 'pull_request'
+        env:
+          JAZZER_FUZZ: "1"
+        run: >-
+          ./gradlew :fuzz:test
+          --tests "com.literate.novel.fuzz.SafeHttpsFuzzTest.fuzzPublicHttpsUrl"
+          --stacktrace
+
+      - name: Fuzz address policy
+        if: github.event_name != 'pull_request'
+        env:
+          JAZZER_FUZZ: "1"
+        run: >-
+          ./gradlew :fuzz:test
+          --tests "com.literate.novel.fuzz.SafeHttpsFuzzTest.fuzzPublicAddress"
+          --stacktrace
+
+      - name: Fuzz sensitive-header check
+        if: github.event_name != 'pull_request'
+        env:
+          JAZZER_FUZZ: "1"
+        run: >-
+          ./gradlew :fuzz:test
+          --tests "com.literate.novel.fuzz.SafeHttpsFuzzTest.fuzzSensitiveHeader"
+          --stacktrace
+
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-crashing-inputs
+          path: fuzz/src/test/resources/com/literate/novel/fuzz/SafeHttpsFuzzTestInputs/
+          if-no-files-found: ignore

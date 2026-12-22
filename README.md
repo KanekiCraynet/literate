@@ -31,8 +31,8 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 
 ### Sources
 
-- **Novels:** SakuraNovel, NovelFire, Syosetsu, AkashicRecords, ZeroKaito, Umineko, Scribd, FlipHtml5
-- **Comics:** KomikIndo, KeiyoushiComic, MangaDex, MangaPill, WebtoonsId, WeebCentral, Wurmz, Shinigami
+- **Novels:** Syosetsu, NovelGratis, Kakuyomu, IndoWebNovel, RanahNovel, Kaori Translation, RueNovel
+- **Comics:** Shinigami, KomikIndo, Kiryuu, Ikiru, BacaKomik, Wurmz, Komiku, MangaDex, Webtoons ID, WeebCentral, MangaPill, MangaSusuku, nhentai (adult, age-gated)
 
 ## Tech Stack
 
