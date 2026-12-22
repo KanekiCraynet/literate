@@ -465,6 +465,29 @@ class ResilientHttpTest {
     }
 
     @Test
+    fun `tls error guides to private dns strict hostname`() {
+        val text = FetchResult(null, failure = FetchFailure.TLS).describe("sumber")
+        assertTrue(text.contains("1dot1dot1dot1.cloudflare-dns.com"))
+        assertTrue(text.contains("Private DNS"))
+    }
+
+    @Test
+    fun `ech gated off until filtered wrapper exists`() {
+        val open = ResilientHttp.NetworkEnvironment()
+        val strict = ResilientHttp.NetworkEnvironment(
+            privateDnsServerName = "dns.example"
+        )
+        assertTrue(!ResilientHttp.echEligible(37, open))
+        assertTrue(!ResilientHttp.echEligible(36, open))
+        assertTrue(!ResilientHttp.echEligible(37, strict))
+    }
+
+    @Test
+    fun `five doh operators including backups`() {
+        assertEquals(5, ResilientHttp.dohResolvers.size)
+    }
+
+    @Test
     fun `hung system dns is cut at its budget and doh still answers`() {
         // Regression: one shared 8 s deadline let a hung system
         // lookup consume everything, so DoH was never attempted.
