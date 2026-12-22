@@ -1,6 +1,5 @@
 package com.literate.novel.data
 
-import com.literate.novel.core.network.SafeHttps
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,10 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
 object SupabaseSync {
-    /** Max age of a pending OAuth state before the callback is rejected (10 minutes). */
-    private const val OAUTH_STATE_MAX_AGE_MS = 10 * 60 * 1000L
     /** Auth identities (linked Google etc.) are refreshed at most this often. */
     private const val IDENTITY_REFRESH_MS = 5 * 60 * 1000L
     /** Progress pushes coalesce per item for this long before sending. */
@@ -255,7 +251,6 @@ object SupabaseSync {
     /** Current adaptive poll interval; reset on foreground/local push. */
     @Volatile
     private var pollDelayMs: Long = SyncBackoff.INITIAL_MS
-    private val refreshLock = Any()
     private val baseUrl: String = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val anonKey: String = BuildConfig.SUPABASE_ANON_KEY.trim()
 
@@ -263,6 +258,54 @@ object SupabaseSync {
         get() = baseUrl.isNotBlank() && anonKey.isNotBlank()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val httpClient = SupabaseHttpClient(
+        baseUrl = baseUrl,
+        anonKey = anonKey,
+        isConfiguredProvider = { isConfigured },
+        currentAccessToken = { currentAccessToken() },
+        currentUserId = { currentUserId() },
+        scope = scope,
+        onSessionRevoked = {
+            NovelRepository.signOut()
+            sessionKickedMessage = "Sesi berakhir. Silakan masuk lagi."
+        }
+    )
+    private val authClient = SupabaseAuthClient(
+        baseUrl = baseUrl,
+        httpClient = httpClient,
+        isConfiguredProvider = { isConfigured },
+        hasSessionProvider = { hasSession },
+        currentAccessToken = { currentAccessToken() },
+        currentUserId = { currentUserId() },
+        claimSession = { token, forceNew -> claimActiveDeviceSession(token, forceNew) },
+        saveSessionForAccount = { access, refresh, uid ->
+            saveSessionForAccount(access, refresh, uid)
+        },
+        pullFromCloud = { pullFromCloud() },
+        pushProfile = { profile, generation -> pushProfileInternal(profile, generation) },
+        refreshAuthIdentitiesInternal = { token -> refreshAuthIdentitiesInternal(token) },
+        needsUsernameSetupProvider = { needsUsernameSetup },
+        setNeedsUsernameSetup = { needsUsernameSetup = it },
+        isSyncingAuthProfileProvider = { isSyncingAuthProfile },
+        setSyncingAuthProfile = { isSyncingAuthProfile = it }
+    )
+    private val profileMediaSync = ProfileMediaSync(
+        baseUrl = baseUrl,
+        anonKey = anonKey,
+        scope = scope,
+        httpClient = httpClient,
+        failedWrites = failedWrites,
+        hasSessionProvider = { hasSession },
+        currentAccessToken = { currentAccessToken() },
+        currentUserId = { currentUserId() },
+        recordResult = { op, code, body, key, generation ->
+            recordSyncResult(op, code, body, key, generation)
+        },
+        recordException = { op, e, key, generation ->
+            recordSyncException(op, e, key, generation)
+        }
+    )
 
     private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -319,683 +362,49 @@ object SupabaseSync {
         }
     }
 
-    suspend fun checkUsernameAvailable(username: String, excludeSelf: Boolean = false): Result<Boolean> = withContext(Dispatchers.IO) {
-        val clean = username.trim().removePrefix("@")
-        if (clean.isBlank()) return@withContext Result.success(false)
-        if (!isConfigured) {
-            return@withContext Result.success(!GuestStorage.isLocalUsernameTaken(clean, NovelRepository.userProfile.username))
-        }
-        try {
-            val uid = currentUserId()
-            val payload = JSONObject().apply {
-                put("p_username", clean)
-                if (excludeSelf && uid.isNotBlank()) put("p_exclude_user_id", uid)
-            }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/rest/v1/rpc/is_username_available",
-                bearer = currentAccessToken().ifBlank { null },
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal cek username ($code)"))
-            }
-            Result.success(body.trim().equals("true", ignoreCase = true))
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    // Auth flows live in SupabaseAuthClient; these delegates keep
+    // the public SupabaseSync API unchanged.
+    suspend fun checkUsernameAvailable(username: String, excludeSelf: Boolean = false): Result<Boolean> =
+        authClient.checkUsernameAvailable(username, excludeSelf)
 
-    suspend fun resolveEmailByUsername(identifier: String, password: String = ""): Result<String> = withContext(Dispatchers.IO) {
-        val clean = identifier.trim().removePrefix("@")
-        if (clean.isBlank()) return@withContext Result.failure(IllegalStateException("Username tidak valid"))
-        if (!isConfigured) {
-            return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        }
-        try {
-            // Email is only returned when the password verifies server-side;
-            // the old resolve RPC let anyone enumerate emails by username.
-            val payload = JSONObject().apply {
-                put("p_username", clean)
-                put("p_password", password)
-            }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/rest/v1/rpc/verify_username_login",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Username tidak ditemukan"))
-            }
-            val resolved = body.trim().trim('"')
-            if (resolved.isBlank() || resolved == "null") {
-                Result.failure(IllegalStateException("Username tidak ditemukan"))
-            } else {
-                Result.success(resolved)
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun resolveEmailByUsername(identifier: String, password: String = ""): Result<String> =
+        authClient.resolveEmailByUsername(identifier, password)
 
-    private fun toEmailAuthAlias(rawEmail: String): String {
-        val trimmed = rawEmail.trim().lowercase()
-        val atIdx = trimmed.indexOf('@')
-        if (atIdx <= 0) return trimmed
-        val local = trimmed.substring(0, atIdx)
-        val domain = trimmed.substring(atIdx + 1)
-        if (local.endsWith("+literate")) return trimmed
-        return "$local+literate@$domain"
-    }
+    suspend fun sendPasswordReset(email: String): Result<String> =
+        authClient.sendPasswordReset(email)
 
-    private fun formatCooldownRemaining(remainingMs: Long): String {
-        val totalSec = ((remainingMs + 999L) / 1000L).coerceAtLeast(1L)
-        val mins = totalSec / 60L
-        val secs = totalSec % 60L
-        return when {
-            mins > 0L && secs > 0L -> "$mins menit $secs detik"
-            mins > 0L -> "$mins menit"
-            else -> "$secs detik"
-        }
-    }
+    suspend fun signUp(fullName: String, username: String, email: String, password: String): Result<AuthOutcome> =
+        authClient.signUp(fullName, username, email, password)
 
-    suspend fun sendPasswordReset(email: String): Result<String> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        val cleanEmail = email.trim()
-        val remaining = GuestStorage.getEmailCooldownRemainingMs("reset", cleanEmail)
-        if (remaining > 0L) {
-            return@withContext Result.failure(
-                IllegalStateException("Tunggu ${formatCooldownRemaining(remaining)} sebelum mengirim ulang email reset password.")
-            )
-        }
-        try {
-            val payload = JSONObject().apply { put("email", toEmailAuthAlias(cleanEmail)) }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/recover",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                val err = parseErrorMessage(body) ?: "Gagal mengirim email reset ($code)"
-                return@withContext Result.failure(IllegalStateException(err))
-            }
-            GuestStorage.recordEmailSentTimestamp("reset", cleanEmail)
-            Result.success("Link reset password telah dikirim ke $cleanEmail.")
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun signIn(identifier: String, password: String): Result<AuthOutcome> =
+        authClient.signIn(identifier, password)
 
-    suspend fun signUp(fullName: String, username: String, email: String, password: String): Result<AuthOutcome> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        fullNameError(fullName)?.let {
-            return@withContext Result.failure(IllegalStateException(it))
-        }
-        try {
-            val cleanUser = "@" + username.trim().removePrefix("@").lowercase()
-            val avail = checkUsernameAvailable(cleanUser, excludeSelf = false)
-            if (avail.isSuccess && avail.getOrNull() == false) {
-                return@withContext Result.failure(IllegalStateException("Username sudah dipakai, pilih username lain."))
-            }
-            val cleanEmail = email.trim()
-            val remaining = GuestStorage.getEmailCooldownRemainingMs("signup", cleanEmail)
-            if (remaining > 0L) {
-                return@withContext Result.failure(
-                    IllegalStateException("Tunggu ${formatCooldownRemaining(remaining)} sebelum mengirim ulang email pendaftaran.")
-                )
-            }
-            val authEmail = toEmailAuthAlias(cleanEmail)
-            val payload = JSONObject().apply {
-                put("email", authEmail)
-                put("password", password)
-                put("data", JSONObject().apply {
-                    put("full_name", fullName.trim())
-                    put("username", cleanUser)
-                    put("username_confirmed", true)
-                })
-            }
-            val redirect = java.net.URLEncoder.encode("literate://auth-callback", "UTF-8")
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/signup?redirect_to=$redirect",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                val err = parseErrorMessage(body) ?: "Gagal mendaftar ($code)"
-                return@withContext Result.failure(IllegalStateException(err))
-            }
-            val json = JSONObject(body)
-            val userObj = json.optJSONObject("user") ?: json
-            val identities = userObj.optJSONArray("identities")
-            if (identities != null && identities.length() == 0) {
-                return@withContext Result.failure(IllegalStateException("Email ini sudah terdaftar. Silakan langsung Log in."))
-            }
-            val accessToken = json.optString("access_token", "")
-            val refreshToken = json.optString("refresh_token", "")
-            val userId = userObj.optString("id", "")
-            if (accessToken.isNotBlank() && userId.isNotBlank()) {
-                if (!saveSessionForAccount(accessToken, refreshToken, userId)) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Akun berhasil dibuat, tetapi sesi gagal disimpan di perangkat. Silakan masuk dengan akun Anda.")
-                    )
-                }
-                claimActiveDeviceSession(accessToken)
-                pushProfileInternal(
-                    NovelRepository.userProfile.copy(
-                        name = fullName.trim(),
-                        username = cleanUser,
-                        email = authEmail,
-                        usernameUpdatedAtMs = System.currentTimeMillis()
-                    )
-                )
-                pullFromCloud()
-                Result.success(AuthOutcome.Success("Akun Supabase berhasil dibuat."))
-            } else {
-                GuestStorage.recordEmailSentTimestamp("signup", cleanEmail)
-                Result.success(AuthOutcome.Success("Cek email untuk konfirmasi pendaftaran."))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun signIn(identifier: String, password: String): Result<AuthOutcome> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        try {
-            val trimmed = identifier.trim()
-            val isEmailInput = trimmed.contains("@") && !trimmed.startsWith("@")
-            val resolvedEmail = if (isEmailInput) {
-                trimmed
-            } else {
-                resolveEmailByUsername(trimmed, password).getOrElse {
-                    return@withContext Result.failure(IllegalStateException("Username tidak ditemukan."))
-                }
-            }
-            val primaryAuthEmail = if (isEmailInput) toEmailAuthAlias(resolvedEmail) else resolvedEmail.trim()
-            val fallbackAuthEmail = if (primaryAuthEmail.contains("+literate@", ignoreCase = true)) {
-                primaryAuthEmail.replace("+literate@", "@", ignoreCase = true)
-            } else {
-                toEmailAuthAlias(primaryAuthEmail)
-            }
-            var usedAuthEmail = primaryAuthEmail
-            var (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/token?grant_type=password",
-                body = JSONObject().apply {
-                    put("email", primaryAuthEmail)
-                    put("password", password)
-                }.toString()
-            )
-            if (code !in 200..299 && !fallbackAuthEmail.equals(primaryAuthEmail, ignoreCase = true)) {
-                val (fbCode, fbBody) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/auth/v1/token?grant_type=password",
-                    body = JSONObject().apply {
-                        put("email", fallbackAuthEmail)
-                        put("password", password)
-                    }.toString()
-                )
-                if (fbCode in 200..299) {
-                    code = fbCode
-                    body = fbBody
-                    usedAuthEmail = fallbackAuthEmail
-                }
-            }
-            if (code !in 200..299) {
-                val err = parseErrorMessage(body) ?: "Username/email atau password salah ($code)"
-                return@withContext Result.failure(IllegalStateException(err))
-            }
-            val json = JSONObject(body)
-            val accessToken = json.optString("access_token", "")
-            val refreshToken = json.optString("refresh_token", "")
-            val userObj = json.optJSONObject("user")
-            val userId = userObj?.optString("id", "") ?: ""
-            if (accessToken.isBlank() || userId.isBlank()) {
-                return@withContext Result.failure(IllegalStateException("Sesi login tidak valid"))
-            }
-
-            if (!saveSessionForAccount(accessToken, refreshToken, userId)) {
-                return@withContext Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
-            }
-            claimActiveDeviceSession(accessToken)
-            pullFromCloud()
-            Result.success(AuthOutcome.Success("Berhasil masuk dengan Supabase."))
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun sendEmailOtp(email: String, useAlias: Boolean = true): Result<String> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        try {
-            val cleanEmail = email.trim()
-            val authEmail = if (useAlias) toEmailAuthAlias(cleanEmail) else cleanEmail
-            val payload = JSONObject().apply {
-                put("email", authEmail)
-                put("create_user", false)
-            }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/otp",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Gagal mengirim OTP ke email ($code)"))
-            }
-            Result.success("Kode OTP 6 digit telah dikirim ke ${email.trim()}.")
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun sendEmailOtp(email: String, useAlias: Boolean = true): Result<String> =
+        authClient.sendEmailOtp(email, useAlias)
 
     suspend fun verifyEmailOtpAndCompleteLogin(
         email: String,
         otpCode: String
-    ): Result<AuthOutcome> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        try {
-            val cleanEmail = email.trim()
-            val remaining = GuestStorage.getEmailCooldownRemainingMs("signup", cleanEmail)
-            if (remaining > 0L) {
-                return@withContext Result.failure(
-                    IllegalStateException("Tunggu ${formatCooldownRemaining(remaining)} sebelum mengirim ulang email pendaftaran.")
-                )
-            }
-            val authEmail = toEmailAuthAlias(cleanEmail)
-            val payload = JSONObject().apply {
-                put("email", authEmail)
-                put("token", otpCode.trim())
-                put("type", "email")
-            }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/verify",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(parseErrorMessage(body) ?: "Kode OTP salah atau kedaluwarsa"))
-            }
-            val json = JSONObject(body)
-            val newAccess = json.optString("access_token", "")
-            val newRefresh = json.optString("refresh_token", "")
-            val uid = json.optJSONObject("user")?.optString("id", "") ?: currentUserId()
-            if (newAccess.isNotBlank() && uid.isNotBlank()) {
-                if (!GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)) {
-                    return@withContext Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
-                }
-                claimActiveDeviceSession(newAccess)
-            }
-            pullFromCloud()
-            Result.success(AuthOutcome.Success("Berhasil masuk dengan verifikasi Email OTP."))
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    ): Result<AuthOutcome> = authClient.verifyEmailOtpAndCompleteLogin(email, otpCode)
 
-    private fun resolveTargetAuthEmailForChange(cleanNewEmail: String, token: String): Result<String> {
-        val (userCode, userBody) = requestJson(
-            method = "GET",
-            url = "$baseUrl/auth/v1/user",
-            bearer = token
-        )
-        if (userCode !in 200..299) {
-            return Result.failure(IllegalStateException(parseErrorMessage(userBody) ?: "Gagal memeriksa akun ($userCode)"))
-        }
-        val userJson = JSONObject(userBody)
-        val currentAuthEmail = userJson.optString("email", "").trim()
-        val provider = userJson.optJSONObject("app_metadata")?.optString("provider", "") ?: ""
-        val usesLiterateAlias = currentAuthEmail.contains("+literate@", ignoreCase = true) ||
-            provider.equals("email", ignoreCase = true)
-        val targetAuthEmail = if (usesLiterateAlias) toEmailAuthAlias(cleanNewEmail) else cleanNewEmail
-        if (targetAuthEmail.equals(currentAuthEmail, ignoreCase = true)) {
-            return Result.failure(IllegalStateException("Email baru harus berbeda dari email saat ini."))
-        }
-        return Result.success(targetAuthEmail)
-    }
-
-    suspend fun requestEmailChange(newEmail: String): Result<String> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        if (!hasSession) return@withContext Result.failure(IllegalStateException("Masuk ke akun terlebih dahulu untuk mengganti email."))
-        val cleanNewEmail = newEmail.trim().lowercase()
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanNewEmail).matches()) {
-            return@withContext Result.failure(IllegalStateException("Format email tidak valid."))
-        }
-        try {
-            val token = currentAccessToken()
-            val targetAuthEmail = resolveTargetAuthEmailForChange(cleanNewEmail, token).getOrElse {
-                return@withContext Result.failure(it)
-            }
-            val payload = JSONObject().apply {
-                put("email", targetAuthEmail)
-            }
-            val (code, body) = requestJson(
-                method = "PUT",
-                url = "$baseUrl/auth/v1/user",
-                bearer = token,
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(
-                    IllegalStateException(parseErrorMessage(body) ?: "Gagal mengirim verifikasi ke email baru ($code)")
-                )
-            }
-            Result.success("Link konfirmasi telah dikirim ke $cleanNewEmail. Klik link di email untuk mengganti email secara otomatis.")
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun requestEmailChange(newEmail: String): Result<String> =
+        authClient.requestEmailChange(newEmail)
 
     suspend fun verifyEmailChangeOtp(
         newEmail: String,
         otpCode: String
-    ): Result<String> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        if (!hasSession) return@withContext Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
-        val cleanNewEmail = newEmail.trim().lowercase()
-        val cleanOtp = otpCode.trim()
-        if (cleanOtp.length < 6) {
-            return@withContext Result.failure(IllegalStateException("Masukkan 6 digit kode verifikasi."))
-        }
-        try {
-            val token = currentAccessToken()
-            val targetAuthEmail = resolveTargetAuthEmailForChange(cleanNewEmail, token).getOrElse {
-                return@withContext Result.failure(it)
-            }
-            val payload = JSONObject().apply {
-                put("email", targetAuthEmail)
-                put("token", cleanOtp)
-                put("type", "email_change")
-            }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/verify",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(
-                    IllegalStateException(parseErrorMessage(body) ?: "Kode verifikasi salah atau kedaluwarsa")
-                )
-            }
-            val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
-            val newAccess = json.optString("access_token", "")
-            val newRefresh = json.optString("refresh_token", "")
-            val newUid = json.optJSONObject("user")?.optString("id", "")?.ifBlank { currentUserId() } ?: currentUserId()
-            if (newAccess.isNotBlank() && newUid.isNotBlank()) {
-                // Deliberately unchecked: the email change is already committed
-                // server-side here, so a failed local save must not misreport
-                // the change as failed. The previous token stays usable for the
-                // remaining steps of this call; a rotated refresh token that
-                // was not stored fails closed on the next refresh instead of
-                // creating a ghost session.
-                GuestStorage.saveSupabaseSession(newAccess, newRefresh, newUid)
-            }
+    ): Result<String> = authClient.verifyEmailChangeOtp(newEmail, otpCode)
 
-            val latestToken = currentAccessToken()
-            val latestUid = currentUserId()
-            val (checkCode, checkBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/auth/v1/user",
-                bearer = latestToken
-            )
-            if (checkCode in 200..299) {
-                val checkJson = JSONObject(checkBody)
-                val confirmedEmail = checkJson.optString("email", "").trim()
-                val pendingEmail = checkJson.optString("new_email", "").trim()
-                if (!confirmedEmail.equals(targetAuthEmail, ignoreCase = true) &&
-                    pendingEmail.equals(targetAuthEmail, ignoreCase = true)
-                ) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Email baru terverifikasi, tetapi konfirmasi di email lama masih diperlukan.")
-                    )
-                }
-            }
+    suspend fun checkEmailChangeConfirmed(newEmail: String): Result<String> =
+        authClient.checkEmailChangeConfirmed(newEmail)
 
-            val profilePatch = JSONObject().apply {
-                put("email", targetAuthEmail)
-            }
-            val (patchCode, patchBody) = requestJson(
-                method = "PATCH",
-                url = "$baseUrl/rest/v1/profiles?user_id=eq.$latestUid",
-                bearer = latestToken,
-                prefer = "return=representation",
-                body = profilePatch.toString()
-            )
-            if (patchCode !in 200..299) {
-                return@withContext Result.failure(
-                    IllegalStateException(parseErrorMessage(patchBody) ?: "Gagal memperbarui email di database ($patchCode)")
-                )
-            }
+    fun buildOAuthUrl(provider: String): String = authClient.buildOAuthUrl(provider)
 
-            withContext(Dispatchers.Main) {
-                val p = NovelRepository.userProfile
-                NovelRepository.updateUserProfile(p.name, p.username, cleanNewEmail, p.bio)
-            }
-            Result.success(cleanNewEmail)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun completeOAuthFromUri(uri: android.net.Uri): Result<Boolean> =
+        authClient.completeOAuthFromUri(uri)
 
-    suspend fun checkEmailChangeConfirmed(newEmail: String): Result<String> = withContext(Dispatchers.IO) {
-        if (!isConfigured || !hasSession) {
-            return@withContext Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
-        }
-        val cleanNewEmail = newEmail.trim().lowercase()
-        try {
-            val token = currentAccessToken()
-            val uid = currentUserId()
-            val targetAuthEmail = resolveTargetAuthEmailForChange(cleanNewEmail, token).getOrElse {
-                return@withContext Result.failure(it)
-            }
-            val (checkCode, checkBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/auth/v1/user",
-                bearer = token
-            )
-            if (checkCode !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Gagal memeriksa status konfirmasi email."))
-            }
-            val checkJson = JSONObject(checkBody)
-            val confirmedEmail = checkJson.optString("email", "").trim()
-            if (!confirmedEmail.equals(targetAuthEmail, ignoreCase = true)) {
-                return@withContext Result.failure(
-                    IllegalStateException("Email baru belum terkonfirmasi. Klik link konfirmasi atau masukkan kode OTP 6 digit.")
-                )
-            }
-            val profilePatch = JSONObject().apply { put("email", targetAuthEmail) }
-            requestJson(
-                method = "PATCH",
-                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
-                bearer = token,
-                prefer = "return=representation",
-                body = profilePatch.toString()
-            )
-            withContext(Dispatchers.Main) {
-                val p = NovelRepository.userProfile
-                NovelRepository.updateUserProfile(p.name, p.username, cleanNewEmail, p.bio)
-            }
-            Result.success(cleanNewEmail)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    fun buildOAuthUrl(provider: String): String {
-        val verifierBytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-        val verifier = android.util.Base64.encodeToString(
-            verifierBytes,
-            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-        )
-        GuestStorage.savePendingPkceVerifier(verifier)
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-        val challenge = android.util.Base64.encodeToString(
-            digest,
-            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-        )
-        val stateBytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
-        val state = android.util.Base64.encodeToString(
-            stateBytes,
-            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-        )
-        GuestStorage.savePendingOAuthState(state)
-        val redirect = java.net.URLEncoder.encode("literate://auth-callback", "UTF-8")
-        return "$baseUrl/auth/v1/authorize?provider=$provider&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=s256&state=$state"
-    }
-
-    suspend fun completeOAuthFromUri(uri: android.net.Uri): Result<Boolean> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        withContext(Dispatchers.Main) { isSyncingAuthProfile = true }
-        try {
-            val fragmentMap = (uri.fragment ?: "").split("&")
-                .mapNotNull { part ->
-                    val idx = part.indexOf('=')
-                    if (idx > 0) part.substring(0, idx) to java.net.URLDecoder.decode(part.substring(idx + 1), "UTF-8") else null
-                }.toMap()
-
-            val expectedState = GuestStorage.loadPendingOAuthState()
-            val stateSavedAt = GuestStorage.loadPendingOAuthStateTimestamp()
-            GuestStorage.clearPendingOAuthState()
-            val returnedState = fragmentMap["state"] ?: uri.getQueryParameter("state") ?: ""
-            val stateAgeMs = System.currentTimeMillis() - stateSavedAt
-            if (expectedState.isBlank() || returnedState.isBlank() || returnedState != expectedState ||
-                stateSavedAt <= 0L || stateAgeMs > OAUTH_STATE_MAX_AGE_MS
-            ) {
-                // Clear the PKCE verifier together with the state so a failed
-                // state check never leaves a stale verifier behind.
-                GuestStorage.clearPendingPkceVerifier()
-                return@withContext Result.failure(IllegalStateException("Sesi OAuth tidak valid atau sudah kedaluwarsa."))
-            }
-
-            val verifier = GuestStorage.loadPendingPkceVerifier()
-            GuestStorage.clearPendingPkceVerifier()
-            if (verifier.isBlank()) {
-                return@withContext Result.failure(IllegalStateException("Sesi OAuth tidak valid atau sudah kedaluwarsa."))
-            }
-
-            var accessToken = ""
-            var refreshToken = ""
-
-            val authCode = uri.getQueryParameter("code") ?: fragmentMap["code"] ?: ""
-            if (authCode.isNotBlank()) {
-                val pkcePayload = JSONObject().apply {
-                    put("auth_code", authCode)
-                    put("code_verifier", verifier)
-                }
-                val (tCode, tBody) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/auth/v1/token?grant_type=pkce",
-                    body = pkcePayload.toString()
-                )
-                if (tCode in 200..299) {
-                    val tJson = JSONObject(tBody)
-                    accessToken = tJson.optString("access_token", "")
-                    refreshToken = tJson.optString("refresh_token", "")
-                } else {
-                    val err = parseErrorMessage(tBody) ?: "Gagal menukar kode OAuth ($tCode)"
-                    return@withContext Result.failure(IllegalStateException(err))
-                }
-            }
-
-            if (accessToken.isBlank()) {
-                val errDesc = fragmentMap["error_description"] ?: uri.getQueryParameter("error_description")
-                return@withContext Result.failure(IllegalStateException(errDesc ?: "Login OAuth dibatalkan atau token tidak diterima."))
-            }
-
-            val (uCode, uBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/auth/v1/user",
-                bearer = accessToken
-            )
-            if (uCode !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Gagal mengambil profil OAuth ($uCode)"))
-            }
-            val uJson = JSONObject(uBody)
-            completeAuthenticatedSession(accessToken, refreshToken, uJson, isGoogleLogin = true)
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            withContext(Dispatchers.Main) { isSyncingAuthProfile = false }
-        }
-    }
-
-    suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): Result<Boolean> = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
-        withContext(Dispatchers.Main) { isSyncingAuthProfile = true }
-        try {
-            val payload = JSONObject().apply {
-                put("provider", "google")
-                put("id_token", idToken)
-                if (!rawNonce.isNullOrBlank()) put("nonce", rawNonce)
-            }
-            val (code, body) = requestJson(
-                method = "POST",
-                url = "$baseUrl/auth/v1/token?grant_type=id_token",
-                body = payload.toString()
-            )
-            if (code !in 200..299) {
-                val err = parseErrorMessage(body) ?: "Gagal masuk dengan Google ($code)"
-                return@withContext Result.failure(IllegalStateException(err))
-            }
-            val json = JSONObject(body)
-            val accessToken = json.optString("access_token", "")
-            val refreshToken = json.optString("refresh_token", "")
-            val uJson = json.optJSONObject("user")
-                ?: return@withContext Result.failure(IllegalStateException("Data akun Google tidak ditemukan."))
-            if (accessToken.isBlank()) {
-                return@withContext Result.failure(IllegalStateException("Token sesi Supabase tidak diterima."))
-            }
-            completeAuthenticatedSession(accessToken, refreshToken, uJson, isGoogleLogin = true)
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            withContext(Dispatchers.Main) { isSyncingAuthProfile = false }
-        }
-    }
-
-    private suspend fun completeAuthenticatedSession(
-        accessToken: String,
-        refreshToken: String,
-        uJson: JSONObject,
-        isGoogleLogin: Boolean = false
-    ): Result<Boolean> {
-        val userId = uJson.optString("id", "")
-        val email = uJson.optString("email", "")
-        val meta = uJson.optJSONObject("user_metadata")
-        val fullName = meta?.optString("full_name")?.ifBlank { meta.optString("name") }
-            ?: email.substringBefore("@").ifBlank { "Reader" }
-
-        if (!saveSessionForAccount(accessToken, refreshToken, userId)) {
-            return Result.failure(IllegalStateException("Gagal menyimpan sesi di perangkat. Silakan coba masuk lagi."))
-        }
-        claimActiveDeviceSession(accessToken)
-        val metaUsernameConfirmed = meta?.optBoolean("username_confirmed", false) == true ||
-            !meta?.optString("username", "").isNullOrBlank()
-        val hasCustomUsername = pullFromCloud() || metaUsernameConfirmed
-        refreshAuthIdentitiesInternal(accessToken)
-
-        val currentUsername = NovelRepository.userProfile.username.trim()
-        val shouldAskUsername = !hasCustomUsername && (
-            currentUsername.isBlank() ||
-                currentUsername == "@guest" ||
-                currentUsername.startsWith("@google") ||
-                currentUsername.startsWith("@facebook") ||
-                !hasCustomUsername
-            )
-        android.util.Log.d(
-            "SupabaseSync",
-            "completeAuthenticatedSession uid=$userId metaConfirmed=$metaUsernameConfirmed hasCustom=$hasCustomUsername currentUsername=$currentUsername shouldAsk=$shouldAskUsername"
-        )
-        withContext(Dispatchers.Main) {
-            val signInIdentifier = if (isGoogleLogin) {
-                fullName.ifBlank { "Reader" }
-            } else {
-                email.ifBlank { fullName }
-            }
-            NovelRepository.signIn(signInIdentifier)
-            needsUsernameSetup = shouldAskUsername
-        }
-        return Result.success(shouldAskUsername)
-    }
+    suspend fun signInWithGoogleIdToken(idToken: String, rawNonce: String? = null): Result<Boolean> =
+        authClient.signInWithGoogleIdToken(idToken, rawNonce)
 
     suspend fun refreshAuthIdentities() = withContext(Dispatchers.IO) {
         if (!isConfigured || !hasSession) return@withContext
@@ -1269,194 +678,11 @@ object SupabaseSync {
         }
     }
 
-    fun pushProfileMedia(isAvatar: Boolean, localPath: String) {
-        if (!hasSession) return
-        val op = profileMediaSyncOp(isAvatar)
-        val generation = failedWrites.register(op) {
-            pushProfileMedia(isAvatar, localPath)
-        }
-        scope.launch {
-            try {
-                val uid = currentUserId()
-                val token = currentAccessToken()
-                if (uid.isBlank() || token.isBlank()) return@launch
-                val column = if (isAvatar) "avatar_url" else "banner_url"
-                var finalUrl = ""
-                if (localPath.isNotBlank()) {
-                    val file = java.io.File(localPath)
-                    if (file.exists()) {
-                        val isPng = localPath.endsWith(".png", ignoreCase = true)
-                        val ext = if (isPng) "png" else "jpg"
-                        val contentType = if (isPng) "image/png" else "image/jpeg"
-                        val objectPath = "$uid/${if (isAvatar) "avatar" else "banner"}.$ext"
-                        // Bound the upload: an oversized local file skips the
-                        // raw upload (uCode 0) and falls through to the
-                        // compressed data-URL fallback below.
-                        val bytes = if (file.length() > MAX_RESPONSE_BYTES) null else file.readBytes()
-                        val (uCode, uBody) = if (bytes != null) {
-                            uploadBinary(
-                                url = "$baseUrl/storage/v1/object/profile-media/$objectPath",
-                                bearer = token,
-                                contentType = contentType,
-                                bytes = bytes
-                            )
-                        } else {
-                            0 to ""
-                        }
-                        if (uCode in 200..299) {
-                            finalUrl = "$baseUrl/storage/v1/object/public/profile-media/$objectPath?t=${System.currentTimeMillis()}"
-                        } else {
-                            android.util.Log.e("SupabaseSync", "uploadBinary failed ($uCode); falling back to inline data URL")
-                            val compressed = compressImageForCloud(file, if (isAvatar) 320 else 720)
-                            if (compressed != null) {
-                                val b64 = android.util.Base64.encodeToString(compressed, android.util.Base64.NO_WRAP)
-                                finalUrl = "data:image/jpeg;base64,$b64"
-                            } else {
-                                recordSyncException(
-                                    op,
-                                    IllegalStateException(
-                                        "Upload media gagal dan gambar tidak bisa dikompresi"
-                                    ),
-                                    generation = generation
-                                )
-                                return@launch
-                            }
-                        }
-                    }
-                }
-                val patchBody = JSONObject().apply { put(column, finalUrl) }.toString()
-                val (pCode, pBody) = requestJson(
-                    method = "PATCH",
-                    url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
-                    bearer = token,
-                    body = patchBody
-                )
-                recordSyncResult(op, pCode, pBody, generation = generation)
-            } catch (e: Exception) {
-                recordSyncException(op, e, generation = generation)
-            }
-        }
-    }
+    fun pushProfileMedia(isAvatar: Boolean, localPath: String) =
+        profileMediaSync.pushProfileMedia(isAvatar, localPath)
 
-    private fun uploadBinary(
-        url: String,
-        bearer: String,
-        contentType: String,
-        bytes: ByteArray
-    ): Pair<Int, String> {
-        // Fixed host (the app's own Supabase project URL from BuildConfig);
-        // the safe connection re-validates every redirect hop.
-        val conn = SafeHttps.openSafeHttpsConnection(
-            url,
-            configure = { c ->
-                c.requestMethod = "POST"
-                c.connectTimeout = 15_000
-                c.readTimeout = 20_000
-                c.setRequestProperty("apikey", anonKey)
-                c.setRequestProperty("Authorization", "Bearer $bearer")
-                c.setRequestProperty("Content-Type", contentType)
-                c.setRequestProperty("x-upsert", "true")
-                c.doOutput = true
-            },
-            writeBody = { c -> c.outputStream.use { it.write(bytes) } }
-        ) ?: return 0 to ""
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (_: Exception) { "" }
-        conn.disconnect()
-        return code to resp
-    }
-
-    private fun compressImageForCloud(file: java.io.File, maxDim: Int): ByteArray? {
-        return try {
-            // Stage 1: read dimensions only — no pixel allocation. A 24 MP
-            // photo decodes to ~96 MB in ARGB_8888, enough to OOM a 2 GB
-            // device before the downscale below ever runs.
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
-            val srcW = bounds.outWidth
-            val srcH = bounds.outHeight
-            if (srcW <= 0 || srcH <= 0) return null
-            // Stage 2: downsample so the longest side is ~maxDim, and decode
-            // in RGB_565 (JPEG has no alpha, so no quality loss for upload).
-            var sample = 1
-            while (maxOf(srcW, srcH) / sample > maxDim) sample *= 2
-            val opts = android.graphics.BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
-            }
-            val raw = android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
-            val scale = minOf(1f, maxDim.toFloat() / maxOf(raw.width, raw.height).coerceAtLeast(1))
-            val bmp = if (scale < 1f) {
-                android.graphics.Bitmap.createScaledBitmap(
-                    raw,
-                    (raw.width * scale).toInt().coerceAtLeast(1),
-                    (raw.height * scale).toInt().coerceAtLeast(1),
-                    true
-                )
-            } else raw
-            val baos = java.io.ByteArrayOutputStream()
-            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, baos)
-            if (bmp !== raw) bmp.recycle()
-            raw.recycle()
-            baos.toByteArray()
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun downloadMediaToLocal(url: String, filePrefix: String): String {
-        if (url.isBlank()) return ""
-        val dir = GuestStorage.getAppFilesDir() ?: return ""
-        return try {
-            dir.listFiles()?.filter { it.name.startsWith(filePrefix) }?.forEach { it.delete() }
-            val outFile = java.io.File(dir, "${filePrefix}_${System.currentTimeMillis()}.jpg")
-            if (url.startsWith("data:image/")) {
-                val b64 = url.substringAfter("base64,", "")
-                if (b64.isBlank()) return ""
-                // Bound the decode: base64 expands ~4/3, so reject anything
-                // that could decode past the 10 MB cap before allocating.
-                if (b64.length.toLong() > MAX_RESPONSE_BYTES * 4 / 3 + 4) return ""
-                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                if (bytes.size.toLong() > MAX_RESPONSE_BYTES) return ""
-                outFile.writeBytes(bytes)
-                return outFile.absolutePath
-            }
-            val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-                c.requestMethod = "GET"
-                c.connectTimeout = 10_000
-                c.readTimeout = 15_000
-            } ?: return ""
-            val code = conn.responseCode
-            if (code in 200..299) {
-                val maxBytes = 10 * 1024 * 1024
-                var total = 0
-                conn.inputStream.use { input ->
-                    outFile.outputStream().use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n == -1) break
-                            total += n
-                            if (total > maxBytes) {
-                                conn.disconnect()
-                                outFile.delete()
-                                return ""
-                            }
-                            output.write(buf, 0, n)
-                        }
-                    }
-                }
-                conn.disconnect()
-                outFile.absolutePath
-            } else {
-                conn.disconnect()
-                ""
-            }
-        } catch (_: Exception) {
-            ""
-        }
-    }
+    private fun downloadMediaToLocal(url: String, filePrefix: String): String =
+        profileMediaSync.downloadMediaToLocal(url, filePrefix)
 
     fun setForegroundActive(active: Boolean) {
         isForegroundActive = active
@@ -2380,65 +1606,8 @@ object SupabaseSync {
         }
     }
 
-    private fun parseErrorMessage(body: String): String? {
-        return try {
-            val obj = JSONObject(body)
-            obj.optString("error_description").ifBlank {
-                obj.optString("msg").ifBlank { obj.optString("message") }
-            }.ifBlank { null }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun refreshAccessTokenSync(failedBearer: String): String? {
-        synchronized(refreshLock) {
-            val latest = currentAccessToken()
-            if (latest.isNotBlank() && latest != failedBearer) {
-                return latest
-            }
-            val refresh = GuestStorage.loadSupabaseRefreshToken().trim()
-            if (refresh.isBlank() || !isConfigured) return null
-            return try {
-                val body = JSONObject().apply { put("refresh_token", refresh) }.toString()
-                val (code, resp) = executeRequestJson(
-                    method = "POST",
-                    url = "$baseUrl/auth/v1/token?grant_type=refresh_token",
-                    bearer = null,
-                    prefer = null,
-                    body = body
-                )
-                if (refreshFailureIsRevoked(code, resp)) {
-                    // The grant itself is invalid: session revoked
-                    // or refresh token rotated away. Transient
-                    // failures (network, 429, 5xx, WAF 403) fall
-                    // through and keep the session for the next try.
-                    GuestStorage.saveActiveDeviceSessionId("")
-                    scope.launch(Dispatchers.Main) {
-                        NovelRepository.signOut()
-                        sessionKickedMessage = "Sesi berakhir. Silakan masuk lagi."
-                    }
-                    return null
-                }
-                if (code !in 200..299) return null
-                val json = JSONObject(resp)
-                val newAccess = json.optString("access_token", "").trim()
-                val newRefresh = json.optString("refresh_token", "").trim().ifBlank { refresh }
-                val uid = json.optJSONObject("user")?.optString("id", "")?.trim()
-                    ?.ifBlank { currentUserId() } ?: currentUserId()
-                if (newAccess.isNotBlank() && uid.isNotBlank()) {
-                    // Only hand the fresh token to the caller when it was
-                    // actually persisted; otherwise the caller would keep
-                    // using a token that is gone after restart (ghost session).
-                    if (GuestStorage.saveSupabaseSession(newAccess, newRefresh, uid)) newAccess else null
-                } else {
-                    null
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
+    private fun parseErrorMessage(body: String): String? =
+        httpClient.parseErrorMessage(body)
 
     private fun requestJson(
         method: String,
@@ -2446,52 +1615,5 @@ object SupabaseSync {
         bearer: String? = null,
         prefer: String? = null,
         body: String? = null
-    ): Pair<Int, String> {
-        val first = executeRequestJson(method, url, bearer, prefer, body)
-        if (first.first == 401 && !bearer.isNullOrBlank() && !url.contains("grant_type=refresh_token")) {
-            val freshToken = refreshAccessTokenSync(bearer)
-            if (!freshToken.isNullOrBlank()) {
-                return executeRequestJson(method, url, freshToken, prefer, body)
-            }
-        }
-        return first
-    }
-
-    private fun executeRequestJson(
-        method: String,
-        url: String,
-        bearer: String? = null,
-        prefer: String? = null,
-        body: String? = null
-    ): Pair<Int, String> {
-        // Fixed host (the app's own Supabase project URL from BuildConfig);
-        // the safe connection re-validates every redirect hop.
-        val writeBody: ((HttpURLConnection) -> Unit)? = if (body != null) {
-            { c -> c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) } }
-        } else {
-            null
-        }
-        val conn = SafeHttps.openSafeHttpsConnection(
-            url,
-            configure = { c ->
-                c.requestMethod = method
-                c.useCaches = false
-                c.connectTimeout = 10_000
-                c.readTimeout = 12_000
-                c.setRequestProperty("apikey", anonKey)
-                c.setRequestProperty("Authorization", "Bearer ${bearer ?: anonKey}")
-                c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("Cache-Control", "no-cache, no-store, must-revalidate")
-                c.setRequestProperty("Pragma", "no-cache")
-                if (prefer != null) c.setRequestProperty("Prefer", prefer)
-                if (body != null) c.doOutput = true
-            },
-            writeBody = writeBody
-        ) ?: return 0 to ""
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (_: Exception) { "" }
-        conn.disconnect()
-        return code to resp
-    }
+    ): Pair<Int, String> = httpClient.requestJson(method, url, bearer, prefer, body)
 }
