@@ -544,15 +544,18 @@ class ReaderViewModel(
      */
     private fun publishParagraphs(text: String, generation: Int) {
         val seq = ++paragraphSeq
-        val job = viewModelScope.launch(splitDispatcher) {
-            val paragraphs = splitParagraphs(text)
-            withContext(Dispatchers.Main) {
-                if (generation == loadGeneration && seq == paragraphSeq &&
-                    isActive
-                ) {
-                    _uiState.update {
-                        it.copy(chapterParagraphs = paragraphs)
-                    }
+        // Parent stays on Main so backgroundJobs bookkeeping and
+        // its completion handler never race Main-thread access;
+        // only the split itself runs on splitDispatcher.
+        val job = viewModelScope.launch {
+            val paragraphs = withContext(splitDispatcher) {
+                splitParagraphs(text)
+            }
+            if (generation == loadGeneration && seq == paragraphSeq &&
+                isActive
+            ) {
+                _uiState.update {
+                    it.copy(chapterParagraphs = paragraphs)
                 }
             }
         }
@@ -654,14 +657,25 @@ class ReaderViewModel(
                     if (loaded.isNotBlank()) {
                         paragraphsChapter = chapterNumber
                     }
+                    // Split off Main, then publish text, paragraphs
+                    // and loadFinished together: scroll restore
+                    // keys on loadFinished + paragraph count, and
+                    // an async split after loadFinished let it
+                    // clamp to a stale partial count. Bumping the
+                    // sequence drops any pending partial publish.
+                    ++paragraphSeq
+                    val paragraphs = withContext(splitDispatcher) {
+                        splitParagraphs(loaded)
+                    }
+                    if (generation != loadGeneration) return@launch
                     _uiState.update {
                         it.copy(
                             chapterText = loaded,
+                            chapterParagraphs = paragraphs,
                             loadFinished = true,
                             loadError = false
                         )
                     }
-                    publishParagraphs(loaded, generation)
                     updateReadingProgress(
                         novelId, resolvedCh.number, false
                     )

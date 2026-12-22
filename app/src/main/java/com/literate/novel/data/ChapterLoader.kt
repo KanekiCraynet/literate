@@ -37,11 +37,24 @@ internal class ChapterLoader(
     private val appSettings: AppSettings get() = appSettingsProvider()
 
     private val inflightChapterJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
-    // In-flight chapter content by novel+chapter: preload, auto-append
-    // and a direct open of the same chapter share one fetch/parse/
-    // translate instead of duplicating the whole load (ANR audit
-    // 22 Dec 2026: preload and append ran the same chapter twice).
-    private val inflightContentJobs = ConcurrentHashMap<String, Deferred<String?>>()
+    // In-flight chapter content by novel+chapter+translate setting:
+    // preload, auto-append and a direct open of the same chapter
+    // share one fetch/parse/translate instead of duplicating the
+    // whole load (ANR audit 22 Dec 2026: preload and append ran
+    // the same chapter twice). The translate setting is part of
+    // the key so a download queued after Auto Translate is turned
+    // off never joins (and stores) a translated reader load.
+    // Foreground callers joining a preload register as partial
+    // subscribers and still receive progressive text.
+    private class InflightContent {
+        val partialSubscribers =
+            java.util.Collections.synchronizedList(
+                mutableListOf<(String) -> Unit>()
+            )
+        lateinit var deferred: Deferred<String?>
+    }
+    private val inflightContentJobs =
+        ConcurrentHashMap<String, InflightContent>()
     private val inflightContentLock = Any()
     private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
     private val loadedChapterPages = mutableMapOf<String, Int>()
@@ -206,23 +219,45 @@ internal class ChapterLoader(
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): String? {
-        val key = "$novelId#${chapter.number}"
-        val deferred = synchronized(inflightContentLock) {
-            inflightContentJobs[key]?.takeIf { it.isActive }
-                ?: repoScope.async {
-                    loadChapterContentInternal(novelId, chapter, onPartial)
-                }.also { created ->
+        val key = "$novelId#${chapter.number}" +
+            "#${appSettings.autoTranslateId}"
+        val inflight = synchronized(inflightContentLock) {
+            inflightContentJobs[key]
+                ?.takeIf { it.deferred.isActive }
+                ?: InflightContent().also { created ->
                     inflightContentJobs[key] = created
-                    created.invokeOnCompletion {
+                    created.deferred = repoScope.async {
+                        loadChapterContentInternal(
+                            novelId, chapter
+                        ) { partial ->
+                            // Fan out to every foreground caller
+                            // that joined, not only the creator.
+                            val subscribers = synchronized(
+                                created.partialSubscribers
+                            ) {
+                                created.partialSubscribers.toList()
+                            }
+                            subscribers.forEach { it(partial) }
+                        }
+                    }
+                    created.deferred.invokeOnCompletion {
                         inflightContentJobs.remove(key, created)
                     }
                 }
         }
-        // Awaiting a shared load: cancelling this caller (leaving the
-        // reader) does not cancel the load other callers still need.
-        // A deduped caller with onPartial receives the final text
-        // instead of partials; the first caller owns the partials.
-        return deferred.await()
+        if (onPartial != null) {
+            inflight.partialSubscribers += onPartial
+        }
+        try {
+            // Awaiting a shared load: cancelling this caller
+            // (leaving the reader) does not cancel the load other
+            // callers still need.
+            return inflight.deferred.await()
+        } finally {
+            if (onPartial != null) {
+                inflight.partialSubscribers -= onPartial
+            }
+        }
     }
 
     private suspend fun loadChapterContentInternal(
