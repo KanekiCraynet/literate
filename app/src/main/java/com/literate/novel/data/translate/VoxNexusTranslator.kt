@@ -39,7 +39,9 @@ object VoxNexusTranslator {
                 if (chunks.isEmpty()) return@withContext null
                 val completed = ArrayList<String>(chunks.size)
                 val callerJob = currentCoroutineContext()[kotlinx.coroutines.Job]
-                val cancelHandle = callerJob?.invokeOnCancellation { active.cancel() }
+                val cancelHandle = callerJob?.invokeOnCompletion { cause ->
+                    if (cause is CancellationException) active.cancel()
+                }
                 try {
                     for (chunk in chunks) {
                         ensureActive()
