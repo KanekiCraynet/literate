@@ -48,42 +48,6 @@ private fun parseEnglishContent(text: String): String? {
     return text.takeIf { it.length > 40 }
 }
 
-/**
- * Stable chapter number from the source itself (title/slug/URL),
- * never from position in the filtered list: the offline store keys
- * downloads by number, so an earlier chapter unlocking must not
- * renumber the chapters after it.
- */
-internal fun englishChapterNumber(title: String, slugOrUrl: String): Int? {
-    val chapter = Regex("""chapter[-_ ]?(\d+)""", RegexOption.IGNORE_CASE)
-    chapter.find(slugOrUrl)?.groupValues?.get(1)?.toIntOrNull()
-        ?.takeIf { it > 0 }?.let { return it }
-    chapter.find(title)?.groupValues?.get(1)?.toIntOrNull()
-        ?.takeIf { it > 0 }?.let { return it }
-    Regex("""(?:^|[-_/])(\d+)(?:[-_/]|$)""").findAll(slugOrUrl)
-        .lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
-        ?.takeIf { it > 0 }?.let { return it }
-    return Regex("""(\d+)\s*$""").find(title.trim())
-        ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
-}
-
-/** Assign unused numbers: source number first, else unfiltered
- * position (locked chapters counted, so unlocking shifts nothing). */
-internal fun stableChapterNumbers(
-    candidates: List<Pair<Int?, Int>>
-): List<Int> {
-    val used = HashSet<Int>()
-    return candidates.map { (source, position) ->
-        val number = when {
-            source != null && source !in used -> source
-            position !in used -> position
-            else -> (used.maxOrNull() ?: 0) + 1
-        }
-        used += number
-        number
-    }
-}
-
 /** Shared WordPress category=series / post=chapter provider. */
 internal abstract class WpCategoryNovelProvider(
     override val prefix: String,
@@ -190,18 +154,19 @@ internal abstract class WpCategoryNovelProvider(
             if (rawCount < 100) break
             page++
         }
-        val visible = posts.withIndex()
-            .filter { !isLockedEnglishTitle(it.value.title) }
-        val numbers = stableChapterNumbers(visible.map { (index, post) ->
-            englishChapterNumber(post.title, post.slug) to index + 1
-        })
-        val chapters = visible.mapIndexed { i, (_, post) ->
+        // Numbers stay consecutive visible ordinals (progress,
+        // resume and completion all key on them); download
+        // identity is bound to the source URL by sidecar, so an
+        // ordinal shifting after an unlock can never serve the
+        // wrong chapter's saved text.
+        val visible = posts.filter { !isLockedEnglishTitle(it.title) }
+        val chapters = visible.mapIndexed { i, post ->
             if (!coverTried && post.featuredMedia > 0) {
                 coverTried = true
                 cover = fetchCover(post.featuredMedia)
             }
             ChapterItem(
-                number = numbers[i],
+                number = i + 1,
                 title = post.title,
                 postId = post.id.takeIf { it > 0 },
                 externalUrl = chapterUrl(post.slug, post.link)
@@ -406,18 +371,13 @@ internal object LightNovelsTranslationsApi : NovelProvider {
             RegexOption.IGNORE_CASE
         ).findAll(html).toList()
         val chapters = if (tocItems.isNotEmpty()) {
-            val visible = tocItems.withIndex().filter { (_, item) ->
+            tocItems.filter { item ->
                 "lock" !in item.groupValues[1].split(" ")
-            }
-            val numbers = stableChapterNumbers(visible.map { (index, item) ->
-                val title = htmlText(item.groupValues[3])
-                englishChapterNumber(title, item.groupValues[2]) to index + 1
-            })
-            visible.mapIndexed { i, (_, item) ->
+            }.mapIndexed { i, item ->
                 ChapterItem(
-                    number = numbers[i],
+                    number = i + 1,
                     title = htmlText(item.groupValues[3])
-                        .ifBlank { "Chapter ${numbers[i]}" },
+                        .ifBlank { "Chapter ${i + 1}" },
                     externalUrl = item.groupValues[2]
                 )
             }
@@ -430,13 +390,10 @@ internal object LightNovelsTranslationsApi : NovelProvider {
                 .filter { !it.endsWith("/feed/") }
                 .distinct()
                 .toList()
-            val numbers = stableChapterNumbers(urls.mapIndexed { index, url ->
-                englishChapterNumber("", url) to index + 1
-            })
             urls.mapIndexed { index, url ->
                 ChapterItem(
-                    number = numbers[index],
-                    title = "Chapter ${numbers[index]}",
+                    number = index + 1,
+                    title = "Chapter ${index + 1}",
                     externalUrl = url
                 )
             }

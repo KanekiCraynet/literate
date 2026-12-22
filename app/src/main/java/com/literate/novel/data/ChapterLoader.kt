@@ -220,7 +220,11 @@ internal class ChapterLoader(
         onPartial: ((String) -> Unit)? = null
     ): String? {
         val autoTranslate = appSettings.autoTranslateId
-        val key = "$novelId#${chapter.number}#$autoTranslate"
+        // Source URL in the key: same ordinal can name a
+        // different source chapter after a catalog shift, and a
+        // joiner must never receive another chapter's load.
+        val key = "$novelId#${chapter.number}#$autoTranslate#" +
+            LiterateCache.sha256Hex(chapter.externalUrl.orEmpty())
         val inflight = synchronized(inflightContentLock) {
             inflightContentJobs[key]
                 ?.takeIf { it.deferred.isActive }

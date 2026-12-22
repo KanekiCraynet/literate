@@ -872,7 +872,7 @@ object DownloadManager {
                 downloadedChapterIdentity(novelId, chapterNumber) == externalUrl)
     }
 
-    private fun downloadedChapterIdentity(
+    fun downloadedChapterIdentity(
         novelId: String,
         chapterNumber: Int
     ): String? {
@@ -897,9 +897,15 @@ object DownloadManager {
     ): String? {
         // Identity check for renumbered English providers: never
         // serve a number-keyed file for a different source chapter.
-        if (isEnglishNovelId(novelId) &&
-            downloadedChapterIdentity(novelId, chapterNumber) != externalUrl
-        ) return null
+        if (isEnglishNovelId(novelId)) {
+            val identity = downloadedChapterIdentity(novelId, chapterNumber)
+                ?: return null
+            // Offline entries may not know the URL; a stored
+            // identity alone proves this file was bound at save.
+            if (!externalUrl.isNullOrBlank() && identity != externalUrl) {
+                return null
+            }
+        }
         val root = downloadsRoot ?: return null
         val file = File(root, "novels/${safeKey(novelId)}/ch_$chapterNumber.txt")
         if (!file.exists()) return null
@@ -1032,14 +1038,21 @@ object DownloadManager {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
-                // Identity sidecar first: a crash after this point
-                // leaves no trusted text, never text bound to the
-                // wrong source chapter.
                 val identity = File(dir, "ch_${chapter.number}.url")
-                if (!chapter.externalUrl.isNullOrBlank() &&
-                    !LiterateCache.writeTextAtomically(
-                        identity, chapter.externalUrl
-                    )
+                // Replacing text for a different source chapter:
+                // invalidate the old binding first (verified), so
+                // a failed text write can never certify the old
+                // chapter as the new one. Same-URL replacement
+                // keeps its binding and previous valid copy.
+                val previousIdentity = try {
+                    identity.readText(Charsets.UTF_8).trim()
+                        .takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                    null
+                }
+                if (previousIdentity != null &&
+                    previousIdentity != chapter.externalUrl &&
+                    identity.exists() && !identity.delete()
                 ) {
                     return@withContext false
                 }
@@ -1048,6 +1061,14 @@ object DownloadManager {
                 // later counts as downloaded, nor destroy the good
                 // copy a re-download was replacing.
                 if (!LiterateCache.writeTextAtomically(out, content)) {
+                    return@withContext false
+                }
+                // Publish identity only after the text it binds.
+                if (!chapter.externalUrl.isNullOrBlank() &&
+                    !LiterateCache.writeTextAtomically(
+                        identity, chapter.externalUrl
+                    )
+                ) {
                     return@withContext false
                 }
                 val outcome =

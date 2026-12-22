@@ -380,18 +380,7 @@ class NovelProvidersTest {
     }
 
     @Test
-    fun `english chapter numbers are stable across lock changes`() {
-        assertEquals(12, englishChapterNumber("Series 12", "series-chapter-12"))
-        assertEquals(3, englishChapterNumber("3 Next", "https://x/novel/s/003-next/"))
-        // Earlier chapter locked: later chapters keep source numbers.
-        assertEquals(
-            listOf(2, 3),
-            stableChapterNumbers(listOf(2 to 2, 3 to 3))
-        )
-        assertEquals(
-            listOf(1, 2, 3),
-            stableChapterNumbers(listOf(1 to 1, 2 to 2, 3 to 3))
-        )
+    fun `lightnovelstranslations catalog accepts underscore slugs`() {
         val catalog = LightNovelsTranslationsApi.parseCatalog(
             """<a href="https://lightnovelstranslations.com/novel/green_witch/">""" +
                 """<img src="https://cdn.example/g.jpg" alt="Green Witch"></a>"""

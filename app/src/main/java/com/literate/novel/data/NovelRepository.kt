@@ -622,7 +622,12 @@ object NovelRepository {
                     synopsis = "Chapter terdownload dari provider lama, " +
                         "tersedia offline.",
                     chaptersList = chapters.sorted().map { number ->
-                        ChapterItem(number = number, title = "Chapter $number")
+                        ChapterItem(
+                            number = number,
+                            title = "Chapter $number",
+                            externalUrl = DownloadManager
+                                .downloadedChapterIdentity(id, number)
+                        )
                     },
                     readingProgress = savedProgress[id],
                     bookshelf = savedBookshelves[id]
