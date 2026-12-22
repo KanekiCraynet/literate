@@ -47,13 +47,12 @@ still builds and runs, but cloud features are unavailable.
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 Install it with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-A release build is signed with `literate-release.jks`. Locally it
-reads `LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` from the environment
-and **falls back to a built-in default password when they are absent**
-— that fallback is insecure (the password is in git history) and is
-being removed. Never run `assembleRelease` locally without the
-environment variables set. CI never uses the fallback: it fails fast
-when the secrets are missing.
+A release build is signed with `literate-release.jks`. It reads
+`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS` from the environment and
+fails loudly when they are absent — there is no built-in fallback
+password. The old fallback password that remains in early git history
+has been rotated by the owner and is no longer valid (confirmed
+22 December 2026).
 
 ## Tests
 
@@ -61,10 +60,13 @@ when the secrets are missing.
 ./gradlew :app:testDebugUnitTest
 ```
 
-The repository currently has **no tests** (`src/test` does not exist),
-so this passes vacuously. Contributions that add tests for the code
-they touch are particularly welcome — put them under
-`app/src/test/java/com/literate/novel/` as plain JUnit tests.
+The repository has 445+ unit tests under `app/src/test` (52 test
+files, JUnit + Robolectric), a JaCoCo coverage gate (LINE 19% /
+BRANCH 14% floor), and Jazzer fuzz targets for the SafeHttps parser
+(`docs/fuzzing.md`). There are no `androidTest` instrumented tests
+yet. Contributions that add tests for the code they touch are
+particularly welcome — put them under
+`app/src/test/java/com/literate/novel/`.
 
 ## Lint
 
