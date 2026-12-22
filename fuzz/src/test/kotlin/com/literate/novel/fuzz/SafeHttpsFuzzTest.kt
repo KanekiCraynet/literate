@@ -100,11 +100,19 @@ class SafeHttpsFuzzTest {
         val lower = input.lowercase()
         val markers = listOf(
             "token", "secret", "password", "passwd", "api-key", "apikey",
-            "authorization", "cookie", "credential", "referer", "referrer"
+            "authorization", "cookie", "credential"
         )
         if (markers.any { it in lower }) {
             assertTrue(SafeHttps.isSensitiveHeader(input)) {
                 "credential-bearing header not flagged sensitive: $input"
+            }
+        }
+        // referer/referrer are exact-match only in the policy (a custom
+        // x-referer header is not stripped), so they are asserted as
+        // exact names, not substring markers.
+        if (lower in setOf("referer", "referrer", "proxy-authorization", "cookie2")) {
+            assertTrue(SafeHttps.isSensitiveHeader(input)) {
+                "exact sensitive header not flagged: $input"
             }
         }
     }
