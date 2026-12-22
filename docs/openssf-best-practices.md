@@ -29,8 +29,10 @@ early git history has been rotated and is no longer valid.
 - Single maintainer; code review is Greptile/CodeRabbit plus CI
   gates, there is no second human approver (branch protection
   cannot require one without blocking the owner).
-- `androidTest` instrumented tests: none yet, so `test_most` is
-  unmet.
+- `test_most` is unmet: the suite does not yet show coverage of
+  most branches, input fields, and functionality; the CI coverage
+  gate (LINE 19% / BRANCH 14%) is a floor, not that measurement.
+- `androidTest` instrumented tests: none yet.
 - Warnings are not yet treated as errors (`warnings_strict` unmet)
   and assertions are not force-enabled in dynamic analysis.
 - Fuzzing covers the pure-JVM security parser, not yet the provider

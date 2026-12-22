@@ -98,8 +98,8 @@ detail.
 - **Release keystore password in Git history (rotated).** An old default
   password remains in earlier commits, but the owner confirmed on
   22 December 2026 that it has been rotated and is no longer valid.
-  The build has no fallback password and fails when the signing
-  secrets are absent. The exposed value must never be reused.
+  The build has no fallback password and release builds fail when
+  the signing secrets are absent (debug builds need no secrets). The exposed value must never be reused.
 - **SSRF guard is lexical, not canonical.** The guard added in upstream PR #2 compares
   the host string, so non-canonical forms of private addresses need a
   follow-up fix based on canonical IP resolution.
