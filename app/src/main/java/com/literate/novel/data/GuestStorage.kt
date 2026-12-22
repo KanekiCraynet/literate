@@ -783,6 +783,10 @@ object GuestStorage {
         val snapshot = map.toMap()
         roomScope.launch {
             roomMutex.withLock {
+                // Superseded (newer save or logout clear) while
+                // queued: writing now would resurrect stale data
+                // over the clear's synchronous JSON removal.
+                if (novelShelfGen.get() != gen) return@withLock
                 saveShelfMap(
                     "bookshelves_json", snapshot,
                     "room_bookshelves_dirty_gen_novel", gen
@@ -805,6 +809,7 @@ object GuestStorage {
         val snapshot = map.toMap()
         roomScope.launch {
             roomMutex.withLock {
+                if (comicShelfGen.get() != gen) return@withLock
                 saveShelfMap(
                     "comic_bookshelves_json", snapshot,
                     "room_bookshelves_dirty_gen_comic", gen
@@ -899,6 +904,10 @@ object GuestStorage {
         // can be lost, like apply().
         roomScope.launch {
             roomMutex.withLock {
+                // Superseded (newer save or logout clear) while
+                // queued: writing now would resurrect stale data
+                // over the clear's synchronous JSON removal.
+                if (progressGen.get() != gen) return@withLock
                 val p = prefs
                 if (p != null) {
                     val obj = JSONObject()
