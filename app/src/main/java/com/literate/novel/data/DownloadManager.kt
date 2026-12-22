@@ -880,7 +880,8 @@ object DownloadManager {
             "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.url"
         )
         return try {
-            file.readText(Charsets.UTF_8).trim().takeIf { it.isNotBlank() }
+            file.readText(Charsets.UTF_8).lineSequence().firstOrNull()
+                ?.trim()?.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }
@@ -910,7 +911,30 @@ object DownloadManager {
         )
         if (!file.exists()) return@synchronized null
         try {
-            file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
+            val body = file.readText(Charsets.UTF_8)
+                .takeIf { it.isNotBlank() } ?: return@synchronized null
+            // Rollback guard: sidecar carries the body hash; an
+            // older build replacing the body leaves a stale
+            // binding whose hash no longer matches.
+            val boundHash = File(
+                root,
+                "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.url"
+            ).let { sidecar ->
+                try {
+                    sidecar.readText(Charsets.UTF_8).lineSequence()
+                        .drop(1).firstOrNull()?.trim()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (!boundHash.isNullOrBlank() &&
+                boundHash != LiterateCache.sha256Hex(body)
+            ) {
+                // Stale binding: catalog requests reject, offline
+                // path (no URL) may still read the copy.
+                if (!externalUrl.isNullOrBlank()) return@synchronized null
+            }
+            body
         } catch (_: Exception) {
             null
         }
@@ -1046,18 +1070,21 @@ object DownloadManager {
                 // chapter as the new one. Same-URL replacement
                 // keeps its binding and previous valid copy.
                 val previousIdentity = try {
-                    identity.readText(Charsets.UTF_8).trim()
-                        .takeIf { it.isNotBlank() }
+                    identity.readText(Charsets.UTF_8).lineSequence()
+                        .firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
                 } catch (_: Exception) {
                     null
                 }
-                if (identity.exists() && previousIdentity == null) {
+                if (isEnglishNovelId(novelId) &&
+                    identity.exists() && previousIdentity == null
+                ) {
                     // Existing binding cannot be established:
                     // refuse rather than risk certifying new text
                     // under the old identity.
                     return@withContext false
                 }
-                if (previousIdentity != null &&
+                if (isEnglishNovelId(novelId) &&
+                    previousIdentity != null &&
                     previousIdentity != chapter.externalUrl &&
                     identity.exists() && !identity.delete()
                 ) {
@@ -1076,7 +1103,9 @@ object DownloadManager {
                 // the worker/export over a sidecar they never use.
                 if (!chapter.externalUrl.isNullOrBlank() &&
                     !LiterateCache.writeTextAtomically(
-                        identity, chapter.externalUrl
+                        identity,
+                        chapter.externalUrl + "\n" +
+                            LiterateCache.sha256Hex(content)
                     ) && isEnglishNovelId(novelId)
                 ) {
                     return@withContext false
@@ -1134,7 +1163,7 @@ object DownloadManager {
      * copies of a still-listed novel: selectable without binding
      * them to an unverified catalog URL. */
     internal fun baseNovelId(novelId: String): String =
-        novelId.removeSuffix("__legacy_offline")
+        novelId.removePrefix("legacy_offline__")
 
     /**
      * Adult downloads are kept on disk across logout (they are

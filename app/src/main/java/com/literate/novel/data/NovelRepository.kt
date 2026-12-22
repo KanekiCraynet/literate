@@ -607,24 +607,36 @@ object NovelRepository {
                 id in known && DownloadManager.isEnglishNovelId(id)
             }
             .mapNotNull { (id, chapters) ->
-                val unidentified = chapters.filter { number ->
-                    DownloadManager.downloadedChapterIdentity(id, number) == null
+                val base = knownNovels.getValue(id)
+                // Copies the catalog row at that number cannot
+                // serve: unidentified legacy, or identity-bound
+                // but displaced to another visible number.
+                val displaced = chapters.filter { number ->
+                    val identity = DownloadManager
+                        .downloadedChapterIdentity(id, number)
+                    identity == null || base.chaptersList
+                        .firstOrNull { it.number == number }
+                        ?.externalUrl != identity
                 }.toSet()
-                if (unidentified.isEmpty()) null else {
-                    val base = knownNovels.getValue(id)
+                if (displaced.isEmpty()) null else {
+                    val syntheticId = "legacy_offline__$id"
                     base.copy(
-                        id = id + "__legacy_offline",
+                        id = syntheticId,
                         title = base.title + " (offline lama)",
                         status = "Offline",
-                        chapters = unidentified.size,
-                        chaptersList = unidentified.sorted().map { number ->
+                        chapters = displaced.size,
+                        chaptersList = displaced.sorted().map { number ->
                             ChapterItem(
                                 number = number,
-                                title = "Chapter $number"
+                                title = "Chapter $number",
+                                externalUrl = DownloadManager
+                                    .downloadedChapterIdentity(id, number)
                             )
                         },
-                        readingProgress = null,
-                        bookshelf = BookshelfType.WANT_TO_READ
+                        readingProgress = savedProgress[syntheticId],
+                        // No default Saved shelf: removing the
+                        // card must stay removed after reload.
+                        bookshelf = savedBookshelves[syntheticId]
                     )
                 }
             }
