@@ -42,7 +42,7 @@ data class FetchResult(
         // failure, so naming the hostname here is always accurate.
         FetchFailure.PRIVATE_DNS -> "Tahap DNS gagal untuk $source. Private DNS mode ketat dihormati, jadi fallback publik tidak dipakai. Periksa hostname Private DNS atau coba jaringan lain."
         FetchFailure.CAPTIVE_PORTAL -> "Jaringan meminta masuk captive portal sebelum $source bisa diakses. Selesaikan login Wi-Fi, lalu coba lagi."
-        FetchFailure.TLS -> "Tahap TLS ke $source gagal. Jaringan mungkin memblokir koneksi aman ini; coba lagi atau ganti jaringan."
+        FetchFailure.TLS -> "Tahap TLS ke $source gagal. Jaringan mungkin memblokir koneksi aman ini. Coba aktifkan Private DNS mode ketat dengan hostname 1dot1dot1dot1.cloudflare-dns.com di Pengaturan Android > Jaringan > Private DNS, atau ganti jaringan. Panduan satu ketuk ada di Bantuan."
         FetchFailure.TIMEOUT -> "Tahap koneksi ke $source melewati batas waktu. Coba lagi."
         FetchFailure.HTTP -> "Tahap HTTP: $source mengembalikan error $httpCode. Coba lagi nanti."
         FetchFailure.BLOCK_PAGE -> "Tahap HTTP: $source mengembalikan halaman blokir, bukan data. Jaringan mungkin memblokir sumber ini."
@@ -123,11 +123,11 @@ object ResilientHttp {
         .callTimeout(3, TimeUnit.SECONDS)
         .build()
 
-    private fun dohResolver(host: String, vararg bootstrapIps: String): Dns {
+    private fun dohResolver(host: String, vararg bootstrapIps: String, path: String = "dns-query"): Dns {
         return DnsOverHttps.Builder()
             .client(bootstrapClient())
             .url(okhttp3.HttpUrl.Builder().scheme("https").host(host)
-                .addPathSegment("dns-query").build())
+                .addPathSegment(path).build())
             .bootstrapDnsHosts(*bootstrapIps.map { InetAddress.getByName(it) }.toTypedArray())
             .build()
     }
@@ -135,11 +135,16 @@ object ResilientHttp {
     // Three independent operators so one blocked DoH endpoint is not
     // a single point of failure. Bootstrap IPs avoid resolving the
     // DoH hostname through the possibly hijacked system resolver.
-    private val dohResolvers: List<Dns> by lazy {
+    internal val dohResolvers: List<Dns> by lazy {
         listOf(
             dohResolver("cloudflare-dns.com", "1.1.1.1", "1.0.0.1"),
             dohResolver("dns.google", "8.8.8.8", "8.8.4.4"),
-            dohResolver("dns.quad9.net", "9.9.9.9", "149.112.112.112")
+            dohResolver("dns.quad9.net", "9.9.9.9", "149.112.112.112"),
+            // Backup operators (Mihon/Yokai-style longer list) so
+            // blocking the first three endpoints is not fatal.
+            dohResolver("dns.adguard-dns.com", "94.140.14.14", "94.140.15.15"),
+            dohResolver("dns.mullvad.net", "194.242.2.2"),
+            dohResolver("freedns.controld.com", "76.76.2.0", "76.76.10.0", path = "p0")
         )
     }
 
@@ -294,7 +299,7 @@ object ResilientHttp {
         system: (String) -> List<InetAddress>,
         dohLookups: List<(String) -> List<InetAddress>>,
         allowPublicDoh: Boolean,
-        deadlineMs: Long = 8_000,
+        deadlineMs: Long = 12_000,
         systemBudgetMs: Long = 3_000,
         systemExecutor: ExecutorService = systemDnsExecutor,
         dohExecutor: ExecutorService = dohDnsExecutor
@@ -337,6 +342,18 @@ object ResilientHttp {
             if (dohResult.isNotEmpty()) return dohResult
         }
         throw UnknownHostException(hostname)
+    }
+
+    /** DoH-only resolver: alternative IPs when system answers
+     *  connect but TLS is cut (SNI/DPI on the system-chosen IP). */
+    internal val dohOnlyDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            lookupPublic(
+                hostname,
+                { throw UnknownHostException(it) },
+                dohResolvers.map { resolver -> { h: String -> resolver.lookup(h) } },
+                allowPublicDoh = currentEnvironment().usePublicDoh
+            )
     }
 
     internal val fallbackDns = object : Dns {
@@ -390,6 +407,29 @@ object ResilientHttp {
             .followRedirects(false)
             .build()
     }
+
+    /** Same client resolving only via DoH (alternative IPs). */
+    internal val dohOnlyClient: OkHttpClient by lazy {
+        client.newBuilder().dns(dohOnlyDns).build()
+    }
+
+    /**
+     * ECH (Encrypted Client Hello) hides SNI, but needs Android 17
+     * (API 37) platform TLS plus OkHttp fetching HTTPS records via
+     * DnsOverHttps directly. Below API 37, or under strict Private
+     * DNS (user choice respected), the normal client is used.
+     * Internal predicate so tests can lock the gate.
+     */
+    internal fun echEligible(sdkInt: Int, env: NetworkEnvironment): Boolean =
+        sdkInt >= 37 && env.usePublicDoh
+
+    internal val echClient: OkHttpClient by lazy {
+        client.newBuilder().dns(dohResolvers.first()).build()
+    }
+
+    internal fun activeClient(): OkHttpClient =
+        if (echEligible(Build.VERSION.SDK_INT, currentEnvironment())) echClient
+        else client
 
     internal fun classify(e: IOException): FetchFailure = when (e) {
         is UnknownHostException -> FetchFailure.DNS
@@ -482,6 +522,7 @@ object ResilientHttp {
             last = block(i)
             if (last.ok) return last
             val retryable = last.failure == FetchFailure.TIMEOUT ||
+                last.failure == FetchFailure.TLS ||
                 last.failure == FetchFailure.NETWORK ||
                 (last.failure == FetchFailure.HTTP && (last.httpCode >= 500 || last.httpCode == 429))
             if (!retryable || i == attempts - 1) return last
@@ -508,7 +549,7 @@ object ResilientHttp {
             recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
             return FetchResult(null, failure = FetchFailure.CAPTIVE_PORTAL, finalUrl = url)
         }
-        return withRetry { _ ->
+        return withRetry { attempt ->
         var current = url
         var hops = 0
         while (true) {
@@ -516,7 +557,7 @@ object ResilientHttp {
                 return@withRetry FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = current)
             }
             val response = try {
-                val call = client.newCall(
+                val call = (if (attempt > 0 && currentEnvironment().usePublicDoh) dohOnlyClient else activeClient()).newCall(
                     Request.Builder().url(current)
                         .header("Accept", headers["Accept"] ?: "application/json, text/html")
                         .header("User-Agent", headers["User-Agent"] ?: "Literate/1.3 (github.com/KanekiCraynet/literate)")
@@ -594,7 +635,7 @@ object ResilientHttp {
         }
         if (!isAllowedUrl(url, allowedHosts)) return FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = url)
         val response = try {
-            client.newCall(
+            activeClient().newCall(
                 Request.Builder().url(url)
                     .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .header("Accept", headers["Accept"] ?: "application/json, text/html")
@@ -670,7 +711,7 @@ object ResilientHttp {
         isCancelled: () -> Boolean = { false },
         registerCall: ((Call) -> Unit)? = null
     ): BytesResult =
-        getBytesInternal(url, referer, client, isCancelled, registerCall) {
+        getBytesInternal(url, referer, activeClient(), isCancelled, registerCall) {
             isPublicHttpsUrl(it)
         }
 
@@ -729,7 +770,9 @@ object ResilientHttp {
                 if (!isUrlAllowed(current)) {
                     return BytesResult(null, failure ?: "URL_NOT_ALLOWED")
                 }
-                val call = fetchClient.newCall(
+                val call = (if (attempt > 0 && currentEnvironment().usePublicDoh &&
+                    (fetchClient === client || fetchClient === echClient))
+                    dohOnlyClient else fetchClient).newCall(
                     Request.Builder().url(current)
                         .header("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
                         .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
@@ -745,6 +788,7 @@ object ResilientHttp {
                     lastBytesFailure = failure
                     recordFailure(kind, current)
                     retryable = kind == FetchFailure.TIMEOUT ||
+                        kind == FetchFailure.TLS ||
                         kind == FetchFailure.NETWORK
                     break
                 }
