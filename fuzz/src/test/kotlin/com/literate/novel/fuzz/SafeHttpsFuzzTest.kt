@@ -1,5 +1,6 @@
 package com.literate.novel.fuzz
 
+import com.code_intelligence.jazzer.api.FuzzedDataProvider
 import com.code_intelligence.jazzer.junit.FuzzTest
 import com.literate.novel.core.network.SafeHttps
 import java.net.InetAddress
@@ -48,7 +49,7 @@ class SafeHttpsFuzzTest {
         when {
             bare.contains(':') -> {
                 assertFalse(bare.contains('%')) { "accepted zone id: $input" }
-                assertTrue(SafeHttps.isPublicAddress(InetAddress.getByName(bare))) {
+                assertTrue(oracleIsPublic(InetAddress.getByName(bare).address)) {
                     "accepted non-public IPv6 literal: $input"
                 }
             }
@@ -58,9 +59,7 @@ class SafeHttpsFuzzTest {
                 val octets = labels.map { it.toInt() }
                 assertTrue(octets.all { it in 0..255 }) { "octet out of range: $input" }
                 assertTrue(
-                    SafeHttps.isPublicAddress(
-                        InetAddress.getByAddress(ByteArray(4) { octets[it].toByte() })
-                    )
+                    oracleIsPublic(ByteArray(4) { octets[it].toByte() })
                 ) { "accepted non-public IPv4 literal: $input" }
             }
             else -> assertTrue(bare.contains('.')) {
@@ -70,10 +69,21 @@ class SafeHttpsFuzzTest {
     }
 
     @FuzzTest(maxDuration = "2m")
-    fun fuzzPublicAddress(bytes: ByteArray) {
-        if (bytes.size != 4 && bytes.size != 16) return
+    fun fuzzPublicAddress(data: FuzzedDataProvider) {
+        // Fixed-size consumption: every input reaches the policy, no
+        // size filter discarding nearly all mutations.
+        val bytes = if (data.consumeBoolean()) {
+            data.consumeBytes(4).copyOf(4)
+        } else {
+            data.consumeBytes(16).copyOf(16)
+        }
         val addr = InetAddress.getByAddress(bytes)
         val accepted = SafeHttps.isPublicAddress(addr)
+        // Independent IANA oracle on the raw bytes (mapped/NAT64 forms
+        // InetAddress may collapse are judged as written).
+        assertTrue(accepted == oracleIsPublic(bytes)) {
+            "policy disagrees with IANA oracle: accepted=$accepted"
+        }
         if (!accepted) return
         assertFalse(addr.isLoopbackAddress) { "loopback accepted: $addr" }
         assertFalse(addr.isLinkLocalAddress) { "link-local accepted: $addr" }
@@ -89,12 +99,67 @@ class SafeHttpsFuzzTest {
         val lower = input.lowercase()
         val markers = listOf(
             "token", "secret", "password", "passwd", "api-key", "apikey",
-            "authorization", "cookie", "credential"
+            "authorization", "cookie", "credential", "referer", "referrer"
         )
         if (markers.any { it in lower }) {
             assertTrue(SafeHttps.isSensitiveHeader(input)) {
                 "credential-bearing header not flagged sensitive: $input"
             }
         }
+    }
+
+    /**
+     * Independent IANA special-purpose oracle, written from the
+     * registries rather than delegating to SafeHttps: a range deleted
+     * from the implementation still fails this invariant.
+     */
+    private fun oracleIsPublic(b: ByteArray): Boolean = when (b.size) {
+        4 -> oracleIpv4(b, 0)
+        16 -> {
+            val mapped = (0..9).all { b[it].toInt() == 0 } &&
+                (b[10].toInt() and 0xFF) == 0xFF &&
+                (b[11].toInt() and 0xFF) == 0xFF
+            val nat64 = (b[0].toInt() and 0xFF) == 0x00 &&
+                (b[1].toInt() and 0xFF) == 0x64 &&
+                (b[2].toInt() and 0xFF) == 0xFF &&
+                (b[3].toInt() and 0xFF) == 0x9B &&
+                (4..11).all { b[it].toInt() == 0 }
+            when {
+                mapped || nat64 -> oracleIpv4(b, 12)
+                else -> {
+                    val a = b[0].toInt() and 0xFF
+                    val c = b[1].toInt() and 0xFF
+                    val d = b[2].toInt() and 0xFF
+                    val e = b[3].toInt() and 0xFF
+                    a in 0x20..0x3F && !(
+                        a == 0x20 && c == 0x01 && d == 0 && e == 0 ||
+                            a == 0x20 && c == 0x01 && d == 0 && e == 0x02 ||
+                            a == 0x20 && c == 0x01 && d == 0x0D && e == 0xB8 ||
+                            a == 0x20 && c == 0x01 && d == 0 &&
+                            (e and 0xF0) in setOf(0x10, 0x20) ||
+                            a == 0x20 && c == 0x02 ||
+                            a == 0x3F && c == 0xFF && (d and 0xF0) == 0
+                        )
+                }
+            }
+        }
+        else -> false
+    }
+
+    private fun oracleIpv4(b: ByteArray, offset: Int): Boolean {
+        val a = b[offset].toInt() and 0xFF
+        val c = b[offset + 1].toInt() and 0xFF
+        val d = b[offset + 2].toInt() and 0xFF
+        return !(a == 0 || a == 10 || a == 127 ||
+            (a == 100 && c in 64..127) ||
+            (a == 169 && c == 254) ||
+            (a == 172 && c in 16..31) ||
+            (a == 192 && c == 0 && d in setOf(0, 2)) ||
+            (a == 192 && c == 88 && d == 99) ||
+            (a == 192 && c == 168) ||
+            (a == 198 && c in 18..19) ||
+            (a == 198 && c == 51 && d == 100) ||
+            (a == 203 && c == 0 && d == 113) ||
+            a >= 224)
     }
 }

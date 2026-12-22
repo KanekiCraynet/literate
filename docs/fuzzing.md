@@ -8,7 +8,7 @@ for the parsers that guard the network boundary.
 | Target | Code under test | Invariant |
 | --- | --- | --- |
 | `fuzzPublicHttpsUrl` | `SafeHttps.isPublicHttpsUrl` | Never throws; an accepted URL is https, carries no credentials, and its host is a public FQDN or a canonical public IP literal — never loopback, private, link-local, CGNAT, ULA, obfuscated (`2130706433`, `0x7f000001`, `127.1`) or intranet names |
-| `fuzzPublicAddress` | `SafeHttps.isPublicAddress` | An accepted address is never loopback, link-local, site-local, any-local or multicast, including IPv4-mapped and NAT64-embedded forms |
+| `fuzzPublicAddress` | `SafeHttps.isPublicAddress` | Accepted exactly when an independent IANA special-purpose oracle in the test accepts — never loopback, private, CGNAT, ULA, link-local, documentation, reserved or multicast, including IPv4-mapped and NAT64-embedded forms |
 | `fuzzSensitiveHeader` | `SafeHttps.isSensitiveHeader` | Any header name containing a credential marker (`token`, `secret`, `authorization`, `cookie`, …) is flagged sensitive, so it cannot follow a cross-origin redirect |
 
 `SafeHttps` is the anti-SSRF check applied to provider fetches, every
@@ -21,12 +21,15 @@ there is no copy to drift.
 
 - **Every pull request** (`.github/workflows/fuzz.yml`): regression
   mode, `./gradlew :fuzz:test` — replays the seed corpus in
-  `fuzz/src/test/resources/com/literate/novel/fuzz/SafeHttpsFuzzTestInputs/`
+  `fuzz/src/test/resources/com/literate/novel/fuzz/SafeHttpsFuzzTestInputs/<method>/`
   plus any saved crashing input. Fast and deterministic.
 - **Weekly and on manual dispatch**: fuzzing mode (`JAZZER_FUZZ=1`),
-  one target per step, bounded by each target's `maxDuration`
-  (2m/2m/1m). A crash or violated invariant fails the job and uploads
-  the offending input as the `fuzz-crashing-inputs` artifact.
+  one matrix job per target (`fail-fast: false`, so one crash cannot
+  starve the other targets), bounded by each target's `maxDuration`
+  (2m/2m/1m), seeded from the per-method corpus directories with the
+  generated `.cifuzz-corpus` cached between runs. A crash or violated
+  invariant fails the job and uploads the offending input as the
+  `fuzz-crashing-inputs-<target>` artifact (7-day retention).
 - **Locally**: `./gradlew :fuzz:test` for regression;
   `JAZZER_FUZZ=1 ./gradlew :fuzz:test --tests "*SafeHttpsFuzzTest.fuzzPublicHttpsUrl"`
   for a fuzzing run.
@@ -35,8 +38,10 @@ there is no copy to drift.
 
 1. Download the crashing input from the failed run's artifact.
 2. Fix the parser, not the invariant.
-3. Commit the input into `SafeHttpsFuzzTestInputs/` so regression mode
-   keeps proving the fix on every PR.
+3. Commit the input into `SafeHttpsFuzzTestInputs/<method>/` (the
+   per-method directory is both the regression corpus and the
+   fuzzing seed corpus) so regression mode keeps proving the fix on
+   every PR.
 
 ## Scope and limits
 
