@@ -542,7 +542,11 @@ class ReaderViewModel(
      * Split [text] into paragraphs off the main thread and publish
      * only if no newer partial/final text superseded it meanwhile.
      */
-    private fun publishParagraphs(text: String, generation: Int) {
+    private fun publishParagraphs(
+        text: String,
+        generation: Int,
+        publishText: Boolean = false
+    ) {
         val seq = ++paragraphSeq
         // Parent stays on Main so backgroundJobs bookkeeping and
         // its completion handler never race Main-thread access;
@@ -555,7 +559,20 @@ class ReaderViewModel(
                 isActive
             ) {
                 _uiState.update {
-                    it.copy(chapterParagraphs = paragraphs)
+                    if (publishText) {
+                        // First partial: text, paragraphs and the
+                        // loading flag land together, so the reader
+                        // never flashes the failed-load screen while
+                        // the split is still running.
+                        it.copy(
+                            chapterText = text,
+                            chapterParagraphs = paragraphs,
+                            isLoadingContent = false,
+                            loadError = false
+                        )
+                    } else {
+                        it.copy(chapterParagraphs = paragraphs)
+                    }
                 }
             }
         }
@@ -642,14 +659,9 @@ class ReaderViewModel(
                         if (partialText.isNotBlank()) {
                             paragraphsChapter = chapterNumber
                         }
-                        _uiState.update {
-                            it.copy(
-                                chapterText = partialText,
-                                isLoadingContent = false,
-                                loadError = false
-                            )
-                        }
-                        publishParagraphs(partialText, generation)
+                        publishParagraphs(
+                            partialText, generation, publishText = true
+                        )
                     }
                 }
                 if (generation != loadGeneration) return@launch

@@ -141,11 +141,12 @@ object VoxNexusModelManager {
         job?.cancel()
         operationMutex.withLock {
             withContext(Dispatchers.IO) {
-                VoxNexusTranslator.closeEngine()
-                modelFile?.delete()
-                partialFile?.delete()
-                importTempFile()?.delete()
-                markerFile?.delete()
+                VoxNexusTranslator.closeEngineAnd {
+                    modelFile?.delete()
+                    partialFile?.delete()
+                    importTempFile()?.delete()
+                    markerFile?.delete()
+                }
                 refresh()
             }
         }

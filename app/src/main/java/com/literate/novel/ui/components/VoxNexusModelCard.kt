@@ -78,7 +78,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                     !state.supported ->
                         "Butuh Android 9 atau lebih baru. Terjemahan online dan ML Kit tetap dipakai."
                     state.installed ->
-                        "Terpasang (346 MiB, terverifikasi). Bab asing diterjemahkan di perangkat, tanpa jaringan."
+                        "Terpasang (346 MiB, terverifikasi). Terjemahan di perangkat diutamakan; bila model gagal, fallback online/ML Kit masih bisa dipakai."
                     state.phase == VoxNexusModelManager.Phase.DOWNLOADING ->
                         "Mengunduh ${formatMiB(state.downloadedBytes)} dari 346 MiB. Bisa dibatalkan dan dilanjutkan."
                     state.phase == VoxNexusModelManager.Phase.IMPORTING ->
@@ -88,7 +88,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                     state.phase == VoxNexusModelManager.Phase.PARTIAL ->
                         "Unduhan berhenti di ${formatMiB(state.downloadedBytes)}. Lanjutkan kapan saja."
                     else ->
-                        "Opsional, 346 MiB sekali unduh. Sesudah terpasang, terjemahan berjalan offline di perangkat."
+                        "Opsional, 346 MiB sekali unduh. Sesudah terpasang, terjemahan di perangkat diutamakan; fallback online/ML Kit tetap ada bila model gagal."
                 },
                 color = TextMuted,
                 fontSize = 11.sp,

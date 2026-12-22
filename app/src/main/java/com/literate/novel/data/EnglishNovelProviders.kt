@@ -48,6 +48,42 @@ private fun parseEnglishContent(text: String): String? {
     return text.takeIf { it.length > 40 }
 }
 
+/**
+ * Stable chapter number from the source itself (title/slug/URL),
+ * never from position in the filtered list: the offline store keys
+ * downloads by number, so an earlier chapter unlocking must not
+ * renumber the chapters after it.
+ */
+internal fun englishChapterNumber(title: String, slugOrUrl: String): Int? {
+    val chapter = Regex("""chapter[-_ ]?(\d+)""", RegexOption.IGNORE_CASE)
+    chapter.find(slugOrUrl)?.groupValues?.get(1)?.toIntOrNull()
+        ?.takeIf { it > 0 }?.let { return it }
+    chapter.find(title)?.groupValues?.get(1)?.toIntOrNull()
+        ?.takeIf { it > 0 }?.let { return it }
+    Regex("""(?:^|[-_/])(\d+)(?:[-_/]|$)""").findAll(slugOrUrl)
+        .lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+        ?.takeIf { it > 0 }?.let { return it }
+    return Regex("""(\d+)\s*$""").find(title.trim())
+        ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+}
+
+/** Assign unused numbers: source number first, else unfiltered
+ * position (locked chapters counted, so unlocking shifts nothing). */
+internal fun stableChapterNumbers(
+    candidates: List<Pair<Int?, Int>>
+): List<Int> {
+    val used = HashSet<Int>()
+    return candidates.map { (source, position) ->
+        val number = when {
+            source != null && source !in used -> source
+            position !in used -> position
+            else -> (used.maxOrNull() ?: 0) + 1
+        }
+        used += number
+        number
+    }
+}
+
 /** Shared WordPress category=series / post=chapter provider. */
 internal abstract class WpCategoryNovelProvider(
     override val prefix: String,
@@ -125,7 +161,7 @@ internal abstract class WpCategoryNovelProvider(
         val category = fetchCategories()
             .firstOrNull { it.optInt("id") == categoryId } ?: return null
         val baseNovel = categoryToNovel(category) ?: return null
-        val chapters = ArrayList<ChapterItem>()
+        val posts = ArrayList<EnPost>()
         var cover = ""
         var coverTried = false
         var page = 1
@@ -133,30 +169,43 @@ internal abstract class WpCategoryNovelProvider(
             val url = "$base/wp-json/wp/v2/posts?categories=$categoryId" +
                 "&per_page=100&page=$page&orderby=date&order=asc" +
                 "&_fields=id,slug,title,link,featured_media"
-            val raw = providerGet(
+            val result = providerGetResult(
                 "${prefix}detail_${categoryId}_$page", url, hosts,
                 jsonArrayValidator()
-            ) ?: break
+            )
+            val raw = result.body
+            if (raw == null) {
+                // WordPress answers a page past the end with HTTP
+                // 400 (exact multiple of 100 posts): that is the
+                // end of the list. Any other failure must stay
+                // retryable instead of installing a partial list
+                // as complete.
+                if (page > 1 && result.httpCode == 400) break
+                return null
+            }
             val rawCount = runCatching { JSONArray(raw).length() }
                 .getOrDefault(0)
-            val parsed = parsePosts(raw)
             if (rawCount == 0) break
-            for (post in parsed) {
-                if (isLockedEnglishTitle(post.title)) continue
-                chapters.add(
-                    ChapterItem(
-                        number = chapters.size + 1,
-                        title = post.title,
-                        externalUrl = chapterUrl(post.slug, post.link)
-                    )
-                )
-                if (!coverTried && post.featuredMedia > 0) {
-                    coverTried = true
-                    cover = fetchCover(post.featuredMedia)
-                }
-            }
+            posts.addAll(parsePosts(raw))
             if (rawCount < 100) break
             page++
+        }
+        val visible = posts.withIndex()
+            .filter { !isLockedEnglishTitle(it.value.title) }
+        val numbers = stableChapterNumbers(visible.map { (index, post) ->
+            englishChapterNumber(post.title, post.slug) to index + 1
+        })
+        val chapters = visible.mapIndexed { i, (_, post) ->
+            if (!coverTried && post.featuredMedia > 0) {
+                coverTried = true
+                cover = fetchCover(post.featuredMedia)
+            }
+            ChapterItem(
+                number = numbers[i],
+                title = post.title,
+                postId = post.id.takeIf { it > 0 },
+                externalUrl = chapterUrl(post.slug, post.link)
+            )
         }
         if (chapters.isEmpty()) return baseNovel
         return baseNovel.copy(
@@ -179,6 +228,7 @@ internal abstract class WpCategoryNovelProvider(
         fetchChapterBody(url)?.let(::parseEnglishContent)
 
     internal data class EnPost(
+        val id: Int,
         val slug: String,
         val title: String,
         val link: String,
@@ -198,6 +248,7 @@ internal abstract class WpCategoryNovelProvider(
             if (slug.isBlank() || title.isBlank()) continue
             out.add(
                 EnPost(
+                    obj.optInt("id", 0),
                     slug, title, obj.optString("link"),
                     obj.optInt("featured_media", 0)
                 )
@@ -318,7 +369,7 @@ internal object LightNovelsTranslationsApi : NovelProvider {
 
     internal fun parseCatalog(html: String): List<Novel> {
         val link = Regex(
-            """<a[^>]+href="https://lightnovelstranslations\.com/novel/([a-z0-9][a-z0-9\-]*)/"[^>]*>([\s\S]{0,600}?)</a>""",
+            """<a[^>]+href="https://lightnovelstranslations\.com/novel/([a-z0-9][a-z0-9\-_]*)/"[^>]*>([\s\S]{0,600}?)</a>""",
             RegexOption.IGNORE_CASE
         )
         return link.findAll(html).mapNotNull { m ->
@@ -355,19 +406,23 @@ internal object LightNovelsTranslationsApi : NovelProvider {
             RegexOption.IGNORE_CASE
         ).findAll(html).toList()
         val chapters = if (tocItems.isNotEmpty()) {
-            tocItems.filter { item ->
-                val classes = item.groupValues[1].split(" ")
-                "lock" !in classes
-            }.mapIndexed { index, item ->
+            val visible = tocItems.withIndex().filter { (_, item) ->
+                "lock" !in item.groupValues[1].split(" ")
+            }
+            val numbers = stableChapterNumbers(visible.map { (index, item) ->
+                val title = htmlText(item.groupValues[3])
+                englishChapterNumber(title, item.groupValues[2]) to index + 1
+            })
+            visible.mapIndexed { i, (_, item) ->
                 ChapterItem(
-                    number = index + 1,
+                    number = numbers[i],
                     title = htmlText(item.groupValues[3])
-                        .ifBlank { "Chapter ${index + 1}" },
+                        .ifBlank { "Chapter ${numbers[i]}" },
                     externalUrl = item.groupValues[2]
                 )
             }
         } else {
-            Regex(
+            val urls = Regex(
                 """href="(https://lightnovelstranslations\.com/novel/${Regex.escape(slug)}/[^"?#]+)"""",
                 RegexOption.IGNORE_CASE
             ).findAll(html)
@@ -375,13 +430,16 @@ internal object LightNovelsTranslationsApi : NovelProvider {
                 .filter { !it.endsWith("/feed/") }
                 .distinct()
                 .toList()
-                .mapIndexed { index, url ->
-                    ChapterItem(
-                        number = index + 1,
-                        title = "Chapter ${index + 1}",
-                        externalUrl = url
-                    )
-                }
+            val numbers = stableChapterNumbers(urls.mapIndexed { index, url ->
+                englishChapterNumber("", url) to index + 1
+            })
+            urls.mapIndexed { index, url ->
+                ChapterItem(
+                    number = numbers[index],
+                    title = "Chapter ${numbers[index]}",
+                    externalUrl = url
+                )
+            }
         }
         return providerNovel(
             this, slug, title,

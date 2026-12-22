@@ -63,15 +63,15 @@ object SafeHttps {
                 val d = b[2].toInt() and 0xFF
                 val e = b[3].toInt() and 0xFF
                 // Inside 2000::/3, still reject special-purpose blocks:
-                // 2001::/32 Teredo, 2001:2::/48 benchmarking,
-                // 2001:db8::/32 documentation, 2001:10::/28 + 2001:20::/28
-                // ORCHID, 2002::/16 6to4 (embeds an IPv4 address),
-                // 3fff::/20 documentation.
-                !(a == 0x20 && c == 0x01 && d == 0 && e == 0 ||
-                    a == 0x20 && c == 0x01 && d == 0 && e == 0x02 ||
+                // the whole IETF Protocol Assignments allocation
+                // 2001::/23 (second group < 0x0200: Teredo, benchmarking,
+                // ORCHID, AMT/AS112 anycast exceptions included — a
+                // provider host is never one of those, and the rest of
+                // the allocation is non-global), 2001:db8::/32
+                // documentation, 2002::/16 6to4 (embeds an IPv4
+                // address), 3fff::/20 documentation.
+                !(a == 0x20 && c == 0x01 && d < 2 ||
                     a == 0x20 && c == 0x01 && d == 0x0D && e == 0xB8 ||
-                    a == 0x20 && c == 0x01 && d == 0 &&
-                    (e and 0xF0) in setOf(0x10, 0x20) ||
                     a == 0x20 && c == 0x02 ||
                     a == 0x3F && c == 0xFF && (d and 0xF0) == 0)
             }

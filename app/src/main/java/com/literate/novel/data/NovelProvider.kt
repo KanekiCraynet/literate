@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import com.literate.novel.core.network.FetchFailure
 import com.literate.novel.core.network.ResilientHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,6 +85,45 @@ internal suspend fun providerGet(
             )
         ).body
     }
+}
+
+internal data class ProviderGetResult(
+    val body: String?,
+    val httpCode: Int = 0,
+    val failure: FetchFailure? = null
+)
+
+/** Like [providerGet] but HTTP/network failure stays distinguishable
+ * from an empty/end-of-list answer (pagination must not install a
+ * partial chapter list as complete). */
+internal suspend fun providerGetResult(
+    cacheKey: String,
+    url: String,
+    hosts: Set<String>,
+    validate: (String) -> Boolean
+): ProviderGetResult = withContext(Dispatchers.IO) {
+    if (!isAllowedHost(url, hosts)) {
+        return@withContext ProviderGetResult(null, failure = FetchFailure.NETWORK)
+    }
+    LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = false, validate)
+        ?.let { return@withContext ProviderGetResult(it, httpCode = 200) }
+    val result = ResilientHttp.getText(
+        url, hosts,
+        mapOf(
+            "User-Agent" to PROVIDER_UA,
+            "Accept" to "text/html,application/json"
+        )
+    )
+    val body = result.body?.takeIf {
+        runCatching { validate(it) }.getOrDefault(false)
+    }
+    if (body != null) {
+        LiterateCache.putValidatedApiResponse(cacheKey, body, validate)
+        return@withContext ProviderGetResult(body, result.httpCode)
+    }
+    LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true, validate)
+        ?.let { return@withContext ProviderGetResult(it, httpCode = 200) }
+    ProviderGetResult(null, result.httpCode, result.failure)
 }
 
 internal fun htmlValidator(vararg markers: String): (String) -> Boolean =

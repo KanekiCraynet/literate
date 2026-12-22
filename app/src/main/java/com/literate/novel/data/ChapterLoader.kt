@@ -219,8 +219,8 @@ internal class ChapterLoader(
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): String? {
-        val key = "$novelId#${chapter.number}" +
-            "#${appSettings.autoTranslateId}"
+        val autoTranslate = appSettings.autoTranslateId
+        val key = "$novelId#${chapter.number}#$autoTranslate"
         val inflight = synchronized(inflightContentLock) {
             inflightContentJobs[key]
                 ?.takeIf { it.deferred.isActive }
@@ -228,7 +228,7 @@ internal class ChapterLoader(
                     inflightContentJobs[key] = created
                     created.deferred = repoScope.async {
                         loadChapterContentInternal(
-                            novelId, chapter
+                            novelId, chapter, autoTranslate
                         ) { partial ->
                             // Fan out to every foreground caller
                             // that joined, not only the creator.
@@ -263,6 +263,7 @@ internal class ChapterLoader(
     private suspend fun loadChapterContentInternal(
         novelId: String,
         chapter: ChapterItem,
+        autoTranslate: Boolean,
         onPartial: ((String) -> Unit)? = null
     ): String? = withContext(Dispatchers.IO) {
         // Provider fetch + HTML parse + translation never run on the
@@ -283,7 +284,7 @@ internal class ChapterLoader(
             }
             if (!body.isNullOrBlank()) {
                 if (extUrl.startsWith("scribd://888585392/") &&
-                    appSettings.autoTranslateId
+                    autoTranslate
                 ) {
                     return@withContext AutoTranslator.translateEnToId(
                         body,
@@ -312,7 +313,7 @@ internal class ChapterLoader(
         }
         if (raw.isNullOrBlank()) return@withContext null
         val needsTranslation = isSyosetsu || provider?.needsTranslation == true
-        if (!needsTranslation || !appSettings.autoTranslateId) return@withContext raw
+        if (!needsTranslation || !autoTranslate) return@withContext raw
         return@withContext AutoTranslator.translateEnToId(
             raw,
             cacheKey = "${novelId}_ch${chapter.number}",

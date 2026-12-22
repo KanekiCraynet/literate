@@ -140,12 +140,13 @@ class SafeHttpsFuzzTest {
                     val c = b[1].toInt() and 0xFF
                     val d = b[2].toInt() and 0xFF
                     val e = b[3].toInt() and 0xFF
+                    // 2001::/23 IETF Protocol Assignments is
+                    // non-global apart from a few anycast exceptions
+                    // (AMT/AS112/PCP); policy excludes the whole
+                    // allocation, exceptions included.
                     a in 0x20..0x3F && !(
-                        a == 0x20 && c == 0x01 && d == 0 && e == 0 ||
-                            a == 0x20 && c == 0x01 && d == 0 && e == 0x02 ||
+                        a == 0x20 && c == 0x01 && d < 2 ||
                             a == 0x20 && c == 0x01 && d == 0x0D && e == 0xB8 ||
-                            a == 0x20 && c == 0x01 && d == 0 &&
-                            (e and 0xF0) in setOf(0x10, 0x20) ||
                             a == 0x20 && c == 0x02 ||
                             a == 0x3F && c == 0xFF && (d and 0xF0) == 0
                         )
