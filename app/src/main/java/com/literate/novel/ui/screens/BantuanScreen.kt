@@ -121,7 +121,7 @@ fun BantuanScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Bila error tahap TLS muncul, jaringan mungkin memblokir koneksi aman. Salin hostname ini, lalu di Pengaturan Android > Jaringan > Private DNS pilih mode ketat (hostname) dan tempel:",
+                        text = "Bila error tahap TLS muncul, jaringan mungkin memblokir koneksi aman. Salin hostname ini, lalu di Pengaturan Android cari Private DNS (biasanya di Jaringan) pilih mode ketat (hostname) dan tempel. Peringatan: mode ketat tanpa fallback, bila jaringan memblokirnya seluruh DNS perangkat bisa mati. Jalan pulang: kembalikan Private DNS ke Otomatis.",
                         color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))

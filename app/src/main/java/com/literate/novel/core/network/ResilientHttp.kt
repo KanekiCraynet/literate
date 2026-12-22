@@ -142,8 +142,7 @@ object ResilientHttp {
             dohResolver("dns.quad9.net", "9.9.9.9", "149.112.112.112"),
             // Backup operators (Mihon/Yokai-style longer list) so
             // blocking the first three endpoints is not fatal.
-            dohResolver("dns.adguard-dns.com", "94.140.14.14", "94.140.15.15"),
-            dohResolver("dns.mullvad.net", "194.242.2.2"),
+            dohResolver("unfiltered.adguard-dns.com", "94.140.14.140", "94.140.14.141"),
             dohResolver("freedns.controld.com", "76.76.2.0", "76.76.10.0", path = "p0")
         )
     }
@@ -420,8 +419,10 @@ object ResilientHttp {
      * DNS (user choice respected), the normal client is used.
      * Internal predicate so tests can lock the gate.
      */
-    internal fun echEligible(sdkInt: Int, env: NetworkEnvironment): Boolean =
-        sdkInt >= 37 && env.usePublicDoh
+    // ECH stays gated OFF: echClient would need a Dns wrapper that
+    // filters private answers and falls back across operators like
+    // fallbackDns; raw DnsOverHttps would drop anti-rebinding.
+    internal fun echEligible(sdkInt: Int, env: NetworkEnvironment): Boolean = false
 
     internal val echClient: OkHttpClient by lazy {
         client.newBuilder().dns(dohResolvers.first()).build()
@@ -549,6 +550,7 @@ object ResilientHttp {
             recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
             return FetchResult(null, failure = FetchFailure.CAPTIVE_PORTAL, finalUrl = url)
         }
+        var previousFailure: FetchFailure? = null
         return withRetry { attempt ->
         var current = url
         var hops = 0
@@ -557,7 +559,7 @@ object ResilientHttp {
                 return@withRetry FetchResult(null, failure = FetchFailure.NETWORK, finalUrl = current)
             }
             val response = try {
-                val call = (if (attempt > 0 && currentEnvironment().usePublicDoh) dohOnlyClient else activeClient()).newCall(
+                val call = (if (attempt == 1 && previousFailure == FetchFailure.TLS && currentEnvironment().usePublicDoh) dohOnlyClient else activeClient()).newCall(
                     Request.Builder().url(current)
                         .header("Accept", headers["Accept"] ?: "application/json, text/html")
                         .header("User-Agent", headers["User-Agent"] ?: "Literate/1.3 (github.com/KanekiCraynet/literate)")
@@ -569,6 +571,7 @@ object ResilientHttp {
             } catch (e: IOException) {
                 val failure = failureFor(current, e)
                 recordFailure(failure, current)
+                previousFailure = failure
                 return@withRetry FetchResult(null, failure = failure, finalUrl = current)
             }
             response.use { resp ->

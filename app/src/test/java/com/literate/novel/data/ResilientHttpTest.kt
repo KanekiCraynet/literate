@@ -472,19 +472,19 @@ class ResilientHttpTest {
     }
 
     @Test
-    fun `ech only on api 37 without strict private dns`() {
+    fun `ech gated off until filtered wrapper exists`() {
         val open = ResilientHttp.NetworkEnvironment()
         val strict = ResilientHttp.NetworkEnvironment(
             privateDnsServerName = "dns.example"
         )
-        assertTrue(ResilientHttp.echEligible(37, open))
+        assertTrue(!ResilientHttp.echEligible(37, open))
         assertTrue(!ResilientHttp.echEligible(36, open))
         assertTrue(!ResilientHttp.echEligible(37, strict))
     }
 
     @Test
-    fun `six doh operators including backups`() {
-        assertEquals(6, ResilientHttp.dohResolvers.size)
+    fun `five doh operators including backups`() {
+        assertEquals(5, ResilientHttp.dohResolvers.size)
     }
 
     @Test
