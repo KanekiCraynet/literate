@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.data.CrashReporter
+import com.literate.novel.data.translate.VoxNexusModelManager
 
 /**
  * Exists to install local crash reporting before anything else runs:
@@ -21,5 +22,6 @@ class LiterateApplication : Application() {
         // Not attachBaseContext: applicationContext is not assigned
         // yet there, so network checks would read a null context.
         ResilientHttp.init(this)
+        VoxNexusModelManager.init(this)
     }
 }

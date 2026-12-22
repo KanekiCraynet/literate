@@ -17,3 +17,7 @@
 -keep class androidx.credentials.CredentialProviderFactory { *; }
 -keep class * implements androidx.credentials.CredentialProvider { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# JNI looks up ProgressCallback.onProgress by name from native code
+-keep interface com.literate.novel.data.translate.VoxNexusEngine$ProgressCallback { *; }
+-keep class * implements com.literate.novel.data.translate.VoxNexusEngine$ProgressCallback { *; }

@@ -216,14 +216,41 @@ Java_com_literate_novel_data_translate_VoxNexusEngine_nativeInit(
     }
 }
 
-// Synchronous translation of one paragraph. Returns the translated text,
-// or null on failure with errorOut[0] set. A translation cut off at the
-// output-token limit counts as failure: partial text must not reach the
-// caller disguised as a complete paragraph.
+struct ProgressBridge {
+    JNIEnv* env;
+    jobject callback;
+    jmethodID method;
+    bool failed = false;
+};
+
+static bool progressCallback(const char* text, void* userData) {
+    auto* bridge = static_cast<ProgressBridge*>(userData);
+    if (bridge->failed) return false;
+    jstring partial = fromUtf8(bridge->env, text);
+    if (partial == nullptr) {
+        bridge->failed = true;
+        return false;
+    }
+    const jboolean keepGoing = bridge->env->CallBooleanMethod(
+            bridge->callback, bridge->method, partial);
+    bridge->env->DeleteLocalRef(partial);
+    if (bridge->env->ExceptionCheck()) {
+        bridge->failed = true;
+        return false;
+    }
+    return keepGoing == JNI_TRUE;
+}
+// Synchronous translation of one paragraph, streaming partial text to
+// the Kotlin callback on this thread when one is supplied. Returning
+// false from the callback (or voxnexus_mt_cancel from another thread)
+// stops generation. Returns null on failure with errorOut[0] set. A
+// translation cut off at the output-token limit counts as failure:
+// partial text must not reach the caller disguised as complete.
 JNIEXPORT jstring JNICALL
 Java_com_literate_novel_data_translate_VoxNexusEngine_nativeTranslate(
         JNIEnv* env, jobject /*thiz*/, jlong handle, jstring text,
-        jstring sourceLang, jstring targetLang, jobjectArray errorOut) {
+        jstring sourceLang, jstring targetLang, jobject callback,
+        jobjectArray errorOut) {
     voxnexus_mt_result result{};
     try {
         auto* ctx = reinterpret_cast<voxnexus_mt_context*>(handle);
@@ -232,8 +259,24 @@ Java_com_literate_novel_data_translate_VoxNexusEngine_nativeTranslate(
             !toUtf8(env, targetLang, target)) {
             return nullptr;
         }
-        const voxnexus_mt_status status =
-                voxnexus_mt_translate(ctx, input.c_str(), source.c_str(), target.c_str(), &result);
+        voxnexus_mt_status status;
+        if (callback == nullptr) {
+            status = voxnexus_mt_translate(
+                    ctx, input.c_str(), source.c_str(), target.c_str(), &result);
+        } else {
+            jclass cls = env->GetObjectClass(callback);
+            jmethodID method = cls == nullptr ? nullptr : env->GetMethodID(
+                    cls, "onProgress", "(Ljava/lang/String;)Z");
+            if (method == nullptr) return nullptr;
+            ProgressBridge bridge{env, callback, method, false};
+            status = voxnexus_mt_translate_stream(
+                    ctx, input.c_str(), source.c_str(), target.c_str(),
+                    progressCallback, &bridge, &result);
+            if (env->ExceptionCheck()) {
+                voxnexus_mt_result_free(&result);
+                return nullptr;
+            }
+        }
         if (status != VOXNEXUS_MT_OK || result.text == nullptr) {
             voxnexus_mt_result_free(&result);
             setError(env, errorOut, errorString(env, status));
@@ -253,6 +296,12 @@ Java_com_literate_novel_data_translate_VoxNexusEngine_nativeTranslate(
         throwOutOfMemory(env);
         return nullptr;
     }
+}
+
+JNIEXPORT void JNICALL
+Java_com_literate_novel_data_translate_VoxNexusEngine_nativeCancel(
+        JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    voxnexus_mt_cancel(reinterpret_cast<voxnexus_mt_context*>(handle));
 }
 
 JNIEXPORT void JNICALL

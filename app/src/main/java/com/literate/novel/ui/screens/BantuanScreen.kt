@@ -340,7 +340,7 @@ fun BantuanScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Modul terjemahan di perangkat yang sedang disiapkan memakai model VoxNexus-MT-0.6B di bawah VoxNexus MT Community License 1.0 dan Gemma Terms of Use. Penggunaan komersial gratis untuk organisasi dengan pendapatan tahunan tidak melebihi USD 1.000.000 dan wajib registrasi sebelum penggunaan komersial pertama di voxnexus.ai/community-license/register. Organisasi di atas batas itu memerlukan Enterprise License.",
+                        text = "Modul terjemahan di perangkat memakai model VoxNexus-MT-0.6B di bawah VoxNexus MT Community License 1.0 dan Gemma Terms of Use. Penggunaan komersial gratis untuk organisasi dengan pendapatan tahunan tidak melebihi USD 1.000.000 dan wajib registrasi sebelum penggunaan komersial pertama di voxnexus.ai/community-license/register. Organisasi di atas batas itu memerlukan Enterprise License.",
                         color = TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 18.sp

@@ -11,8 +11,10 @@ unmodified NOTICE ship in the APK legal notices at
 Bantuan > Tentang Literate > Lisensi VoxNexus & Gemma, with
 "Powered by VoxNexus" attribution and the USD 1,000,000
 revenue threshold / registration notice. Commercial-use
-registration is the owner's declaration and must be completed
-before the translation module is released to users.
+registration VNCL-MT-000025 was completed on 22 Dec 2026. The app
+downloads the byte-identical pinned public mirror and trusts it only
+after exact size and SHA-256 verification; no Hugging Face token is
+embedded in the client.
 
 Files copied verbatim from the official release packages
 `voxnexus-mt-v0.1.3-android-armeabi-v7a.tar.gz` and
@@ -40,9 +42,10 @@ CI pins every `.so` to that manifest.
 
 ## Why all of these ship (decision, 21 Dec 2026 review)
 
-VoxNexus is the chosen main on-device translation module; the
-engine stays in the APK while wiring/download/benchmark on the
-Galaxy A10s (armeabi-v7a) are the gate for enabling it. Removing
+VoxNexus is the chosen main on-device translation module; wiring,
+resumable download/import, streaming, and cancel landed after the
+spike, with the Galaxy A10s (armeabi-v7a) benchmark in Settings as
+the device gate before release. Removing
 the .so files was considered and rejected by the owner.
 
 Size, measured 21 Dec 2026: armeabi-v7a 5,564,952 bytes total,

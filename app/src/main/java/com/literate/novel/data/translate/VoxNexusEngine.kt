@@ -7,10 +7,9 @@ import java.io.File
  * (voxnexus-mt.cpp v0.1.3, MIT; model VoxNexus-MT-0.6B Q4_0, 346 MiB,
  * downloaded separately, never bundled in the APK).
  *
- * Spike scope: load a model file, translate one paragraph synchronously,
- * close. No UI, no download manager, AutoTranslator/ML Kit untouched;
- * wiring and fallback land in later PRs. Requires Android 9 (API 28)+;
- * callers must gate on that and fall back below it.
+ * Active module scope: load a model file once, translate paragraphs
+ * with streaming partials and cross-thread cancel, close. Requires
+ * Android 9 (API 28)+; callers must gate on that and fall back below it.
  *
  * The native libraries ship in the APK by owner decision (main
  * translation module; A10s benchmark is the enable gate). They are
@@ -18,9 +17,10 @@ import java.io.File
  * without per-variant benchmark proof — see
  * third_party/voxnexus-mt/README.md.
  *
- * One instance wraps one native context. [translate] and [close] hold
- * the same instance lock, so closing waits for an active translation
- * and a double close cannot free the context twice. [open] calls are
+ * One instance wraps one native context. Translation and cancel hold
+ * a shared read lock; [close] takes the write lock, so closing waits
+ * for active work and a double close cannot free the context twice.
+ * [open] calls are
  * serialized process-wide: backend registration inside nativeInit is
  * process-global, and the native header does not promise concurrent
  * init. [translate] blocks the calling thread, so call it off the
@@ -28,29 +28,64 @@ import java.io.File
  * cut off at the output-token limit fails instead of returning
  * partial text as success.
  */
-class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseable {
+class VoxNexusEngine private constructor(@Volatile private var handle: Long) : AutoCloseable {
+    private val lifecycle = java.util.concurrent.locks.ReentrantReadWriteLock()
+
+    fun interface ProgressCallback {
+        /** Return false to cancel the running translation. */
+        fun onProgress(partial: String): Boolean
+    }
 
     /** Translates [text] between app language codes, e.g. "ja" -> "id". */
-    @Synchronized
-    fun translate(text: String, sourceLang: String, targetLang: String): Result<String> {
-        check(handle != 0L) { "VoxNexusEngine already closed" }
+    fun translate(text: String, sourceLang: String, targetLang: String): Result<String> =
+        translateStreaming(text, sourceLang, targetLang, null)
+
+    fun translateStreaming(
+        text: String,
+        sourceLang: String,
+        targetLang: String,
+        onPartial: ((String) -> Boolean)?,
+    ): Result<String> {
         val source = languageCode(sourceLang)
             ?: return Result.failure(IllegalArgumentException("Unsupported source language: $sourceLang"))
         val target = languageCode(targetLang)
             ?: return Result.failure(IllegalArgumentException("Unsupported target language: $targetLang"))
         if (text.isBlank()) return Result.success(text)
-        val error = arrayOfNulls<String>(1)
-        val output = nativeTranslate(handle, text, source, target, error)
-            ?: return Result.failure(IllegalStateException(error[0] ?: "VoxNexus translate failed"))
-        return Result.success(output)
+        lifecycle.readLock().lock()
+        try {
+            check(handle != 0L) { "VoxNexusEngine already closed" }
+            val error = arrayOfNulls<String>(1)
+            val callback = onPartial?.let { ProgressCallback(it) }
+            val output = nativeTranslate(handle, text, source, target, callback, error)
+                ?: return Result.failure(
+                    IllegalStateException(error[0] ?: "VoxNexus translate failed")
+                )
+            return Result.success(output)
+        } finally {
+            lifecycle.readLock().unlock()
+        }
     }
 
-    @Synchronized
+    /** Cancels the translation running on this context, if any. */
+    fun cancel() {
+        lifecycle.readLock().lock()
+        try {
+            if (handle != 0L) nativeCancel(handle)
+        } finally {
+            lifecycle.readLock().unlock()
+        }
+    }
+
     override fun close() {
-        if (handle != 0L) {
-            val toFree = handle
-            handle = 0L
-            nativeFree(toFree)
+        lifecycle.writeLock().lock()
+        try {
+            if (handle != 0L) {
+                val toFree = handle
+                handle = 0L
+                nativeFree(toFree)
+            }
+        } finally {
+            lifecycle.writeLock().unlock()
         }
     }
 
@@ -59,8 +94,11 @@ class VoxNexusEngine private constructor(private var handle: Long) : AutoCloseab
         text: String,
         sourceLang: String,
         targetLang: String,
+        callback: ProgressCallback?,
         errorOut: Array<String?>,
     ): String?
+
+    private external fun nativeCancel(handle: Long)
 
     private external fun nativeFree(handle: Long)
 

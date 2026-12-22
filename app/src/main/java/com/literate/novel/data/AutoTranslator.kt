@@ -1,6 +1,7 @@
 package com.literate.novel.data
 
 import com.literate.novel.core.network.SafeHttps
+import com.literate.novel.data.translate.VoxNexusTranslator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -177,8 +178,12 @@ object AutoTranslator {
             // The cache key is bound to the exact source text: a
             // caller key alone (novel+chapter) served the old
             // translation forever after the source chapter changed.
+            // Engine-bound cache: a chapter translated by the old
+            // online engine must not shadow VoxNexus once its model
+            // is installed, and vice versa after model deletion.
+            val engineTag = if (VoxNexusTranslator.isAvailable()) "vox" else "std"
             val fullCacheKey = cacheKey?.takeIf { it.isNotBlank() }?.let {
-                "tr_id_v6_${it}_${LiterateCache.sha256Hex(trimmed)}"
+                "tr_id_v7_${engineTag}_${it}_${LiterateCache.sha256Hex(trimmed)}"
             }
             if (fullCacheKey != null) {
                 LiterateCache.getValidatedApiResponse(fullCacheKey, allowExpired = true) {
@@ -190,15 +195,39 @@ object AutoTranslator {
             // Only a fully translated result may be cached. A partial
             // result (some chunks fell back to the source language)
             // is shown once, never stored as if complete.
-            fun cacheIfComplete(out: Translated) {
-                if (fullCacheKey != null && out.complete && out.text != trimmed) {
-                    LiterateCache.putValidatedApiResponse(fullCacheKey, out.text) {
+            // Fallback results cache under "std" even when the model
+            // is installed, so a transient VoxNexus failure never
+            // poisons the vox key with an online translation.
+            fun cacheIfComplete(out: Translated, tag: String = "std") {
+                val key = cacheKey?.takeIf { it.isNotBlank() }?.let {
+                    "tr_id_v7_${tag}_${it}_${LiterateCache.sha256Hex(trimmed)}"
+                }
+                if (key != null && out.complete && out.text != trimmed) {
+                    LiterateCache.putValidatedApiResponse(key, out.text) {
                         ProviderPayload.isText(it)
                     }
                 }
             }
 
             val srcLang = detectSourceLang(trimmed)
+
+            // On-device VoxNexus first when its model is installed:
+            // private, offline, no unofficial-endpoint bans. Any
+            // failure falls through to the existing engines below.
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val voxOut = VoxNexusTranslator.translate(
+                trimmed,
+                srcLang,
+                onPartial?.let { callback ->
+                    { partial: String -> mainHandler.post { callback(partial) } }
+                },
+            )
+            if (!voxOut.isNullOrBlank() && voxOut != trimmed) {
+                ensureActive()
+                val out = Translated(voxOut, complete = true)
+                cacheIfComplete(out, tag = "vox")
+                return@withContext out
+            }
 
             val gtxOut = translateGtxProgressive(trimmed, onPartial)
             if (gtxOut != null && gtxOut.complete) {
