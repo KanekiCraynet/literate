@@ -165,7 +165,7 @@ internal fun scopedHtml(html: String, openTag: Regex, closeTag: String): String?
         ?: return null
     val start = open.range.last + 1
     val tagRegex = Regex(
-        """</?$tagName(?:\\s[^>]*)?/?>""", RegexOption.IGNORE_CASE
+        """</?$tagName(?:\s[^>]*)?/?>""", RegexOption.IGNORE_CASE
     )
     var depth = 1
     for (m in tagRegex.findAll(html, start)) {
