@@ -600,8 +600,35 @@ object NovelRepository {
      * providers. Chapter bodies resolve from disk first.
      */
     fun offlineDownloadNovels(): List<Novel> {
-        val known = (novels + remoteNovels).map { it.id }.toSet()
-        return DownloadManager.downloadedNovelChapters.entries
+        val knownNovels = (novels + remoteNovels).associateBy { it.id }
+        val known = knownNovels.keys
+        val legacy = DownloadManager.downloadedNovelChapters.entries
+            .filter { (id, _) ->
+                id in known && DownloadManager.isEnglishNovelId(id)
+            }
+            .mapNotNull { (id, chapters) ->
+                val unidentified = chapters.filter { number ->
+                    DownloadManager.downloadedChapterIdentity(id, number) == null
+                }.toSet()
+                if (unidentified.isEmpty()) null else {
+                    val base = knownNovels.getValue(id)
+                    base.copy(
+                        id = id + "__legacy_offline",
+                        title = base.title + " (offline lama)",
+                        status = "Offline",
+                        chapters = unidentified.size,
+                        chaptersList = unidentified.sorted().map { number ->
+                            ChapterItem(
+                                number = number,
+                                title = "Chapter $number"
+                            )
+                        },
+                        readingProgress = null,
+                        bookshelf = BookshelfType.WANT_TO_READ
+                    )
+                }
+            }
+        return legacy + DownloadManager.downloadedNovelChapters.entries
             .filter { (id, chapters) -> id !in known && chapters.isNotEmpty() }
             .map { (id, chapters) ->
                 Novel(

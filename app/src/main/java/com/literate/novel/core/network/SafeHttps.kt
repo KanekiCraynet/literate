@@ -70,7 +70,13 @@ object SafeHttps {
                 // the allocation is non-global), 2001:db8::/32
                 // documentation, 2002::/16 6to4 (embeds an IPv4
                 // address), 3fff::/20 documentation.
-                !(a == 0x20 && c == 0x01 && d < 2 ||
+                val ietfAnycastException = a == 0x20 && c == 0x01 &&
+                    (d == 0 && e == 3 || // 2001:3::/32 AMT
+                        d == 0 && e == 4 && (b[4].toInt() and 0xFF) == 1 &&
+                        (b[5].toInt() and 0xFF) == 0x12 || // AS112
+                        d == 0 && e == 1 && (4..14).all { b[it].toInt() == 0 } &&
+                        (b[15].toInt() and 0xFF) in 1..3) // PCP/TRUNK/DNS-SD
+                !(a == 0x20 && c == 0x01 && d < 2 && !ietfAnycastException ||
                     a == 0x20 && c == 0x01 && d == 0x0D && e == 0xB8 ||
                     a == 0x20 && c == 0x02 ||
                     a == 0x3F && c == 0xFF && (d and 0xF0) == 0)

@@ -858,7 +858,7 @@ object DownloadManager {
         chapterNumber: Int,
         externalUrl: String? = null
     ): Boolean {
-        if (downloadedNovelChapters[safeKey(novelId)]
+        if (downloadedNovelChapters[safeKey(baseNovelId(novelId))]
                 ?.contains(chapterNumber) != true
         ) return false
         if (!isEnglishNovelId(novelId)) return true
@@ -876,7 +876,8 @@ object DownloadManager {
     ): String? {
         val root = downloadsRoot ?: return null
         val file = File(
-            root, "novels/${safeKey(novelId)}/ch_$chapterNumber.url"
+            root,
+            "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.url"
         )
         return try {
             file.readText(Charsets.UTF_8).trim().takeIf { it.isNotBlank() }
@@ -903,7 +904,10 @@ object DownloadManager {
             ) return@synchronized null
         }
         val root = downloadsRoot ?: return@synchronized null
-        val file = File(root, "novels/${safeKey(novelId)}/ch_$chapterNumber.txt")
+        val file = File(
+            root,
+            "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.txt"
+        )
         if (!file.exists()) return@synchronized null
         try {
             file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
@@ -1047,6 +1051,12 @@ object DownloadManager {
                 } catch (_: Exception) {
                     null
                 }
+                if (identity.exists() && previousIdentity == null) {
+                    // Existing binding cannot be established:
+                    // refuse rather than risk certifying new text
+                    // under the old identity.
+                    return@withContext false
+                }
                 if (previousIdentity != null &&
                     previousIdentity != chapter.externalUrl &&
                     identity.exists() && !identity.delete()
@@ -1061,10 +1071,13 @@ object DownloadManager {
                     return@withContext false
                 }
                 // Publish identity only after the text it binds.
+                // It is an authorization prerequisite only for
+                // English providers; other chapters must not fail
+                // the worker/export over a sidecar they never use.
                 if (!chapter.externalUrl.isNullOrBlank() &&
                     !LiterateCache.writeTextAtomically(
                         identity, chapter.externalUrl
-                    )
+                    ) && isEnglishNovelId(novelId)
                 ) {
                     return@withContext false
                 }
@@ -1116,6 +1129,12 @@ object DownloadManager {
     }
 
     private fun safeKey(id: String): String = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+
+    /** Separate offline entry for legacy unidentified English
+     * copies of a still-listed novel: selectable without binding
+     * them to an unverified catalog URL. */
+    internal fun baseNovelId(novelId: String): String =
+        novelId.removeSuffix("__legacy_offline")
 
     /**
      * Adult downloads are kept on disk across logout (they are
