@@ -750,6 +750,11 @@ object SupabaseSync {
         sortOrder: Int = 0
     ) {
         if (!hasSession) return
+        // Device-local recovery entry: never sync as collection
+        // (deletion below still cleans any pre-guard cloud row).
+        if (itemId.startsWith("legacy_offline__") &&
+            bookshelf != null
+        ) return
         if (bookshelf == null) {
             // Separate resends per delete: if the collection delete
             // lands but the progress delete fails, retry must resend
@@ -968,6 +973,7 @@ object SupabaseSync {
         isConvergenceRepush: Boolean = false
     ) {
         if (!hasSession) return
+        if (itemId.startsWith("legacy_offline__")) return
         val key = "progress:$itemType:$itemId"
         if (isConvergenceRepush && !convergenceRepushGuard.shouldAttempt(
                 key, clientUpdatedAtMs, System.currentTimeMillis()

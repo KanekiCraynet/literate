@@ -307,7 +307,11 @@ object NovelRepository {
         val existingIds = novels.map { it.id }.toSet()
         val extraNovels = items.mapNotNull { (id, title, coverUrl) ->
             val shelf = shelves[id]
-            if (id in existingIds || shelf == null) null
+            // Device-local recovery entries never materialize
+            // from cloud on another device.
+            if (id.startsWith("legacy_offline__") ||
+                id in existingIds || shelf == null
+            ) null
             else Novel(
                 id = id,
                 title = title.ifBlank { id },
@@ -363,7 +367,9 @@ object NovelRepository {
 
         val existingIds = novels.map { it.id }.toSet()
         val missingFromLocal = mergedProgress.entries.mapNotNull { (id, prog) ->
-            if (id in existingIds) return@mapNotNull null
+            if (id.startsWith("legacy_offline__") ||
+                id in existingIds
+            ) return@mapNotNull null
             val fromRemote = remoteNovels.find { it.id == id }
             if (fromRemote != null) {
                 fromRemote.copy(readingProgress = prog, bookshelf = savedBookshelves[id] ?: fromRemote.bookshelf)
@@ -642,8 +648,14 @@ object NovelRepository {
                             ChapterItem(
                                 number = number,
                                 title = "Chapter $number",
-                                externalUrl = DownloadManager
-                                    .downloadedChapterIdentity(id, number)
+                                // Stale binding: offline contract,
+                                // no URL, body stays readable.
+                                externalUrl = if (DownloadManager
+                                        .downloadedChapterHashValid(id, number)
+                                ) {
+                                    DownloadManager
+                                        .downloadedChapterIdentity(id, number)
+                                } else null
                             )
                         },
                         readingProgress = savedProgress[syntheticId],

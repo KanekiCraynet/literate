@@ -892,6 +892,12 @@ object DownloadManager {
 
     /** Body still matches the hash bound in its sidecar (or the
      * sidecar predates hashes). Same validity decision as read. */
+    // Hash validity cache keyed by body+sidecar mtime/length so
+    // status checks on the Main thread do not re-hash chapter
+    // bodies on every recomposition.
+    private val hashValidityCache =
+        mutableMapOf<String, Pair<String, Boolean>>()
+
     fun downloadedChapterHashValid(
         novelId: String,
         chapterNumber: Int
@@ -905,12 +911,22 @@ object DownloadManager {
             null
         }
         if (boundHash.isNullOrBlank()) return@synchronized true
+        val bodyFile = File(dir, "ch_$chapterNumber.txt")
+        val sidecar = File(dir, "ch_$chapterNumber.url")
+        val stamp = "${bodyFile.lastModified()}:${bodyFile.length()}:" +
+            "${sidecar.lastModified()}:${sidecar.length()}"
+        val cacheKey = "${safeKey(baseNovelId(novelId))}#$chapterNumber"
+        hashValidityCache[cacheKey]?.let { (cachedStamp, valid) ->
+            if (cachedStamp == stamp) return@synchronized valid
+        }
         val body = try {
-            File(dir, "ch_$chapterNumber.txt").readText(Charsets.UTF_8)
+            bodyFile.readText(Charsets.UTF_8)
         } catch (_: Exception) {
             return@synchronized false
         }
-        boundHash == LiterateCache.sha256Hex(body)
+        val valid = boundHash == LiterateCache.sha256Hex(body)
+        hashValidityCache[cacheKey] = stamp to valid
+        valid
     }
 
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
