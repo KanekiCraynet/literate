@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.literate.novel.data.CatalogWindow
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.ComicType
@@ -57,7 +59,9 @@ fun KomikScreen(
     val showFilters = uiState.showFilters
     val isActionLoading = uiState.isActionLoading
     val isRefreshing = uiState.isRefreshing
-    val displayedComics = uiState.catalog.comics
+    val allComics = uiState.catalog.comics
+    val displayedComics = allComics.take(uiState.visibleLimit)
+    val listState = rememberLazyListState()
 
     val statusOptions = listOf("Semua", "Ongoing", "Completed")
     val genreOptions = listOf(
@@ -126,6 +130,7 @@ fun KomikScreen(
                 .weight(1f)
         ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
@@ -290,7 +295,7 @@ fun KomikScreen(
 
         // Cached rows stay visible while the network revalidates; the
         // spinner is only for a load with nothing to show yet.
-        if ((isActionLoading || uiState.catalog.isLoadingCatalog) && displayedComics.isEmpty()) {
+        if ((isActionLoading || uiState.catalog.isLoadingCatalog) && allComics.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier
@@ -305,7 +310,7 @@ fun KomikScreen(
                     )
                 }
             }
-        } else if (displayedComics.isEmpty()) {
+        } else if (allComics.isEmpty()) {
             item {
                 Text(
                     text = "Komik tidak ditemukan.",
@@ -336,7 +341,11 @@ fun KomikScreen(
                 }
             }
 
-            if (uiState.catalog.hasMoreCatalog &&
+            if (CatalogWindow.hasMore(
+                    uiState.visibleLimit,
+                    allComics.size,
+                    uiState.catalog.hasMoreCatalog
+                ) &&
                 !uiState.catalog.isLoadingCatalog && !isActionLoading
             ) {
                 item {
@@ -362,7 +371,7 @@ fun KomikScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "Muat Lebih Banyak Komik",
+                                    text = "Muat lagi",
                                     color = MintSecondary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
