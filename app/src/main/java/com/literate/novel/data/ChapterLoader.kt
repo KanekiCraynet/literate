@@ -1,0 +1,252 @@
+package com.literate.novel.data
+
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Chapter list and content loading extracted verbatim from
+ * [NovelRepository]: provider dispatch by id and by exact
+ * allowlisted host, Syosetsu paging, in-flight dedupe. The novel
+ * lists and settings stay owned by NovelRepository and are reached
+ * through the explicit provider/setter callbacks below.
+ */
+internal class ChapterLoader(
+    private val repoScope: CoroutineScope,
+    private val getNovelById: (String) -> Novel?,
+    private val applySavedState: (Novel) -> Novel,
+    private val reconcileOngoingShelfOnChapterUpdate: (String, Int) -> Unit,
+    private val novelsProvider: () -> List<Novel>,
+    private val novelsSetter: (List<Novel>) -> Unit,
+    private val remoteNovelsProvider: () -> List<Novel>,
+    private val remoteNovelsSetter: (List<Novel>) -> Unit,
+    private val appSettingsProvider: () -> AppSettings
+) {
+    private var novels: List<Novel>
+        get() = novelsProvider()
+        set(value) = novelsSetter(value)
+    private var remoteNovels: List<Novel>
+        get() = remoteNovelsProvider()
+        set(value) = remoteNovelsSetter(value)
+    private val appSettings: AppSettings get() = appSettingsProvider()
+
+    private val inflightChapterJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
+    private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
+    private val loadedChapterPages = mutableMapOf<String, Int>()
+    private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
+
+    fun isLoadingChaptersFor(novelId: String): Boolean = loadingChapterNovels[novelId] == true
+    fun hasMoreChapters(novelId: String): Boolean = hasMoreChaptersMap[novelId] == true
+
+    /**
+     * Load the chapter list (and detail metadata) for [novelId].
+     * Replacement providers return detail + chapters in one fetch;
+     * Syosetsu pages its chapter list. Ids from removed providers
+     * resolve to nothing: saved progress for them stays stored but
+     * never renders or crashes.
+     */
+    suspend fun loadChaptersIfNeeded(
+        novelId: String,
+        loadNextPage: Boolean = false
+    ): Boolean {
+        val target = getNovelById(novelId) ?: return false
+        val provider = NovelProviders.byId(novelId)
+        if (provider != null) {
+            if (target.chaptersList.isNotEmpty() && !loadNextPage) return true
+            if (loadNextPage) return false // detail fetch is complete
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val detail = withTimeoutOrNull(45000L) {
+                        runCatching {
+                            provider.fetchDetail(provider.slugOf(novelId))
+                        }.getOrNull()
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (detail != null && detail.chaptersList.isNotEmpty()) {
+                            hasMoreChaptersMap[novelId] = false
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) {
+                                    applySavedState(
+                                        detail.copy(
+                                            coverUrl = detail.coverUrl
+                                                .ifBlank { n.coverUrl },
+                                            rating = if (detail.rating > 0) {
+                                                detail.rating
+                                            } else n.rating
+                                        )
+                                    )
+                                } else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            reconcileOngoingShelfOnChapterUpdate(
+                                novelId, detail.chapters
+                            )
+                            true
+                        } else false
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        loadingChapterNovels[novelId] = false
+                        inflightChapterJobs.remove(novelId)
+                    }
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
+        if (novelId.startsWith("syo_")) {
+            val ncode = novelId.removePrefix("syo_")
+            inflightChapterJobs[novelId]?.let { activeJob ->
+                if (activeJob.isActive) return activeJob.await()
+            }
+            val currentPage = loadedChapterPages[novelId] ?: 0
+            if (!loadNextPage && currentPage > 0) return true
+            if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
+            val nextPage = currentPage + 1
+            loadingChapterNovels[novelId] = true
+            val deferred = repoScope.async {
+                try {
+                    val (chList, hasMore) = withTimeoutOrNull(12000L) {
+                        SyosetsuApi.fetchChapters(ncode, page = nextPage)
+                    } ?: (emptyList<ChapterItem>() to false)
+                    withContext(Dispatchers.Main) {
+                        if (chList.isNotEmpty()) {
+                            loadedChapterPages[novelId] = nextPage
+                            hasMoreChaptersMap[novelId] = hasMore
+                            val updater: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) {
+                                    val byNum = LinkedHashMap<Int, ChapterItem>()
+                                    for (c in n.chaptersList) byNum[c.number] = c
+                                    for (c in chList) byNum[c.number] = c
+                                    for (num in 1..n.chapters) {
+                                        if (!byNum.containsKey(num)) {
+                                            byNum[num] = ChapterItem(
+                                                num,
+                                                "Chapter $num",
+                                                "—",
+                                                "8 min read",
+                                                externalUrl =
+                                                    "https://ncode.syosetu.com/$ncode/$num/"
+                                            )
+                                        }
+                                    }
+                                    n.copy(
+                                        chaptersList = byNum.values
+                                            .sortedBy { it.number }
+                                    )
+                                } else n
+                            }
+                            novels = novels.map(updater)
+                            remoteNovels = remoteNovels.map(updater)
+                            repoScope.launch {
+                                val translated = SyosetsuApi
+                                    .translateChapterTitlesInBackground(
+                                        ncode, nextPage, chList
+                                    )
+                                if (!translated.isNullOrEmpty()) {
+                                    withContext(Dispatchers.Main) {
+                                        val titleUpdater: (Novel) -> Novel = { n ->
+                                            if (n.id == novelId) {
+                                                val byNum =
+                                                    LinkedHashMap<Int, ChapterItem>()
+                                                for (c in n.chaptersList) {
+                                                    byNum[c.number] = c
+                                                }
+                                                for (c in translated) {
+                                                    byNum[c.number] = c
+                                                }
+                                                n.copy(
+                                                    chaptersList = byNum.values
+                                                        .sortedBy { it.number }
+                                                )
+                                            } else n
+                                        }
+                                        novels = novels.map(titleUpdater)
+                                        remoteNovels = remoteNovels.map(titleUpdater)
+                                    }
+                                }
+                            }
+                            true
+                        } else false
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        loadingChapterNovels[novelId] = false
+                        inflightChapterJobs.remove(novelId)
+                    }
+                }
+            }
+            inflightChapterJobs[novelId] = deferred
+            return deferred.await()
+        }
+        // Bundled entries with a preset chapter list (Scribd) and
+        // ids from removed providers land here.
+        return target.chaptersList.isNotEmpty()
+    }
+
+    suspend fun loadChapterContent(
+        novelId: String,
+        chapter: ChapterItem,
+        onPartial: ((String) -> Unit)? = null
+    ): String? {
+        // Downloaded text wins even for removed providers: what the
+        // user already saved stays readable offline.
+        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)
+            ?.let { return it }
+        chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
+        val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
+            ?: return null
+        if (extUrl.startsWith("scribd://")) {
+            val body = withTimeoutOrNull(20000L) {
+                ScribdApi.fetchChapterContent(extUrl)
+            }
+            if (!body.isNullOrBlank()) {
+                if (extUrl.startsWith("scribd://888585392/") &&
+                    appSettings.autoTranslateId
+                ) {
+                    return AutoTranslator.translateEnToId(
+                        body,
+                        cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
+                    )
+                }
+                return body
+            }
+            return null
+        }
+        // Route by exact allowlisted host, never by substring:
+        // "evil.com/?x=kakuyomu.jp" must not dispatch as Kakuyomu.
+        // Unknown hosts (including every removed provider) are not
+        // fetched at all.
+        val provider = NovelProviders.byHost(extUrl)
+        val isSyosetsu = isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS)
+        if (provider == null && !isSyosetsu) return null
+        val raw = withTimeoutOrNull(30000L) {
+            runCatching {
+                if (isSyosetsu) {
+                    SyosetsuApi.fetchChapterContent(extUrl)
+                } else {
+                    provider!!.fetchContent(extUrl)
+                }
+            }.getOrNull()
+        }
+        if (raw.isNullOrBlank()) return null
+        val needsTranslation = isSyosetsu || provider?.needsTranslation == true
+        if (!needsTranslation || !appSettings.autoTranslateId) return raw
+        return AutoTranslator.translateEnToId(
+            raw,
+            cacheKey = "${novelId}_ch${chapter.number}",
+            onPartial = onPartial
+        )
+    }
+}

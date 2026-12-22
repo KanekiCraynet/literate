@@ -5,15 +5,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.ConcurrentHashMap
 
 object NovelRepository {
 
@@ -109,19 +102,34 @@ object NovelRepository {
         )
     }
 
-    var remoteNovels by mutableStateOf<List<Novel>>(emptyList())
-        private set
-    var remoteTotalCount by mutableStateOf(0)
-        private set
-    var hasMoreRemote by mutableStateOf(true)
-        private set
-    var isLoadingRemote by mutableStateOf(false)
-        private set
-    var remoteError by mutableStateOf(false)
-        private set
-    private var currentRemotePage = 0
-    private var lastQueryKey = ""
-    private var activeRequestId = 0
+    // Remote catalog state lives in RemoteCatalogLoader; these
+    // delegating properties keep the public NovelRepository API
+    // and snapshot-state tracking unchanged.
+    var remoteNovels: List<Novel>
+        get() = remoteCatalog.remoteNovels
+        private set(value) {
+            remoteCatalog.remoteNovels = value
+        }
+    var remoteTotalCount: Int
+        get() = remoteCatalog.remoteTotalCount
+        private set(value) {
+            remoteCatalog.remoteTotalCount = value
+        }
+    var hasMoreRemote: Boolean
+        get() = remoteCatalog.hasMoreRemote
+        private set(value) {
+            remoteCatalog.hasMoreRemote = value
+        }
+    var isLoadingRemote: Boolean
+        get() = remoteCatalog.isLoadingRemote
+        private set(value) {
+            remoteCatalog.isLoadingRemote = value
+        }
+    var remoteError: Boolean
+        get() = remoteCatalog.remoteError
+        private set(value) {
+            remoteCatalog.remoteError = value
+        }
 
     suspend fun loadRemoteNovels(
         search: String,
@@ -129,314 +137,51 @@ object NovelRepository {
         status: String,
         reset: Boolean = false,
         forceReload: Boolean = false
-    ) {
-        val key = "$search|$genre|$status"
-        if (reset) {
-            if (!forceReload && key == lastQueryKey && remoteNovels.isNotEmpty()) {
-                isLoadingRemote = false
-                return
-            }
-            lastQueryKey = key
-            currentRemotePage = 0
-            remoteNovels = emptyList()
-            hasMoreRemote = true
-            remoteError = false
-        } else {
-            if (isLoadingRemote || !hasMoreRemote) return
-        }
-
-        val myRequestId = ++activeRequestId
-        isLoadingRemote = true
-        remoteError = false
-        try {
-            val nextPage = currentRemotePage + 1
-            val query = search.trim()
-            val isSearch = query.isNotBlank()
-            // Six replacement providers plus Syosetsu, in parallel
-            // with a per-provider timeout: one slow source must not
-            // stall the whole catalog.
-            val pages = coroutineScope {
-                val providerTasks = NovelProviders.all.map { provider ->
-                    async {
-                        withTimeoutOrNull(12000L) {
-                            runCatching {
-                                provider.fetchCatalog(nextPage, query)
-                            }.getOrNull()
-                        }
-                    }
-                }
-                val syoTask = async {
-                    withTimeoutOrNull(12000L) {
-                        runCatching {
-                            if (isSearch) {
-                                if (nextPage == 1) {
-                                    SyosetsuApi.searchNovels(query, limit = 8)
-                                } else emptyList()
-                            } else {
-                                SyosetsuApi.fetchPopularNovels(
-                                    page = nextPage, perPage = 20
-                                )
-                            }
-                        }.getOrDefault(emptyList())
-                    }.orEmpty()
-                }
-                providerTasks.map { it.await() } to syoTask.await()
-            }
-            if (myRequestId != activeRequestId) return
-            val providerPages = pages.first.filterNotNull()
-            val mergedRemote = providerPages.flatMap { it.novels } + pages.second
-            if (mergedRemote.isEmpty()) {
-                hasMoreRemote = false
-                if (reset && !isSearch) remoteError = true
-                return
-            }
-            val existingByNorm = remoteNovels
-                .associateBy { SearchAliasHelper.normalize(it.title) }
-                .toMutableMap()
-            val existingLocalTitles = novels
-                .map { SearchAliasHelper.normalize(it.title) }.toSet()
-            for (n in mergedRemote) {
-                val normKey = SearchAliasHelper.normalize(n.title)
-                val matchGenre = genre == "Semua" ||
-                    n.genres.any { it.equals(genre, ignoreCase = true) }
-                val matchStatus = status == "Semua" ||
-                    n.status.equals(status, ignoreCase = true)
-                if (!matchGenre || !matchStatus) continue
-                val prev = existingByNorm[normKey]
-                if (prev != null) {
-                    if (n.chapters > prev.chapters) {
-                        existingByNorm[normKey] = applySavedState(n)
-                    }
-                } else if (normKey !in existingLocalTitles) {
-                    existingByNorm[normKey] = applySavedState(n)
-                }
-            }
-            remoteNovels = existingByNorm.values.toList()
-            currentRemotePage = nextPage
-            hasMoreRemote = providerPages.any { it.hasNext } ||
-                (!isSearch && pages.second.isNotEmpty())
-            remoteTotalCount = remoteNovels.size
-        } finally {
-            if (myRequestId == activeRequestId) {
-                isLoadingRemote = false
-            }
-        }
-    }
+    ) = remoteCatalog.loadRemoteNovels(search, genre, status, reset, forceReload)
 
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inflightChapterJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
-    private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
-    private val loadedChapterPages = mutableMapOf<String, Int>()
-    private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
 
-    fun isLoadingChaptersFor(novelId: String): Boolean = loadingChapterNovels[novelId] == true
-    fun hasMoreChapters(novelId: String): Boolean = hasMoreChaptersMap[novelId] == true
+    private val remoteCatalog = RemoteCatalogLoader(
+        applySavedState = { applySavedState(it) },
+        novelsProvider = { novels }
+    )
+    private val chapterLoader = ChapterLoader(
+        repoScope = repoScope,
+        getNovelById = { getNovelById(it) },
+        applySavedState = { applySavedState(it) },
+        reconcileOngoingShelfOnChapterUpdate = { novelId, total ->
+            reconcileOngoingShelfOnChapterUpdate(novelId, total)
+        },
+        novelsProvider = { novels },
+        novelsSetter = { novels = it },
+        remoteNovelsProvider = { remoteNovels },
+        remoteNovelsSetter = { remoteNovels = it },
+        appSettingsProvider = { appSettings }
+    )
+    private val favoriteGenres = FavoriteGenreTracker(
+        repoScope = repoScope,
+        novelsProvider = { novels },
+        remoteNovelsProvider = { remoteNovels },
+        userProfileProvider = { userProfile },
+        userProfileSetter = { userProfile = it },
+        persistProfile = { persistProfile() }
+    )
+    fun isLoadingChaptersFor(novelId: String): Boolean =
+        chapterLoader.isLoadingChaptersFor(novelId)
 
-    /**
-     * Load the chapter list (and detail metadata) for [novelId].
-     * Replacement providers return detail + chapters in one fetch;
-     * Syosetsu pages its chapter list. Ids from removed providers
-     * resolve to nothing: saved progress for them stays stored but
-     * never renders or crashes.
-     */
+    fun hasMoreChapters(novelId: String): Boolean =
+        chapterLoader.hasMoreChapters(novelId)
+
     suspend fun loadChaptersIfNeeded(
         novelId: String,
         loadNextPage: Boolean = false
-    ): Boolean {
-        val target = getNovelById(novelId) ?: return false
-        val provider = NovelProviders.byId(novelId)
-        if (provider != null) {
-            if (target.chaptersList.isNotEmpty() && !loadNextPage) return true
-            if (loadNextPage) return false // detail fetch is complete
-            inflightChapterJobs[novelId]?.let { activeJob ->
-                if (activeJob.isActive) return activeJob.await()
-            }
-            loadingChapterNovels[novelId] = true
-            val deferred = repoScope.async {
-                try {
-                    val detail = withTimeoutOrNull(45000L) {
-                        runCatching {
-                            provider.fetchDetail(provider.slugOf(novelId))
-                        }.getOrNull()
-                    }
-                    withContext(Dispatchers.Main) {
-                        if (detail != null && detail.chaptersList.isNotEmpty()) {
-                            hasMoreChaptersMap[novelId] = false
-                            val updater: (Novel) -> Novel = { n ->
-                                if (n.id == novelId) {
-                                    applySavedState(
-                                        detail.copy(
-                                            coverUrl = detail.coverUrl
-                                                .ifBlank { n.coverUrl },
-                                            rating = if (detail.rating > 0) {
-                                                detail.rating
-                                            } else n.rating
-                                        )
-                                    )
-                                } else n
-                            }
-                            novels = novels.map(updater)
-                            remoteNovels = remoteNovels.map(updater)
-                            reconcileOngoingShelfOnChapterUpdate(
-                                novelId, detail.chapters
-                            )
-                            true
-                        } else false
-                    }
-                } finally {
-                    withContext(Dispatchers.Main) {
-                        loadingChapterNovels[novelId] = false
-                        inflightChapterJobs.remove(novelId)
-                    }
-                }
-            }
-            inflightChapterJobs[novelId] = deferred
-            return deferred.await()
-        }
-        if (novelId.startsWith("syo_")) {
-            val ncode = novelId.removePrefix("syo_")
-            inflightChapterJobs[novelId]?.let { activeJob ->
-                if (activeJob.isActive) return activeJob.await()
-            }
-            val currentPage = loadedChapterPages[novelId] ?: 0
-            if (!loadNextPage && currentPage > 0) return true
-            if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
-            val nextPage = currentPage + 1
-            loadingChapterNovels[novelId] = true
-            val deferred = repoScope.async {
-                try {
-                    val (chList, hasMore) = withTimeoutOrNull(12000L) {
-                        SyosetsuApi.fetchChapters(ncode, page = nextPage)
-                    } ?: (emptyList<ChapterItem>() to false)
-                    withContext(Dispatchers.Main) {
-                        if (chList.isNotEmpty()) {
-                            loadedChapterPages[novelId] = nextPage
-                            hasMoreChaptersMap[novelId] = hasMore
-                            val updater: (Novel) -> Novel = { n ->
-                                if (n.id == novelId) {
-                                    val byNum = LinkedHashMap<Int, ChapterItem>()
-                                    for (c in n.chaptersList) byNum[c.number] = c
-                                    for (c in chList) byNum[c.number] = c
-                                    for (num in 1..n.chapters) {
-                                        if (!byNum.containsKey(num)) {
-                                            byNum[num] = ChapterItem(
-                                                num,
-                                                "Chapter $num",
-                                                "—",
-                                                "8 min read",
-                                                externalUrl =
-                                                    "https://ncode.syosetu.com/$ncode/$num/"
-                                            )
-                                        }
-                                    }
-                                    n.copy(
-                                        chaptersList = byNum.values
-                                            .sortedBy { it.number }
-                                    )
-                                } else n
-                            }
-                            novels = novels.map(updater)
-                            remoteNovels = remoteNovels.map(updater)
-                            repoScope.launch {
-                                val translated = SyosetsuApi
-                                    .translateChapterTitlesInBackground(
-                                        ncode, nextPage, chList
-                                    )
-                                if (!translated.isNullOrEmpty()) {
-                                    withContext(Dispatchers.Main) {
-                                        val titleUpdater: (Novel) -> Novel = { n ->
-                                            if (n.id == novelId) {
-                                                val byNum =
-                                                    LinkedHashMap<Int, ChapterItem>()
-                                                for (c in n.chaptersList) {
-                                                    byNum[c.number] = c
-                                                }
-                                                for (c in translated) {
-                                                    byNum[c.number] = c
-                                                }
-                                                n.copy(
-                                                    chaptersList = byNum.values
-                                                        .sortedBy { it.number }
-                                                )
-                                            } else n
-                                        }
-                                        novels = novels.map(titleUpdater)
-                                        remoteNovels = remoteNovels.map(titleUpdater)
-                                    }
-                                }
-                            }
-                            true
-                        } else false
-                    }
-                } finally {
-                    withContext(Dispatchers.Main) {
-                        loadingChapterNovels[novelId] = false
-                        inflightChapterJobs.remove(novelId)
-                    }
-                }
-            }
-            inflightChapterJobs[novelId] = deferred
-            return deferred.await()
-        }
-        // Bundled entries with a preset chapter list (Scribd) and
-        // ids from removed providers land here.
-        return target.chaptersList.isNotEmpty()
-    }
+    ): Boolean = chapterLoader.loadChaptersIfNeeded(novelId, loadNextPage)
 
     suspend fun loadChapterContent(
         novelId: String,
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
-    ): String? {
-        // Downloaded text wins even for removed providers: what the
-        // user already saved stays readable offline.
-        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)
-            ?.let { return it }
-        chapter.content?.takeIf { it.isNotBlank() }?.let { return it }
-        val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
-            ?: return null
-        if (extUrl.startsWith("scribd://")) {
-            val body = withTimeoutOrNull(20000L) {
-                ScribdApi.fetchChapterContent(extUrl)
-            }
-            if (!body.isNullOrBlank()) {
-                if (extUrl.startsWith("scribd://888585392/") &&
-                    appSettings.autoTranslateId
-                ) {
-                    return AutoTranslator.translateEnToId(
-                        body,
-                        cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
-                    )
-                }
-                return body
-            }
-            return null
-        }
-        // Route by exact allowlisted host, never by substring:
-        // "evil.com/?x=kakuyomu.jp" must not dispatch as Kakuyomu.
-        // Unknown hosts (including every removed provider) are not
-        // fetched at all.
-        val provider = NovelProviders.byHost(extUrl)
-        val isSyosetsu = isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS)
-        if (provider == null && !isSyosetsu) return null
-        val raw = withTimeoutOrNull(30000L) {
-            runCatching {
-                if (isSyosetsu) {
-                    SyosetsuApi.fetchChapterContent(extUrl)
-                } else {
-                    provider!!.fetchContent(extUrl)
-                }
-            }.getOrNull()
-        }
-        if (raw.isNullOrBlank()) return null
-        val needsTranslation = isSyosetsu || provider?.needsTranslation == true
-        if (!needsTranslation || !appSettings.autoTranslateId) return raw
-        return AutoTranslator.translateEnToId(
-            raw,
-            cacheKey = "${novelId}_ch${chapter.number}",
-            onPartial = onPartial
-        )
-    }
+    ): String? = chapterLoader.loadChapterContent(novelId, chapter, onPartial)
 
     var isLoggedIn by mutableStateOf(false)
     var avatarColor by mutableStateOf(0xFF1F1E2E)
@@ -733,83 +478,13 @@ object NovelRepository {
         SupabaseSync.pushProfile(userProfile)
     }
 
-    fun normalizeGenreLabel(raw: String): String {
-        val trimmed = raw.trim()
-        return when (trimmed.lowercase()) {
-            "bahasa indonesia", "indonesia", "english", "japanese", "korean", "chinese", "all", "semua" -> ""
-            "aksi" -> "Action"
-            "petualangan" -> "Adventure"
-            "komedi" -> "Comedy"
-            "fantasi" -> "Fantasy"
-            "romantis", "romansa" -> "Romance"
-            "supranatural" -> "Supernatural"
-            "horor" -> "Horror"
-            "misteri" -> "Mystery"
-            "sejarah" -> "Historical"
-            "olahraga" -> "Sports"
-            "psikologis" -> "Psychological"
-            "tragedi" -> "Tragedy"
-            "kehidupan sekolah", "sekolah" -> "School Life"
-            "seni bela diri", "bela diri" -> "Martial Arts"
-            "fiksi ilmiah" -> "Sci-Fi"
-            "penggalan kehidupan" -> "Slice of Life"
-            "reinkarnasi" -> "Reincarnation"
-            "sistem" -> "System"
-            "dewasa" -> "Mature"
-            "gelap" -> "Dark"
-            else -> trimmed
-        }
-    }
+    fun normalizeGenreLabel(raw: String): String =
+        FavoriteGenreTracker.normalizeGenreLabel(raw)
 
-    fun computeAccurateFavoriteGenres(): List<String> {
-        val scores = mutableMapOf<String, Int>()
-        fun addGenre(rawGenre: String, weight: Int) {
-            val g = normalizeGenreLabel(rawGenre)
-            if (g.isNotBlank()) {
-                scores[g] = (scores[g] ?: 0) + weight
-            }
-        }
+    fun computeAccurateFavoriteGenres(): List<String> =
+        favoriteGenres.computeAccurateFavoriteGenres()
 
-        (novels + remoteNovels)
-            .distinctBy { it.id }
-            .filter { it.bookshelf != null || it.readingProgress != null }
-            .forEach { n ->
-                val shelfWeight = if (n.bookshelf != null) 2 else 0
-                val progressWeight = n.readingProgress?.let { 2 + (it.currentChapter / 5).coerceAtMost(6) } ?: 0
-                val totalWeight = (shelfWeight + progressWeight).coerceAtLeast(1)
-                n.genres.forEach { addGenre(it, totalWeight) }
-            }
-
-        val comicProgressById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
-        val bookmarkedComics = BookshelfType.entries
-            .flatMap { ComicRepository.getBookmarkedComics(it) }
-            .distinctBy { it.id }
-        val comicIds = (bookmarkedComics.map { it.id } + comicProgressById.keys).distinct()
-        comicIds.forEach { cid ->
-            val comic = ComicRepository.getComicById(cid) ?: return@forEach
-            val shelfWeight = if (ComicRepository.getComicBookshelf(cid) != null) 2 else 0
-            val progressWeight = comicProgressById[cid]?.let { 2 + (it.effectivePosition / 5).coerceAtMost(6) } ?: 0
-            val totalWeight = (shelfWeight + progressWeight).coerceAtLeast(1)
-            comic.genres.forEach { addGenre(it, totalWeight) }
-        }
-
-        return scores.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(5)
-            .map { it.key }
-    }
-
-    private fun refreshFavoriteGenres() {
-        repoScope.launch(Dispatchers.Default) {
-            val computed = computeAccurateFavoriteGenres()
-            withContext(Dispatchers.Main) {
-                if (computed != userProfile.favoriteGenres) {
-                    userProfile = userProfile.copy(favoriteGenres = computed)
-                    persistProfile()
-                }
-            }
-        }
-    }
+    private fun refreshFavoriteGenres() = favoriteGenres.refreshFavoriteGenres()
 
     fun updateReadingProgress(novelId: String, chapterNumber: Int, isChapterFinished: Boolean = false) {
         val target = getNovelById(novelId) ?: return
