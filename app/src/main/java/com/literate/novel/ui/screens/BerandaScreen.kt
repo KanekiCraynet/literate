@@ -266,7 +266,7 @@ fun BerandaScreen(
                                     )
                                     Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = "Bab ${prog?.currentChapter ?: 1} dari ${novel.chapters}",
+                                        text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter",
                                         color = TextSecondary,
                                         fontSize = 11.sp
                                     )

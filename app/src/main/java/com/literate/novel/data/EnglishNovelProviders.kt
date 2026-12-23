@@ -109,8 +109,15 @@ internal abstract class WpCategoryNovelProvider(
             }.map { it.await() }
         }
         val out = ArrayList(first.first)
+        var consecutiveFailures = 0
         for (pageResult in rest) {
-            if (pageResult == null) break
+            if (pageResult == null) {
+                // Keep later pages that already arrived; only
+                // a run of failures means past-the-end.
+                if (++consecutiveFailures >= 2) break
+                continue
+            }
+            consecutiveFailures = 0
             out.addAll(pageResult.first)
             if (pageResult.second < 100) break
         }

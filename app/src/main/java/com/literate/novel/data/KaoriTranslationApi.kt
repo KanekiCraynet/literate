@@ -44,7 +44,12 @@ internal object KaoriTranslationApi : NovelProvider {
         var total = Int.MAX_VALUE
         var fetchedRaw = 0
         var start = 1
-        while (fetchedRaw < minOf(wanted, total) && start <= 5000) {
+        // Window slices kept entries, so walk until enough
+        // kept entries arrived (blank entries dropped by the
+        // parser must not shift page boundaries).
+        while (entries.size < wanted && fetchedRaw < total &&
+            start <= 5000
+        ) {
             val url = buildString {
                 append("$BASE/feeds/posts/summary?alt=json")
                 append("&max-results=$CHUNK&start-index=$start")

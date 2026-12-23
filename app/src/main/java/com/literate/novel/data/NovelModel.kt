@@ -59,6 +59,16 @@ data class ReadingProgress(
         } else 0
 }
 
+/** Human chapter label for a progress key: volume-encoded
+ * keys read "Vol 12 Bab 8", duplicate-offset keys read as
+ * their source number. */
+fun Novel.displayChapterNumber(number: Int): String = when {
+    volumeEncodedChapters && number >= 10000 ->
+        "Vol ${number / 10000} Bab ${number % 10000}"
+    number >= 100000 -> "Bab ${number % 100000}"
+    else -> "Bab $number"
+}
+
 enum class BookshelfType(val label: String) {
     WANT_TO_READ("Disimpan"),
     CURRENTLY_READING("Sedang Dibaca"),

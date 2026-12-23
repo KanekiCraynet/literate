@@ -210,8 +210,11 @@ internal object KakuyomuApi : NovelProvider {
                 ).find(html)?.groupValues?.get(1).orEmpty()
             },
             chapters = maxOf(publicCount, chapters.size),
-            chapterListComplete = tocEpisodeIds.isNotEmpty() ||
-                publicCount <= chapters.size,
+            chapterListComplete = if (tocEpisodeIds.isNotEmpty()) {
+                publicCount == 0 || chapters.size >= publicCount
+            } else {
+                publicCount in 1..chapters.size
+            },
             volumeEncodedChapters = numbered.volumeEncoded
         )
     }

@@ -544,7 +544,11 @@ fun DetailNovelScreen(
                                     isDl -> "Tersimpan offline · ${chapter.readTime}"
                                     else -> chapter.readTime
                                 },
-                                color = if (isDl || isDlNow) MintPrimary else TextMuted,
+                                color = when {
+                                    chapter.locked -> TextSecondary
+                                    isDl || isDlNow -> MintPrimary
+                                    else -> TextMuted
+                                },
                                 fontSize = 11.sp
                             )
                         }
@@ -821,7 +825,9 @@ fun DetailNovelScreen(
                                                         "Terkunci di sumber"
                                                     }
                                                 } else ch.readTime,
-                                                color = TextMuted,
+                                                color = if (ch.locked) {
+                                                    TextSecondary
+                                                } else TextMuted,
                                                 fontSize = 11.sp
                                             )
                                         }

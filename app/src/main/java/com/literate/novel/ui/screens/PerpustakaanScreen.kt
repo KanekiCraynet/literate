@@ -430,7 +430,7 @@ fun PerpustakaanScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Chapter ${progress.currentChapter} / ${progress.totalChapters}",
+                                    text = novel.displayChapterNumber(progress.currentChapter),
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )

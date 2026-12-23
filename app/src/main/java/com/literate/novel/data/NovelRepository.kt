@@ -548,7 +548,9 @@ object NovelRepository {
         // the visible count.
         val lastNumber = target.chaptersList.lastOrNull()?.number
             ?: target.chapters
-        val total = maxOf(target.chapters, lastNumber).coerceAtLeast(1)
+        val total = maxOf(
+            target.chapters, lastNumber, chapterNumber
+        ).coerceAtLeast(1)
         // Chapter 0 is a real prolog/ilustrasi slot.
         val clamped = chapterNumber.coerceIn(0, total)
         val newProgress = ReadingProgress(
