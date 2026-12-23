@@ -606,13 +606,19 @@ class DetailNovelViewModel(
                         translated
                     },
                     // Notice only when the raw synopsis is
-                    // actually what shows: a kept cached
-                    // translation must not be labelled as the
-                    // original.
+                    // actually what shows (loading text about
+                    // to fall back, or raw already shown by a
+                    // previous failure being retried): a kept
+                    // cached translation must not be labelled
+                    // as the original.
                     synopsisNotice = if (
-                        failed &&
-                        state.displaySynopsis ==
-                            "Memuat sinopsis..."
+                        failed && (
+                            state.displaySynopsis ==
+                                "Memuat sinopsis..." ||
+                                normalizeWhitespace(
+                                    state.displaySynopsis
+                                ) == normalizeWhitespace(raw)
+                            )
                     ) {
                         result?.notice
                             ?: "Terjemahan VoxNexus gagal — " +

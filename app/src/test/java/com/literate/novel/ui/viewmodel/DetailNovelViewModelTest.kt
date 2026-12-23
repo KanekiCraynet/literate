@@ -431,21 +431,29 @@ class DetailNovelViewModelTest {
             },
             translate = { _, _ ->
                 translateCalls++
-                if (translateCalls == 1) "" else "dunia"
+                if (translateCalls <= 2) "" else "dunia"
             },
             changes = { changes }
         )
         vm.onEntry()
         vm.onSynopsisVisible()
         assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
+        assertTrue(vm.uiState.value.synopsisNotice != null)
         // Reload while still visible does not hammer a failure.
         changes.tryEmit(Unit)
         assertEquals(1, translateCalls)
+        // Retry on fresh visibility fails again over the raw
+        // text already shown: the notice must survive.
+        vm.onSynopsisVisible()
+        assertEquals(2, translateCalls)
+        assertEquals(english.synopsis, vm.uiState.value.displaySynopsis)
+        assertTrue(vm.uiState.value.synopsisNotice != null)
         vm.onLeave()
         vm.onEntry()
         vm.onSynopsisVisible()
-        assertEquals(2, translateCalls)
+        assertEquals(3, translateCalls)
         assertEquals("dunia", vm.uiState.value.displaySynopsis)
+        assertEquals(null, vm.uiState.value.synopsisNotice)
     }
 
     @Test
