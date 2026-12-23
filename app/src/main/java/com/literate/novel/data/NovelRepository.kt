@@ -321,7 +321,8 @@ object NovelRepository {
             // Device-local recovery entries never materialize
             // from cloud on another device.
             if (id.startsWith("legacy_offline__") ||
-                id in existingIds || shelf == null
+                id in existingIds || shelf == null ||
+                !NovelProviders.isKnownNovelId(id)
             ) null
             else Novel(
                 id = id,
@@ -379,7 +380,8 @@ object NovelRepository {
         val existingIds = novels.map { it.id }.toSet()
         val missingFromLocal = mergedProgress.entries.mapNotNull { (id, prog) ->
             if (id.startsWith("legacy_offline__") ||
-                id in existingIds
+                id in existingIds ||
+                !NovelProviders.isKnownNovelId(id)
             ) return@mapNotNull null
             val fromRemote = remoteNovels.find { it.id == id }
             if (fromRemote != null) {
@@ -649,7 +651,10 @@ object NovelRepository {
         val known = knownNovels.keys
         val legacy = DownloadManager.downloadedNovelChapters.entries
             .filter { (id, _) ->
-                id in known && DownloadManager.isEnglishNovelId(id)
+                id in known && DownloadManager.isEnglishNovelId(id) &&
+                    (AgeGate.isAdult() ||
+                        (!knownNovels.getValue(id).isAdult &&
+                            !AgeGate.isAdultItem(id)))
             }
             .mapNotNull { (id, chapters) ->
                 val base = knownNovels.getValue(id)
@@ -703,7 +708,10 @@ object NovelRepository {
                 }
             }
         return legacy + DownloadManager.downloadedNovelChapters.entries
-            .filter { (id, chapters) -> id !in known && chapters.isNotEmpty() }
+            .filter { (id, chapters) ->
+                id !in known && chapters.isNotEmpty() &&
+                    (AgeGate.isAdult() || !AgeGate.isAdultItem(id))
+            }
             .map { (id, chapters) ->
                 Novel(
                     id = id,
@@ -731,6 +739,7 @@ object NovelRepository {
                         )
                     },
                     readingProgress = savedProgress[id],
+                    isAdult = AgeGate.isAdultItem(id),
                     bookshelf = savedBookshelves[id]
                         ?: BookshelfType.WANT_TO_READ
                 )

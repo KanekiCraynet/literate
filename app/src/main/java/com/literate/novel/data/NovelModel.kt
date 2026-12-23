@@ -80,7 +80,12 @@ data class Novel(
     val bookshelf: BookshelfType? = null,
     val isWeeklyPopular: Boolean = false,
     val weeklyRank: Int? = null,
-    val originalTitle: String = ""
+    val originalTitle: String = "",
+    /** Per-title adult signal from the source (23 Dec 2026 audit):
+     * Kakuyomu isSexual, Syosetsu isr15, IndoWebNovel adult label,
+     * RanahNovel Mature/Smut genre. LightNovelsAI is gated whole
+     * by prefix in AgeGate instead. */
+    val isAdult: Boolean = false
 )
 
 @Immutable

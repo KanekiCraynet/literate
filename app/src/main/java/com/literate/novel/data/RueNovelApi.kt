@@ -25,9 +25,20 @@ internal object RueNovelApi : NovelProvider {
 
     // Category slugs that are shelves, not series.
     private val genericSlugs = setOf(
-        "manga", "light-novel", "ongoing", "completed", "tamat",
-        "web-novel", "novel", "uncategorized", "drop", "hiatus"
+        "manga", "light-novel", "ongoing", "completed", "complete",
+        "tamat", "web-novel", "novel", "uncategorized", "drop",
+        "hiatus"
     )
+
+    /** Series landing post ("<Series> Bahasa Indonesia Light
+     * Novel"): first post of every series (5/5 sampled live
+     * 23 Dec 2026), synopsis + PRO list, not a chapter. */
+    internal fun isLandingTitle(title: String): Boolean {
+        val t = title.lowercase()
+        return t.contains("bahasa indonesia") &&
+            !Regex("(?<![a-z])(chapter|bab)(?![a-z])")
+                .containsMatchIn(t)
+    }
 
     private fun fields(vararg names: String): String =
         names.joinToString("&") { "_fields%5B%5D=$it" }
@@ -49,7 +60,8 @@ internal object RueNovelApi : NovelProvider {
             val slug = obj.optString("slug")
             if (slug in genericSlugs) continue
             if (slug.all { it.isDigit() }) continue // year shelves
-            if (obj.optInt("count", 0) <= 0) continue
+            // count 1 is landing-only: no readable chapter.
+            if (obj.optInt("count", 0) < 2) continue
             out.add(obj)
         }
         return out
@@ -61,7 +73,8 @@ internal object RueNovelApi : NovelProvider {
         if (id <= 0 || name.isBlank()) return null
         return providerNovel(
             this, id.toString(), name,
-            chapters = obj.optInt("count", 0),
+            // Category count includes the landing post.
+            chapters = (obj.optInt("count", 0) - 1).coerceAtLeast(0),
             language = LANG
         )
     }
@@ -103,7 +116,12 @@ internal object RueNovelApi : NovelProvider {
             val parsed = parsePosts(raw)
             if (parsed.isEmpty()) break
             for (post in parsed) {
-                if (isLockedTitle(post.title)) continue
+                if (cover.isBlank() && post.featuredMedia > 0) {
+                    cover = fetchCover(post.featuredMedia)
+                }
+                if (isLockedTitle(post.title) ||
+                    isLandingTitle(post.title)
+                ) continue
                 chapters.add(
                     ChapterItem(
                         number = chapters.size + 1,
@@ -111,9 +129,6 @@ internal object RueNovelApi : NovelProvider {
                         externalUrl = "$BASE/wp-json/wp/v2/posts?slug=${post.slug}"
                     )
                 )
-                if (cover.isBlank() && post.featuredMedia > 0) {
-                    cover = fetchCover(post.featuredMedia)
-                }
             }
             if (parsed.size < 100) break
             page++
@@ -182,7 +197,10 @@ internal object RueNovelApi : NovelProvider {
     private suspend fun fetchDetailRss(name: String): Novel? {
         if (name.isBlank()) return null
         val items = fetchRss()
-            .filter { name in it.categories && !isLockedTitle(it.title) }
+            .filter {
+                name in it.categories && !isLockedTitle(it.title) &&
+                    !isLandingTitle(it.title)
+            }
             .reversed()
         if (items.isEmpty()) return null
         val chapters = items.mapIndexed { index, item ->

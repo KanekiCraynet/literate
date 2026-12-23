@@ -9,7 +9,10 @@ import java.net.URLEncoder
  * catalog/search group recent feed entries by label, detail reads
  * the label summary feed in 50-post chunks (full-content feed is
  * heavy; summary verified live 22 Dec 2026),
- * chapter body comes from the post page .post-body.
+ * chapter body comes from the post page .post-body (single-quoted
+ * class live, audit 23 Dec 2026). The summary feed caps at 24
+ * entries whatever max-results asks, so paging advances by the
+ * actual entry count, never by the requested chunk.
  */
 internal object KaoriTranslationApi : NovelProvider {
     override val prefix = "kt_"
@@ -17,7 +20,7 @@ internal object KaoriTranslationApi : NovelProvider {
     override val hosts = setOf("kaoritranslation.blogspot.com")
     private const val BASE = "https://kaoritranslation.blogspot.com"
     private const val LANG = "Bahasa Indonesia (Kaori Translation)"
-    private const val CHUNK = 50
+    private const val CHUNK = 24
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
@@ -41,8 +44,9 @@ internal object KaoriTranslationApi : NovelProvider {
         val encoded = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
         val entries = ArrayList<FeedEntry>()
         var total = Int.MAX_VALUE
+        var fetchedRaw = 0
         var start = 1
-        while (entries.size < total && start <= 1000) {
+        while (fetchedRaw < total && start <= 5000) {
             val url = "$BASE/feeds/posts/summary/-/$encoded" +
                 "?alt=json&max-results=$CHUNK&start-index=$start"
             val raw = providerGet(
@@ -51,14 +55,22 @@ internal object KaoriTranslationApi : NovelProvider {
                 // A failed later page must not publish the newest
                 // chunk renumbered from 1 as the complete list.
                 ?: return null
-            val parsed = parseFeed(raw)
+            val parsed = parseFeedPage(raw)
             total = parsed.first
-            if (parsed.second.isEmpty()) break
+            if (parsed.third == 0) break
             entries.addAll(parsed.second)
-            start += CHUNK
+            fetchedRaw += parsed.third
+            // Advance by raw feed positions returned (24 cap),
+            // not requested chunk or post-filter count: jumping
+            // 50 skipped posts 25-50, and dropped blank entries
+            // would repeat the next entry (audit + CodeAnt).
+            start += parsed.third
         }
         if (entries.isEmpty()) return null
+        // Never publish a partial list renumbered as complete.
+        if (fetchedRaw < total) return null
         val ordered = entries.reversed()
+            .filterNot { isLandingEntry(it.title, slug) }
         val chapters = ordered.mapIndexed { index, entry ->
             ChapterItem(
                 number = index + 1,
@@ -76,11 +88,41 @@ internal object KaoriTranslationApi : NovelProvider {
     }
 
     override suspend fun fetchContent(url: String): String? {
+        // Validator matches the parser anchor (either quote
+        // style): an unparseable page must not cache as valid.
         val html = providerGet(
-            "kt_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            htmlValidator("post-body")
-        ) ?: return null
+            "kt_content_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { raw ->
+            ProviderPayload.isHtml(raw) &&
+                POST_BODY.containsMatchIn(raw)
+        } ?: return null
         return parseContent(html)
+    }
+
+    // Live Blogger markup single-quotes the class attribute.
+    private val POST_BODY = Regex(
+        """<div class=['"]post-body[^'"]*['"][^>]*>"""
+    )
+
+    /** Series landing post ("<Title> [LN] Bahasa Indonesia"):
+     * carries the label but no chapter marker; it is not a
+     * chapter and must not shift numbering. */
+    internal fun isLandingEntry(title: String, label: String): Boolean {
+        val t = title.lowercase()
+        val markers = listOf(
+            "chapter", "bab", "volume", "vol.", "short story",
+            "prolog", "epilog", "ilustrasi", "illustration",
+            "interlude", "side story", "extra"
+        )
+        if (markers.any { Regex("""(?<![a-z])""" + Regex.escape(it) + """(?![a-z])""").containsMatchIn(t) }) return false
+        val labelCore = label.lowercase()
+            .substringBefore(":").trim()
+            .takeIf { it.length >= 4 } ?: label.lowercase().trim()
+        return labelCore.isNotBlank() &&
+            (t.contains("[ln]") ||
+                t.contains("bahasa indonesia")) &&
+            Regex("(?<![a-z])" + Regex.escape(labelCore) + "(?![a-z])")
+                .containsMatchIn(t)
     }
 
     internal data class FeedEntry(
@@ -90,12 +132,18 @@ internal object KaoriTranslationApi : NovelProvider {
         val thumbnail: String?
     )
 
-    internal fun parseFeed(raw: String): Pair<Int, List<FeedEntry>> {
+    internal fun parseFeed(raw: String): Pair<Int, List<FeedEntry>> =
+        parseFeedPage(raw).let { it.first to it.second }
+
+    /** Total, kept entries, raw entry count before filtering. */
+    internal fun parseFeedPage(
+        raw: String
+    ): Triple<Int, List<FeedEntry>, Int> {
         val feed = runCatching { JSONObject(raw).optJSONObject("feed") }
-            .getOrNull() ?: return 0 to emptyList()
+            .getOrNull() ?: return Triple(0, emptyList(), 0)
         val total = feed.optJSONObject("openSearch\$totalResults")
             ?.optString("\$t")?.toIntOrNull() ?: 0
-        val arr = feed.optJSONArray("entry") ?: return total to emptyList()
+        val arr = feed.optJSONArray("entry") ?: return Triple(total, emptyList(), 0)
         val entries = ArrayList<FeedEntry>()
         for (i in 0 until arr.length()) {
             val e = arr.optJSONObject(i) ?: continue
@@ -125,7 +173,7 @@ internal object KaoriTranslationApi : NovelProvider {
                 ?.replace(Regex("""/s\d+(-c)?/"""), "/s400/")
             entries.add(FeedEntry(title, link, labels, thumb))
         }
-        return total to entries
+        return Triple(total, entries, arr.length())
     }
 
     internal fun parseFeedNovels(raw: String): List<Novel> {
@@ -147,11 +195,8 @@ internal object KaoriTranslationApi : NovelProvider {
     }
 
     internal fun parseContent(html: String): String? {
-        val body = scopedHtml(
-            html,
-            Regex("""<div class="post-body[^"]*"[^>]*>"""),
-            "</div>"
-        ) ?: return null
+        val body = scopedHtml(html, POST_BODY, "</div>")
+            ?: return null
         return htmlParagraphs(body).takeIf { it.length > 40 }
     }
 }

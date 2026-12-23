@@ -42,20 +42,48 @@ internal object RanahNovelApi : NovelProvider {
             htmlValidator("novel-title-block", "chapter-accordion")
         ) ?: return null
         val base = parseDetail(slug, html) ?: return null
-        val firstRange = providerGet(
-            "rn_chapters_${slug}_1_25",
-            "$BASE/novel/$slug/chapters?from=1&to=25",
-            hosts
-        ) { raw ->
-            runCatching { JSONObject(raw).has("chapters") }.getOrDefault(false)
-        }
-        if (firstRange.isNullOrBlank()) return base
-        val titles = parseChapterTitles(firstRange)
-        if (titles.isEmpty()) return base
-        return base.copy(
-            chaptersList = base.chaptersList.map { chapter ->
-                titles[chapter.number]?.let { chapter.copy(title = it) } ?: chapter
+        if (base.chapters <= 0) return base
+        // Titles endpoint caps ranges at 100 (1-500 answers 400,
+        // verified 23 Dec 2026). Fetch every range so premium /
+        // unpublished chapters leave the list entirely instead of
+        // only losing their title in the first 25. A failed range
+        // keeps the placeholder list rather than publishing a
+        // partial one as complete.
+        val titles = HashMap<Int, String>()
+        val locked = HashSet<Int>()
+        var from = 1
+        var complete = true
+        while (from <= base.chapters) {
+            val to = minOf(from + 99, base.chapters)
+            val raw = providerGet(
+                "rn_chapters_${slug}_${from}_$to",
+                "$BASE/novel/$slug/chapters?from=$from&to=$to",
+                hosts
+            ) { r ->
+                runCatching { JSONObject(r).has("chapters") }
+                    .getOrDefault(false)
             }
+            if (raw.isNullOrBlank()) {
+                complete = false
+                break
+            }
+            val (rangeTitles, rangeLocked) = parseChapterRange(raw)
+            titles.putAll(rangeTitles)
+            locked.addAll(rangeLocked)
+            from = to + 1
+        }
+        // Incomplete ranges still drop known locked numbers;
+        // only unknown ranges keep placeholders.
+        val chapters = base.chaptersList
+            .filter { it.number !in locked }
+            .map { chapter ->
+                titles[chapter.number]?.let {
+                    chapter.copy(title = it)
+                } ?: chapter
+            }
+        return base.copy(
+            chapters = chapters.size,
+            chaptersList = chapters
         )
     }
 
@@ -76,10 +104,16 @@ internal object RanahNovelApi : NovelProvider {
             val slug = m.groupValues[1]
             val title = htmlText(m.groupValues[2])
             if (title.isBlank()) return@mapNotNull null
-            // Cover, rating, status and progress sit in the card
-            // markup before the heading; search a window behind it.
+            // Cover sits in the card markup before the heading.
+            // The status badge is ~173 chars before its own
+            // heading (measured live 23 Dec 2026); a wide window
+            // reads the previous card's badge and marked 12/24
+            // Completed when only 10 were.
             val windowStart = (m.range.first - 2500).coerceAtLeast(0)
             val before = html.substring(windowStart, m.range.first)
+            val statusWindow = html.substring(
+                (m.range.first - 400).coerceAtLeast(0), m.range.first
+            )
             val cover = Regex("""<img[^>]+src="([^"]+)"""")
                 .findAll(before).lastOrNull()?.groupValues?.get(1).orEmpty()
             val progress = Regex("""(\d+)\s*/\s*(\d+)\s*chapter""")
@@ -88,7 +122,7 @@ internal object RanahNovelApi : NovelProvider {
             providerNovel(
                 this, slug, title,
                 coverUrl = absoluteUrl(BASE, cover),
-                status = if (before.contains("status-completed")) {
+                status = if (statusWindow.contains("status-completed")) {
                     "Completed"
                 } else "Ongoing",
                 chapters = total,
@@ -108,9 +142,21 @@ internal object RanahNovelApi : NovelProvider {
             ?: Regex("""Sudah (\d+) chapter""")
                 .find(html)?.groupValues?.get(1)?.toIntOrNull()
             ?: 0
-        val genres = Regex("""href="/genre/[^"]+">([^<]+)</a>""")
+        val allGenres = Regex("""href="/genre/[^"]+">([^<]+)</a>""")
             .findAll(html).map { htmlText(it.groupValues[1]) }
-            .filter { it.isNotBlank() }.distinct().take(4).toList()
+            .filter {
+                it.isNotBlank() && !it.startsWith("Lihat genre")
+            }.distinct().toList()
+        val genres = allGenres.take(4)
+        // Detail carries "Status OnGoing/Completed" text; the
+        // catalog badge alone used to flip Completed back to
+        // Ongoing here (audit 23 Dec 2026).
+        val detailStatus = Regex(
+            """Status\s+(OnGoing|Ongoing|Completed|Tamat)""",
+            RegexOption.IGNORE_CASE
+        ).find(htmlText(html))?.groupValues?.get(1)?.let {
+            if (it.equals("ongoing", true)) "Ongoing" else "Completed"
+        } ?: "Ongoing"
         val author = Regex("""href="/author/[^"]+">\s*([^<]+?)\s*</a>""")
             .find(html)?.groupValues?.get(1)?.let(::htmlText).orEmpty()
         val synopsis = Regex("""synopsis-full"[^>]*>([\s\S]*?)</p>""")
@@ -127,28 +173,47 @@ internal object RanahNovelApi : NovelProvider {
         return providerNovel(
             this, slug, title,
             coverUrl = absoluteUrl(BASE, cover),
+            status = detailStatus,
             chapters = total,
             genres = genres,
             author = author,
             language = LANG,
             synopsis = synopsis,
-            chaptersList = chapters
+            chaptersList = chapters,
+            isAdult = allGenres.any {
+                it.equals("Mature", true) ||
+                    it.equals("Smut", true) ||
+                    it.equals("Adult", true)
+            }
         )
     }
 
-    internal fun parseChapterTitles(json: String): Map<Int, String> {
+    internal fun parseChapterTitles(json: String): Map<Int, String> =
+        parseChapterRange(json).first
+
+    /** Titles plus the numbers that must leave the list:
+     * premium-locked and unpublished chapters. */
+    internal fun parseChapterRange(
+        json: String
+    ): Pair<Map<Int, String>, Set<Int>> {
         val arr = runCatching { JSONObject(json).optJSONArray("chapters") }
-            .getOrNull() ?: return emptyMap()
+            .getOrNull() ?: return emptyMap<Int, String>() to emptySet()
         val out = HashMap<Int, String>()
+        val locked = HashSet<Int>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            if (!obj.optBoolean("published", true)) continue
-            if (obj.optBoolean("premium_locked", false)) continue
             val num = obj.optInt("num", 0)
+            if (num <= 0) continue
+            if (!obj.optBoolean("published", true) ||
+                obj.optBoolean("premium_locked", false)
+            ) {
+                locked.add(num)
+                continue
+            }
             val title = obj.optString("title").replace("**", "").trim()
-            if (num > 0 && title.isNotBlank()) out[num] = title
+            if (title.isNotBlank()) out[num] = title
         }
-        return out
+        return out to locked
     }
 
     internal fun parseContent(html: String): String? {

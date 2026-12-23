@@ -61,7 +61,12 @@ internal object IndoWebNovelApi : NovelProvider {
             providerNovel(
                 this, slug, title,
                 coverUrl = absoluteUrl(BASE, cover),
-                language = LANG
+                language = LANG,
+                // Card carries an adult/18+ label on some titles
+                // (verified live 23 Dec 2026); gate those.
+                isAdult = Regex(
+                    """adult|18\+""", RegexOption.IGNORE_CASE
+                ).containsMatchIn(m.groupValues[3])
             )
         }.distinctBy { it.id }.toList()
     }
@@ -89,7 +94,15 @@ internal object IndoWebNovelApi : NovelProvider {
             """<a href="(https://indowebnovel\.id/[^"]+)"[^>]*>\s*<span>([\s\S]*?)</span>""",
             RegexOption.IGNORE_CASE
         ).findAll(html)
-            .filter { it.groupValues[1].contains("-chapter-") }
+            .filter {
+                // Source typos chaoter/chpater/chatper are real
+                // chapters; dropping them shifted every later
+                // number (Shadow Slave: 1,537 titles, audit
+                // 23 Dec 2026).
+                Regex(
+                    """-(chapter|chaoter|chpater|chatper)-"""
+                ).containsMatchIn(it.groupValues[1])
+            }
             .map { htmlText(it.groupValues[2]) to it.groupValues[1] }
             .distinctBy { it.second }
             .toList()

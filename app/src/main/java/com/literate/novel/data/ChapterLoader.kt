@@ -75,6 +75,11 @@ internal class ChapterLoader(
         loadNextPage: Boolean = false
     ): Boolean {
         val target = getNovelById(novelId) ?: return false
+        // Locked gate: adult-signalled titles and whole-gated
+        // providers do not load detail/chapters.
+        if (!AgeGate.isAdult() &&
+            (target.isAdult || AgeGate.isAdultItem(novelId))
+        ) return false
         val provider = NovelProviders.byId(novelId)
         if (provider != null) {
             if (target.chaptersList.isNotEmpty() && !loadNextPage) return true
@@ -91,7 +96,28 @@ internal class ChapterLoader(
                         }.getOrNull()
                     }
                     withContext(Dispatchers.Main) {
-                        if (detail != null && detail.chaptersList.isNotEmpty()) {
+                        if (detail != null && detail.isAdult) {
+                            AgeGate.rememberAdultItems(
+                                listOf(novelId)
+                            )
+                        }
+                        if (detail != null && !AgeGate.isAdult() &&
+                            detail.isAdult
+                        ) {
+                            // Adult signal only visible in detail
+                            // (e.g. RanahNovel Mature genre): mark
+                            // the entry, install no chapters.
+                            val marker: (Novel) -> Novel = { n ->
+                                if (n.id == novelId) {
+                                    n.copy(isAdult = true)
+                                } else n
+                            }
+                            novels = novels.map(marker)
+                            remoteNovels = remoteNovels.map(marker)
+                            false
+                        } else if (detail != null &&
+                            detail.chaptersList.isNotEmpty()
+                        ) {
                             hasMoreChaptersMap[novelId] = false
                             val updater: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
@@ -226,6 +252,12 @@ internal class ChapterLoader(
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): String? {
+        // Locked gate never serves adult chapter bodies, even
+        // from a stale library entry.
+        if (!AgeGate.isAdult() &&
+            (AgeGate.isAdultItem(novelId) ||
+                getNovelById(novelId)?.isAdult == true)
+        ) return null
         val autoTranslate = appSettings.autoTranslateId
         // Source URL in the key: same ordinal can name a
         // different source chapter after a catalog shift, and a
