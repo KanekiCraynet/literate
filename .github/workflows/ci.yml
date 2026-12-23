@@ -1,6 +1,8 @@
 # CI — fast, secret-free quality gates for every pull request.
 #
 # Gates (all blocking, run in parallel):
+#   architecture — scripts/architecture_metrics.py --check (data must
+#           not depend on UI); pure Python, no JDK needed.
 #   pin-check — every action must be pinned to a full 40-char commit SHA
 #               (Dependabot opens action updates as tags; they must be
 #               re-pinned before merge — this job enforces it).
@@ -83,6 +85,23 @@ jobs:
               sys.exit(1)
           print("All actions pinned to full commit SHAs.")
           EOF
+
+  architecture:
+    name: Architecture metrics check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Guards the phase-1 boundary: data code must not depend on
+      # UI. This gate existed as a script but no workflow ran it,
+      # so a data -> UI import landed and stayed (repo review
+      # 2026-12-23, P1-4).
+      - name: Architecture boundary check
+        run: python3 scripts/architecture_metrics.py --check
 
   lint:
     name: Android Lint (debug)

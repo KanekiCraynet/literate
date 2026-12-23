@@ -1,4 +1,4 @@
-package com.literate.novel.ui.components
+package com.literate.novel.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
