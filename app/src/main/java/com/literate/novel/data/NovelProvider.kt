@@ -373,7 +373,7 @@ internal fun sourceVolumeChapter(
         ).find(slug)?.groupValues?.get(1)?.toIntOrNull()
         ?: Regex("""^\s*(\d+)\b""").find(title)
             ?.groupValues?.get(1)?.toIntOrNull()
-        ?: Regex("""\b(\d+)[^\d]*$""")
+        ?: Regex("""\b(\d+)\s*$""")
             .find(title.replace("🔐", "").replace("🔒", "").trim())
             ?.groupValues?.get(1)?.toIntOrNull()
     return volume to chapter

@@ -127,7 +127,7 @@ class NovelProvidersAudit20261223Test {
                </div>"""
         )
         assertEquals(1, catalog.size)
-        assertTrue(catalog[0].id.contains("%EB"))
+        assertTrue(catalog[0].id.contains("%25EB"))
         assertTrue(catalog[0].isAdult)
         assertEquals(listOf("Adult", "Action"), catalog[0].genres)
         assertEquals(20, catalog[0].chapters)
