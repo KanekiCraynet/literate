@@ -18,10 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "app/src/main/java/com/literate/novel"
 TEST = ROOT / "app/src/test"
 
-# Singleton budget (ratchet, 23 Dec 2026): 64 top-level `object`
-# declarations (46 plain + 18 `internal object`; the count below
-# covers both, plus `public`/`private object`, so no variant
-# bypasses it). Remaining categories, honestly: provider APIs
+# Singleton budget (ratchet, 23 Dec 2026): 54 top-level `object`
+# declarations (the count below covers plain, `internal`,
+# `public`, and `private object`, so no variant bypasses it;
+# ten stateless utils became plain classes owned by their
+# callers in the ComicRepository/MainActivity split).
+# Remaining categories, honestly: provider APIs
 # (BacaKomikApi, KiryuuApi, RueNovelApi, ...; stateless HTTP
 # facades), the legacy repositories/storage the ViewModels still
 # reach through default seams (ComicRepository, NovelRepository,
@@ -32,7 +34,7 @@ TEST = ROOT / "app/src/test"
 # ReaderSettingsController). The check is exact, not a ceiling:
 # converting a remaining object must lower this budget in the
 # same PR, so a freed slot cannot be reused later.
-SINGLETON_BUDGET = 64
+SINGLETON_BUDGET = 54
 
 
 

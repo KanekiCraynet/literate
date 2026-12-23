@@ -87,6 +87,7 @@ internal class CloudWriteSync(
     private val bumpCollectionOrderVersion: () -> Unit,
     private val bumpProgressDeleteEpoch: () -> Unit
 ) {
+    private val syncPayloads = SyncPayloads()
     companion object {
         /** Progress pushes coalesce per item for this long. */
         private const val PROGRESS_PUSH_DEBOUNCE_MS = 700L
@@ -423,7 +424,7 @@ internal class CloudWriteSync(
             try {
                 val uid = currentUserId()
                 val token = currentAccessToken()
-                val payload = SyncPayloads.settings(
+                val payload = syncPayloads.settings(
                     uid, appSettings, notificationSettings, privacySettings
                 )
                 val (code, body) = requestJson(

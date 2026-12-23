@@ -48,6 +48,7 @@ fun KomikScreen(
     onComicClick: (String) -> Unit = {}
 ) {
     val viewModel: KomikViewModel = viewModel()
+    val catalogWindow = remember { CatalogWindow() }
     // The ViewModel outlives this composition; entry re-checks
     // the catalog (repository TTL decides reuse).
     LaunchedEffect(Unit) { viewModel.onScreenEntry() }
@@ -341,7 +342,7 @@ fun KomikScreen(
                 }
             }
 
-            if (CatalogWindow.hasMore(
+            if (catalogWindow.hasMore(
                     uiState.visibleLimit,
                     allComics.size,
                     uiState.catalog.hasMoreCatalog

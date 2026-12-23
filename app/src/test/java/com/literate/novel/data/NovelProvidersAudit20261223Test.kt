@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class NovelProvidersAudit20261223Test {
+    private val migration = ChapterNumberMigration()
 
     private fun apolloPage(state: String): String =
         """<script id="__NEXT_DATA__" type="application/json">""" +
@@ -287,23 +288,23 @@ class NovelProvidersAudit20261223Test {
             }
         )
         // Old positional progress 10 = 10th readable = source 38.
-        val migrated = ChapterNumberMigration.migrateProgress(
+        val migrated = migration.migrateProgress(
             ReadingProgress(10, 333, "x", updatedAtMs = 1L), detail
         )
         assertNotNull(migrated)
         assertEquals(38, migrated!!.currentChapter)
         assertEquals(361, migrated.totalChapters)
         // Past the end clamps to last readable, never deletes.
-        val clamped = ChapterNumberMigration.migrateProgress(
+        val clamped = migration.migrateProgress(
             ReadingProgress(999, 333, "x"), detail
         )
         assertEquals(361, clamped!!.currentChapter)
-        assertTrue(ChapterNumberMigration.needsMigration("kk_1"))
-        assertFalse(ChapterNumberMigration.needsMigration("syo_n1"))
-        assertFalse(ChapterNumberMigration.needsMigration("rn_foo"))
+        assertTrue(migration.needsMigration("kk_1"))
+        assertFalse(migration.needsMigration("syo_n1"))
+        assertFalse(migration.needsMigration("rn_foo"))
         assertEquals(
             mapOf(1 to 29, 2 to 30),
-            ChapterNumberMigration.mappingFor(
+            migration.mappingFor(
                 detail.copy(chaptersList = detail.chaptersList.take(2))
             )
         )
@@ -322,7 +323,7 @@ class NovelProvidersAudit20261223Test {
         )
         assertEquals(
             mapOf(1 to 1, 2 to 2, 3 to 2, 4 to 4),
-            ChapterNumberMigration.mappingFor(nvDetail)
+            migration.mappingFor(nvDetail)
         )
     }
 

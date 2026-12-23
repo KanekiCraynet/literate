@@ -15,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class SyncPayloadsTest {
+    private val payloads = SyncPayloads()
 
     private fun profile(email: String = "a@example.com") = UserProfile(
         name = "Dzakri",
@@ -29,7 +30,7 @@ class SyncPayloadsTest {
 
     @Test
     fun `profile payload omits plain email and nulls music`() {
-        val payload = SyncPayloads.profile(
+        val payload = payloads.profile(
             profile = profile(),
             uid = "uid-1",
             avatarColor = 0xFF1F1E2EL,
@@ -45,7 +46,7 @@ class SyncPayloadsTest {
 
     @Test
     fun `profile payload keeps alias email and music`() {
-        val payload = SyncPayloads.profile(
+        val payload = payloads.profile(
             profile = profile(email = "x+literate@example.com"),
             uid = "uid-1",
             avatarColor = 1L,
@@ -63,7 +64,7 @@ class SyncPayloadsTest {
 
     @Test
     fun `settings payload nests all three groups`() {
-        val payload = SyncPayloads.settings(
+        val payload = payloads.settings(
             uid = "uid-1",
             appSettings = AppSettings(),
             notificationSettings = NotificationSettings(),

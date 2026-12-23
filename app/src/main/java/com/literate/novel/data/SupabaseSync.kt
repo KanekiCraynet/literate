@@ -41,6 +41,8 @@ object SupabaseSync {
     var lastSyncSuccessMs by mutableStateOf(0L)
         private set
     private val syncErrors = SyncErrorTracker()
+    private val syncBackoff = SyncBackoff()
+    private val syncPayloads = SyncPayloads()
     private val failedWrites = FailedWriteRetries()
     private val pendingProgress = PendingProgressWrites()
     private val convergenceRepushGuard = ConvergenceRepushGuard(5 * 60 * 1000L)
@@ -244,7 +246,7 @@ object SupabaseSync {
     private var realtimeSyncJob: kotlinx.coroutines.Job? = null
     /** Current adaptive poll interval; reset on foreground/local push. */
     @Volatile
-    private var pollDelayMs: Long = SyncBackoff.INITIAL_MS
+    private var pollDelayMs: Long = syncBackoff.INITIAL_MS
     private val baseUrl: String = BuildConfig.SUPABASE_URL.trimEnd('/')
     private val anonKey: String = BuildConfig.SUPABASE_ANON_KEY.trim()
 
@@ -331,7 +333,7 @@ object SupabaseSync {
         setSyncPauseUntil = { syncPauseUntilMs = it },
         clearCollectionsSnapshot = { lastCollectionsSnapshot = "" },
         clearProgressSnapshot = { lastProgressSnapshot = "" },
-        resetPollDelay = { pollDelayMs = SyncBackoff.INITIAL_MS },
+        resetPollDelay = { pollDelayMs = syncBackoff.INITIAL_MS },
         bumpCollectionOrderVersion = { collectionOrderVersion++ },
         bumpProgressDeleteEpoch = { progressDeleteEpoch++ }
     )
@@ -743,7 +745,7 @@ object SupabaseSync {
         if (active) {
             // Coming back to the app is the moment fresh data matters:
             // poll promptly again instead of waiting out the idle cap.
-            pollDelayMs = SyncBackoff.INITIAL_MS
+            pollDelayMs = syncBackoff.INITIAL_MS
             if (hasSession) {
                 startRealtimeCollectionSync()
                 refreshCollectionsNow()
@@ -778,7 +780,7 @@ object SupabaseSync {
                     // not mark a healthy pull as failed (or vice versa).
                     failed = !pullOk
                 }
-                pollDelayMs = SyncBackoff.nextDelayMs(pollDelayMs, changed, failed)
+                pollDelayMs = syncBackoff.nextDelayMs(pollDelayMs, changed, failed)
                 kotlinx.coroutines.delay(pollDelayMs)
             }
         }
@@ -858,7 +860,7 @@ object SupabaseSync {
             if (uid.isBlank() || token.isBlank()) {
                 return Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
             }
-            val payload = SyncPayloads.profile(
+            val payload = syncPayloads.profile(
                 profile = profile,
                 uid = uid,
                 avatarColor = NovelRepository.avatarColor,

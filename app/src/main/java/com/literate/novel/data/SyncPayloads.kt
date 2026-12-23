@@ -11,7 +11,7 @@ import org.json.JSONObject
  * Field names and omission rules are unchanged from the inline
  * builders they replace.
  */
-object SyncPayloads {
+class SyncPayloads {
 
     fun settings(
         uid: String,

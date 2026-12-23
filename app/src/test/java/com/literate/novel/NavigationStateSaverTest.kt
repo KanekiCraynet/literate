@@ -35,6 +35,21 @@ class NavigationStateSaverTest {
     }
 
     @Test
+    fun `overlay key prefers detail over sub screen and skips global search`() {
+        assertEquals(
+            "novel_abc",
+            overlayKey("abc", "xyz", AppSubScreen.PRIVASI)
+        )
+        assertEquals("comic_xyz", overlayKey(null, "xyz", AppSubScreen.PRIVASI))
+        assertEquals(
+            "sub_PRIVASI",
+            overlayKey(null, null, AppSubScreen.PRIVASI)
+        )
+        assertEquals("", overlayKey(null, null, AppSubScreen.GLOBAL_SEARCH))
+        assertEquals("", overlayKey(null, null, AppSubScreen.NONE))
+    }
+
+    @Test
     fun `unknown saved name restores to the first entry`() {
         val saver = enumSaver(NavigationTab.entries)
         assertEquals(NavigationTab.BERANDA, saver.restore("TAB_YANG_SUDAH_DIHAPUS"))

@@ -24,9 +24,9 @@ sealed class AuthOutcome {
  * [INITIAL_MS] when a pull actually changes local data. Foreground
  * return and local pushes also reset it (see SupabaseSync.pollDelayMs).
  */
-internal object SyncBackoff {
-    const val INITIAL_MS = 5_000L
-    const val MAX_MS = 120_000L
+internal class SyncBackoff {
+    val INITIAL_MS = 5_000L
+    val MAX_MS = 120_000L
 
     fun nextDelayMs(currentMs: Long, changed: Boolean, failed: Boolean): Long = when {
         changed -> INITIAL_MS
@@ -54,9 +54,9 @@ internal object SyncBackoff {
  * can neither skip nor repeat an existing row; display order is
  * restored client-side after the pull.
  */
-internal object PullPagination {
-    const val PAGE_SIZE = 500
-    const val MAX_ROWS = 50_000
+internal class PullPagination {
+    val PAGE_SIZE = 500
+    val MAX_ROWS = 50_000
 
     /**
      * Collects pages via [fetch] (afterId, limit) until a short
@@ -94,10 +94,10 @@ internal object PullPagination {
  * makes the row unkeyable so the caller skips it (21 Dec 2026
  * re-check).
  */
-internal object PullFieldCaps {
-    const val MAX_ITEM_ID_LENGTH = 512
-    const val MAX_TITLE_LENGTH = 1000
-    const val MAX_COVER_URL_LENGTH = 4096
+internal class PullFieldCaps {
+    val MAX_ITEM_ID_LENGTH = 512
+    val MAX_TITLE_LENGTH = 1000
+    val MAX_COVER_URL_LENGTH = 4096
 
     // The server caps count Unicode code points
     // (char_length), Kotlin length counts UTF-16 units:

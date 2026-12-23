@@ -6,7 +6,7 @@ package com.literate.novel.data
  * numbers stay the progress key, positions stay positional, and
  * identity-vs-position resolution is unchanged.
  */
-internal object ComicChapterResolver {
+internal class ComicChapterResolver {
 
     internal fun chapterNum(title: String): Double? {
         // Prefer the number attached to a chapter keyword: the first

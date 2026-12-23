@@ -7,40 +7,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,15 +30,11 @@ import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.SupabaseSync
-import com.literate.novel.ui.components.AppUpdateCard
 import com.literate.novel.ui.components.LiterateBottomBar
-import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.LiterateTopBar
 import com.literate.novel.ui.components.NavigationTab
 import com.literate.novel.ui.dialogs.AuthDialog
-import com.literate.novel.ui.dialogs.BookmarkDialog
 import com.literate.novel.ui.dialogs.PostLoginUsernameDialog
-import com.literate.novel.ui.dialogs.RatingDialog
 import com.literate.novel.ui.screens.*
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -333,243 +306,61 @@ fun LiterateApp(
         }
     }
 
+
+    // Bookmark toggles shared by the pager library page and the
+    // detail overlays; one copy so the shelf rules cannot drift.
+    val toggleNovelBookmark: (Novel) -> Unit = { novel ->
+        when (novel.bookshelf) {
+            com.literate.novel.data.BookshelfType.READ -> {
+                showMessage("Bacaan tetap ditandai selesai & tersimpan")
+            }
+            com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
+                NovelRepository.updateBookshelf(novel.id, null, novel.chaptersList)
+                showMessage("Dihapus dari daftar simpan")
+            }
+            else -> {
+                NovelRepository.updateBookshelf(novel.id, com.literate.novel.data.BookshelfType.WANT_TO_READ)
+                showMessage("Disimpan ke daftar simpan")
+            }
+        }
+    }
+    val toggleComicBookmark: (ComicItem) -> Unit = { comic ->
+        when (ComicRepository.getComicBookshelf(comic.id)) {
+            com.literate.novel.data.BookshelfType.READ -> {
+                showMessage("Komik tetap ditandai selesai & tersimpan")
+            }
+            com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
+                ComicRepository.updateComicBookshelf(comic, null)
+                showMessage("Komik dihapus dari daftar simpan")
+            }
+            else -> {
+                ComicRepository.updateComicBookshelf(comic, com.literate.novel.data.BookshelfType.WANT_TO_READ)
+                showMessage("Komik disimpan ke daftar simpan")
+            }
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         scrimColor = Color(0xAA000000),
         drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = CardDark,
-                drawerContentColor = TextPrimary,
-                modifier = Modifier.width(290.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .safeDrawingPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 16.dp)
-                ) {
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Surface(
-                            color = MintPrimary,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "LITERATE",
-                                color = Color.Black,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 15.sp,
-                                letterSpacing = 1.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+            AppDrawerContent(
+                currentTab = currentTab,
+                currentSubScreen = currentSubScreen,
+                cacheSizeLabel = cacheSizeLabel,
+                onNavigate = navigateFromSidebar,
+                onLogoutClick = { showSidebarLogoutDialog = true },
+                onClearCache = {
+                    coroutineScope.launch {
+                        withContext(Dispatchers.IO) {
+                            LiterateCache.clearAll()
                         }
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME}",
-                            color = TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Surface(
-                        color = InputBg,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { navigateFromSidebar(NavigationTab.PROFIL, AppSubScreen.NONE) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val sidebarAvatarPath = NovelRepository.avatarImagePath
-                            val sidebarAvatarBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, sidebarAvatarPath) {
-                                value = if (sidebarAvatarPath.isNotBlank()) {
-                                    withContext(Dispatchers.IO) {
-                                        com.literate.novel.ui.components.decodeLocalImageDownsampled(sidebarAvatarPath, 160)
-                                    }
-                                } else null
-                            }.value
-                            val isGuestMode = !NovelRepository.isLoggedIn
-                            Surface(
-                                modifier = Modifier.size(42.dp),
-                                shape = CircleShape,
-                                color = if (isGuestMode) Color(0xFF2B2D31) else Color(NovelRepository.avatarColor),
-                                border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (isGuestMode) {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = "Guest",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    } else if (sidebarAvatarBitmap != null) {
-                                        androidx.compose.foundation.Image(
-                                            bitmap = sidebarAvatarBitmap,
-                                            contentDescription = "Foto Profil",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                    } else {
-                                        Text(
-                                            text = NovelRepository.avatarText,
-                                            color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
-                                            fontSize = if (NovelRepository.avatarText == "[ Foto ]") 9.sp else 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = if (isGuestMode) "Guest" else NovelRepository.userProfile.name,
-                                        color = TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                if (!isGuestMode) {
-                                    Text(
-                                        text = "UID: ${NovelRepository.userProfile.uid}",
-                                        color = TextMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    Text(
-                        text = "PENGATURAN AKUN",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-
-                    SidebarNavItem(
-                        label = "Pengaturan",
-                        icon = Icons.Default.Settings,
-                        isSelected = currentSubScreen == AppSubScreen.INFORMASI_AKUN,
-                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.INFORMASI_AKUN) }
-                    )
-                    SidebarNavItem(
-                        label = "Notifikasi",
-                        icon = Icons.Default.Notifications,
-                        isSelected = currentSubScreen == AppSubScreen.NOTIFIKASI,
-                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.NOTIFIKASI) }
-                    )
-                    SidebarNavItem(
-                        label = "Privasi",
-                        icon = Icons.Default.Lock,
-                        isSelected = currentSubScreen == AppSubScreen.PRIVASI,
-                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.PRIVASI) }
-                    )
-                    SidebarNavItem(
-                        label = "Bantuan & Tentang",
-                        icon = Icons.Default.Info,
-                        isSelected = currentSubScreen == AppSubScreen.BANTUAN,
-                        onClick = { navigateFromSidebar(currentTab, AppSubScreen.BANTUAN) }
-                    )
-                    if (NovelRepository.isLoggedIn) {
-                        SidebarNavItem(
-                            label = "Keluar Akun",
-                            icon = Icons.AutoMirrored.Filled.ExitToApp,
-                            isSelected = false,
-                            onClick = { showSidebarLogoutDialog = true }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-                    HorizontalDivider(color = DividerDark, thickness = 1.dp)
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    if (AppUpdater.availableUpdate != null) {
-                        AppUpdateCard()
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    Surface(
-                        color = InputBg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Cache Offline",
-                                    color = TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = cacheSizeLabel,
-                                    color = CyanAccent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Cover & katalog tersimpan otomatis di memori HP agar loading instan.",
-                                color = TextMuted,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        coroutineScope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                LiterateCache.clearAll()
-                                            }
-                                            cacheSizeLabel = "0 B"
-                                            drawerState.close()
-                                            showMessage("Cache berhasil dibersihkan!")
-                                        }
-                                    },
-                                color = ButtonDarkBg,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Bersihkan Cache",
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
+                        cacheSizeLabel = "0 B"
+                        drawerState.close()
+                        showMessage("Cache berhasil dibersihkan!")
                     }
                 }
-            }
+            )
         }
     ) {
         Scaffold(
@@ -694,21 +485,7 @@ fun LiterateApp(
                                     openReader(id, chapterNum)
                                 },
                                 onReviewClick = { novel -> ratingNovelTarget = novel },
-                                onBookmarkClick = { novel ->
-                                    when (novel.bookshelf) {
-                                        com.literate.novel.data.BookshelfType.READ -> {
-                                            showMessage("Bacaan tetap ditandai selesai & tersimpan")
-                                        }
-                                        com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
-                                            NovelRepository.updateBookshelf(novel.id, null, novel.chaptersList)
-                                            showMessage("Dihapus dari daftar simpan")
-                                        }
-                                        else -> {
-                                            NovelRepository.updateBookshelf(novel.id, com.literate.novel.data.BookshelfType.WANT_TO_READ)
-                                            showMessage("Disimpan ke daftar simpan")
-                                        }
-                                    }
-                                },
+                                onBookmarkClick = toggleNovelBookmark,
                                 onManageSavedClick = { showMessage("Daftar bacaan tersimpan") },
                                 onComicClick = { cid -> detailComicId = cid },
                                 onReadComicChapter = { cid, chNum, isPosition ->
@@ -747,12 +524,9 @@ fun LiterateApp(
                     }
                 }
 
-                val activeOverlayKey = when {
-                    detailNovelId != null -> "novel_${detailNovelId}"
-                    detailComicId != null -> "comic_${detailComicId}"
-                    currentSubScreen != AppSubScreen.NONE && currentSubScreen != AppSubScreen.GLOBAL_SEARCH -> "sub_${currentSubScreen.name}"
-                    else -> ""
-                }
+                val activeOverlayKey = overlayKey(
+                    detailNovelId, detailComicId, currentSubScreen
+                )
 
                 var globalSearchQuery by remember { mutableStateOf("") }
                 var globalSearchScope by remember { mutableStateOf("Semua") }
@@ -800,171 +574,49 @@ fun LiterateApp(
                     )
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
+                GlobalSearchOverlay(
                     visible = currentSubScreen == AppSubScreen.GLOBAL_SEARCH,
-                    enter = slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(180)),
-                    exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(160))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(BgDark)
-                            .clickable(
-                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                indication = null,
-                                onClick = {}
-                            )
-                    ) {
-                        GlobalSearchScreen(
-                            query = globalSearchQuery,
-                            onQueryChange = { globalSearchQuery = it },
-                            scopeFilter = globalSearchScope,
-                            onScopeFilterChange = { globalSearchScope = it },
-                            onBackClick = {
-                                globalSearchQuery = ""
-                                globalSearchScope = "Semua"
-                                currentSubScreen = AppSubScreen.NONE
-                            },
-                            onNovelClick = { id -> detailNovelId = id },
-                            onComicClick = { cid -> detailComicId = cid }
-                        )
-                    }
-                }
-
-                AnimatedContent(
-                    targetState = activeOverlayKey,
-                    modifier = Modifier.fillMaxSize(),
-                    transitionSpec = {
-                        val pushEasing = tween<androidx.compose.ui.unit.IntOffset>(260, easing = FastOutSlowInEasing)
-                        val fadeSpec = tween<Float>(200, easing = FastOutSlowInEasing)
-                        val transform = if (targetState.isNotEmpty() && initialState.isEmpty()) {
-                            (slideInHorizontally(pushEasing) { it } + fadeIn(fadeSpec))
-                                .togetherWith(fadeOut(tween(180)))
-                        } else if (targetState.isEmpty() && initialState.isNotEmpty()) {
-                            fadeIn(tween(180))
-                                .togetherWith(slideOutHorizontally(pushEasing) { it } + fadeOut(fadeSpec))
-                        } else {
-                            (slideInHorizontally(pushEasing) { it / 2 } + fadeIn(fadeSpec))
-                                .togetherWith(slideOutHorizontally(pushEasing) { -it / 3 } + fadeOut(tween(160)))
-                        }
-                        transform.using(null)
+                    query = globalSearchQuery,
+                    onQueryChange = { globalSearchQuery = it },
+                    scopeFilter = globalSearchScope,
+                    onScopeFilterChange = { globalSearchScope = it },
+                    onBackClick = {
+                        globalSearchQuery = ""
+                        globalSearchScope = "Semua"
+                        currentSubScreen = AppSubScreen.NONE
                     },
-                    label = "OverlayScreenTransition"
-                ) { viewKey ->
-                    when {
-                        viewKey.isEmpty() -> Unit
-                        viewKey == "sub_${AppSubScreen.INFORMASI_AKUN.name}" -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                InformasiAkunScreen(
-                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                                    onShowMessage = showMessage
-                                )
-                            }
+                    onNovelClick = { id -> detailNovelId = id },
+                    onComicClick = { cid -> detailComicId = cid }
+                )
+
+                AppOverlayContent(
+                    activeOverlayKey = activeOverlayKey,
+                    detailComicId = detailComicId,
+                    showMessage = showMessage,
+                    onCloseSubScreen = { currentSubScreen = AppSubScreen.NONE },
+                    onNovelClick = { id -> detailNovelId = id },
+                    onCloseNovel = { detailNovelId = null },
+                    onReadNovelChapter = { id, chapterNum ->
+                        if (currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
+                            currentSubScreen = AppSubScreen.NONE
+                            globalSearchQuery = ""
+                            globalSearchScope = "Semua"
                         }
-                        viewKey == "sub_${AppSubScreen.EDIT_PROFIL.name}" -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                EditProfilScreen(
-                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                                    onShowMessage = showMessage
-                                )
-                            }
+                        openReader(id, chapterNum)
+                    },
+                    onRateNow = { novel -> ratingNovelTarget = novel },
+                    onBookmarkNovel = toggleNovelBookmark,
+                    onCloseComic = { detailComicId = null },
+                    onReadComicChapter = { cid, chNum ->
+                        if (currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
+                            currentSubScreen = AppSubScreen.NONE
+                            globalSearchQuery = ""
+                            globalSearchScope = "Semua"
                         }
-                        viewKey == "sub_${AppSubScreen.NOTIFIKASI.name}" -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                NotifikasiScreen(
-                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                                    onShowMessage = showMessage
-                                )
-                            }
-                        }
-                        viewKey == "sub_${AppSubScreen.PRIVASI.name}" -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                PrivasiScreen(
-                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                                    onShowMessage = showMessage
-                                )
-                            }
-                        }
-                        viewKey == "sub_${AppSubScreen.BANTUAN.name}" -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                BantuanScreen(
-                                    onBackClick = { currentSubScreen = AppSubScreen.NONE },
-                                    onShowMessage = showMessage
-                                )
-                            }
-                        }
-                        viewKey.startsWith("novel_") -> {
-                            // Id from the view key, not current state:
-                            // during the AnimatedContent transition the
-                            // outgoing composition must keep rendering
-                            // its own novel, not the incoming one.
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                DetailNovelScreen(
-                                    novelId = viewKey.removePrefix("novel_"),
-                                    onBackClick = { detailNovelId = null },
-                                    onNovelClick = { id -> detailNovelId = id },
-                                    onReadChapter = { id, chapterNum ->
-                                        if (currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
-                                            currentSubScreen = AppSubScreen.NONE
-                                            globalSearchQuery = ""
-                                            globalSearchScope = "Semua"
-                                        }
-                                        openReader(id, chapterNum)
-                                    },
-                                    onRateNowClick = { novel -> ratingNovelTarget = novel },
-                                    onBookmarkClick = { novel ->
-                                    when (novel.bookshelf) {
-                                        com.literate.novel.data.BookshelfType.READ -> {
-                                            showMessage("Bacaan tetap ditandai selesai & tersimpan")
-                                        }
-                                        com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
-                                            NovelRepository.updateBookshelf(novel.id, null, novel.chaptersList)
-                                            showMessage("Dihapus dari daftar simpan")
-                                        }
-                                        else -> {
-                                            NovelRepository.updateBookshelf(novel.id, com.literate.novel.data.BookshelfType.WANT_TO_READ)
-                                            showMessage("Disimpan ke daftar simpan")
-                                        }
-                                    }
-                                },
-                                    onShowMessage = showMessage
-                                )
-                            }
-                        }
-                        viewKey.startsWith("comic_") && detailComicId != null -> {
-                            Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                                ComicDetailScreen(
-                                    comicId = detailComicId!!,
-                                    onBackClick = { detailComicId = null },
-                                    onReadChapter = { cid, chNum ->
-                                        if (currentSubScreen == AppSubScreen.GLOBAL_SEARCH) {
-                                            currentSubScreen = AppSubScreen.NONE
-                                            globalSearchQuery = ""
-                                            globalSearchScope = "Semua"
-                                        }
-                                        openComicReader(cid, chNum, false)
-                                    },
-                                    onBookmarkClick = { comic ->
-                                        when (ComicRepository.getComicBookshelf(comic.id)) {
-                                            com.literate.novel.data.BookshelfType.READ -> {
-                                                showMessage("Komik tetap ditandai selesai & tersimpan")
-                                            }
-                                            com.literate.novel.data.BookshelfType.WANT_TO_READ -> {
-                                                ComicRepository.updateComicBookshelf(comic, null)
-                                                showMessage("Komik dihapus dari daftar simpan")
-                                            }
-                                            else -> {
-                                                ComicRepository.updateComicBookshelf(comic, com.literate.novel.data.BookshelfType.WANT_TO_READ)
-                                                showMessage("Komik disimpan ke daftar simpan")
-                                            }
-                                        }
-                                    },
-                                    onShowMessage = showMessage
-                                )
-                            }
-                        }
-                    }
-                }
+                        openComicReader(cid, chNum, false)
+                    },
+                    onBookmarkComic = toggleComicBookmark
+                )
             }
         }
     }
@@ -1019,38 +671,3 @@ fun LiterateApp(
     }
 }
 
-@Composable
-private fun SidebarNavItem(
-    label: String,
-    icon: ImageVector,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .clickable(onClick = onClick),
-        color = if (isSelected) InputBg else Color.Transparent,
-        shape = RoundedCornerShape(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (isSelected) MintPrimary else TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = label,
-                color = if (isSelected) MintPrimary else TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-            )
-        }
-    }
-}

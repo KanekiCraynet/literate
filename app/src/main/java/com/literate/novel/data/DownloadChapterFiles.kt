@@ -9,7 +9,7 @@ import java.io.File
  * DownloadManager (1,302 LOC); stateless, same file names and
  * validation rules as before.
  */
-internal object DownloadChapterFiles {
+internal class DownloadChapterFiles {
 
     private val tempChapterDirRegex = Regex("""^(.+)\.(old|tmp)-(\d+)$""")
 

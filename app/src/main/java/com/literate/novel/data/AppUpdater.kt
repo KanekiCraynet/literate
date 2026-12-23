@@ -33,8 +33,9 @@ data class UpdateInfo(
 )
 
 object AppUpdater {
-    // Fork releases, not upstream: see UpdatePolicy.
-    private const val LATEST_RELEASE_API = UpdatePolicy.LATEST_RELEASE_API
+    // Fork releases, not upstream: see updatePolicy.
+    private val updatePolicy = UpdatePolicy()
+    private val apkAssetSelector = ApkAssetSelector()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadJob: Job? = null
@@ -78,7 +79,7 @@ object AppUpdater {
 
         checkJob = scope.launch {
             try {
-                val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                val conn = (URL(updatePolicy.LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000
                     readTimeout = 10_000
@@ -102,8 +103,8 @@ object AppUpdater {
                 }
 
                 val tagName = json.optString("tag_name", "").trim()
-                val cleanRemoteVersion = UpdatePolicy.cleanVersion(tagName)
-                if (cleanRemoteVersion.isBlank() || !UpdatePolicy.isNewerVersion(cleanRemoteVersion, currentVersion)) {
+                val cleanRemoteVersion = updatePolicy.cleanVersion(tagName)
+                if (cleanRemoteVersion.isBlank() || !updatePolicy.isNewerVersion(cleanRemoteVersion, currentVersion)) {
                     File(appContext.cacheDir, "updates").listFiles()?.forEach { it.delete() }
                     withContext(Dispatchers.Main) {
                         availableUpdate = null
@@ -126,7 +127,7 @@ object AppUpdater {
                         val name = asset.optString("name", "")
                         if (name.isNotBlank()) byName[name] = asset
                     }
-                    val selectedName = ApkAssetSelector.selectApkAssetName(
+                    val selectedName = apkAssetSelector.selectApkAssetName(
                         byName.keys.toList(),
                         android.os.Build.SUPPORTED_ABIS.toList()
                     )
@@ -375,7 +376,7 @@ object AppUpdater {
         return try {
             @Suppress("DEPRECATION")
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            UpdatePolicy.cleanVersion(info.versionName ?: "1.0.2")
+            updatePolicy.cleanVersion(info.versionName ?: "1.0.2")
         } catch (_: Exception) {
             "1.0.2"
         }

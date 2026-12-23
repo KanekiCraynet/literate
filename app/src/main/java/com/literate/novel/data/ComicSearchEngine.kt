@@ -1,0 +1,170 @@
+package com.literate.novel.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Ranked comic search across providers, extracted from
+ * ComicRepository. Stateless apart from the register callback
+ * that publishes results into the repository lookup; provider
+ * fan-out, timeouts, age-gate filtering of adult sources, and
+ * ranking are unchanged. Owned by ComicRepository.
+ */
+internal class ComicSearchEngine(
+    private val registerComics: (List<ComicItem>) -> Unit
+) {
+
+    suspend fun searchComicsRanked(
+        query: String,
+        typeFilter: ComicType? = null
+    ): List<ComicItem> = withContext(Dispatchers.Default) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return@withContext emptyList()
+
+        var variants = SearchAliasHelper.getCuratedAliases(trimmed)
+        val primaryQuery = variants.firstOrNull() ?: trimmed
+
+        var rawAll = coroutineScope {
+            val isUmineko = primaryQuery.contains("umineko", ignoreCase = true) ||
+                trimmed.contains("umineko", ignoreCase = true)
+            val tasks = when {
+                isUmineko -> listOf(
+                    async { withTimeoutOrNull(2500L) { ShinigamiApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(2500L) { KomikIndoApi.searchComics("Umineko", typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(2500L) { BacaKomikApi.searchComics("Umineko", typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(2000L) { WurmzApi.searchComics("Umineko", typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(2000L) { MangaDexApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() }
+                )
+                typeFilter == ComicType.WEBTOON -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() }
+                )
+                typeFilter == ComicType.MANHWA -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1600L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() }
+                )
+                typeFilter == ComicType.MANGA -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
+                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
+                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
+                )
+                else -> listOf(
+                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { WurmzApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KomikIndoApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { BacaKomikApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
+                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
+                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
+                )
+            }
+            tasks.awaitAll().flatten()
+        }
+
+        if (rawAll.isEmpty()) {
+            variants = withTimeoutOrNull(1000L) { SearchAliasHelper.resolveComicAliases(trimmed) } ?: variants
+            val altQuery = variants.getOrNull(1)
+            val extra = coroutineScope {
+                val tasks = buildList {
+                    if (altQuery != null) {
+                        add(async { withTimeoutOrNull(1200L) { WurmzApi.searchComics(altQuery, typeFilter) }.orEmpty() })
+                        add(async { withTimeoutOrNull(1200L) { KomikIndoApi.searchComics(altQuery, typeFilter) }.orEmpty() })
+                        add(async { withTimeoutOrNull(1200L) { BacaKomikApi.searchComics(altQuery, typeFilter) }.orEmpty() })
+                    }
+                }
+                tasks.awaitAll().flatten()
+            }
+            rawAll = rawAll + extra
+        }
+
+        val sortedResult = rankResults(rawAll, variants, trimmed)
+            ?: return@withContext emptyList()
+        withContext(Dispatchers.Main) {
+            registerComics(sortedResult)
+        }
+        return@withContext sortedResult
+    }
+
+    /**
+     * Pure ranking of fetched rows: dedupe by id, score against
+     * the alias variants (below 60 drops out), group by canonical
+     * title keeping the best source, then cap. Null when nothing
+     * scored, so the caller can skip registering an empty result
+     * exactly as before. Umineko keeps episode order, cap 12;
+     * everything else caps at 5.
+     */
+    internal fun rankResults(
+        rawAll: List<ComicItem>,
+        variants: List<String>,
+        trimmed: String
+    ): List<ComicItem>? {
+        val seenIds = HashSet<String>()
+        val dedupedById = rawAll.filter { seenIds.add(it.id) }
+
+        fun sourcePriority(id: String): Int =
+            com.literate.novel.data.source.ComicSourceRegistry.priorityFor(id)
+
+        val scored = dedupedById.mapNotNull { item ->
+            val baseScore = SearchAliasHelper.scoreTitleMatch(item.title, variants)
+            if (baseScore < 60) return@mapNotNull null
+            val chapterWeight = item.estimatedChapters.coerceAtMost(2000)
+            val bonus = sourcePriority(item.id)
+            item to (baseScore + chapterWeight * 2 + bonus)
+        }
+
+        if (scored.isEmpty()) return null
+
+        val grouped = LinkedHashMap<String, MutableList<Pair<ComicItem, Int>>>()
+        for (pair in scored) {
+            val key = SearchAliasHelper.canonicalGroupKey(pair.first.title)
+            if (key.isNotBlank()) {
+                grouped.getOrPut(key) { ArrayList() }.add(pair)
+            }
+        }
+
+        val uniqueBest = grouped.values.map { group ->
+            val bestScore = group.maxOf { it.second }
+            val bestItem = group.maxWith(
+                compareBy<Pair<ComicItem, Int>> { it.first.estimatedChapters }
+                    .thenBy { sourcePriority(it.first.id) }
+                    .thenBy { it.second }
+            ).first
+            bestItem to bestScore
+        }.sortedWith(
+            compareByDescending<Pair<ComicItem, Int>> { it.second }
+                .thenByDescending { it.first.estimatedChapters }
+        ).map { it.first }
+
+        val isUminekoQuery = trimmed.contains("umineko", ignoreCase = true)
+        val sortedResult = if (isUminekoQuery) {
+            uniqueBest
+                .sortedWith(
+                    compareBy<ComicItem> {
+                        Regex("""episode\s*(\d+)""", RegexOption.IGNORE_CASE)
+                            .find(it.title)?.groupValues?.get(1)?.toIntOrNull() ?: 99
+                    }.thenBy { it.title }
+                )
+                .take(12)
+        } else {
+            uniqueBest.take(5)
+        }
+        return sortedResult
+    }
+}

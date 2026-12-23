@@ -14,7 +14,7 @@ package com.literate.novel.data
  * release ships only split APKs for other architectures, offering no
  * update is safer than downloading an APK the device cannot install.
  */
-object ApkAssetSelector {
+class ApkAssetSelector {
 
     /** ABI suffixes a split asset name can carry. */
     private val KNOWN_ABI_SUFFIXES = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")

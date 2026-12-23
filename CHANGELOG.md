@@ -53,6 +53,15 @@ authoritative detail.
   collaborators cannot be new singletons.
   Coverage gate ratcheted to 25% line / 19% branch (measured
   30.19% / 23.99%, 551 tests).
+- Internal refactor, no behaviour change: `ComicRepository`
+  split into `ComicSearchEngine`, `ComicCloudProgressMerger`,
+  `ComicCatalogRules`, `ComicCatalogFetcher`, and
+  `ComicChapterEnrichment`; `MainActivity` drawer and overlays
+  moved to `AppDrawerContent`/`AppOverlayContent`. Ten
+  stateless singleton utils became plain classes owned by
+  their callers, so the exact singleton budget ratcheted
+  64 -> 54. Age-gate, source chapter-number progress keys,
+  and paywall behavior are unchanged.
 
 ## [1.3.27] - 2026-12-23
 

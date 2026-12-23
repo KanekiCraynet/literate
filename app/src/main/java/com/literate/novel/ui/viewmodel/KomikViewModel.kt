@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.literate.novel.data.AgeGate
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.CATALOG_PAGE_SIZE
 import com.literate.novel.data.CatalogWindow
 import com.literate.novel.data.ComicType
 import kotlinx.coroutines.Job
@@ -46,7 +47,7 @@ data class KomikUiState(
     val showFilters: Boolean = false,
     val isActionLoading: Boolean = false,
     val isRefreshing: Boolean = false,
-    val visibleLimit: Int = CatalogWindow.PAGE_SIZE,
+    val visibleLimit: Int = CATALOG_PAGE_SIZE,
     val catalog: KomikCatalogSnapshot = KomikCatalogSnapshot()
 )
 
@@ -80,6 +81,7 @@ class KomikViewModel(
         AgeGate.gateVersion
     }
 ) : ViewModel() {
+    private val catalogWindow = CatalogWindow()
 
     private val _uiState = MutableStateFlow(KomikUiState())
     val uiState: StateFlow<KomikUiState> = _uiState.asStateFlow()
@@ -110,7 +112,7 @@ class KomikViewModel(
                     initial = false
                 } else {
                     _uiState.update {
-                        it.copy(visibleLimit = CatalogWindow.PAGE_SIZE)
+                        it.copy(visibleLimit = CATALOG_PAGE_SIZE)
                     }
                     scheduleLoad()
                 }
@@ -119,7 +121,7 @@ class KomikViewModel(
     }
 
     fun onSearchQueryChange(query: String) {
-        _uiState.update { it.copy(searchQuery = query, visibleLimit = CatalogWindow.PAGE_SIZE) }
+        _uiState.update { it.copy(searchQuery = query, visibleLimit = CATALOG_PAGE_SIZE) }
         scheduleLoad()
     }
 
@@ -137,19 +139,19 @@ class KomikViewModel(
     // keyed LaunchedEffect did not restart for an unchanged value.
     fun onTypeSelected(type: ComicType?) {
         if (_uiState.value.selectedType == type) return
-        _uiState.update { it.copy(selectedType = type, visibleLimit = CatalogWindow.PAGE_SIZE) }
+        _uiState.update { it.copy(selectedType = type, visibleLimit = CATALOG_PAGE_SIZE) }
         scheduleLoad()
     }
 
     fun onStatusSelected(status: String) {
         if (_uiState.value.selectedStatus == status) return
-        _uiState.update { it.copy(selectedStatus = status, visibleLimit = CatalogWindow.PAGE_SIZE) }
+        _uiState.update { it.copy(selectedStatus = status, visibleLimit = CATALOG_PAGE_SIZE) }
         scheduleLoad()
     }
 
     fun onGenreSelected(genre: String) {
         if (_uiState.value.selectedGenre == genre) return
-        _uiState.update { it.copy(selectedGenre = genre, visibleLimit = CatalogWindow.PAGE_SIZE) }
+        _uiState.update { it.copy(selectedGenre = genre, visibleLimit = CATALOG_PAGE_SIZE) }
         scheduleLoad()
     }
 
@@ -162,7 +164,7 @@ class KomikViewModel(
             state.selectedGenre == "Semua"
         ) return
         _uiState.update {
-            it.copy(selectedStatus = "Semua", selectedGenre = "Semua", visibleLimit = CatalogWindow.PAGE_SIZE)
+            it.copy(selectedStatus = "Semua", selectedGenre = "Semua", visibleLimit = CATALOG_PAGE_SIZE)
         }
         scheduleLoad()
     }
@@ -174,7 +176,7 @@ class KomikViewModel(
         loadJob?.cancel()
         val state = _uiState.value
         refreshJob = viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true, visibleLimit = CatalogWindow.PAGE_SIZE) }
+            _uiState.update { it.copy(isRefreshing = true, visibleLimit = CATALOG_PAGE_SIZE) }
             try {
                 loadCatalog(
                     state.selectedType,
@@ -204,9 +206,9 @@ class KomikViewModel(
         // fetch a remote page once the window reaches the end
         // of what is loaded.
         _uiState.update {
-            it.copy(visibleLimit = CatalogWindow.next(it.visibleLimit, it.catalog.comics.size))
+            it.copy(visibleLimit = catalogWindow.next(it.visibleLimit, it.catalog.comics.size))
         }
-        if (!CatalogWindow.needsFetch(
+        if (!catalogWindow.needsFetch(
                 state.visibleLimit, state.catalog.comics.size
             )
         ) return

@@ -11,6 +11,8 @@ import com.literate.novel.core.AppLog
 
 object NovelRepository {
 
+    private val chapterNumberMigration = ChapterNumberMigration()
+
     var novels by mutableStateOf(
         bundledInitialNovels
     )
@@ -174,17 +176,17 @@ object NovelRepository {
      * [ChapterNumberMigration] for mapping and limits.
      */
     private fun migrateToSourceNumbers(novelId: String, detail: Novel) {
-        if (!ChapterNumberMigration.needsMigration(novelId)) return
+        if (!chapterNumberMigration.needsMigration(novelId)) return
         if (!detail.chapterListComplete) return
         // An empty list must not burn the one-time marker.
         if (detail.chaptersList.isEmpty()) return
         val migrated = GuestStorage.loadSourceNumberMigrated()
         if (novelId in migrated) return
-        val mapping = ChapterNumberMigration.mappingFor(detail)
+        val mapping = chapterNumberMigration.mappingFor(detail)
         if (mapping.isNotEmpty()) {
             DownloadManager.migrateNovelDownloads(novelId, mapping)
         }
-        val updated = ChapterNumberMigration.migrateProgress(
+        val updated = chapterNumberMigration.migrateProgress(
             savedProgress[novelId], detail
         )
         if (updated != null) {

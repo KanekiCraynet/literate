@@ -8,17 +8,17 @@ package com.literate.novel.data
  * and a remote page is fetched only once the window reaches
  * the end of the loaded rows.
  */
-object CatalogWindow {
-    const val PAGE_SIZE = 30
+internal const val CATALOG_PAGE_SIZE = 30
 
+class CatalogWindow {
     /**
      * Next window after one tap. Anchored to the loaded count
-     * so a tap never reveals more than [PAGE_SIZE] new rows,
+     * so a tap never reveals more than [CATALOG_PAGE_SIZE] new rows,
      * even when the previous window overshot the loaded rows
      * and a remote page lands in between.
      */
     fun next(current: Int, loadedCount: Int): Int =
-        minOf(current, loadedCount) + PAGE_SIZE
+        minOf(current, loadedCount) + CATALOG_PAGE_SIZE
 
     fun hasMore(visibleLimit: Int, loadedCount: Int, hasRemoteMore: Boolean): Boolean =
         visibleLimit < loadedCount || hasRemoteMore
