@@ -63,7 +63,7 @@ Novel sources: `SyosetsuApi`, `KakuyomuApi`, `IndoWebNovelApi`,
 `EnglishNovelProviders` (NovelVibes, LightNovelsAI,
 LightNovelsTranslations), `ScribdApi`, `FlipHtml5Api`. Comic
 sources: `KeiyoushiComicApi`, `KomikIndoApi`, `BacaKomikApi`,
-`MangaDexApi`, `MangaPillApi`, `WebtoonsIdApi`, `WeebCentralApi`,
+`MangaPillApi`, `WebtoonsIdApi`, `WeebCentralApi`,
 `WurmzApi`, `ShinigamiApi`, `MangaSusukuApi`, `KiryuuApi`,
 `IkiruApi`, `NHentaiApi`. Media/lyrics: `MusicCatalogApi`,
 `LyricsApi`. Each client scrapes its source over HTTPS and returns

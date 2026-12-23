@@ -43,20 +43,6 @@ internal class ComicChapterEnrichment(
                     } else null
                 }
             }
-            val md = async {
-                if (base.id.startsWith("md_")) null else {
-                    val matches = aliases.flatMap { q ->
-                        withTimeoutOrNull(2500L) {
-                            MangaDexApi.searchComics(q, typeFilter = null, page = 1)
-                        }.orEmpty()
-                    }
-                    val best = resolver.pickChapterSourceMatch(base.title, aliases, matches, base.type)
-                    if (best != null) {
-                        withTimeoutOrNull(3000L) { MangaDexApi.fetchComicDetail(best) }
-                            ?.let { it.copy(chapters = resolver.sanitizeChapters(it.chapters)) }
-                    } else null
-                }
-            }
             val wz = async {
                 if (base.id.startsWith("wz_")) null else {
                     val matches = aliases.flatMap { q ->
@@ -91,7 +77,7 @@ internal class ComicChapterEnrichment(
                     } else null
                 }
             }
-            listOfNotNull(sg.await(), md.await(), wz.await(), umineko.await())
+            listOfNotNull(sg.await(), wz.await(), umineko.await())
         }
         val bestCandidate = pickBestCandidate(loaded, candidates)
         if (bestCandidate != null) {

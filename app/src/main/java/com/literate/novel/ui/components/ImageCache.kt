@@ -57,7 +57,6 @@ object ImageCache {
                 var found = fetchAniListCover(cleanTitle)
                     .ifBlank { fetchMangaUpdatesCover(cleanTitle) }
                     .ifBlank { fetchKitsuCover(cleanTitle) }
-                    .ifBlank { fetchMangaDexCover(cleanTitle) }
                     .ifBlank { fetchGoogleBooksCover(cleanTitle) }
 
                 // No title translation fallback: VoxNexus is
@@ -172,44 +171,6 @@ object ImageCache {
                     ?.optJSONObject("coverImage")
                     ?.optString("large", "")
                     ?.takeIf { it.startsWith("http") } ?: ""
-            } else ""
-        } catch (e: Exception) {
-            AppLog.swallowed("CommonComponents", e)
-            ""
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    private fun fetchMangaDexCover(title: String): String {
-        val encoded = URLEncoder.encode(title, "UTF-8")
-        val url = "https://api.mangadex.org/manga?title=$encoded&limit=1&includes[]=cover_art"
-        // Fixed host; routed through the safe connection so redirects are
-        // re-validated per hop instead of followed blindly.
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 5000
-            c.readTimeout = 5000
-            c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", "LiterateReader/1.0")
-        } ?: return ""
-        return try {
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.use { it.readCappedText() }
-                val data = JSONObject(text).optJSONArray("data")?.optJSONObject(0) ?: return ""
-                val mangaId = data.optString("id", "")
-                val rels = data.optJSONArray("relationships") ?: return ""
-                var fileName = ""
-                for (i in 0 until rels.length()) {
-                    val r = rels.optJSONObject(i) ?: continue
-                    if (r.optString("type") == "cover_art") {
-                        fileName = r.optJSONObject("attributes")?.optString("fileName", "") ?: ""
-                        if (fileName.isNotBlank()) break
-                    }
-                }
-                if (mangaId.isNotBlank() && fileName.isNotBlank()) {
-                    "https://uploads.mangadex.org/covers/$mangaId/$fileName.512.jpg"
-                } else ""
             } else ""
         } catch (e: Exception) {
             AppLog.swallowed("CommonComponents", e)
