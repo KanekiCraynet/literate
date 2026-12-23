@@ -267,6 +267,7 @@ if (uiState.showChapterListDialog) {
                 OutlinedTextField(
                     value = chapterQuery,
                     onValueChange = viewModel::onChapterQueryChange,
+                    label = { Text("Cari chapter", fontSize = 12.sp) },
                     placeholder = {
                         Text(
                             text = "Cari nomor/judul chapter...",
@@ -392,6 +393,7 @@ if (uiState.showWordReplaceDialog) {
                 OutlinedTextField(
                     value = fromWord,
                     onValueChange = viewModel::onWordFromChange,
+                    label = { Text("Kata asli", fontSize = 12.sp) },
                     placeholder = { Text("Kata asli", color = TextMuted, fontSize = 12.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -409,6 +411,7 @@ if (uiState.showWordReplaceDialog) {
                 OutlinedTextField(
                     value = toWord,
                     onValueChange = viewModel::onWordToChange,
+                    label = { Text("Ganti menjadi", fontSize = 12.sp) },
                     placeholder = { Text("Ganti menjadi", color = TextMuted, fontSize = 12.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
