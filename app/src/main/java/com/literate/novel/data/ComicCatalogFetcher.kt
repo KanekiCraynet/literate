@@ -35,8 +35,8 @@ internal class ComicCatalogFetcher(
         isCurrent: () -> Boolean
     ): Result? {
         // Adult sources run beside the fast ones and merge in
-        // when they land: awaiting MangaSusuku (15s cap) and
-        // nhentai (6s) before publishing anything kept the whole
+        // when they land: awaiting MangaSusuku (6s cap) and
+        // nhentai (4s) before publishing anything kept the whole
         // catalog spinner up for the slowest source.
         var adultDeferred: kotlinx.coroutines.Deferred<List<ComicItem>>? = null
         val fetched = if (typeFilter == ComicType.WEBTOON) {
