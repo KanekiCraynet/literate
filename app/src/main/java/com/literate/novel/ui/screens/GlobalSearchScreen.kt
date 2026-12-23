@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,29 +17,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.literate.novel.data.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-
-private object GlobalSearchMemoryCache {
-    private const val MAX_ENTRIES = 40
-    val novels = object : LinkedHashMap<String, List<Novel>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Novel>>?): Boolean = size > MAX_ENTRIES
-    }
-    val comics = object : LinkedHashMap<String, List<ComicItem>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ComicItem>>?): Boolean = size > MAX_ENTRIES
-    }
-}
+import com.literate.novel.ui.viewmodel.GlobalSearchViewModel
 
 @Composable
 fun GlobalSearchScreen(
@@ -54,113 +43,14 @@ fun GlobalSearchScreen(
 ) {
     BackHandler(onBack = onBackClick)
 
-    var isSearching by remember { mutableStateOf(false) }
-    var novelResults by remember { mutableStateOf<List<Novel>>(emptyList()) }
-    var comicResults by remember { mutableStateOf<List<ComicItem>>(emptyList()) }
+    val viewModel: GlobalSearchViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isSearching = uiState.isSearching
+    val novelResults = uiState.novelResults
+    val comicResults = uiState.comicResults
 
     LaunchedEffect(query, scopeFilter) {
-        val q = query.trim()
-        if (q.length < 2) {
-            novelResults = emptyList()
-            comicResults = emptyList()
-            isSearching = false
-            return@LaunchedEffect
-        }
-
-        val includeNovels = scopeFilter == "Semua" || scopeFilter == "Novel"
-        val includeComics = scopeFilter == "Semua" || scopeFilter == "Komik"
-        val aliases = SearchAliasHelper.getCuratedAliases(q)
-        val remoteQuery = aliases.firstOrNull() ?: q
-        val cacheKey = SearchAliasHelper.normalize(remoteQuery)
-
-        val cachedNovels = if (includeNovels) GlobalSearchMemoryCache.novels[cacheKey] else emptyList()
-        val cachedComics = if (includeComics) GlobalSearchMemoryCache.comics[cacheKey] else emptyList()
-
-        val instantLocalNovels = if (includeNovels) {
-            withContext(Dispatchers.Default) {
-                val pool = (NovelRepository.novels + NovelRepository.remoteNovels).distinctBy { it.id }
-                val seenTitles = HashSet<String>()
-                pool.mapNotNull { n ->
-                    val s = maxOf(
-                        SearchAliasHelper.scoreTitleMatch(n.title, aliases),
-                        if (aliases.any { a -> n.author.contains(a, ignoreCase = true) }) 120 else 0
-                    )
-                    if (s >= 60) n to s else null
-                }
-                    .sortedByDescending { it.second }
-                    .map { it.first }
-                    .filter { seenTitles.add(SearchAliasHelper.normalize(it.title)) }
-                    .take(8)
-            }
-        } else emptyList()
-
-        if (cachedNovels != null) {
-            novelResults = cachedNovels
-        } else {
-            novelResults = instantLocalNovels
-        }
-        if (cachedComics != null) {
-            comicResults = cachedComics
-        } else if (!includeComics) {
-            comicResults = emptyList()
-        }
-
-        if (cachedNovels != null && cachedComics != null) {
-            isSearching = false
-            return@LaunchedEffect
-        }
-
-        delay(80)
-        isSearching = true
-        try {
-            coroutineScope {
-                if (includeNovels && cachedNovels == null) {
-                    launch {
-                        withTimeoutOrNull(5500L) {
-                            NovelRepository.loadRemoteNovels(
-                                search = remoteQuery,
-                                genre = "Semua",
-                                status = "Semua",
-                                reset = true
-                            )
-                        }
-                        val merged = withContext(Dispatchers.Default) {
-                            val seen = HashSet<String>()
-                            val seenIds = HashSet<String>()
-                            (instantLocalNovels + NovelRepository.remoteNovels)
-                                .asSequence()
-                                .map { n -> n to SearchAliasHelper.scoreTitleMatch(n.title, aliases) }
-                                .filter { it.second >= 60 }
-                                .sortedWith(
-                                    compareByDescending<Pair<com.literate.novel.data.Novel, Int>> { it.second }
-                                        .thenByDescending { it.first.chapters }
-                                )
-                                .map { it.first }
-                                .filter {
-                                    val k = SearchAliasHelper.canonicalGroupKey(it.title).ifBlank { SearchAliasHelper.normalize(it.title) }
-                                    k.isNotBlank() && seenIds.add(it.id) && seen.add(k)
-                                }
-                                .take(8)
-                                .toList()
-                        }
-                        GlobalSearchMemoryCache.novels[cacheKey] = merged
-                        novelResults = merged
-                    }
-                }
-                if (includeComics && cachedComics == null) {
-                    launch {
-                        val limit = if (remoteQuery.contains("umineko", ignoreCase = true)) 12 else 6
-                        val comics = withTimeoutOrNull(3200L) {
-                            ComicRepository.searchComicsRanked(remoteQuery, typeFilter = null).take(limit)
-                        }.orEmpty().distinctBy { it.id }
-                        GlobalSearchMemoryCache.comics[cacheKey] = comics
-                        comicResults = comics
-                    }
-                }
-            }
-        } finally {
-            isSearching = false
-        }
+        viewModel.onSearchInputChanged(query, scopeFilter)
     }
 
     Column(
@@ -233,7 +123,13 @@ fun GlobalSearchScreen(
             listOf("Semua", "Novel", "Komik").forEach { tab ->
                 val selected = scopeFilter == tab
                 Surface(
-                    modifier = Modifier.clickable { onScopeFilterChange(tab) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Tab
+                            this.selected = scopeFilter == tab
+                        }
+                        .clickable { onScopeFilterChange(tab) },
                     color = if (selected) MintPrimary else CardDark,
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -242,7 +138,7 @@ fun GlobalSearchScreen(
                         color = if (selected) Color.Black else TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
             }
@@ -363,6 +259,7 @@ private fun GlobalSearchCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clickable(onClick = onClick),
         color = CardDark,
         shape = RoundedCornerShape(8.dp)

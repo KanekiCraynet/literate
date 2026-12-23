@@ -16,33 +16,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.data.CatalogWindow
 import com.literate.novel.data.Novel
-import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.theme.*
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.literate.novel.ui.viewmodel.JelajahViewModel
 
 @Composable
 fun JelajahScreen(
     initialGenre: String = "Semua",
     onNovelClick: (String) -> Unit = {}
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var debouncedQuery by remember { mutableStateOf("") }
-    var selectedGenre by remember(initialGenre) { mutableStateOf(initialGenre) }
-    var selectedStatus by remember { mutableStateOf("Semua") }
-    var showFilters by remember { mutableStateOf(initialGenre != "Semua") }
-    var isActionLoading by remember { mutableStateOf(false) }
-    var visibleLimit by remember { mutableStateOf(CatalogWindow.PAGE_SIZE) }
+    val viewModel: JelajahViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery = uiState.searchQuery
+    val selectedGenre = uiState.selectedGenre
+    val selectedStatus = uiState.selectedStatus
+    val showFilters = uiState.showFilters
+    val isActionLoading = uiState.isActionLoading
+    val visibleLimit = uiState.visibleLimit
+    val combinedNovels = uiState.combinedNovels
     val listState = remember { androidx.compose.foundation.lazy.LazyListState() }
-    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(initialGenre) { viewModel.onInitialGenre(initialGenre) }
 
     val statusOptions = listOf("Semua", "Ongoing", "Completed")
     val genreOptions = listOf(
@@ -55,68 +63,6 @@ fun JelajahScreen(
         "Slice of Life", "Sports", "Supernatural", "System",
         "Thriller", "Tragedy", "Wuxia", "Xianxia", "Xuanhuan"
     )
-
-    LaunchedEffect(searchQuery, selectedGenre, selectedStatus) {
-        visibleLimit = CatalogWindow.PAGE_SIZE
-        val q = searchQuery.trim()
-        if (q.length == 1) return@LaunchedEffect
-        if (q.isNotBlank()) delay(180) else delay(100)
-        debouncedQuery = q
-        isActionLoading = true
-        try {
-            NovelRepository.loadRemoteNovels(
-                search = q,
-                genre = selectedGenre,
-                status = selectedStatus,
-                reset = true
-            )
-        } finally {
-            isActionLoading = false
-        }
-    }
-
-    val aliases = remember(debouncedQuery) {
-        com.literate.novel.data.SearchAliasHelper.getCuratedAliases(debouncedQuery)
-    }
-    val filteredLocal = remember(debouncedQuery, selectedGenre, selectedStatus, NovelRepository.novels.size) {
-        NovelRepository.novels.filter { novel ->
-            val matchesQuery = debouncedQuery.isBlank() ||
-                aliases.any { q ->
-                    novel.title.contains(q, ignoreCase = true) ||
-                        novel.author.contains(q, ignoreCase = true)
-                }
-            val matchesGenre = selectedGenre == "Semua" ||
-                novel.genres.any { it.equals(selectedGenre, ignoreCase = true) } ||
-                novel.genres.isEmpty() || novel.genres == listOf("Novel")
-            val matchesStatus = selectedStatus == "Semua" ||
-                novel.status.equals(selectedStatus, ignoreCase = true) ||
-                novel.status.equals("Unknown", ignoreCase = true)
-            matchesQuery && matchesGenre && matchesStatus
-        }
-    }
-
-    val combinedNovels = remember(filteredLocal, NovelRepository.remoteNovels, debouncedQuery) {
-        val seen = HashSet<String>()
-        val merged = buildList {
-            for (n in filteredLocal) {
-                val key = com.literate.novel.data.SearchAliasHelper.normalize(n.title)
-                if (key.isNotBlank() && seen.add(key)) add(n)
-            }
-            for (n in NovelRepository.remoteNovels) {
-                val key = com.literate.novel.data.SearchAliasHelper.normalize(n.title)
-                if (key.isNotBlank() && seen.add(key)) add(n)
-            }
-        }
-        if (debouncedQuery.isNotBlank()) {
-            merged
-                .map { n -> n to com.literate.novel.data.SearchAliasHelper.scoreTitleMatch(n.title, aliases) }
-                .filter { it.second >= 60 }
-                .sortedByDescending { it.second }
-                .map { it.first }
-        } else {
-            merged
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -135,7 +81,7 @@ fun JelajahScreen(
 
         OutlinedTextField(
             value = searchQuery,
-            onValueChange = { searchQuery = it },
+            onValueChange = { viewModel.onSearchQueryChange(it) },
             placeholder = {
                 Text(
                     text = "Cari judul novel atau penulis...",
@@ -184,7 +130,7 @@ fun JelajahScreen(
                     statusOptions.forEach { st ->
                         val selected = selectedStatus == st
                         Surface(
-                            modifier = Modifier.clickable { selectedStatus = st },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                             color = if (selected) MintPrimary else CardDark,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -193,19 +139,19 @@ fun JelajahScreen(
                                 color = if (selected) Color.Black else TextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 13.dp, vertical = 7.dp)
                             )
                         }
                     }
 
                     val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
                     Surface(
-                        modifier = Modifier.clickable { showFilters = !showFilters },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; stateDescription = if (showFilters) "Terbuka" else "Tertutup" }.clickable { viewModel.onFiltersToggle() },
                         color = if (hasActiveFilter || showFilters) MintSecondary.copy(alpha = 0.2f) else CardDark,
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -259,10 +205,11 @@ fun JelajahScreen(
                                         color = MintSecondary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.clickable {
-                                            selectedStatus = "Semua"
-                                            selectedGenre = "Semua"
-                                        }
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .semantics(mergeDescendants = true) { role = Role.Button }
+                                            .clickable { viewModel.onFiltersReset() }
+                                            .wrapContentHeight(Alignment.CenterVertically)
                                     )
                                 }
                             }
@@ -274,7 +221,7 @@ fun JelajahScreen(
                                 statusOptions.forEach { st ->
                                     val selected = selectedStatus == st
                                     Surface(
-                                        modifier = Modifier.clickable { selectedStatus = st },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -283,7 +230,7 @@ fun JelajahScreen(
                                             color = if (selected) Color.Black else TextPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
                                 }
@@ -306,7 +253,7 @@ fun JelajahScreen(
                                 genreOptions.forEach { g ->
                                     val selected = selectedGenre == g
                                     Surface(
-                                        modifier = Modifier.clickable { selectedGenre = g },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -315,7 +262,7 @@ fun JelajahScreen(
                                             color = if (selected) Color.Black else TextPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
                                 }
@@ -326,7 +273,7 @@ fun JelajahScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
 
-            if ((isActionLoading || NovelRepository.isLoadingRemote) && combinedNovels.isEmpty()) {
+            if ((isActionLoading || uiState.catalog.isLoadingRemote) && combinedNovels.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier
@@ -344,7 +291,7 @@ fun JelajahScreen(
             } else if (combinedNovels.isEmpty()) {
                 item {
                     Text(
-                        text = if (NovelRepository.remoteError) "Gagal memuat katalog. Periksa koneksi lalu coba lagi." else "Novel tidak ditemukan.",
+                        text = if (uiState.catalog.remoteError) "Gagal memuat katalog. Periksa koneksi lalu coba lagi." else "Novel tidak ditemukan.",
                         color = TextMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 20.dp)
@@ -375,7 +322,7 @@ fun JelajahScreen(
 
             item {
                 Spacer(modifier = Modifier.height(8.dp))
-                if (NovelRepository.isLoadingRemote && combinedNovels.isNotEmpty() &&
+                if (uiState.catalog.isLoadingRemote && combinedNovels.isNotEmpty() &&
                     CatalogWindow.needsFetch(visibleLimit, combinedNovels.size)
                 ) {
                     Box(
@@ -392,27 +339,16 @@ fun JelajahScreen(
                     }
                 } else if (CatalogWindow.hasMore(
                         visibleLimit, combinedNovels.size,
-                        NovelRepository.hasMoreRemote
+                        uiState.catalog.hasMoreRemote
                     )
                 ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp)
-                            .clickable {
-                                val needsFetch = CatalogWindow.needsFetch(
-                                    visibleLimit, combinedNovels.size
-                                )
-                                visibleLimit = CatalogWindow.next(visibleLimit, combinedNovels.size)
-                                if (needsFetch) scope.launch {
-                                    NovelRepository.loadRemoteNovels(
-                                        search = searchQuery,
-                                        genre = selectedGenre,
-                                        status = selectedStatus,
-                                        reset = false
-                                    )
-                                }
-                            },
+                            .heightIn(min = 48.dp)
+                            .semantics(mergeDescendants = true) { role = Role.Button }
+                            .clickable { viewModel.onLoadMoreClick() },
                         color = CardDark,
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -443,7 +379,9 @@ private fun NovelGridCard(
     onClick: () -> Unit
 ) {
     Column(
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clickable(onClick = onClick)
     ) {
         Surface(
             modifier = Modifier

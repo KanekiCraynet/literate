@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +30,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -65,7 +70,13 @@ fun ManageCollectionToolbar(
         ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clickable(onClick = onToggleSelectAll)
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = allSelected,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggleSelectAll() }
+                )
         ) {
             Box(
                 modifier = Modifier
@@ -106,6 +117,8 @@ fun ManageCollectionToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(enabled = selectedCount > 0) { showDeleteConfirm = true }
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
@@ -378,28 +391,46 @@ fun ManageableCollectionGrid(
                                 )
 
                                 if (isManaging) {
+                                    // 48dp touch target; the visible
+                                    // badge stays 20dp in its corner.
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) Color.White else Color(0x88000000))
-                                            .border(
-                                                width = 1.5.dp,
-                                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.8f),
-                                                shape = CircleShape
-                                            )
-                                            .clickable { onToggleSelect(itemKey) },
-                                        contentAlignment = Alignment.Center
+                                            .size(48.dp)
+                                            .semantics(mergeDescendants = true) {
+                                                contentDescription =
+                                                    "Pilih ${itemObj.title}"
+                                            }
+                                            .toggleable(
+                                                value = isSelected,
+                                                role = Role.Checkbox,
+                                                onValueChange = {
+                                                    onToggleSelect(itemKey)
+                                                }
+                                            ),
+                                        contentAlignment = Alignment.TopEnd
                                     ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = "Terpilih",
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(13.dp)
-                                            )
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(6.dp)
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) Color.White else Color(0x88000000))
+                                                .border(
+                                                    width = 1.5.dp,
+                                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.8f),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.Black,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

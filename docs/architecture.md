@@ -273,6 +273,25 @@ covers only the classes listed. Replace it with a generated
 profile when a device run is available; until then do not claim
 measured startup improvement from it.
 
+Generating the real profile (needs a physical device, API 28+,
+not an emulator and not InstaBox — neither was available for the
+23 Dec 2026 pass, so this remains **partial/unmeasured**):
+
+1. Add a `baselineprofile` Gradle module with the
+   `androidx.baselineprofile` plugin and a `BaselineProfileRule`
+   test that cold-starts `MainActivity` and scrolls Beranda once
+   (the critical startup journey), plus a `Macrobenchmark` test
+   with `CompilationMode.Partial(baselineProfileMode = UseIfAvailable)`
+   vs `CompilationMode.None()` for the before/after number.
+2. Run `./gradlew :app:generateBaselineProfile` with the device
+   attached; the plugin writes the generated
+   `baseline-prof.txt`/`startup-prof.txt` into
+   `app/src/main/baselineProfiles/`, replacing the seed.
+3. Run the macrobenchmark on the same device and record
+   time-to-initial-display median for both compilation modes in
+   the PR. Only that device number counts as measured startup;
+   JVM/InstaBox timings do not.
+
 ## Incremental rewrite
 
 The rewrite is strangler-style: one measurable boundary per PR, no
@@ -304,21 +323,25 @@ WorkManager sync, then navigation and OkHttp/Coil.
 
 ## Known limitations
 
-- **Singleton state, migrating.** The migration sequence
-  (Notifikasi, Privasi, Perpustakaan, Detail, Reader, Komik
-  catalog, ComicReader, Profil, EditProfil) is done, but the
-  remaining screens still read singleton objects directly; only
-  migrated screens (see "UI state pattern") have ViewModels. Do
-  not copy singleton access into new code.
+- **Singleton state, migrating.** Every screen now has a
+  ViewModel (Notifikasi, Privasi, Perpustakaan, Detail, Reader,
+  Komik catalog, ComicReader, Profil, EditProfil, and lastly
+  Beranda, Jelajah, GlobalSearch, Bantuan, InformasiAkun), but
+  the ViewModels still reach the legacy singleton repositories
+  through their default seams. Do not copy singleton access into
+  new code; replace the seams when the repositories themselves
+  stop being objects.
 - **Tests.** 500+ JVM unit tests (JUnit + Robolectric) cover the
   data layer, migrated ViewModels and critical Compose UI
   (bottom bar, section actions, theme); there are no
   instrumented (`androidTest`) tests, so on-device behaviour
   (real rendering, baseline-profile generation) is unverified
   by CI.
-- **God objects.** `SupabaseSync` (~1,600 lines) and
-  `NovelRepository` (~1,000 lines) are the two largest files;
-  split them before adding more responsibilities to either.
+- **God objects.** `SupabaseSync` (~1,600 lines),
+  `GuestStorage` (~1,570 lines after the settings and
+  session/account extractions) and `DownloadManager`
+  (~1,530 lines) are the largest files; split them before adding
+  more responsibilities to any of them.
 - **No Gradle lockfile.** Resolved dependency versions are not pinned;
   the dependency graph is submitted to GitHub on every push to `main`
   (see `docs/ci-cd.md`) so Dependabot still sees the real graph.

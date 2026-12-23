@@ -24,7 +24,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.ui.components.LiterateIcons
+import com.literate.novel.ui.viewmodel.BantuanViewModel
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 
@@ -34,36 +41,14 @@ fun BantuanScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var searchQuery by remember { mutableStateOf("") }
-    var expandedIndex by remember { mutableStateOf<Int?>(0) }
-    var legalDialogType by remember { mutableStateOf<String?>(null) }
+    val viewModel: BantuanViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery = uiState.searchQuery
+    val expandedIndex = uiState.expandedIndex
+    val legalDialogType = uiState.legalDialogType
+    val faqItems = uiState.faqItems
 
-    val allFaqItems = listOf(
-        Pair(
-            "Bagaimana cara menyimpan novel ke koleksi pribadi?",
-            "Buka halaman detail novel, lalu tekan tombol Simpan untuk memasukkannya ke dalam rak bacaan Anda. Seluruh koleksi Anda juga dapat diakses langsung melalui tab Pustaka maupun halaman Profil."
-        ),
-        Pair(
-            "Bagaimana sistem terjemahan otomatis bekerja saat membaca?",
-            "Literate menerjemahkan bab novel berbahasa asing ke Bahasa Indonesia secara otomatis dan menyimpannya ke cache lokal perangkat agar pemuatan berikutnya berlangsung instan."
-        ),
-        Pair(
-            "Apa perbedaan status Tamat dan Ongoing?",
-            "Status Tamat menunjukkan bahwa seri novel atau komik telah selesai dirilis secara resmi oleh sumber aslinya. Status Ongoing menandakan seri masih berlanjut dan bab baru akan ditambahkan secara berkala."
-        ),
-        Pair(
-            "Di mana saya dapat mengelola akun, privasi, dan cache aplikasi?",
-            "Ketuk ikon menu di pojok kiri atas untuk membuka Sidebar Pengaturan Akun. Anda dapat memperbarui Informasi Akun, preferensi Notifikasi, Privasi, serta membersihkan Cache Offline kapan saja."
-        )
-    )
-
-    val faqItems = remember(searchQuery) {
-        if (searchQuery.isBlank()) allFaqItems
-        else allFaqItems.filter {
-            it.first.contains(searchQuery, ignoreCase = true) ||
-                it.second.contains(searchQuery, ignoreCase = true)
-        }
-    }
+    LaunchedEffect(Unit) { viewModel.onRefresh() }
 
     LazyColumn(
         modifier = Modifier
@@ -80,8 +65,11 @@ fun BantuanScreen(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(onClick = onBackClick)
                     .padding(vertical = 4.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -154,7 +142,7 @@ fun BantuanScreen(
         item {
             OutlinedTextField(
                 value = searchQuery,
-                onValueChange = { searchQuery = it },
+                onValueChange = { viewModel.onSearchQueryChange(it) },
                 placeholder = {
                     Text(
                         text = "Cari topik bantuan atau pertanyaan...",
@@ -198,7 +186,11 @@ fun BantuanScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clickable { expandedIndex = if (isExpanded) null else index },
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        stateDescription = if (isExpanded) "Terbuka" else "Tertutup"
+                    }
+                    .clickable { viewModel.onFaqToggle(index) },
                 color = CardDark,
                 shape = RoundedCornerShape(10.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
@@ -277,7 +269,7 @@ fun BantuanScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(42.dp),
+                            .height(48.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
                             contentColor = Color.Black
@@ -352,17 +344,17 @@ fun BantuanScreen(
 
             LegalMenuRow(
                 title = "Syarat & Ketentuan Layanan",
-                onClick = { legalDialogType = "terms" }
+                onClick = { viewModel.onLegalDialogShown("terms") }
             )
             Spacer(modifier = Modifier.height(8.dp))
             LegalMenuRow(
                 title = "Kebijakan Privasi",
-                onClick = { legalDialogType = "privacy" }
+                onClick = { viewModel.onLegalDialogShown("privacy") }
             )
             Spacer(modifier = Modifier.height(8.dp))
             LegalMenuRow(
                 title = "Lisensi VoxNexus & Gemma",
-                onClick = { legalDialogType = "voxnexus" }
+                onClick = { viewModel.onLegalDialogShown("voxnexus") }
             )
 
             Spacer(modifier = Modifier.height(30.dp))
@@ -463,7 +455,7 @@ fun BantuanScreen(
             """.trimIndent()
         }
         AlertDialog(
-            onDismissRequest = { legalDialogType = null },
+            onDismissRequest = { viewModel.onLegalDialogDismissed() },
             containerColor = CardDark,
             title = { Text(title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
@@ -482,7 +474,7 @@ fun BantuanScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { legalDialogType = null }) {
+                TextButton(onClick = { viewModel.onLegalDialogDismissed() }) {
                     Text("Tutup", color = MintPrimary, fontWeight = FontWeight.Bold)
                 }
             }
@@ -495,6 +487,8 @@ private fun LegalMenuRow(title: String, onClick: () -> Unit) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clickable(onClick = onClick),
         color = CardDark,
         shape = RoundedCornerShape(10.dp),
