@@ -512,12 +512,13 @@ object NovelRepository {
         // the visible count.
         val lastNumber = target.chaptersList.lastOrNull()?.number
             ?: target.chapters
-        val clamped = chapterNumber.coerceIn(
-            1, maxOf(target.chapters, lastNumber).coerceAtLeast(1)
-        )
+        val total = maxOf(target.chapters, lastNumber).coerceAtLeast(1)
+        val clamped = chapterNumber.coerceIn(1, total)
         val newProgress = ReadingProgress(
             currentChapter = clamped,
-            totalChapters = target.chapters,
+            // Sparse numbers: total is the last number, not the
+            // visible count, or progress reads 3 / 2 (150%).
+            totalChapters = total,
             lastReadText = "Terakhir dibaca baru saja",
             updatedAtMs = System.currentTimeMillis()
         )
@@ -551,7 +552,7 @@ object NovelRepository {
             remoteNovels = remoteNovels.map(updater)
         }
         SupabaseSync.pushReadingProgress(
-            "novel", novelId, clamped, target.chapters,
+            "novel", novelId, clamped, total,
             clientUpdatedAtMs = newProgress.updatedAtMs
         )
         if (newShelf != null && target.bookshelf != newShelf) {

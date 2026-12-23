@@ -222,11 +222,10 @@ class ReaderViewModel(
     private val novelId: String,
     private val initialChapterNumber: Int,
     private val loadReaderData: (String) -> ReaderData = { id ->
-        // Recovery alias gone: never substitute a catalog novel,
-        // its URL rows must not append under the recovery ID.
+        // Unknown ID (recovery alias gone or retired provider):
+        // never substitute a catalog novel, its URL rows must not
+        // append under this ID and the wrong novel must not show.
         val novel = NovelRepository.getNovelById(id)
-            ?: if (id.startsWith("legacy_offline__")) null
-            else NovelRepository.novels.firstOrNull()
         ReaderData(
             novel = novel,
             appSettings = NovelRepository.appSettings,

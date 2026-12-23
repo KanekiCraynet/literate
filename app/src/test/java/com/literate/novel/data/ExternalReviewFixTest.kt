@@ -129,16 +129,10 @@ class ExternalReviewFixTest {
                 DownloadManager.downloadedChapterHashValid("nv_hashstamp", 1)
             )
             val bodyMtime = body.lastModified()
-            val sidecarMtime = sidecar.lastModified()
-            // Same-length replacement, mtimes restored, bound hash
-            // now names different content: verdict must flip.
+            // Same-length body replacement, mtime restored, sidecar
+            // untouched: verdict must flip.
             body.writeText("bbbb")
-            sidecar.writeText(
-                "https://novelvibes.com/a-1/\n" +
-                    LiterateCache.sha256Hex("cccc")
-            )
             assertTrue(body.setLastModified(bodyMtime))
-            assertTrue(sidecar.setLastModified(sidecarMtime))
             assertFalse(
                 DownloadManager.downloadedChapterHashValid("nv_hashstamp", 1)
             )

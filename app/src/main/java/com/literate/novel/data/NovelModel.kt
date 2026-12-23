@@ -47,7 +47,10 @@ data class ReadingProgress(
     val updatedAtMs: Long = 0L
 ) {
     val percentage: Int
-        get() = if (totalChapters > 0) ((currentChapter.toFloat() / totalChapters) * 100).toInt() else 0
+        get() = if (totalChapters > 0) {
+            ((currentChapter.toFloat() / totalChapters) * 100).toInt()
+                .coerceIn(0, 100)
+        } else 0
 }
 
 enum class BookshelfType(val label: String) {
