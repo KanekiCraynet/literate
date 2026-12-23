@@ -154,19 +154,17 @@ internal abstract class WpCategoryNovelProvider(
             if (rawCount < 100) break
             page++
         }
-        // Numbers stay consecutive visible ordinals (progress,
-        // resume and completion all key on them); download
-        // identity is bound to the source URL by sidecar, so an
-        // ordinal shifting after an unlock can never serve the
-        // wrong chapter's saved text.
-        val visible = posts.filter { !isLockedEnglishTitle(it.title) }
-        val chapters = visible.mapIndexed { i, post ->
+        // Numbers are positions in the full post list, locked
+        // chapters included (gaps allowed): progress, resume and
+        // completion key on them, so a chapter unlocking mid-list
+        // must not renumber everything after it.
+        val chapters = visiblePostsWithNumbers(posts).map { (number, post) ->
             if (!coverTried && post.featuredMedia > 0) {
                 coverTried = true
                 cover = fetchCover(post.featuredMedia)
             }
             ChapterItem(
-                number = i + 1,
+                number = number,
                 title = post.title,
                 postId = post.id.takeIf { it > 0 },
                 externalUrl = chapterUrl(post.slug, post.link)
@@ -191,6 +189,15 @@ internal abstract class WpCategoryNovelProvider(
 
     override suspend fun fetchContent(url: String): String? =
         fetchChapterBody(url)?.let(::parseEnglishContent)
+
+    /** Visible posts with their 1-based position in the full
+     * list (locked posts keep occupying their number). */
+    internal fun visiblePostsWithNumbers(
+        posts: List<EnPost>
+    ): List<Pair<Int, EnPost>> =
+        posts.mapIndexedNotNull { i, post ->
+            if (isLockedEnglishTitle(post.title)) null else (i + 1) to post
+        }
 
     internal data class EnPost(
         val id: Int,
@@ -371,10 +378,12 @@ internal object LightNovelsTranslationsApi : NovelProvider {
             RegexOption.IGNORE_CASE
         ).findAll(html).toList()
         val chapters = if (tocItems.isNotEmpty()) {
-            tocItems.filter { item ->
-                "lock" !in item.groupValues[1].split(" ")
-            }.mapIndexed { i, item ->
-                ChapterItem(
+            // Number = position in the full TOC, locked included,
+            // so a VIP chapter unlocking must not renumber the
+            // chapters after it (progress keys on number).
+            tocItems.mapIndexedNotNull { i, item ->
+                if ("lock" in item.groupValues[1].split(" ")) null
+                else ChapterItem(
                     number = i + 1,
                     title = htmlText(item.groupValues[3])
                         .ifBlank { "Chapter ${i + 1}" },

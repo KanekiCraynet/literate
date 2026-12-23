@@ -121,10 +121,20 @@ internal suspend fun providerGetResult(
         LiterateCache.putValidatedApiResponse(cacheKey, body, validate)
         return@withContext ProviderGetResult(body, result.httpCode)
     }
-    LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true, validate)
-        ?.let { return@withContext ProviderGetResult(it, httpCode = 200) }
+    // HTTP 400 is WordPress past-the-end pagination: an expired
+    // cached page must not mask it as a 200, or the chapter list
+    // never terminates. Other failures (network, 5xx, WAF 403)
+    // keep the stale-cache fallback.
+    if (canServeExpiredCache(result.httpCode)) {
+        LiterateCache.getValidatedApiResponse(
+            cacheKey, allowExpired = true, validate
+        )?.let { return@withContext ProviderGetResult(it, httpCode = 200) }
+    }
     ProviderGetResult(null, result.httpCode, result.failure)
 }
+
+internal fun canServeExpiredCache(httpCode: Int): Boolean =
+    httpCode != 400
 
 internal fun htmlValidator(vararg markers: String): (String) -> Boolean =
     { raw -> ProviderPayload.isHtml(raw, *markers) }

@@ -621,6 +621,16 @@ object NovelRepository {
                 ?: offlineDownloadNovels().find { it.id == id }
         }
 
+    /** A downloaded copy needs the legacy_offline entry only when
+     * it has no identity, its body fails the bound hash, or the
+     * catalog row at its number points at a different source. */
+    internal fun isDisplacedDownload(
+        meta: DownloadManager.RecoveryMeta?,
+        row: ChapterItem?
+    ): Boolean =
+        meta?.identity == null || meta.hashValid != true ||
+            (row != null && row.externalUrl != meta.identity)
+
     /**
      * Offline-only entries for downloaded chapters whose provider
      * left the catalog (22 Dec 2026 swap): saved text stays
@@ -640,13 +650,15 @@ object NovelRepository {
                     .recoverySnapshot(id, chapters)
                 // Copies the catalog row at that number cannot
                 // serve: unidentified legacy, or identity-bound
-                // but displaced to another visible number.
+                // but displaced to another visible number. No row
+                // at that number (detail not loaded yet) is not
+                // displacement.
                 val displaced = chapters.filter { number ->
-                    val meta = snapshot[number]
-                    meta?.identity == null || base.chaptersList
-                        .firstOrNull { it.number == number }
-                        ?.externalUrl != meta.identity ||
-                        meta.hashValid != true
+                    isDisplacedDownload(
+                        snapshot[number],
+                        base.chaptersList
+                            .firstOrNull { it.number == number }
+                    )
                 }.toSet()
                 val syntheticId = "legacy_offline__$id"
                 // Removal is per dismissed copy, not per novel:

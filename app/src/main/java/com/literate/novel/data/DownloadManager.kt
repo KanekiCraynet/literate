@@ -913,8 +913,11 @@ object DownloadManager {
         if (boundHash.isNullOrBlank()) return@synchronized true
         val bodyFile = File(dir, "ch_$chapterNumber.txt")
         val sidecar = File(dir, "ch_$chapterNumber.url")
+        // boundHash in the stamp: a same-length body+sidecar
+        // replacement with restored mtimes must not inherit the
+        // previous verdict.
         val stamp = "${bodyFile.lastModified()}:${bodyFile.length()}:" +
-            "${sidecar.lastModified()}:${sidecar.length()}"
+            "${sidecar.lastModified()}:${sidecar.length()}:$boundHash"
         val cacheKey = "${safeKey(baseNovelId(novelId))}#$chapterNumber"
         hashValidityCache[cacheKey]?.let { (cachedStamp, valid) ->
             if (cachedStamp == stamp) return@synchronized valid
