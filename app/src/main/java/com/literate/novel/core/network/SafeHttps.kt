@@ -3,7 +3,7 @@ package com.literate.novel.core.network
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 /**
  * Shared HTTPS boundary for providers, sync, downloads, and image loading.

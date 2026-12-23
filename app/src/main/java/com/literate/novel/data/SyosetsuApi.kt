@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.net.URLEncoder
+import com.literate.novel.core.AppLog
 
 object SyosetsuApi {
     private const val API_BASE = "https://api.syosetu.com/novelapi/api/"

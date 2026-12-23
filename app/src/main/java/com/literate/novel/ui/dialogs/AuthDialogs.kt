@@ -40,7 +40,7 @@ import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 @Composable
 fun AuthDialog(

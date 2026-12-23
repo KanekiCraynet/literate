@@ -43,7 +43,7 @@ import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 @Composable
 fun ImageCropDialog(

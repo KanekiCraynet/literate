@@ -2,6 +2,7 @@ package com.literate.novel.data
 
 import android.content.SharedPreferences
 import org.json.JSONObject
+import com.literate.novel.core.AppLog
 
 /**
  * Notification/privacy/reader/app settings and reader scroll

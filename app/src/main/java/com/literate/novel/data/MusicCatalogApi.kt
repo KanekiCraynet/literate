@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import com.literate.novel.core.AppLog
 
 object MusicCatalogApi {
     private const val DEEZER_SEARCH_URL = "https://api.deezer.com/search"

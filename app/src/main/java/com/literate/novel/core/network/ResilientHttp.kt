@@ -25,7 +25,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 enum class FetchFailure { DNS, PRIVATE_DNS, CAPTIVE_PORTAL, TLS, TIMEOUT, HTTP, BLOCK_PAGE, NETWORK, EMPTY, TOO_LARGE }
 

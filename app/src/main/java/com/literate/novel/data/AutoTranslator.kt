@@ -16,6 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicLong
+import com.literate.novel.core.AppLog
 
 object AutoTranslator {
     private const val GTX_URL =

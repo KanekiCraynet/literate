@@ -13,6 +13,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import com.literate.novel.core.AppLog
 
 object CryptoVault {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"

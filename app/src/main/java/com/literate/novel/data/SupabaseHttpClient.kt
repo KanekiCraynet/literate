@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import com.literate.novel.core.AppLog
 
 /**
  * HTTP transport for [SupabaseSync], extracted verbatim: JSON

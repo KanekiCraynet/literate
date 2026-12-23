@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
+import com.literate.novel.core.AppLog
 
 object WebtoonsIdApi {
     private const val WEB_BASE = "https://www.webtoons.com"

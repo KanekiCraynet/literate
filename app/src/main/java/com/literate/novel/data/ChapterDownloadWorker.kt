@@ -17,6 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.literate.novel.MainActivity
 import kotlinx.coroutines.CancellationException
+import com.literate.novel.core.AppLog
 
 /**
  * Runs one chapter download (novel or comic) as expedited unique

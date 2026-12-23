@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 /**
  * Comic reader in the singleton-to-ViewModel migration, following

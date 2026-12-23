@@ -31,6 +31,7 @@ import androidx.work.workDataOf
 import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 import java.io.File
+import com.literate.novel.core.AppLog
 
 object DownloadManager {
     private var downloadsRoot: File? = null

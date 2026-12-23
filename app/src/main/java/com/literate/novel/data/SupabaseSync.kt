@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.literate.novel.core.AppLog
 object SupabaseSync {
     /** Auth identities (linked Google etc.) are refreshed at most this often. */
     private const val IDENTITY_REFRESH_MS = 5 * 60 * 1000L

@@ -5,6 +5,7 @@ import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import com.literate.novel.core.AppLog
 
 object FlipHtml5Api {
 

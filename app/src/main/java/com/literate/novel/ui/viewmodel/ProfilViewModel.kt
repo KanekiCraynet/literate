@@ -29,7 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 /**
  * Profile tab in the singleton-to-ViewModel migration (see

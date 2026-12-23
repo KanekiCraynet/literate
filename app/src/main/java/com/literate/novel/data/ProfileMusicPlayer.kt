@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.literate.novel.core.AppLog
 
 object ProfileMusicPlayer {
     private var mediaPlayer: MediaPlayer? = null

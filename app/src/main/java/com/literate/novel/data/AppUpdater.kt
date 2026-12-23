@@ -22,6 +22,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import com.literate.novel.core.AppLog
 
 data class UpdateInfo(
     val versionName: String,

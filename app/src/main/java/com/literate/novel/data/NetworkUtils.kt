@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URL
 import java.nio.charset.Charset
+import com.literate.novel.core.AppLog
 
 /**
  * Maximum response body accepted from any network fetch: 10 MB, matching the

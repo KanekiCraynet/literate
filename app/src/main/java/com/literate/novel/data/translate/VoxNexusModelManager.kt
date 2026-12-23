@@ -21,7 +21,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 /**
  * Optional on-device model lifecycle: resumable download, SAF import,

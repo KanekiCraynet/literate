@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.math.abs
-import com.literate.novel.data.AppLog
+import com.literate.novel.core.AppLog
 
 @Composable
 fun SystemBarsFullscreenEffect(isFullscreen: Boolean) {

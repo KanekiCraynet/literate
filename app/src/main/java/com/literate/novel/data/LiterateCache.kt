@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import com.literate.novel.core.AppLog
 
 object LiterateCache {
     private val INITIAL_RAM_BYTES: Int = (Runtime.getRuntime().maxMemory() / 8L)

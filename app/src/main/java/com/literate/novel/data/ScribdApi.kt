@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import com.literate.novel.core.AppLog
 
 object ScribdApi {
     private val DOC_URLS = mapOf(

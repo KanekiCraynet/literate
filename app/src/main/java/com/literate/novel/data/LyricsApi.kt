@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import com.literate.novel.core.AppLog
 
 data class LyricLine(
     val timeSec: Float,

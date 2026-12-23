@@ -1,6 +1,6 @@
-package com.literate.novel.data
+package com.literate.novel.core
 
-import android.util.Log
+import java.util.logging.Logger
 
 /**
  * One place for "this failed but the caller can continue" logging.
@@ -27,11 +27,11 @@ object AppLog {
         val now = System.currentTimeMillis()
         val previous = lastLoggedAt.put(key, now)
         if (previous != null && now - previous < THROTTLE_MS) return
-        try {
-            Log.w(tag, "swallowed ${error.javaClass.simpleName}")
-        } catch (_: RuntimeException) {
-            // android.util.Log is a stub in JVM unit tests; logging
-            // must never become the failure it is reporting.
-        }
+        // java.util.logging, not android.util.Log: SafeHttps in
+        // core/network is compiled standalone by the fuzz module
+        // on a plain JVM, and core must not depend on data or on
+        // Android stubs. On Android JUL routes to logcat.
+        Logger.getLogger(tag)
+            .warning("swallowed ${error.javaClass.simpleName}")
     }
 }

@@ -4,6 +4,7 @@ import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import com.literate.novel.core.AppLog
 
 /**
  * Profile avatar/banner media sync extracted verbatim from

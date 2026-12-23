@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.OutputStreamWriter
+import com.literate.novel.core.AppLog
 
 object SearchAliasHelper {
     private val curatedAliasGroups: List<List<String>> = listOf(
