@@ -392,7 +392,7 @@ internal fun readerSampleSize(
 internal fun readerMaxPixels(): Long =
     if (LiterateCache.isLowRamDeviceTier) 4L * 1024 * 1024 else 8L * 1024 * 1024
 
-private fun decodeDownsampledBitmap(
+internal fun decodeDownsampledBitmap(
     bytes: ByteArray,
     reqMaxPx: Int = 800,
     highRes: Boolean = false
@@ -455,7 +455,7 @@ fun decodeLocalImageDownsampled(filePath: String, maxPx: Int = 256): androidx.co
     return decodeDownsampledFile(filePath, reqMaxPx = maxPx, highRes = false)?.asImageBitmap()
 }
 
-private fun decodeDownsampledFile(
+internal fun decodeDownsampledFile(
     filePath: String,
     reqMaxPx: Int = 800,
     highRes: Boolean = false
