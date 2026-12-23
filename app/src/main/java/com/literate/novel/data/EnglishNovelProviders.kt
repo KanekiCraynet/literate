@@ -273,6 +273,56 @@ internal abstract class WpCategoryNovelProvider(
             page++
         }
         if (page > 101) return null
+        val meta = fetchCategoryMeta(
+                            obj.optString("slug")
+                        )
+                        categoryToNovel(obj, meta)
+                    }
+                }
+            }.mapNotNull { it.await() }
+        }
+        return NovelPage(novels, filtered.size > p * EN_PAGE_SIZE)
+    }
+
+    override suspend fun fetchDetail(slug: String): Novel? {
+        val categoryId = slug.toIntOrNull() ?: return null
+        val category = fetchCategories()
+            .firstOrNull { it.optInt("id") == categoryId } ?: return null
+        val baseNovel = categoryToNovel(category) ?: return null
+        val posts = ArrayList<EnPost>()
+        var cover = ""
+        var coverTried = false
+        var page = 1
+        // Safety cap only (10,000 posts + one past-the-end
+        // confirmation page); a full page beyond that means the
+        // list is unconfirmed, not complete.
+        while (page <= 101) {
+            val url = "$base/wp-json/wp/v2/posts?categories=$categoryId" +
+                "&per_page=100&page=$page&orderby=date&order=asc" +
+                "&_fields=id,slug,title,link,featured_media" +
+                detailExtraFields
+            val result = providerGetResult(
+                "${prefix}detail_v2_${categoryId}_$page", url, hosts,
+                jsonArrayValidator()
+            )
+            val raw = result.body
+            if (raw == null) {
+                // WordPress answers a page past the end with HTTP
+                // 400 (exact multiple of 100 posts): that is the
+                // end of the list. Any other failure must stay
+                // retryable instead of installing a partial list
+                // as complete.
+                if (page > 1 && result.httpCode == 400) break
+                return null
+            }
+            val rawCount = runCatching { JSONArray(raw).length() }
+                .getOrDefault(0)
+            if (rawCount == 0) break
+            posts.addAll(parsePosts(raw))
+            if (rawCount < 100) break
+            page++
+        }
+        if (page > 101) return null
         // Numbers are positions in the full post list, locked
         // chapters included (gaps allowed): progress, resume and
         // completion key on them, so a chapter unlocking mid-list
