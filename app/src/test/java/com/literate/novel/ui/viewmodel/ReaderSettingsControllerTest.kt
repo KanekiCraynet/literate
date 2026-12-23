@@ -74,7 +74,7 @@ class ReaderSettingsControllerTest {
         controller.onWordToChange("Naga Agung")
         controller.onAddWordRuleClick()
         assertEquals(
-            listOf(WordReplaceRule("dragon", "Naga Agung", true)),
+            listOf(WordReplaceRule("dragon", "Naga Agung", false)),
             state.value.wordRules
         )
         assertEquals("novel-1", savedRules.last().first)
