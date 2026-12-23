@@ -71,6 +71,7 @@ object VoxNexusModelManager {
     private fun importTempFile(): File? =
         partialFile?.let { File(it.parentFile, "$MODEL_FILE_NAME.import.part") }
     private var job: Job? = null
+    @Volatile private var probeJob: Job? = null
     @Volatile private var activeConnection: java.net.HttpURLConnection? = null
 
     fun init(context: Context) {
@@ -83,7 +84,7 @@ object VoxNexusModelManager {
         // installed-state probe (file stats + marker read) are
         // disk work the first frame does not need; state lands in
         // the StateFlow when the probe finishes.
-        scope.launch {
+        probeJob = scope.launch {
             // Same mutex as download/import: an import started
             // before the probe finishes must not have its
             // .import.part deleted or its busy state overwritten.
@@ -93,6 +94,17 @@ object VoxNexusModelManager {
                 refresh()
             }
         }
+    }
+
+    /**
+     * Wait for the startup probe before judging the model
+     * missing: a translation requested in the first moments
+     * after launch must not read "not installed" while the
+     * probe is still checking the disk. No-op once probed or
+     * when init never ran.
+     */
+    suspend fun awaitProbe() {
+        probeJob?.join()
     }
 
     fun installedModel(): File? = modelFile?.takeIf {

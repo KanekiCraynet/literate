@@ -20,18 +20,6 @@ class ReviewBTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    // --- AutoTranslator token bucket ---
-    @Test
-    fun `token bucket bursts then refills`() {
-        val bucket = AutoTranslator.TokenBucket(capacity = 2.0, refillPerSecond = 1.0)
-        val t0 = System.currentTimeMillis()
-        assertTrue(bucket.tryAcquire(t0))
-        assertTrue(bucket.tryAcquire(t0))
-        assertFalse(bucket.tryAcquire(t0))
-        assertFalse(bucket.tryAcquire(t0 + 500))
-        assertTrue(bucket.tryAcquire(t0 + 1000))
-    }
-
     // --- Provider cache validators (poison must not validate) ---
     @Test
     fun `provider payload validators reject error pages`() {
@@ -103,23 +91,6 @@ class ReviewBTest {
             path = "", updatedAt = 0L
         )
         assertEquals(1, entry.effectivePosition)
-    }
-
-    @Test
-    fun `token bucket waits for capacity instead of dropping`() {
-        val bucket = AutoTranslator.TokenBucket(capacity = 2.0, refillPerSecond = 20.0)
-        val t0 = System.currentTimeMillis()
-        assertTrue(bucket.tryAcquire(t0))
-        assertTrue(bucket.tryAcquire(t0))
-        assertTrue(bucket.millisUntilAvailable(t0) in 1..50)
-        // acquire must wait for the refill, not fail immediately.
-        val waited = kotlinx.coroutines.runBlocking { bucket.acquire(maxWaitMs = 2_000) }
-        assertTrue(waited)
-        // Bounded: a bucket that cannot refill in time gives up.
-        val slow = AutoTranslator.TokenBucket(capacity = 1.0, refillPerSecond = 0.01)
-        assertTrue(slow.tryAcquire())
-        val gaveUp = kotlinx.coroutines.runBlocking { slow.acquire(maxWaitMs = 50) }
-        assertFalse(gaveUp)
     }
 
     @Test

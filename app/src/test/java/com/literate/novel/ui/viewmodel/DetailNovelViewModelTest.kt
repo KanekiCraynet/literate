@@ -115,7 +115,14 @@ class DetailNovelViewModelTest {
             cancels += chapterNumber
         },
         cachedSynopsisTranslation = { cached },
-        translateSynopsis = translate,
+        translateSynopsis = { text, cacheKey ->
+            val out = translate(text, cacheKey)
+            com.literate.novel.data.AutoTranslator.Translated(
+                out,
+                complete = out.isNotBlank() &&
+                    out.trim() != text.trim()
+            )
+        },
         detailChanges = changes
     )
 

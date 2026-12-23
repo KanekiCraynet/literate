@@ -142,6 +142,26 @@ internal fun fullNameError(fullName: String): String? =
 /** Mirrors the profiles.bio cap (initial schema) for profile edits. */
 internal const val MAX_BIO_LENGTH = 500
 
+/**
+ * A bio that is really empty. JSONObject.optString turns a
+ * JSON null into the literal text "null" (the profile screen
+ * showed exactly that, 24 Dec 2026), and the old placeholder
+ * "No bio yet" is not a bio either. Both sanitize to empty at
+ * every data boundary so the value never reaches the UI, local
+ * storage, or the cloud again.
+ */
+internal fun cleanBio(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    return if (
+        trimmed.equals("null", ignoreCase = true) ||
+        trimmed.equals("No bio yet", ignoreCase = true)
+    ) {
+        ""
+    } else {
+        trimmed
+    }
+}
+
 internal fun bioError(bio: String): String? =
     if (bio.trim().codePointLength() > MAX_BIO_LENGTH) {
         "Bio terlalu panjang (maksimal $MAX_BIO_LENGTH karakter)."

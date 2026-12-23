@@ -290,15 +290,21 @@ fun ProfilScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = profile.bio,
-                        color = Color(0xFFD4D4D8),
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        textAlign = TextAlign.Start
-                    )
+                    // Empty bio (incl. a legacy literal "null"
+                    // that slipped past the data layer) shows
+                    // nothing, not a placeholder line.
+                    val displayBio =
+                        com.literate.novel.data.cleanBio(profile.bio)
+                    if (displayBio.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = displayBio,
+                            color = Color(0xFFD4D4D8),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            textAlign = TextAlign.Start
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(10.dp))
 

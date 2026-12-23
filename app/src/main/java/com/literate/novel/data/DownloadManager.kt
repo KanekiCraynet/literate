@@ -423,6 +423,30 @@ object DownloadManager {
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
         activeDownloads[novelWorkKey(novelId, chapterNumber)] == true
 
+    /**
+     * Translation provenance of a downloaded chapter: "vox"
+     * (VoxNexus), "original" (saved untranslated), or null for
+     * legacy downloads whose engine was never recorded (they
+     * may hold a removed fallback engine's translation).
+     */
+    fun getDownloadedChapterEngine(
+        novelId: String,
+        chapterNumber: Int
+    ): String? {
+        val root = downloadsRoot ?: return null
+        val file = File(
+            root,
+            "novels/${safeKey(baseNovelId(novelId))}" +
+                "/ch_$chapterNumber.engine"
+        )
+        return try {
+            file.readText(Charsets.UTF_8).trim()
+                .takeIf { it == "vox" || it == "original" }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun getDownloadedNovelChapterText(
         novelId: String,
         chapterNumber: Int,
@@ -575,7 +599,20 @@ object DownloadManager {
         withContext(Dispatchers.Main) { activeDownloads[key] = true }
         onProgress(0, 0)
         return try {
-            val content = NovelRepository.loadChapterContent(novelId, chapter)
+            val loaded = NovelRepository.loadChapterContent(novelId, chapter)
+            val content = loaded.text
+            if (loaded.translationFailed && !content.isNullOrBlank()) {
+                // Auto-translate is on but VoxNexus could not
+                // translate (model missing/failed, or a legacy
+                // download of unknown provenance): never store
+                // the original as a finished translation. The
+                // worker retry succeeds once the model exists.
+                withContext(Dispatchers.Main) {
+                    downloadError = loaded.notice
+                        ?: "Terjemahan VoxNexus belum tersedia."
+                }
+                return DownloadOutcome.TRANSIENT_FAILURE
+            }
             if (content.isNullOrBlank()) {
                 // No route to content at all (unknown novel, no
                 // post/external source) cannot heal by retrying;
@@ -648,6 +685,24 @@ object DownloadManager {
                     // it is discoverable offline; worker retry
                     // republishes identity. Not a success yet.
                     identityFailed = true
+                }
+                // Provenance marker beside the body, so a later
+                // open knows whether this is a VoxNexus
+                // translation or the saved original. Unknown
+                // provenance never reaches here (refused above).
+                val engineFile =
+                    File(dir, "ch_${chapter.number}.engine")
+                val engineValue = when (loaded.provenance) {
+                    ChapterProvenance.VOX -> "vox"
+                    ChapterProvenance.ORIGINAL -> "original"
+                    ChapterProvenance.UNKNOWN -> null
+                }
+                if (engineValue != null) {
+                    LiterateCache.writeTextAtomically(
+                        engineFile, engineValue
+                    )
+                } else {
+                    engineFile.delete()
                 }
                 true
                 }
@@ -747,6 +802,7 @@ object DownloadManager {
                 if (same) {
                     tmpBody.delete()
                     tmpSide.delete()
+                    File(dir, "ch_mig_$old.engine").delete()
                 } else {
                     staged.add(old to new)
                     continue
@@ -754,6 +810,8 @@ object DownloadManager {
             }
             if (body.renameTo(tmpBody)) {
                 File(dir, "ch_$old.url").renameTo(tmpSide)
+                File(dir, "ch_$old.engine")
+                    .renameTo(File(dir, "ch_mig_$old.engine"))
                 staged.add(old to new)
             }
         }
@@ -763,6 +821,8 @@ object DownloadManager {
             val target = File(dir, "ch_$new.txt")
             if (!target.exists() && tmpBody.renameTo(target)) {
                 tmpSide.renameTo(File(dir, "ch_$new.url"))
+                File(dir, "ch_mig_$old.engine")
+                    .renameTo(File(dir, "ch_$new.engine"))
                 renamed.add(old)
                 invalidateHashValidity(novelId, old)
                 invalidateHashValidity(novelId, new)
@@ -776,6 +836,8 @@ object DownloadManager {
                 if (!oldBody.exists()) {
                     tmpBody.renameTo(oldBody)
                     tmpSide.renameTo(File(dir, "ch_$old.url"))
+                    File(dir, "ch_mig_$old.engine")
+                        .renameTo(File(dir, "ch_$old.engine"))
                 }
             }
         }
@@ -799,6 +861,8 @@ object DownloadManager {
             val sId = safeKey(baseNovelId(novelId))
             File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
             File(root, "novels/$sId/ch_$chapterNumber.url").delete()
+            File(root, "novels/$sId/ch_$chapterNumber.engine")
+                .delete()
             val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
             downloadedNovelChapters[sId] = cur
         }

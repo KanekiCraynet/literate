@@ -60,16 +60,10 @@ object ImageCache {
                     .ifBlank { fetchMangaDexCover(cleanTitle) }
                     .ifBlank { fetchGoogleBooksCover(cleanTitle) }
 
-                val needsEnTranslation = cleanTitle.any { it.code > 127 } ||
-                    Regex("""\b(yang|dan|adalah|menjadi|di|ke|dari|untuk|dengan|aku|saya|istriku|dewa|dunia)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanTitle)
-                if (found.isBlank() && needsEnTranslation) {
-                    val enTitle = translateTitleToEn(cleanTitle)
-                    if (enTitle.isNotBlank() && !enTitle.equals(cleanTitle, ignoreCase = true)) {
-                        found = fetchAniListCover(enTitle)
-                            .ifBlank { fetchMangaUpdatesCover(enTitle) }
-                            .ifBlank { fetchKitsuCover(enTitle) }
-                            .ifBlank { fetchGoogleBooksCover(enTitle) }
-                    }
+                // No title translation fallback: VoxNexus is
+                // the only translation engine and it targets
+                // Indonesian, so cover lookup uses the title
+                // as-is (24 Dec 2026).
                 }
 
                 if (found.isBlank()) {
@@ -337,33 +331,6 @@ object ImageCache {
         }
     }
 
-    private fun translateTitleToEn(title: String): String {
-        val encoded = URLEncoder.encode(title, "UTF-8")
-        // Fixed host; routed through the safe connection so redirects are
-        // re-validated per hop instead of followed blindly.
-        val conn = SafeHttps.openSafeHttpsConnection("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded") { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 3500
-            c.readTimeout = 3500
-            c.setRequestProperty("User-Agent", "Mozilla/5.0")
-        } ?: return ""
-        return try {
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.use { it.readCappedText() }
-                val outer = org.json.JSONArray(text).optJSONArray(0) ?: return ""
-                val sb = StringBuilder()
-                for (i in 0 until outer.length()) {
-                    sb.append(outer.optJSONArray(i)?.optString(0).orEmpty())
-                }
-                sb.toString().trim()
-            } else ""
-        } catch (e: Exception) {
-            AppLog.swallowed("CommonComponents", e)
-            ""
-        } finally {
-            conn.disconnect()
-        }
-    }
 }
 
 /**

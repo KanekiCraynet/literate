@@ -1,6 +1,8 @@
 package com.literate.novel.ui.viewmodel
 
 import com.literate.novel.data.AppSettings
+import com.literate.novel.data.AutoTranslator
+import com.literate.novel.data.LoadedChapter
 import com.literate.novel.data.ChapterItem
 import com.literate.novel.data.Novel
 import com.literate.novel.data.ReaderPrefs
@@ -135,7 +137,9 @@ class ReaderViewModelTest {
             },
             loadChapterContent = { id, chapter, onPartial ->
                 fake.contentCalls += id to chapter
-                fake.contentHandler(chapter, onPartial)
+                LoadedChapter(
+                    fake.contentHandler(chapter, onPartial)
+                )
             },
             updateReadingProgress = { id, chapter, finished ->
                 fake.progress += Triple(id, chapter, finished)
@@ -147,7 +151,10 @@ class ReaderViewModelTest {
             },
             translateTitle = { text, cacheKey ->
                 fake.translateCalls += text to cacheKey
-                fake.translateHandler(text, cacheKey)
+                val out = fake.translateHandler(text, cacheKey)
+                AutoTranslator.Translated(
+                    out, complete = out.isNotBlank()
+                )
             },
             loadReaderPrefs = { fake.prefs },
             saveReaderPrefs = { fake.savedPrefs += it },
@@ -564,6 +571,11 @@ class ReaderViewModelTest {
         assertEquals(
             "第一章 始まり",
             vm2.uiState.value.translatedChapterTitle
+        )
+        // Raw title is labelled, not silently presented as a
+        // translation (VoxNexus-only, 24 Dec 2026).
+        assertTrue(
+            vm2.uiState.value.titleTranslationNotice != null
         )
 
         val fake3 = Fake()

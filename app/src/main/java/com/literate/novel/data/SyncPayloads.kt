@@ -64,7 +64,7 @@ class SyncPayloads {
             if (profile.email.contains("+literate@", ignoreCase = true)) {
                 put("email", profile.email)
             }
-            put("bio", profile.bio)
+            put("bio", cleanBio(profile.bio))
             put("avatar_color", avatarColor)
             put("banner_color", bannerColor)
             put("favorite_genres", JSONArray(profile.favoriteGenres))

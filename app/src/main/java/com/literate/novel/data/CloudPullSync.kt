@@ -100,10 +100,27 @@ internal class CloudPullSync(
                     }
                     withContext(Dispatchers.Main) {
                         NovelRepository.applyCloudProfile(
-                            name = obj.optString("name", ""),
-                            username = cloudUsername,
-                            email = obj.optString("email", ""),
-                            bio = obj.optString("bio", ""),
+                            // optString renders JSON null as
+                            // the literal "null"; sanitize at
+                            // the boundary (bio showed "null"
+                            // on the profile screen).
+                            name = obj.optString("name", "")
+                                .trim()
+                                .takeUnless {
+                                    it.equals("null", true)
+                                } ?: "",
+                            username = cloudUsername
+                                .takeUnless {
+                                    it.equals("null", true)
+                                } ?: "",
+                            email = obj.optString("email", "")
+                                .trim()
+                                .takeUnless {
+                                    it.equals("null", true)
+                                } ?: "",
+                            bio = cleanBio(
+                                obj.optString("bio", "")
+                            ),
                             favoriteGenres = genres,
                             uid = obj.optLong("uid", 80000001L),
                             cloudAvatarColor = obj.optLong("avatar_color", 0L),

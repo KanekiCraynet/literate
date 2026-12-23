@@ -29,7 +29,10 @@ class GuestProfileStore(
             .putString("profile_name", CryptoVault.encryptLocal(profile.name))
             .putString("profile_username", profile.username)
             .putString("profile_email", CryptoVault.encryptLocal(profile.email))
-            .putString("profile_bio", CryptoVault.encryptLocal(profile.bio))
+            .putString(
+                "profile_bio",
+                CryptoVault.encryptLocal(cleanBio(profile.bio))
+            )
             .putLong("profile_uid", profile.uid)
             .putLong("profile_username_updated_at", profile.usernameUpdatedAtMs)
             .putString("profile_genres", JSONArray(profile.favoriteGenres).toString())
@@ -45,7 +48,7 @@ class GuestProfileStore(
             name = "Tamu (Guest)",
             username = "@guest",
             email = "",
-            bio = "No bio yet",
+            bio = "",
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
@@ -71,7 +74,7 @@ class GuestProfileStore(
             name = CryptoVault.decryptLocal(rawName).ifBlank { defaultProfile.name },
             username = p.getString("profile_username", defaultProfile.username) ?: defaultProfile.username,
             email = CryptoVault.decryptLocal(rawEmail),
-            bio = CryptoVault.decryptLocal(rawBio).ifBlank { defaultProfile.bio },
+            bio = cleanBio(CryptoVault.decryptLocal(rawBio)),
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
