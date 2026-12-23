@@ -70,13 +70,13 @@ class AuthDetailSeamTest {
             "reset:a@b.c",
             viewModel.sendPasswordReset("a@b.c").getOrNull()
         )
-        assertTrue(
-            viewModel.signUp("A", "abc", "a@b.c", "pw")
-                .getOrNull() is AuthOutcome.Success("cek email")
+        assertEquals(
+            AuthOutcome.Success("cek email"),
+            viewModel.signUp("A", "abc", "a@b.c", "pw").getOrNull()
         )
-        assertTrue(
-            viewModel.signIn("a@b.c", "pw")
-                .getOrNull() is AuthOutcome.Success("masuk")
+        assertEquals(
+            AuthOutcome.Success("masuk"),
+            viewModel.signIn("a@b.c", "pw").getOrNull()
         )
         viewModel.signUpLocal("abc", "a@b.c", "A")
         viewModel.signInLocal("a@b.c")
