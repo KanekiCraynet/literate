@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -97,6 +98,7 @@ if (uiState.showSettingsDialog) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
                                     .clickable { viewModel.onThemeSelected(mode.name) },
                                 color = mode.bg,
                                 shape = RoundedCornerShape(8.dp),
@@ -180,6 +182,7 @@ if (uiState.showSettingsDialog) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
                                     .clickable { viewModel.onSerifFontSelected(isSerif) },
                                 color = if (selected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
@@ -213,6 +216,7 @@ if (uiState.showSettingsDialog) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
                                     .clickable { viewModel.onLineHeightSelected(mult) },
                                 color = if (selected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
