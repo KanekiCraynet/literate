@@ -1254,14 +1254,18 @@ object DownloadManager {
 
     fun deleteNovelChapterDownload(novelId: String, chapterNumber: Int) {
         val root = downloadsRoot ?: return
-        // Same base ID as the readers: a legacy_offline__ alias
-        // deletes the underlying copy, not a prefixed ghost dir.
-        invalidateHashValidity(novelId, chapterNumber)
-        val sId = safeKey(baseNovelId(novelId))
-        File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
-        File(root, "novels/$sId/ch_$chapterNumber.url").delete()
-        val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
-        downloadedNovelChapters[sId] = cur
+        // Same lock as the download writer publishing body and
+        // identity, so a concurrent write cannot interleave.
+        synchronized(novelDownloadLock) {
+            // Same base ID as the readers: a legacy_offline__
+            // alias deletes the underlying copy, not a ghost dir.
+            invalidateHashValidity(novelId, chapterNumber)
+            val sId = safeKey(baseNovelId(novelId))
+            File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
+            File(root, "novels/$sId/ch_$chapterNumber.url").delete()
+            val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
+            downloadedNovelChapters[sId] = cur
+        }
     }
 
     private fun safeKey(id: String): String = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
