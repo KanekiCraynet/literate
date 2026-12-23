@@ -134,3 +134,5 @@ internal class ComicCatalogFetcher(
         }
         return out
 }
+    }
+}

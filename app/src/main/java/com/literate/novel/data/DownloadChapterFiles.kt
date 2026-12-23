@@ -130,7 +130,7 @@ internal class DownloadChapterFiles {
             opts.outWidth.toLong() * opts.outHeight <= MAX_PAGE_PIXELS
     }
 
-    private const val MAX_PAGE_PIXELS = 64L * 1024 * 1024
+    private val MAX_PAGE_PIXELS = 64L * 1024 * 1024
 
     /** Manifest entries must be plain page file names inside [dir]. */
     internal fun manifestPageNames(dir: File): List<String>? {
