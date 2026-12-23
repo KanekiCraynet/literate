@@ -370,10 +370,10 @@ fun DetailNovelScreen(
                         )
                     }
                 )
-                if (uiState.synopsisNotice != null) {
+                uiState.synopsisNotice?.let { notice ->
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = uiState.synopsisNotice,
+                        text = notice,
                         color = Color(0xFFA1A1AA),
                         fontSize = 11.sp,
                         lineHeight = 15.sp

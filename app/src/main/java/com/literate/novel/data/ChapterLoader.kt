@@ -368,8 +368,8 @@ internal class ChapterLoader(
             val engine = DownloadManager
                 .getDownloadedChapterEngine(novelId, chapter.number)
             when {
-                !needs || !autoTranslate -> return@withContext
-                    LoadedChapter(
+                !needs || !autoTranslate ->
+                    return@withContext LoadedChapter(
                         downloaded,
                         provenance = if (engine == "vox") {
                             ChapterProvenance.VOX

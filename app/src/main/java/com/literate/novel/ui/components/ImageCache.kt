@@ -64,7 +64,6 @@ object ImageCache {
                 // the only translation engine and it targets
                 // Indonesian, so cover lookup uses the title
                 // as-is (24 Dec 2026).
-                }
 
                 if (found.isBlank()) {
                     found = fetchBingImageCover(cleanTitle)
@@ -330,7 +329,6 @@ object ImageCache {
             conn.disconnect()
         }
     }
-
 }
 
 /**
