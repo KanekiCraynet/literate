@@ -37,9 +37,9 @@ internal class CloudPullSync(
         if (uid.isBlank() || token.isBlank()) return false
         try {
             val (pCode, pBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*&limit=1",
-                bearer = token
+                "GET",
+                "$baseUrl/rest/v1/profiles?user_id=eq.$uid&select=*&limit=1",
+                token, null, null
             )
             if (pCode in 200..299) {
                 val arr = JSONArray(pBody)
@@ -126,10 +126,10 @@ internal class CloudPullSync(
     suspend fun pullCloudSettings(uid: String, token: String) {
         try {
             val (sCode, sBody) = requestJson(
-                method = "GET",
-                url = "$baseUrl/rest/v1/user_settings?user_id=eq.$uid" +
+                "GET",
+                "$baseUrl/rest/v1/user_settings?user_id=eq.$uid" +
                     "&select=app_settings_json,notification_settings_json,privacy_settings_json&limit=1",
-                bearer = token
+                token, null, null
             )
             if (sCode !in 200..299) {
                 recordSyncHttpError("Tarik pengaturan cloud", sCode, sBody)
@@ -198,12 +198,12 @@ internal class CloudPullSync(
                 idOf = { row -> row?.optLong("id", -1L) ?: -1L }
             ) { afterId, limit ->
                 val (code, body) = requestJson(
-                    method = "GET",
-                    url = "$baseUrl/rest/v1/collections?user_id=eq.$uid" +
+                    "GET",
+                    "$baseUrl/rest/v1/collections?user_id=eq.$uid" +
                         "&select=id,item_type,item_id,title,cover_url,sort_order,bookshelf,updated_at" +
                         "&order=id.asc&limit=$limit" +
                         (afterId?.let { "&id=gt.$it" } ?: ""),
-                    bearer = token
+                    token, null, null
                 )
                 if (code !in 200..299) {
                     pageError = code to body
@@ -341,12 +341,12 @@ internal class CloudPullSync(
                 idOf = { row -> row?.optLong("id", -1L) ?: -1L }
             ) { afterId, limit ->
                 val (code, body) = requestJson(
-                    method = "GET",
-                    url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid" +
+                    "GET",
+                    "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid" +
                         "&select=id,item_type,item_id,current_chapter,total_chapters,last_read_at,updated_at" +
                         "&order=id.asc&limit=$limit" +
                         (afterId?.let { "&id=gt.$it" } ?: ""),
-                    bearer = token
+                    token, null, null
                 )
                 if (code !in 200..299) {
                     pageError = code to body
