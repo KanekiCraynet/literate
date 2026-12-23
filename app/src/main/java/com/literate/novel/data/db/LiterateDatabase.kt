@@ -31,12 +31,13 @@ data class ReadingProgressEntity(
 
 @Dao
 interface ReadingProgressDao {
-    // Explicit columns, newest first, bounded: an unbounded
-    // full-table select loads every row into memory on each emit
-    // (review 23 Dec 2026). 5000 is far above the local caps
-    // (500 progress / 1000 meta) so real libraries never truncate;
-    // if a corrupt or synced table ever exceeds it, the newest
-    // rows are the ones that survive.
+    // Explicit columns, newest first (review 23 Dec 2026: no
+    // unbounded star-selects). The observe Flow is bounded at
+    // 5000, far above the local caps (500 progress / 1000 meta).
+    // getAll/getByType below deliberately have NO limit: they feed
+    // full-state hydration whose mirror replace deletes every row
+    // before reinserting the winner map, so a truncated read
+    // would permanently delete the rows past the limit.
     @Query(
         "SELECT itemId, itemType, currentChapter, totalChapters, " +
             "lastReadText, updatedAtMs FROM reading_progress " +
@@ -47,7 +48,7 @@ interface ReadingProgressDao {
     @Query(
         "SELECT itemId, itemType, currentChapter, totalChapters, " +
             "lastReadText, updatedAtMs FROM reading_progress " +
-            "ORDER BY updatedAtMs DESC LIMIT 5000"
+            "ORDER BY updatedAtMs DESC"
     )
     suspend fun getAll(): List<ReadingProgressEntity>
 
@@ -94,7 +95,7 @@ interface BookshelfDao {
     @Query(
         "SELECT itemId, itemType, shelf, updatedAtMs FROM bookshelves " +
             "WHERE itemType = :itemType " +
-            "ORDER BY updatedAtMs DESC LIMIT 5000"
+            "ORDER BY updatedAtMs DESC"
     )
     suspend fun getByType(itemType: String): List<BookshelfEntity>
 

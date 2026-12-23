@@ -154,7 +154,12 @@ fun ComicReaderScreen(
         comicId, currentChapterNumber,
         saver = LazyListState.Saver
     ) { LazyListState() }
-    var restoredScrollForChapter by remember(comicId, currentChapterNumber) {
+    // Saveable together with the list state (see ReaderScreen):
+    // a restored flag stops the prefs effect, including its
+    // scroll-to-top branch, from clobbering the bundle position.
+    var restoredScrollForChapter by rememberSaveable(
+        comicId, currentChapterNumber
+    ) {
         mutableStateOf(false)
     }
 

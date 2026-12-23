@@ -241,7 +241,10 @@ fun ReaderScreen(
         )
     }
 
-    var scrollRestored by remember(novelId, currentChapterNumber) {
+    // Saveable together with the list state: after process death
+    // the bundle position is exact, and a restored flag stops the
+    // prefs-based effect from overwriting it with a staler save.
+    var scrollRestored by rememberSaveable(novelId, currentChapterNumber) {
         mutableStateOf(false)
     }
     LaunchedEffect(
