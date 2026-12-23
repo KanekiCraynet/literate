@@ -1077,7 +1077,10 @@ class ReaderViewModelTest {
             chapters, filterReaderChapters(chapters, " ")
         )
         assertEquals(1, readerChapterIndex(chapters, 12))
-        assertEquals(0, readerChapterIndex(chapters, 99))
+        // Stored number past the readable list resumes at the
+        // nearest readable chapter, not back at chapter 1.
+        assertEquals(1, readerChapterIndex(chapters, 99))
+        assertEquals(0, readerChapterIndex(chapters, 0))
         assertEquals("DARK", normalizeReaderThemeName("ANEH"))
         assertEquals("SEPIA", normalizeReaderThemeName("SEPIA"))
     }

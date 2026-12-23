@@ -411,7 +411,8 @@ internal fun assignSourceNumbers(
     val chapters = parsed.map { it.second }
     val numbered = chapters.filterNotNull()
     val restarts = numbered.zipWithNext().any { (a, b) -> b < a }
-    val volumeEncoded = restarts &&
+    val duplicates = numbered.size != numbered.distinct().size
+    val volumeEncoded = (restarts || duplicates) &&
         parsed.any { (it.first ?: 1) > 1 }
     // Specials before the first numbered chapter of a volume
     // (ilustrasi + prolog) count up to chapter 0: -1, 0.
