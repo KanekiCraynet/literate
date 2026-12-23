@@ -37,6 +37,7 @@ object AppUpdater {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var downloadJob: Job? = null
+    private var checkJob: Job? = null
     private var lastCheckMs: Long = 0L
 
     var availableUpdate by mutableStateOf<UpdateInfo?>(null)
@@ -58,14 +59,23 @@ object AppUpdater {
     var errorMessage by mutableStateOf<String?>(null)
         private set
 
-    fun checkForUpdate(context: Context, force: Boolean = false) {
+    /**
+     * Start an update check, or join the one already running.
+     * Returns the check's [Job] (null when throttled by the 60 s
+     * minimum interval) so background callers such as
+     * LiterateNotificationWorker can await completion inside
+     * their execution window instead of the check escaping onto
+     * this scope and dying with the process. UI callers ignore it.
+     */
+    fun checkForUpdate(context: Context, force: Boolean = false): Job? {
         val now = System.currentTimeMillis()
-        if (isChecking || (!force && now - lastCheckMs < 60_000L && lastCheckMs > 0L)) return
+        if (isChecking) return checkJob
+        if (!force && now - lastCheckMs < 60_000L && lastCheckMs > 0L) return null
         val appContext = context.applicationContext
         val currentVersion = getInstalledVersionName(appContext)
         isChecking = true
 
-        scope.launch {
+        checkJob = scope.launch {
             try {
                 val conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -159,6 +169,7 @@ object AppUpdater {
                 withContext(Dispatchers.Main) { isChecking = false }
             }
         }
+        return checkJob
     }
 
     fun startDownload(context: Context) {

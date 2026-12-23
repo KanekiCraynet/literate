@@ -59,7 +59,11 @@ class LiterateNotificationWorker(
             when (action) {
                 LiterateNotificationReceiver.ACTION_CHECK_NEW_CHAPTERS -> {
                     if (settings.newChapter) handleNewChapters(appCtx)
-                    com.literate.novel.data.AppUpdater.checkForUpdate(appCtx)
+                    // Await the check: it launches on AppUpdater's own
+                    // scope, and returning success before it finishes
+                    // would let WorkManager stop the process and lose
+                    // the update notification.
+                    com.literate.novel.data.AppUpdater.checkForUpdate(appCtx)?.join()
                 }
                 LiterateNotificationReceiver.ACTION_RECOMMENDATION ->
                     if (settings.novelRecommendation) handleRecommendation(appCtx)
