@@ -651,7 +651,10 @@ object NovelRepository {
         val known = knownNovels.keys
         val legacy = DownloadManager.downloadedNovelChapters.entries
             .filter { (id, _) ->
-                id in known && DownloadManager.isEnglishNovelId(id)
+                id in known && DownloadManager.isEnglishNovelId(id) &&
+                    (AgeGate.isAdult() ||
+                        (!knownNovels.getValue(id).isAdult &&
+                            !AgeGate.isAdultItem(id)))
             }
             .mapNotNull { (id, chapters) ->
                 val base = knownNovels.getValue(id)
@@ -736,6 +739,7 @@ object NovelRepository {
                         )
                     },
                     readingProgress = savedProgress[id],
+                    isAdult = AgeGate.isAdultItem(id),
                     bookshelf = savedBookshelves[id]
                         ?: BookshelfType.WANT_TO_READ
                 )
