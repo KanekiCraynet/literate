@@ -5,6 +5,9 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.literate.novel.ui.dialogs.RatingDialog
@@ -83,6 +86,10 @@ class A11yTouchTargetTest {
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         assertEquals(1, backs)
+        // FAQ rows sit below the fold of the LazyColumn.
+        repeat(3) {
+            composeRule.onRoot().performTouchInput { swipeUp() }
+        }
         composeRule.onNodeWithText(
             "Bagaimana cara menyimpan novel ke koleksi pribadi?",
             substring = true
