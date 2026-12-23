@@ -5,9 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -73,7 +71,7 @@ class EditProfilViewModelTest {
 
     private fun EditProfilViewModel.enter() {
         onEntry()
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
     }
 
     @Test
@@ -117,15 +115,15 @@ class EditProfilViewModelTest {
         // Spaces stripped and lowercased, as pre-ViewModel.
         assertEquals("barunama", vm.uiState.value.fieldValue)
         assertTrue(vm.uiState.value.isCheckingUsername)
-        advanceTimeBy(349)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(349)
+        dispatcher.scheduler.runCurrent()
         assertNull(vm.uiState.value.isUsernameAvailable)
-        advanceTimeBy(1)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(1)
+        dispatcher.scheduler.runCurrent()
         assertEquals(true, vm.uiState.value.isUsernameAvailable)
         assertFalse(vm.uiState.value.isCheckingUsername)
         vm.onFieldSubmitted { fake.messages += it }
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         assertEquals("@barunama", fake.updates.single()[1])
         assertNull(vm.uiState.value.editingField)
     }
@@ -138,11 +136,11 @@ class EditProfilViewModelTest {
         vm.enter()
         vm.onFieldOpened(EditProfileField.USERNAME)
         vm.onFieldValueChange("dipakai")
-        advanceTimeBy(350)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(350)
+        dispatcher.scheduler.runCurrent()
         assertEquals(false, vm.uiState.value.isUsernameAvailable)
         vm.onFieldSubmitted { fake.messages += it }
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         assertTrue(fake.updates.isEmpty())
         assertEquals(
             "Username sudah dipakai, pilih username lain.",
@@ -176,7 +174,7 @@ class EditProfilViewModelTest {
         assertTrue(vm.uiState.value.fieldError!!.contains("Masuk ke akun"))
         fake.session = true
         vm.onFieldSubmitted { fake.messages += it }
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         assertEquals(listOf("cek email"), fake.messages)
         assertNull(vm.uiState.value.editingField)
         assertFalse(vm.uiState.value.isSubmittingEmail)
@@ -190,7 +188,7 @@ class EditProfilViewModelTest {
         vm.onGoogleRowClicked { fake.messages += it }
         assertTrue(vm.uiState.value.showUnbindGoogleDialog)
         vm.onUnbindConfirmed { fake.messages += it }
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         assertFalse(vm.uiState.value.showUnbindGoogleDialog)
         assertFalse(vm.uiState.value.isUnbindingGoogle)
         assertEquals(listOf("dilepas"), fake.messages)
