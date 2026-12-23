@@ -1,0 +1,7 @@
+# Startup subset of baseline-prof.txt (hand-authored seed, not
+# device-generated; see that file).
+HSPLcom/literate/novel/LiterateApplication;->attachBaseContext(Landroid/content/Context;)V
+HSPLcom/literate/novel/LiterateApplication;->onCreate()V
+HSPLcom/literate/novel/MainActivity;->onCreate(Landroid/os/Bundle;)V
+Lcom/literate/novel/LiterateApplication;
+Lcom/literate/novel/MainActivity;

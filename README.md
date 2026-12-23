@@ -93,12 +93,9 @@ Or download the latest pre-built `LITERATE.apk` from the
 [GitHub Releases](https://github.com/KanekiCraynet/literate/releases/latest) page.
 
 > Release signing uses `literate-release.jks` with passwords from the
-> environment (`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS`). A local build
-> still falls back to a built-in default password when they are absent —
-> that fallback is insecure and is being removed (see
-> [upstream PR #6](https://github.com/Malfurra/literate/pull/6), not yet
-> ported to this fork). Never run `assembleRelease` locally without the
-> environment variables set. See [docs/ci-cd.md](docs/ci-cd.md) and
+> environment (`LITERATE_STORE_PASS` / `LITERATE_KEY_PASS`). There is no
+> fallback password: a release build without the environment variables
+> fails loudly. See [docs/ci-cd.md](docs/ci-cd.md) and
 > [SECURITY.md](SECURITY.md).
 
 The full local guide — tests, lint, common problems — is in
@@ -110,8 +107,9 @@ Single-module app (`:app`, `com.literate.novel`): Jetpack Compose UI on top of
 `NovelRepository` / `ComicRepository`, `SupabaseSync` for auth and cloud sync,
 `CryptoVault` (Android Keystore) for token storage, `LiterateCache` and
 `DownloadManager` for offline reading, and `AppUpdater` for verified
-self-updates. There is no ViewModel / DI / MVVM layer — state lives in
-singleton objects and repositories. See
+self-updates. Screen state is migrating from singleton objects to
+ViewModels (Notifikasi, Privasi, Perpustakaan, Detail, Reader, Komik,
+ComicReader, Profil, EditProfil are done; no DI framework). See
 [docs/architecture.md](docs/architecture.md) for the package map, the data-flow
 diagram, the build configuration and the known limitations.
 
@@ -140,13 +138,11 @@ disagree, the workflow is right and the doc is a bug.
   (merged, [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
 - Image and media downloads re-validate every redirect hop against a
   private-address guard (merged, [upstream PR #2](https://github.com/Malfurra/literate/pull/2)).
-- Tokens are encrypted with Android Keystore AES-256-GCM before storage —
-  but `CryptoVault` still stores them **unencrypted if encryption fails**
-  (fail-open), a known open issue tracked in
-  [upstream PR #5](https://github.com/Malfurra/literate/pull/5).
-- The release keystore password fallback is being removed so the build fails
-  rather than signing with a known password (open,
-  [upstream PR #6](https://github.com/Malfurra/literate/pull/6)).
+- Tokens are encrypted with Android Keystore AES-256-GCM before storage;
+  `CryptoVault` fails closed — if encryption fails the value is not
+  stored at all, never in plaintext.
+- The release build fails rather than signing with a known password:
+  there is no fallback keystore password.
 
 PR numbers here refer to `Malfurra/literate` (upstream), not this fork. Read
 [SECURITY.md](SECURITY.md) for the full picture, including known open issues

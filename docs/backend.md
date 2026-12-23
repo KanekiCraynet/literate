@@ -1,11 +1,14 @@
 # Backend
 
-Literate's own backend (tahap 0, December 2026): Supabase Postgres with
-SQL migrations in this repo, RLS on every table from the first migration,
-and GitHub Actions workflows for migrate/backup behind a reviewer
-environment. No Supabase project exists yet; this document and
-`supabase/migrations/` land first so schema and secrets never start
-without a fence.
+Literate's own backend (December 2026): Supabase Postgres with
+SQL migrations in this repo, RLS on every table from the first
+migration, and GitHub Actions workflows for migrate/backup
+behind a reviewer environment. The client syncs against it
+(`SupabaseSync`: auth, collections, progress, profile media);
+migrations have since added the catalog cache, username
+login RPC, age-gate/birth-date lock and size caps — see
+`supabase/migrations/` for the current schema, which is the
+source of truth over this summary.
 
 ## Decisions
 
@@ -13,8 +16,10 @@ without a fence.
    `user_id uuid references auth.users(id) on delete cascade`. RLS is
    owner-only, `(select auth.uid()) = user_id`. The anon key ships in the
    APK, so RLS + grants are the only fence; `anon` gets no grants on user
-   tables at all. There is no username-to-email RPC: username login is
-   resolved server-side without exposing email.
+   tables at all. Username login is resolved server-side by RPC
+   (`20261219010000_username_rpc.sql`,
+   `20261219020000_username_login.sql`) without exposing email
+   to the client.
 2. **Stable catalog keys and sync.** Collections and progress point at
    `(source, external_id, item_type)` (e.g. `sanka` + the API id/slug +
    `novel`/`comic` — the same slug can exist as both), never at titles.
@@ -85,9 +90,9 @@ environments, never repo-level. The `public.schema_migrations` ledger
 has RLS enabled and all grants revoked from `public`/`anon`/
 `authenticated`, so the anon key cannot read or forge it. `service_role` never ships in the APK.
 
-## Not yet (tahap 1+)
+## Not yet
 
-Supabase project creation, auth configuration (Google SHA-1 registration
-for debug/release/Play signing), Sanka catalog cache, Room offline-first
-on the client, Credential Manager, in-app/web account deletion UI, and
-the move to Supabase Pro before real users depend on it.
+In-app/web account deletion UI and the move to Supabase Pro
+before real users depend on it. (Catalog cache, username login,
+age gate and Credential Manager sign-in have since landed; see
+the migrations and `SupabaseSync`.)

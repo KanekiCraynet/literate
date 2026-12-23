@@ -344,7 +344,10 @@ git tag -d v1.2.0
   commit SHA** of the new version before merging — never merge a tag
   reference (`@v4`) as-is, because every workflow is SHA-pinned.
   The `pin-check` CI job enforces this.
-- Gradle dependency updates only need a normal review and a green CI.
+- Patch/minor updates are grouped per family (compose, androidx,
+  kotlin, testing, actions) into one PR each; major updates stay
+  individual. Gradle dependency updates only need a normal review
+  and a green CI.
 
 ## Branch protection (rulesets)
 

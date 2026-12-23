@@ -39,55 +39,55 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.literate.novel.data.NovelRepository
-import com.literate.novel.data.ProfileMusicTrack
-import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.components.ImageCropDialog
 import com.literate.novel.ui.dialogs.UsernameCheckTrailingIcon
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.ProfileMusicPickerSheet
 import com.literate.novel.ui.components.ProfileMusicTrimmerSheet
 import com.literate.novel.ui.theme.*
+import com.literate.novel.ui.viewmodel.EditProfilViewModel
+import com.literate.novel.ui.viewmodel.EditProfileField
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
-
-private enum class EditProfileField {
-    NAME,
-    USERNAME,
-    BIO,
-    EMAIL
-}
 
 @Composable
 fun EditProfilScreen(
     onBackClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
+    val viewModel: EditProfilViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { viewModel.onEntry() }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.onLeave() }
+    }
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val profile = NovelRepository.userProfile
-    val avatarImagePath = NovelRepository.avatarImagePath
-    val bannerImagePath = NovelRepository.bannerImagePath
-
-    var editingField by remember { mutableStateOf<EditProfileField?>(null) }
-    var showUnbindGoogleDialog by remember { mutableStateOf(false) }
-    var isUnbindingGoogle by remember { mutableStateOf(false) }
-    var showPhotoOptionsDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        SupabaseSync.refreshAuthIdentities()
-    }
-    var showBannerOptionsDialog by remember { mutableStateOf(false) }
-    var showMusicPicker by remember { mutableStateOf(false) }
-    var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
-    var pendingCrop by remember { mutableStateOf<Pair<Uri, Boolean>?>(null) }
-    val profileMusic = NovelRepository.profileMusic
+    val data = uiState.data
+    val profile = data.profile
+    val avatarImagePath = data.avatarImagePath
+    val bannerImagePath = data.bannerImagePath
+    val editingField = uiState.editingField
+    val showUnbindGoogleDialog = uiState.showUnbindGoogleDialog
+    val isUnbindingGoogle = uiState.isUnbindingGoogle
+    val showPhotoOptionsDialog = uiState.showPhotoOptionsDialog
+    val showBannerOptionsDialog = uiState.showBannerOptionsDialog
+    val showMusicPicker = uiState.showMusicPicker
+    val trimmingTrack = uiState.trimmingTrack
+    val pendingCrop = uiState.pendingCrop
+    val profileMusic = data.profileMusic
 
     val avatarPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            pendingCrop = uri to true
+            viewModel.onCropRequested(uri, isAvatar = true)
         }
     }
 
@@ -95,7 +95,7 @@ fun EditProfilScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            pendingCrop = uri to false
+            viewModel.onCropRequested(uri, isAvatar = false)
         }
     }
 
@@ -141,7 +141,7 @@ fun EditProfilScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(NovelRepository.bannerColor))
+                                .background(Color(data.bannerColor))
                         )
                     }
                     Box(
@@ -170,7 +170,11 @@ fun EditProfilScreen(
                         ) {
                             Surface(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(36.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                    }
                                     .clickable(onClick = onBackClick),
                                 shape = RoundedCornerShape(10.dp),
                                 color = Color(0x88000000)
@@ -193,13 +197,18 @@ fun EditProfilScreen(
                         }
 
                         Surface(
-                            modifier = Modifier.clickable {
-                                if (bannerImagePath.isNotBlank()) {
-                                    showBannerOptionsDialog = true
-                                } else {
-                                    bannerPickerLauncher.launch(arrayOf("image/*"))
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
                                 }
-                            },
+                                .clickable {
+                                    if (bannerImagePath.isNotBlank()) {
+                                        viewModel.onBannerOptionsShown()
+                                    } else {
+                                        bannerPickerLauncher.launch(arrayOf("image/*"))
+                                    }
+                                },
                             shape = RoundedCornerShape(10.dp),
                             color = Color(0x88000000)
                         ) {
@@ -234,7 +243,11 @@ fun EditProfilScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clickable { showPhotoOptionsDialog = true }
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                }
+                                .clickable { viewModel.onPhotoOptionsShown() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -246,9 +259,9 @@ fun EditProfilScreen(
                         .padding(top = 80.dp)
                         .size(96.dp)
                         .border(3.dp, BgDark, CircleShape)
-                        .clickable { showPhotoOptionsDialog = true },
+                        .clickable { viewModel.onPhotoOptionsShown() },
                     shape = CircleShape,
-                    color = Color(NovelRepository.avatarColor)
+                    color = Color(data.avatarColor)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (avatarBitmap != null) {
@@ -260,7 +273,7 @@ fun EditProfilScreen(
                             )
                         } else {
                             Text(
-                                text = NovelRepository.avatarText,
+                                text = data.avatarText,
                                 color = Color.White,
                                 fontSize = 28.sp,
                                 fontWeight = FontWeight.Bold
@@ -291,16 +304,21 @@ fun EditProfilScreen(
                 EditProfileRow(
                     label = "Nama",
                     value = profile.name,
-                    onClick = { editingField = EditProfileField.NAME }
+                    onClick = { viewModel.onFieldOpened(EditProfileField.NAME) }
                 )
                 EditProfileRow(
                     label = "Username",
                     value = "@$cleanUsername",
-                    onClick = { editingField = EditProfileField.USERNAME },
+                    onClick = { viewModel.onFieldOpened(EditProfileField.USERNAME) },
                     trailingContent = {
                         Surface(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(32.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Salin username"
+                                }
                                 .clickable {
                                     val handle = "@$cleanUsername"
                                     clipboardManager.setText(AnnotatedString(handle))
@@ -332,29 +350,23 @@ fun EditProfilScreen(
                     value = profile.bio.ifBlank { "Tambahkan bio" },
                     isPlaceholder = profile.bio.isBlank(),
                     maxLines = 3,
-                    onClick = { editingField = EditProfileField.BIO }
+                    onClick = { viewModel.onFieldOpened(EditProfileField.BIO) }
                 )
                 EditProfileRow(
                     label = "Email",
                     value = profile.email.ifBlank { "Tambahkan email" },
                     isPlaceholder = profile.email.isBlank(),
-                    onClick = { editingField = EditProfileField.EMAIL }
+                    onClick = { viewModel.onFieldOpened(EditProfileField.EMAIL) }
                 )
                 EditProfileRow(
                     label = "Akun Google",
-                    value = if (SupabaseSync.isGoogleLinked) {
-                        SupabaseSync.linkedGoogleEmail.ifBlank { "Tertaut" }
+                    value = if (data.isGoogleLinked) {
+                        data.linkedGoogleEmail.ifBlank { "Tertaut" }
                     } else {
                         "Tidak tertaut"
                     },
-                    isPlaceholder = !SupabaseSync.isGoogleLinked,
-                    onClick = {
-                        if (SupabaseSync.isGoogleLinked) {
-                            showUnbindGoogleDialog = true
-                        } else {
-                            onShowMessage("Tidak ada akun Google yang tertaut.")
-                        }
-                    }
+                    isPlaceholder = !data.isGoogleLinked,
+                    onClick = { viewModel.onGoogleRowClicked(onShowMessage) }
                 )
             }
             Spacer(modifier = Modifier.height(18.dp))
@@ -378,11 +390,28 @@ fun EditProfilScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { showMusicPicker = true }
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            // Picker action on the label only:
+                            // trim/delete IconButtons stay
+                            // separate accessible controls.
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription =
+                                            "Ganti musik profil"
+                                    }
+                                    .clickable {
+                                        viewModel.onMusicPickerShown()
+                                    }
+                                    .wrapContentHeight(
+                                        Alignment.CenterVertically
+                                    )
+                            ) {
                                 Text(
                                     text = "Lagu Terpasang",
                                     color = TextSecondary,
@@ -399,8 +428,7 @@ fun EditProfilScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { trimmingTrack = profileMusic },
-                                modifier = Modifier.size(30.dp)
+                                onClick = { viewModel.onTrimmerShown(profileMusic) }
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Edit,
@@ -411,11 +439,7 @@ fun EditProfilScreen(
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             IconButton(
-                                onClick = {
-                                    NovelRepository.setProfileMusicTrack(null)
-                                    onShowMessage("Musik profil dihapus.")
-                                },
-                                modifier = Modifier.size(30.dp)
+                                onClick = { viewModel.onMusicRemoved(onShowMessage) }
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -431,7 +455,7 @@ fun EditProfilScreen(
                         label = "Musik",
                         value = "Tambahkan lagu",
                         isPlaceholder = true,
-                        onClick = { showMusicPicker = true }
+                        onClick = { viewModel.onMusicPickerShown() }
                     )
                 }
             }
@@ -441,11 +465,8 @@ fun EditProfilScreen(
 
     if (showMusicPicker) {
         ProfileMusicPickerSheet(
-            onDismiss = { showMusicPicker = false },
-            onSelectTrack = { selected ->
-                showMusicPicker = false
-                trimmingTrack = selected
-            },
+            onDismiss = { viewModel.onMusicPickerDismissed() },
+            onSelectTrack = { selected -> viewModel.onMusicTrackSelected(selected) },
             onShowMessage = onShowMessage
         )
     }
@@ -453,11 +474,9 @@ fun EditProfilScreen(
     trimmingTrack?.let { track ->
         ProfileMusicTrimmerSheet(
             track = track,
-            onDismiss = { trimmingTrack = null },
+            onDismiss = { viewModel.onTrimmerDismissed() },
             onConfirm = { trimmed ->
-                NovelRepository.setProfileMusicTrack(trimmed)
-                trimmingTrack = null
-                onShowMessage("Musik profil disimpan!")
+                viewModel.onTrimmerConfirmed(trimmed, onShowMessage)
             },
             onShowMessage = onShowMessage
         )
@@ -467,16 +486,9 @@ fun EditProfilScreen(
         ImageCropDialog(
             imageUri = uri,
             isAvatar = isAvatar,
-            onDismiss = { pendingCrop = null },
+            onDismiss = { viewModel.onCropDismissed() },
             onCropped = { savedPath ->
-                if (isAvatar) {
-                    NovelRepository.updateProfileAvatarImage(savedPath)
-                    onShowMessage("Foto profil diperbarui!")
-                } else {
-                    NovelRepository.updateProfileBannerImage(savedPath)
-                    onShowMessage("Latar belakang diperbarui!")
-                }
-                pendingCrop = null
+                viewModel.onCropped(savedPath, isAvatar, onShowMessage)
             },
             onError = onShowMessage
         )
@@ -492,7 +504,7 @@ fun EditProfilScreen(
             0xFFD97706
         )
         AlertDialog(
-            onDismissRequest = { showPhotoOptionsDialog = false },
+            onDismissRequest = { viewModel.onPhotoOptionsDismissed() },
             containerColor = CardDark,
             title = {
                 Text("Ubah Foto Profil", color = TextPrimary, fontWeight = FontWeight.Bold)
@@ -501,7 +513,7 @@ fun EditProfilScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = {
-                            showPhotoOptionsDialog = false
+                            viewModel.onPhotoOptionsDismissed()
                             avatarPickerLauncher.launch(arrayOf("image/*"))
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -523,7 +535,7 @@ fun EditProfilScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         avatarPalette.forEach { colorHex ->
-                            val isSelected = NovelRepository.avatarColor == colorHex && avatarImagePath.isBlank()
+                            val isSelected = data.avatarColor == colorHex && avatarImagePath.isBlank()
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
@@ -534,12 +546,17 @@ fun EditProfilScreen(
                                         color = if (isSelected) Color.White else DividerDark,
                                         shape = CircleShape
                                     )
+                                    .minimumInteractiveComponentSize()
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                        contentDescription =
+                                            "Warna avatar #${colorHex.toString(16).uppercase()}"
+                                    }
                                     .clickable {
-                                        NovelRepository.updateProfileAvatarImage("")
-                                        val initialChar = profile.name.trim().take(1).uppercase().ifBlank { "G" }
-                                        NovelRepository.updateAvatar(initialChar, colorHex)
-                                        showPhotoOptionsDialog = false
-                                        onShowMessage("Warna avatar diperbarui!")
+                                        viewModel.onAvatarColorSelected(
+                                            colorHex, onShowMessage
+                                        )
                                     }
                             )
                         }
@@ -548,9 +565,7 @@ fun EditProfilScreen(
                     if (avatarImagePath.isNotBlank()) {
                         TextButton(
                             onClick = {
-                                NovelRepository.updateProfileAvatarImage("")
-                                showPhotoOptionsDialog = false
-                                onShowMessage("Foto profil dihapus.")
+                                viewModel.onAvatarPhotoRemoved(onShowMessage)
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -561,7 +576,7 @@ fun EditProfilScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showPhotoOptionsDialog = false }) {
+                TextButton(onClick = { viewModel.onPhotoOptionsDismissed() }) {
                     Text("Tutup", color = TextSecondary)
                 }
             }
@@ -584,7 +599,7 @@ fun EditProfilScreen(
             0xFF71717AL
         )
         AlertDialog(
-            onDismissRequest = { showBannerOptionsDialog = false },
+            onDismissRequest = { viewModel.onBannerOptionsDismissed() },
             containerColor = CardDark,
             title = {
                 Text("Latar Belakang Profil", color = TextPrimary, fontWeight = FontWeight.Bold)
@@ -593,7 +608,7 @@ fun EditProfilScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = {
-                            showBannerOptionsDialog = false
+                            viewModel.onBannerOptionsDismissed()
                             bannerPickerLauncher.launch(arrayOf("image/*"))
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -619,7 +634,7 @@ fun EditProfilScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 rowColors.forEach { colorHex ->
-                                    val isSelected = bannerImagePath.isBlank() && NovelRepository.bannerColor == colorHex
+                                    val isSelected = bannerImagePath.isBlank() && data.bannerColor == colorHex
                                     Box(
                                         modifier = Modifier
                                             .size(34.dp)
@@ -630,10 +645,17 @@ fun EditProfilScreen(
                                                 color = if (isSelected) Color.White else DividerDark,
                                                 shape = CircleShape
                                             )
+                                            .minimumInteractiveComponentSize()
+                                            .semantics(mergeDescendants = true) {
+                                                role = Role.RadioButton
+                                                selected = isSelected
+                                                contentDescription =
+                                                    "Warna banner #${colorHex.toString(16).uppercase()}"
+                                            }
                                             .clickable {
-                                                NovelRepository.updateProfileBannerColor(colorHex)
-                                                showBannerOptionsDialog = false
-                                                onShowMessage("Warna banner diperbarui.")
+                                                viewModel.onBannerColorSelected(
+                                                    colorHex, onShowMessage
+                                                )
                                             }
                                     )
                                 }
@@ -644,7 +666,7 @@ fun EditProfilScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showBannerOptionsDialog = false }) {
+                TextButton(onClick = { viewModel.onBannerOptionsDismissed() }) {
                     Text("Batal", color = TextSecondary)
                 }
             }
@@ -658,38 +680,15 @@ fun EditProfilScreen(
             EditProfileField.BIO -> "Ubah Bio"
             EditProfileField.EMAIL -> "Ubah Email"
         }
-        val initialValue = when (field) {
-            EditProfileField.NAME -> profile.name
-            EditProfileField.USERNAME -> cleanUsername
-            EditProfileField.BIO -> profile.bio
-            EditProfileField.EMAIL -> profile.email
-        }
-        var value by remember(field) { mutableStateOf(initialValue) }
-        var errorMsg by remember(field) { mutableStateOf<String?>(null) }
-        var isCheckingUsername by remember(field) { mutableStateOf(false) }
-        var isSubmittingEmail by remember(field) { mutableStateOf(false) }
-        var isUsernameAvailable by remember(field) { mutableStateOf<Boolean?>(null) }
-        val fieldScope = rememberCoroutineScope()
-        val cooldownDays = if (field == EditProfileField.USERNAME) NovelRepository.getRemainingUsernameCooldownDays() else 0
-
-        LaunchedEffect(value, field) {
-            if (field != EditProfileField.USERNAME) return@LaunchedEffect
-            val clean = value.trim().removePrefix("@").lowercase()
-            if (clean.length < 3 || clean.equals(cleanUsername, ignoreCase = true) || cooldownDays > 0) {
-                isCheckingUsername = false
-                isUsernameAvailable = null
-                return@LaunchedEffect
-            }
-            isCheckingUsername = true
-            isUsernameAvailable = null
-            delay(350)
-            val res = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = true)
-            isCheckingUsername = false
-            isUsernameAvailable = res.getOrNull()
-        }
+        val value = uiState.fieldValue
+        val errorMsg = uiState.fieldError
+        val isCheckingUsername = uiState.isCheckingUsername
+        val isSubmittingEmail = uiState.isSubmittingEmail
+        val isUsernameAvailable = uiState.isUsernameAvailable
+        val cooldownDays = uiState.usernameCooldownDays
 
         AlertDialog(
-            onDismissRequest = { editingField = null },
+            onDismissRequest = { viewModel.onFieldDismissed() },
             containerColor = CardDark,
             title = {
                 Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -698,10 +697,7 @@ fun EditProfilScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = value,
-                        onValueChange = {
-                            value = if (field == EditProfileField.USERNAME) it.replace(" ", "").lowercase() else it
-                            errorMsg = null
-                        },
+                        onValueChange = { viewModel.onFieldValueChange(it) },
                         placeholder = when (field) {
                             EditProfileField.EMAIL -> {
                                 { Text("contoh@email.com", color = TextMuted) }
@@ -757,95 +753,7 @@ fun EditProfilScreen(
             confirmButton = {
                 Button(
                     enabled = !isCheckingUsername && !isSubmittingEmail,
-                    onClick = {
-                        val trimmed = value.trim()
-                        when (field) {
-                            EditProfileField.NAME -> {
-                                if (trimmed.isBlank()) {
-                                    errorMsg = "Nama tidak boleh kosong."
-                                    return@Button
-                                }
-                                // Same cap the database enforces; without
-                                // this the edit saves locally but every
-                                // profile push fails and a later pull
-                                // restores the old name.
-                                com.literate.novel.data.fullNameError(trimmed)?.let {
-                                    errorMsg = it
-                                    return@Button
-                                }
-                                NovelRepository.updateUserProfile(trimmed, profile.username, profile.email, profile.bio)
-                                val initialChar = trimmed.take(1).uppercase().ifBlank { "G" }
-                                NovelRepository.updateAvatar(initialChar, NovelRepository.avatarColor)
-                                onShowMessage("Nama diperbarui!")
-                                editingField = null
-                            }
-                            EditProfileField.USERNAME -> {
-                                val clean = trimmed.removePrefix("@").lowercase()
-                                if (clean.length < 3) {
-                                    errorMsg = "Username minimal 3 karakter."
-                                    return@Button
-                                }
-                                if (clean.equals(cleanUsername, ignoreCase = true)) {
-                                    editingField = null
-                                    return@Button
-                                }
-                                if (cooldownDays > 0) {
-                                    errorMsg = "Username baru bisa diganti lagi dalam $cooldownDays hari."
-                                    return@Button
-                                }
-                                isCheckingUsername = true
-                                fieldScope.launch {
-                                    val availableResult = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = true)
-                                    isCheckingUsername = false
-                                    val isAvailable = availableResult.getOrNull() == true
-                                    if (!isAvailable) {
-                                        errorMsg = availableResult.exceptionOrNull()?.message
-                                            ?: "Username sudah dipakai, pilih username lain."
-                                    } else {
-                                        NovelRepository.updateUserProfile(profile.name, "@$clean", profile.email, profile.bio)
-                                        onShowMessage("Nama pengguna diperbarui!")
-                                        editingField = null
-                                    }
-                                }
-                            }
-                            EditProfileField.BIO -> {
-                                com.literate.novel.data.bioError(trimmed)?.let {
-                                    errorMsg = it
-                                    return@Button
-                                }
-                                NovelRepository.updateUserProfile(profile.name, profile.username, profile.email, trimmed)
-                                onShowMessage("Bio diperbarui!")
-                                editingField = null
-                            }
-                            EditProfileField.EMAIL -> {
-                                val cleanNewEmail = trimmed.lowercase()
-                                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(cleanNewEmail).matches()) {
-                                    errorMsg = "Format email tidak valid."
-                                    return@Button
-                                }
-                                if (cleanNewEmail.equals(profile.email.trim(), ignoreCase = true)) {
-                                    editingField = null
-                                    return@Button
-                                }
-                                if (!SupabaseSync.hasSession) {
-                                    errorMsg = "Masuk ke akun terlebih dahulu untuk mengganti email."
-                                    return@Button
-                                }
-                                isSubmittingEmail = true
-                                errorMsg = null
-                                fieldScope.launch {
-                                    val reqRes = SupabaseSync.requestEmailChange(cleanNewEmail)
-                                    isSubmittingEmail = false
-                                    reqRes.onSuccess { msg ->
-                                        editingField = null
-                                        onShowMessage(msg)
-                                    }.onFailure { err ->
-                                        errorMsg = err.message ?: "Gagal mengirim verifikasi ke email baru."
-                                    }
-                                }
-                            }
-                        }
-                    },
+                    onClick = { viewModel.onFieldSubmitted(onShowMessage) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color.Black
@@ -865,7 +773,7 @@ fun EditProfilScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isSubmittingEmail,
-                    onClick = { editingField = null }
+                    onClick = { viewModel.onFieldDismissed() }
                 ) {
                     Text("Batal", color = TextSecondary)
                 }
@@ -874,16 +782,15 @@ fun EditProfilScreen(
     }
 
     if (showUnbindGoogleDialog) {
-        val unbindScope = rememberCoroutineScope()
         AlertDialog(
-            onDismissRequest = { if (!isUnbindingGoogle) showUnbindGoogleDialog = false },
+            onDismissRequest = { viewModel.onUnbindDismissed() },
             containerColor = CardDark,
             title = {
                 Text("Lepas Akun Google?", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             },
             text = {
                 Text(
-                    "Akun Google (${SupabaseSync.linkedGoogleEmail.ifBlank { "Tertaut" }}) akan dilepas dari akun LITERATE ini.",
+                    "Akun Google (${data.linkedGoogleEmail.ifBlank { "Tertaut" }}) akan dilepas dari akun LITERATE ini.",
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
@@ -891,20 +798,7 @@ fun EditProfilScreen(
             confirmButton = {
                 Button(
                     enabled = !isUnbindingGoogle,
-                    onClick = {
-                        isUnbindingGoogle = true
-                        unbindScope.launch {
-                            val res = SupabaseSync.unbindGoogleIdentity()
-                            isUnbindingGoogle = false
-                            res.onSuccess { msg ->
-                                showUnbindGoogleDialog = false
-                                onShowMessage(msg)
-                            }.onFailure { err ->
-                                showUnbindGoogleDialog = false
-                                onShowMessage(err.message ?: "Gagal melepas akun Google.")
-                            }
-                        }
-                    },
+                    onClick = { viewModel.onUnbindConfirmed(onShowMessage) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF87171), contentColor = Color.White)
                 ) {
                     Text(if (isUnbindingGoogle) "Melepas..." else "Lepas", fontWeight = FontWeight.Bold)
@@ -913,7 +807,7 @@ fun EditProfilScreen(
             dismissButton = {
                 TextButton(
                     enabled = !isUnbindingGoogle,
-                    onClick = { showUnbindGoogleDialog = false }
+                    onClick = { viewModel.onUnbindDismissed() }
                 ) {
                     Text("Batal", color = TextSecondary)
                 }
@@ -940,11 +834,21 @@ private fun EditProfileRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Only the label/value column is the edit button:
+            // trailing content (the username copy button) stays
+            // a separate accessible control.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { role = Role.Button }
+                    .clickable(onClick = onClick)
+                    .wrapContentHeight(Alignment.CenterVertically)
+            ) {
                 Text(
                     text = label,
                     color = TextSecondary,

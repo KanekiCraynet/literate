@@ -8,9 +8,10 @@
 # Gradle dependency updates need no special handling beyond the usual
 # PR review and a green PR Check run.
 #
-# Scope is deliberately narrow: gradle (app dependencies) and
-# github-actions only. No grouping — the repo has few dependencies, so
-# individual PRs stay reviewable, and the 5-open-PR cap prevents noise.
+# Grouping: patch/minor updates land as one PR per family so a
+# weekly run does not open five near-identical AndroidX PRs that
+# each rebuild the world; major updates stay individual because
+# they are the ones that break builds and need their own review.
 
 version: 2
 updates:
@@ -22,6 +23,35 @@ updates:
       time: "03:00"
       timezone: Asia/Jakarta
     open-pull-requests-limit: 5
+    groups:
+      compose:
+        patterns:
+          - "androidx.compose.*"
+        update-types:
+          - "minor"
+          - "patch"
+      androidx:
+        patterns:
+          - "androidx.*"
+        update-types:
+          - "minor"
+          - "patch"
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "com.google.devtools.ksp"
+        update-types:
+          - "minor"
+          - "patch"
+      testing:
+        patterns:
+          - "junit*"
+          - "org.junit*"
+          - "org.robolectric*"
+          - "com.code-intelligence*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: github-actions
     directory: "/"
@@ -31,3 +61,10 @@ updates:
       time: "03:00"
       timezone: Asia/Jakarta
     open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

@@ -1,6 +1,5 @@
 package com.literate.novel.ui.screens
 
-import com.literate.novel.data.SupabaseSync
 import kotlinx.coroutines.launch
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -17,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
@@ -51,13 +51,9 @@ import androidx.compose.ui.unit.sp
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.CrashReporter
-import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.DownloadManager
-import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.LyricLine
-import com.literate.novel.data.LyricsApi
 import com.literate.novel.data.Novel
-import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ProfileMusicPlayer
 import com.literate.novel.data.ProfileMusicTrack
 import com.literate.novel.ui.components.CollectionGridItem
@@ -68,6 +64,14 @@ import com.literate.novel.ui.components.ProfileMusicPickerSheet
 import com.literate.novel.ui.components.ProfileMusicTrimmerSheet
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
+import com.literate.novel.ui.viewmodel.ProfilViewModel
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,16 +92,26 @@ fun ProfilScreen(
     onSignUpClick: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
-    if (!NovelRepository.isLoggedIn) {
+    val viewModel: ProfilViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(isActiveTab) {
+        viewModel.onActiveTabChange(isActiveTab)
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.onLeave() }
+    }
+    val data = uiState.data
+    if (!data.isLoggedIn) {
         GuestProfilePrompt(
+            isSyncingAuthProfile = data.isSyncingAuthProfile,
             onSignInClick = onSignInClick,
             onSignUpClick = onSignUpClick
         )
         return
     }
-    val profile = NovelRepository.userProfile
-    val avatarImagePath = NovelRepository.avatarImagePath
-    val bannerImagePath = NovelRepository.bannerImagePath
+    val profile = data.profile
+    val avatarImagePath = data.avatarImagePath
+    val bannerImagePath = data.bannerImagePath
     val avatarBitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, avatarImagePath) {
         value = if (avatarImagePath.isNotBlank()) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -112,111 +126,20 @@ fun ProfilScreen(
             }
         } else null
     }.value
-    val profileMusic = NovelRepository.profileMusic
-    var showMusicPicker by remember { mutableStateOf(false) }
-    var trimmingTrack by remember { mutableStateOf<ProfileMusicTrack?>(null) }
-
-    LaunchedEffect(Unit) {
-        com.literate.novel.data.MusicCatalogApi.getForYouSongs()
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            ProfileMusicPlayer.stop()
-        }
-    }
-    var isManagingCollection by remember { mutableStateOf(false) }
-    var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val collectionOrderKeys = remember {
-        val keys = mutableStateListOf<String>()
-        keys.addAll(GuestStorage.loadCollectionOrder())
-        keys
-    }
-    var isDraggingCollection by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isActiveTab) {
-        if (isActiveTab) {
-            SupabaseSync.refreshCollectionsNow()
-        } else if (isManagingCollection) {
-            isManagingCollection = false
-            selectedCollectionKeys = emptySet()
-            isDraggingCollection = false
-        }
-    }
-
-    LaunchedEffect(SupabaseSync.collectionOrderVersion) {
-        if (!isDraggingCollection) {
-            collectionOrderKeys.clear()
-            collectionOrderKeys.addAll(GuestStorage.loadCollectionOrder())
-        }
-    }
-
-    val collectionVersion = SupabaseSync.collectionOrderVersion
-    val collectionNovels = remember(
-        NovelRepository.novels.toList(),
-        NovelRepository.remoteNovels.toList(),
-        collectionVersion
-    ) {
-        (NovelRepository.novels + NovelRepository.remoteNovels)
-            .distinctBy { it.id }
-            .filter { it.bookshelf != null || it.readingProgress != null }
-    }
-    val comicProgressEntries = remember(ComicRepository.comicBookshelves, collectionVersion) {
-        GuestStorage.loadAllComicProgress()
-    }
-    val comicProgressIds = remember(comicProgressEntries) {
-        comicProgressEntries.map { it.comicId }.toSet()
-    }
-    val collectionComics = remember(
-        ComicRepository.comicBookshelves,
-        comicProgressEntries,
-        collectionVersion
-    ) {
-        val bookmarked = BookshelfType.entries.flatMap { ComicRepository.getBookmarkedComics(it) }
-        val fromProgress = comicProgressEntries.mapNotNull { entry ->
-            ComicRepository.ensureComicRegistered(entry)
-            ComicRepository.getComicById(entry.comicId)
-        }
-        (bookmarked + fromProgress).distinctBy { it.id }
-    }
-    val collectionItemMap = LinkedHashMap<String, CollectionGridItem>().apply {
-        collectionComics.forEach { comic ->
-            val shelfLabel = ComicRepository.getComicBookshelf(comic.id)?.label
-                ?: if (comic.id in comicProgressIds) "Sedang Dibaca" else "Disimpan"
-            put(
-                "c_${comic.id}",
-                CollectionGridItem(
-                    key = "c_${comic.id}",
-                    title = comic.title,
-                    coverUrl = comic.coverUrl,
-                    fallbackTitle = comic.title,
-                    badgeText = shelfLabel,
-                    badgeColor = MintPrimary,
-                    payload = comic
-                )
-            )
-        }
-        collectionNovels.forEach { novel ->
-            put(
-                "n_${novel.id}",
-                CollectionGridItem(
-                    key = "n_${novel.id}",
-                    title = novel.title,
-                    coverUrl = novel.coverUrl,
-                    fallbackTitle = novel.originalTitle.ifBlank { novel.title },
-                    badgeText = novel.readingProgress?.let { "Ch. ${it.currentChapter}" }
-                        ?: novel.bookshelf?.label
-                        ?: "${novel.chapters} Ch",
-                    badgeColor = MintPrimary,
-                    payload = novel
-                )
-            )
-        }
-    }
-    val validCollectionOrder = collectionOrderKeys.filter { it in collectionItemMap }
-    val remainingCollectionOrder = collectionItemMap.keys.filter { it !in validCollectionOrder }
-    val orderedCollectionKeys = validCollectionOrder + remainingCollectionOrder
-    val allCollectionSelected = orderedCollectionKeys.isNotEmpty() && orderedCollectionKeys.all { it in selectedCollectionKeys }
+    val profileMusic = data.profileMusic
+    val showMusicPicker = uiState.showMusicPicker
+    val trimmingTrack = uiState.trimmingTrack
+    val isManagingCollection = uiState.isManagingCollection
+    val selectedCollectionKeys = uiState.selectedCollectionKeys
+    val collectionOrderKeys = viewModel.collectionOrderKeys
+    val isDraggingCollection = uiState.isDraggingCollection
+    val collectionNovels = data.collectionNovels
+    val collectionComics = data.collectionComics
+    val comicProgressIds = data.comicProgressIds
+    val collectionItemMap = data.collectionItemMap
+    val orderedCollectionKeys = uiState.orderedCollectionKeys(collectionOrderKeys)
+    val allCollectionSelected = orderedCollectionKeys.isNotEmpty() &&
+        orderedCollectionKeys.all { it in selectedCollectionKeys }
 
     LazyColumn(
         userScrollEnabled = !isDraggingCollection,
@@ -244,7 +167,7 @@ fun ProfilScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(NovelRepository.bannerColor))
+                                .background(Color(data.bannerColor))
                         )
                     }
                     Box(
@@ -276,9 +199,13 @@ fun ProfilScreen(
                             modifier = Modifier
                                 .size(84.dp)
                                 .border(3.dp, BgDark, CircleShape)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Edit profil"
+                                }
                                 .clickable(onClick = onNavigateToAccountInfo),
                             shape = CircleShape,
-                            color = Color(NovelRepository.avatarColor)
+                            color = Color(data.avatarColor)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (avatarBitmap != null) {
@@ -290,9 +217,9 @@ fun ProfilScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = NovelRepository.avatarText,
-                                        color = if (NovelRepository.avatarText == "[ Foto ]") TextSecondary else Color.White,
-                                        fontSize = if (NovelRepository.avatarText == "[ Foto ]") 12.sp else 24.sp,
+                                        text = data.avatarText,
+                                        color = if (data.avatarText == "[ Foto ]") TextSecondary else Color.White,
+                                        fontSize = if (data.avatarText == "[ Foto ]") 12.sp else 24.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -333,12 +260,12 @@ fun ProfilScreen(
                         it.bookshelf == BookshelfType.CURRENTLY_READING ||
                             (it.bookshelf == null && it.readingProgress != null)
                     } + collectionComics.count {
-                        val shelf = ComicRepository.getComicBookshelf(it.id)
+                        val shelf = data.comicShelves[it.id]
                         shelf == BookshelfType.CURRENTLY_READING ||
                             (shelf == null && it.id in comicProgressIds)
                     }
                     val totalFinishedCount = collectionNovels.count { it.bookshelf == BookshelfType.READ } +
-                        collectionComics.count { ComicRepository.getComicBookshelf(it.id) == BookshelfType.READ }
+                        collectionComics.count { data.comicShelves[it.id] == BookshelfType.READ }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -380,21 +307,8 @@ fun ProfilScreen(
                             ProfileMusicPlayer.isPlaying
                         val isLoadingThis = ProfileMusicPlayer.currentVideoId == profileMusic.videoId &&
                             ProfileMusicPlayer.isLoading
-                        var lyrics by remember(profileMusic.videoId) { mutableStateOf<List<LyricLine>>(emptyList()) }
-                        var trackBpm by remember(profileMusic.videoId) { mutableFloatStateOf(95f) }
-                        LaunchedEffect(profileMusic.videoId, profileMusic.title, profileMusic.artist) {
-                            val loadedLyrics = LyricsApi.getLyrics(
-                                title = profileMusic.title,
-                                artist = profileMusic.artist,
-                                durationSeconds = profileMusic.durationSeconds
-                            )
-                            lyrics = loadedLyrics
-                            trackBpm = LyricsApi.getTrackBpm(
-                                title = profileMusic.title,
-                                artist = profileMusic.artist,
-                                lyrics = loadedLyrics
-                            )
-                        }
+                        val lyrics = uiState.lyrics
+                        val trackBpm = uiState.trackBpm
                         val targetLyricPos = if (isPlayingThis) {
                             ProfileMusicPlayer.effectiveLyricPositionMs / 1000f
                         } else {
@@ -413,8 +327,11 @@ fun ProfilScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // No clickable on the surface itself:
+                            // the play/pause button inside must
+                            // stay a separate accessible control
+                            // from the picker action on the label.
                             Surface(
-                                modifier = Modifier.clickable { showMusicPicker = true },
                                 shape = RoundedCornerShape(50),
                                 color = CardDark,
                                 border = androidx.compose.foundation.BorderStroke(
@@ -429,18 +346,27 @@ fun ProfilScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
+                                            .size(48.dp)
+                                            .semantics(mergeDescendants = true) {
+                                                role = Role.Button
+                                                contentDescription =
+                                                    if (isPlayingThis) "Jeda musik profil"
+                                                    else "Putar musik profil"
+                                            }
                                             .clickable {
-                                                ProfileMusicPlayer.togglePlay30s(
-                                                    track = profileMusic,
-                                                    startSeconds = profileMusic.startSeconds,
-                                                    onError = onShowMessage
+                                                viewModel.onToggleMusic(
+                                                    profileMusic, onShowMessage
                                                 )
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                         when {
                                             isLoadingThis -> CircularProgressIndicator(
                                                 color = Color.Black,
@@ -454,20 +380,34 @@ fun ProfilScreen(
                                             )
                                             else -> Icon(
                                                 imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Putar musik profil",
+                                                contentDescription = null,
                                                 tint = Color.Black,
                                                 modifier = Modifier.size(12.dp)
                                             )
                                         }
+                                        }
                                     }
                                     Text(
+                                        modifier = Modifier
+                                            .widthIn(max = 95.dp)
+                                            .heightIn(min = 48.dp)
+                                            .wrapContentHeight(
+                                                Alignment.CenterVertically
+                                            )
+                                            .semantics(mergeDescendants = true) {
+                                                role = Role.Button
+                                                contentDescription =
+                                                    "Ganti musik profil"
+                                            }
+                                            .clickable {
+                                                viewModel.onMusicPickerShown()
+                                            },
                                         text = "${profileMusic.title} · ${profileMusic.artist}",
                                         color = TextPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 95.dp)
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -518,7 +458,7 @@ fun ProfilScreen(
                         }
                     } else {
                         Surface(
-                            modifier = Modifier.clickable { showMusicPicker = true },
+                            modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onMusicPickerShown() },
                             shape = RoundedCornerShape(50),
                             color = CardDark,
                             border = androidx.compose.foundation.BorderStroke(1.dp, DividerDark)
@@ -550,7 +490,7 @@ fun ProfilScreen(
                         onClick = onNavigateToAccountInfo,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp),
+                            .heightIn(min = 48.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CardDarkSecondary,
                             contentColor = TextPrimary
@@ -572,7 +512,7 @@ fun ProfilScreen(
         // or progress that never reached the cloud used to fail
         // silently. Retry resends failed writes and re-pulls;
         // dismiss clears the standing error.
-        SupabaseSync.lastSyncError?.let { syncError ->
+        data.syncError?.let { syncError ->
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                     Surface(
@@ -600,13 +540,13 @@ fun ProfilScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
-                                    onClick = { SupabaseSync.retrySync() },
+                                    onClick = { viewModel.onRetrySync() },
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text("Coba sinkron lagi", fontSize = 12.sp)
                                 }
                                 OutlinedButton(
-                                    onClick = { SupabaseSync.clearSyncError() },
+                                    onClick = { viewModel.onDismissSyncError() },
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text("Tutup", fontSize = 12.sp)
@@ -620,9 +560,9 @@ fun ProfilScreen(
         }
 
         item {
-            var birthDate by remember { mutableStateOf(com.literate.novel.data.AgeGate.birthDate()) }
-            var showDatePicker by remember { mutableStateOf(false) }
-            var confirmedAdult by remember { mutableStateOf(false) }
+            val birthDate = uiState.birthDate
+            val showDatePicker = uiState.showDatePicker
+            val confirmedAdult = uiState.confirmedAdult
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SectionHeader(title = "Verifikasi Umur 18+")
                 Spacer(modifier = Modifier.height(10.dp))
@@ -630,7 +570,7 @@ fun ProfilScreen(
                     text = when {
                         birthDate == null ->
                             "Sumber 18+ disembunyikan sampai tanggal lahirmu terverifikasi."
-                        com.literate.novel.data.AgeGate.isAdult() ->
+                        viewModel.isAdultVerified() ->
                             "Terverifikasi 18+. Sumber dewasa tampil di katalog."
                         else ->
                             "Umur di bawah 18. Sumber dewasa tetap disembunyikan."
@@ -642,9 +582,31 @@ fun ProfilScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { confirmedAdult = !confirmedAdult }
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = confirmedAdult,
+                                role = Role.Checkbox,
+                                onValueChange = { viewModel.onConfirmedAdultChange(it) }
+                            )
                     ) {
-                        Checkbox(checked = confirmedAdult, onCheckedChange = { confirmedAdult = it })
+                        // Decorative: the row is the one
+                        // toggleable control carrying the label.
+                        // A null callback makes Material3 use
+                        // disabled colors, so map those back to
+                        // the active palette.
+                        Checkbox(
+                            checked = confirmedAdult,
+                            onCheckedChange = null,
+                            modifier = Modifier.clearAndSetSemantics {},
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MintPrimary,
+                                checkmarkColor = BgDark,
+                                uncheckedColor = TextMuted,
+                                disabledCheckedColor = MintPrimary,
+                                disabledUncheckedColor = TextMuted
+                            )
+                        )
                         Text(
                             text = "Saya menyatakan sudah berusia 18 tahun atau lebih",
                             color = Color.White,
@@ -653,7 +615,10 @@ fun ProfilScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
-                        modifier = Modifier.clickable(enabled = confirmedAdult) { showDatePicker = true },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics(mergeDescendants = true) { role = Role.Button }
+                            .clickable(enabled = confirmedAdult) { viewModel.onDatePickerShown() },
                         color = if (confirmedAdult) CardDark else CardDark.copy(alpha = 0.4f),
                         shape = RoundedCornerShape(8.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
@@ -678,21 +643,14 @@ fun ProfilScreen(
             if (showDatePicker) {
                 val pickerState = rememberDatePickerState()
                 DatePickerDialog(
-                    onDismissRequest = { showDatePicker = false },
+                    onDismissRequest = { viewModel.onDatePickerDismissed() },
                     confirmButton = {
                         TextButton(onClick = {
-                            val millis = pickerState.selectedDateMillis
-                            if (millis != null) {
-                                if (com.literate.novel.data.AgeGate.setBirthDate(millis)) {
-                                    birthDate = com.literate.novel.data.AgeGate.birthDate()
-                                    birthDate?.let { SupabaseSync.syncBirthDate(it) }
-                                }
-                            }
-                            showDatePicker = false
+                            viewModel.onBirthDateSelected(pickerState.selectedDateMillis)
                         }) { Text("Simpan") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showDatePicker = false }) { Text("Batal") }
+                        TextButton(onClick = { viewModel.onDatePickerDismissed() }) { Text("Batal") }
                     }
                 ) {
                     DatePicker(state = pickerState)
@@ -711,16 +669,7 @@ fun ProfilScreen(
         }
 
         item {
-            val accurateGenres = remember(
-                NovelRepository.novels.toList(),
-                NovelRepository.remoteNovels.toList(),
-                collectionComics,
-                profile.favoriteGenres
-            ) {
-                val genres = NovelRepository.computeAccurateFavoriteGenres()
-                    .ifEmpty { profile.favoriteGenres }
-                genres
-            }
+            val accurateGenres = data.accurateGenres
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SectionHeader(title = "Genre Favorit")
                 Spacer(modifier = Modifier.height(10.dp))
@@ -739,7 +688,12 @@ fun ProfilScreen(
                     ) {
                         accurateGenres.forEach { genre ->
                             Surface(
-                                modifier = Modifier.clickable { onGenreClick(genre) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                    }
+                                    .clickable { onGenreClick(genre) },
                                 color = CardDark,
                                 shape = RoundedCornerShape(8.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
@@ -764,13 +718,7 @@ fun ProfilScreen(
                 SectionHeader(
                     title = "Koleksi (${orderedCollectionKeys.size})",
                     trailingText = if (orderedCollectionKeys.isEmpty()) null else if (isManagingCollection) "Selesai" else "Kelola ›",
-                    onTrailingClick = {
-                        isManagingCollection = !isManagingCollection
-                        if (!isManagingCollection) {
-                            selectedCollectionKeys = emptySet()
-                            isDraggingCollection = false
-                        }
-                    }
+                    onTrailingClick = { viewModel.onToggleManaging() }
                 )
                 if (isManagingCollection && orderedCollectionKeys.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
@@ -778,22 +726,9 @@ fun ProfilScreen(
                         allSelected = allCollectionSelected,
                         selectedCount = selectedCollectionKeys.size,
                         onToggleSelectAll = {
-                            selectedCollectionKeys = if (allCollectionSelected) emptySet() else orderedCollectionKeys.toSet()
+                            viewModel.onToggleSelectAll(orderedCollectionKeys)
                         },
-                        onDeleteSelected = {
-                            selectedCollectionKeys.forEach { key ->
-                                when (val payload = collectionItemMap[key]?.payload) {
-                                    is ComicItem -> ComicRepository.updateComicBookshelf(payload, null)
-                                    is Novel -> NovelRepository.updateBookshelf(payload.id, null, payload.chaptersList)
-                                }
-                            }
-                            collectionOrderKeys.removeAll(selectedCollectionKeys)
-                            val updatedOrder = collectionOrderKeys.toList()
-                            GuestStorage.saveCollectionOrder(updatedOrder)
-                            SupabaseSync.pushCollectionOrder(updatedOrder)
-                            selectedCollectionKeys = emptySet()
-                            if (collectionOrderKeys.isEmpty()) isManagingCollection = false
-                        }
+                        onDeleteSelected = { viewModel.onDeleteSelected() }
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
@@ -818,24 +753,15 @@ fun ProfilScreen(
                         orderedKeys = orderedCollectionKeys,
                         isManaging = isManagingCollection,
                         selectedKeys = selectedCollectionKeys,
-                        onToggleSelect = { itemKey ->
-                            selectedCollectionKeys = if (itemKey in selectedCollectionKeys) {
-                                selectedCollectionKeys - itemKey
-                            } else {
-                                selectedCollectionKeys + itemKey
-                            }
-                        },
+                        onToggleSelect = { itemKey -> viewModel.onToggleSelect(itemKey) },
                         onItemClick = { itemObj ->
                             when (val payload = itemObj.payload) {
                                 is ComicItem -> onComicClick(payload.id)
                                 is Novel -> onNovelClick(payload.id)
                             }
                         },
-                        onDraggingChange = { isDraggingCollection = it },
-                        onPersistOrder = {
-                            GuestStorage.saveCollectionOrder(it)
-                            SupabaseSync.pushCollectionOrder(it)
-                        }
+                        onDraggingChange = { viewModel.onDraggingChange(it) },
+                        onPersistOrder = { viewModel.onPersistOrder(it) }
                     )
                 }
             }
@@ -845,11 +771,8 @@ fun ProfilScreen(
 
     if (showMusicPicker) {
         ProfileMusicPickerSheet(
-            onDismiss = { showMusicPicker = false },
-            onSelectTrack = { selected ->
-                showMusicPicker = false
-                trimmingTrack = selected
-            },
+            onDismiss = { viewModel.onMusicPickerDismissed() },
+            onSelectTrack = { selected -> viewModel.onMusicTrackSelected(selected) },
             onShowMessage = onShowMessage
         )
     }
@@ -857,10 +780,9 @@ fun ProfilScreen(
     trimmingTrack?.let { track ->
         ProfileMusicTrimmerSheet(
             track = track,
-            onDismiss = { trimmingTrack = null },
+            onDismiss = { viewModel.onTrimmerDismissed() },
             onConfirm = { trimmed ->
-                NovelRepository.setProfileMusicTrack(trimmed)
-                trimmingTrack = null
+                viewModel.onTrimmerConfirmed(trimmed)
                 onShowMessage("Musik profil dipasang!")
             },
             onShowMessage = onShowMessage
@@ -1097,6 +1019,7 @@ private fun DownloadFolderSection() {
 
 @Composable
 private fun GuestProfilePrompt(
+    isSyncingAuthProfile: Boolean = false,
     onSignInClick: () -> Unit,
     onSignUpClick: () -> Unit
 ) {
@@ -1107,7 +1030,7 @@ private fun GuestProfilePrompt(
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (com.literate.novel.data.SupabaseSync.isSyncingAuthProfile) {
+        if (isSyncingAuthProfile) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1149,7 +1072,7 @@ private fun GuestProfilePrompt(
                     onClick = onSignInClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
@@ -1162,7 +1085,7 @@ private fun GuestProfilePrompt(
                     onClick = onSignUpClick,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp),
+                        .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder),
                     colors = ButtonDefaults.outlinedButtonColors(

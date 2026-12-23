@@ -36,30 +36,25 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.ComicChapter
-import com.literate.novel.data.ComicRepository
-import com.literate.novel.data.DownloadManager
-import com.literate.novel.data.GuestStorage
-import com.literate.novel.data.KeiyoushiComicApi
-import com.literate.novel.data.ReaderScrollPosition
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SystemBarsFullscreenEffect
 import com.literate.novel.ui.theme.*
+import com.literate.novel.ui.viewmodel.ComicReaderViewModel
+import com.literate.novel.ui.viewmodel.ComicStreamEntry
+import com.literate.novel.ui.viewmodel.comicProgressFraction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.lifecycle.viewmodel.initializer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
-
-private sealed class ComicStreamEntry(
-    val chapterNumber: Int,
-    val chapterTitle: String
-) {
-    class Bridge(chapterNumber: Int, chapterTitle: String) :
-        ComicStreamEntry(chapterNumber, chapterTitle)
-    class Page(chapterNumber: Int, chapterTitle: String, val url: String, val pageIdx: Int) :
-        ComicStreamEntry(chapterNumber, chapterTitle)
-}
 
 @Composable
 fun ComicReaderScreen(
@@ -70,53 +65,97 @@ fun ComicReaderScreen(
     // position, not a provider identity (see ComicProgressEntry).
     initialChapterIsPosition: Boolean = false
 ) {
-    var isFullscreen by remember { mutableStateOf(com.literate.novel.data.NovelRepository.appSettings.fullscreenReader) }
-    SystemBarsFullscreenEffect(isFullscreen && com.literate.novel.data.NovelRepository.appSettings.fullscreenReader)
+    // Keyed per target like Reader: a different comic/entry
+    // chapter gets its own ViewModel; chapter changes inside one
+    // visit stay in this instance. See ComicReaderViewModel.
+    val viewModel: ComicReaderViewModel = viewModel(
+        key = "comic_reader_${comicId}_${initialChapterNumber}_$initialChapterIsPosition",
+        factory = viewModelFactory {
+            initializer {
+                ComicReaderViewModel(
+                    comicId, initialChapterNumber, initialChapterIsPosition
+                )
+            }
+        }
+    )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(comicId, initialChapterNumber, initialChapterIsPosition) {
+        viewModel.onEntry()
+    }
+    DisposableEffect(comicId, initialChapterNumber, initialChapterIsPosition) {
+        onDispose { viewModel.onLeave() }
+    }
+
+    val data = uiState.data
+    val appSettings = data.appSettings
+    val isFullscreen = uiState.isFullscreen
+    SystemBarsFullscreenEffect(isFullscreen && appSettings.fullscreenReader)
     val readerView = androidx.compose.ui.platform.LocalView.current
-    DisposableEffect(readerView, com.literate.novel.data.NovelRepository.appSettings.keepScreenOn) {
-        readerView.keepScreenOn = com.literate.novel.data.NovelRepository.appSettings.keepScreenOn
+    DisposableEffect(readerView, appSettings.keepScreenOn) {
+        readerView.keepScreenOn = appSettings.keepScreenOn
         onDispose { readerView.keepScreenOn = false }
     }
 
     BackHandler {
-        if (isFullscreen) isFullscreen = false else onBackClick()
+        if (!viewModel.onBackPressed()) onBackClick()
     }
 
-    val comic = ComicRepository.getComicById(comicId) ?: ComicRepository.comics.first()
+    val comic = data.comic
+    if (comic == null) {
+        // Catalog not loaded yet (or unknown id): entry collection
+        // above still runs, so the reader appears once it lands
+        // instead of crashing on comics.first() as pre-ViewModel.
+        Box(
+            modifier = Modifier.fillMaxSize().background(BgDark),
+            contentAlignment = Alignment.Center
+        ) {
+            if (uiState.loadError) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Gagal memuat halaman komik",
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { viewModel.onRetry() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MintPrimary,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Coba Lagi", fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                CircularProgressIndicator(color = MintPrimary, strokeWidth = 2.5.dp)
+            }
+        }
+        return
+    }
     val chapters = comic.chapters
+    val currentChapterNumber = uiState.currentChapterNumber
+    val streamEntries = uiState.streamEntries
+    val isLoadingPages = uiState.isLoadingPages
+    val loadError = uiState.loadError
+    val isAppendingNext = uiState.isAppendingNext
+    val showChapterListDialog = uiState.showChapterListDialog
 
-    var currentChapterNumber by remember(comicId, initialChapterNumber) {
-        mutableStateOf(initialChapterNumber.coerceAtLeast(1))
-    }
-    // Consumed by the first chapter load; later navigation sets
-    // currentChapterNumber to real identities.
-    var resumePosition by remember(comicId, initialChapterNumber) {
-        mutableStateOf(
-            if (initialChapterIsPosition) initialChapterNumber.coerceAtLeast(1) else 0
-        )
-    }
-    var streamEntries by remember(comicId, currentChapterNumber) {
-        mutableStateOf<List<ComicStreamEntry>>(emptyList())
-    }
-    var loadedChapterNumbers by remember(comicId, currentChapterNumber) {
-        mutableStateOf<Set<Int>>(emptySet())
-    }
-    var isAppendingNext by remember(comicId, currentChapterNumber) { mutableStateOf(false) }
-    var isLoadingPages by remember { mutableStateOf(true) }
-    var loadError by remember { mutableStateOf(false) }
-    var retryKey by remember { mutableStateOf(0) }
-    var showChapterListDialog by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var readerSize by remember { mutableStateOf(IntSize.Zero) }
 
     val listState = remember(comicId, currentChapterNumber) { LazyListState() }
-    val scope = rememberCoroutineScope()
-    var restoredScrollForChapter by remember(comicId, currentChapterNumber) { mutableStateOf(false) }
+    var restoredScrollForChapter by remember(comicId, currentChapterNumber) {
+        mutableStateOf(false)
+    }
 
     val activeChapterNumber by remember(streamEntries, listState) {
         derivedStateOf {
-            streamEntries.getOrNull(listState.firstVisibleItemIndex)?.chapterNumber ?: currentChapterNumber
+            streamEntries.getOrNull(listState.firstVisibleItemIndex)
+                ?.chapterNumber ?: currentChapterNumber
         }
     }
     val activeIndex = remember(chapters, activeChapterNumber) {
@@ -126,27 +165,12 @@ fun ComicReaderScreen(
     val activeChapter: ComicChapter? = chapters.getOrNull(activeIndex)
 
     val saveCurrentComicProgress = {
-        val activeStart = streamEntries.indexOfFirst { it.chapterNumber == activeChapterNumber }.coerceAtLeast(0)
-        val relItemIdx = (listState.firstVisibleItemIndex - activeStart).coerceAtLeast(0)
-        GuestStorage.saveComicScrollPosition(
-            comicId,
-            ReaderScrollPosition(
-                chapterNumber = activeChapterNumber,
-                itemIndex = relItemIdx,
-                scrollOffset = listState.firstVisibleItemScrollOffset
-            )
-        )
-        val totalCh = chapters.size.coerceAtLeast(1)
-        // Last by position in the list, never by provider number:
-        // chapter 50 of [50, 51, 53] is first, not finished.
-        val isLastAndFinished = activeIndex >= chapters.lastIndex &&
-            (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
-            (streamEntries.indexOfLast { it.chapterNumber == activeChapterNumber }.coerceAtLeast(0))
-        ComicRepository.updateComicReadingProgress(
-            comic = comic,
-            currentChapter = activeChapterNumber,
-            totalChapters = totalCh,
-            isChapterFinished = isLastAndFinished
+        viewModel.onSaveProgress(
+            activeChapterNumber = activeChapterNumber,
+            firstVisibleIndex = listState.firstVisibleItemIndex,
+            firstVisibleScrollOffset = listState.firstVisibleItemScrollOffset,
+            lastVisibleIndex =
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         )
     }
 
@@ -154,72 +178,18 @@ fun ComicReaderScreen(
         onDispose { saveCurrentComicProgress() }
     }
 
-    LaunchedEffect(comicId, currentChapterNumber, retryKey) {
-        isLoadingPages = true
-        loadError = false
-        streamEntries = emptyList()
-        loadedChapterNumbers = emptySet()
-
-        try {
-            var latest = ComicRepository.getComicById(comicId)
-            if (latest == null || latest.chapters.isEmpty()) {
-                latest = ComicRepository.loadDetailIfNeeded(comicId)
-            }
-            val chList = latest?.chapters.orEmpty()
-            val target = if (resumePosition > 0) {
-                // Consume only on a real resolve: a failed chapter
-                // load must retry positionally, not identity-first.
-                ComicRepository.resolveResumeChapter(
-                    chList, resumePosition, isPosition = true
-                ).also { if (it != null) resumePosition = 0 }
-            } else {
-                ComicRepository.resolveComicChapter(chList, currentChapterNumber)
-            }
-            if (target == null) {
-                loadError = true
-                return@LaunchedEffect
-            }
-
-            val offlinePages = DownloadManager.getDownloadedComicPages(comicId, target.path)
-            var resolved = offlinePages ?: withTimeoutOrNull(18_000L) {
-                KeiyoushiComicApi.fetchChapterPages(target.path)
-            }.orEmpty()
-            // BacaKomik chapters keep their own pages: the KomikIndo
-            // lookup below guesses by title + positional chapter
-            // number, which is not a verified cross-provider mapping.
-            if (!target.path.contains("bacakomik.", ignoreCase = true) &&
-                resolved.any { it.contains("yuucdn.net", ignoreCase = true) }
-            ) {
-                val slug = com.literate.novel.data.SearchAliasHelper.normalize(latest?.title ?: comic.title).replace(" ", "-")
-                val numStr = target.number.toString()
-                val padded = numStr.padStart(2, '0')
-                val ki = withTimeoutOrNull(12_000L) {
-                    com.literate.novel.data.KomikIndoApi.fetchChapterPages("https://komikindo.ch/$slug-chapter-$padded/")
-                        .ifEmpty { com.literate.novel.data.KomikIndoApi.fetchChapterPages("https://komikindo.ch/$slug-chapter-$numStr/") }
-                }.orEmpty()
-                if (ki.isNotEmpty()) resolved = ki
-            }
-            if (resolved.isNotEmpty()) {
-                streamEntries = resolved.mapIndexed { idx, u ->
-                    ComicStreamEntry.Page(target.number, target.title, u, idx)
-                }
-                loadedChapterNumbers = setOf(target.number)
-                loadError = false
-            } else {
-                loadError = true
-            }
-        } catch (_: Exception) {
-            loadError = true
-        } finally {
-            isLoadingPages = false
-        }
-    }
-
-    LaunchedEffect(comicId, currentChapterNumber, streamEntries.isNotEmpty(), isLoadingPages) {
-        if (isLoadingPages || streamEntries.isEmpty() || restoredScrollForChapter) return@LaunchedEffect
-        val saved = GuestStorage.loadComicScrollPosition(comicId)
+    LaunchedEffect(
+        comicId, currentChapterNumber,
+        streamEntries.isNotEmpty(), isLoadingPages
+    ) {
+        if (isLoadingPages || streamEntries.isEmpty() ||
+            restoredScrollForChapter
+        ) return@LaunchedEffect
+        val saved = viewModel.savedScrollPosition()
         if (saved != null && saved.chapterNumber == currentChapterNumber) {
-            val safeIdx = saved.itemIndex.coerceIn(0, (streamEntries.size - 1).coerceAtLeast(0))
+            val safeIdx = saved.itemIndex.coerceIn(
+                0, (streamEntries.size - 1).coerceAtLeast(0)
+            )
             listState.scrollToItem(safeIdx, saved.scrollOffset.coerceAtLeast(0))
         } else {
             listState.scrollToItem(0, 0)
@@ -230,74 +200,39 @@ fun ComicReaderScreen(
 
     LaunchedEffect(comicId, currentChapterNumber, streamEntries.size, isLoadingPages) {
         if (isLoadingPages || streamEntries.isEmpty()) return@LaunchedEffect
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-            .collectLatest { lastVis ->
-                if (!isAppendingNext && lastVis >= streamEntries.size - 3) {
-                    val lastChNum = streamEntries.lastOrNull()?.chapterNumber ?: return@collectLatest
-                    val lastChIdx = chapters.indexOfFirst { it.number == lastChNum }
-                    val nextCh = if (lastChIdx >= 0) chapters.getOrNull(lastChIdx + 1) else null
-                    if (nextCh != null && nextCh.number !in loadedChapterNumbers) {
-                        isAppendingNext = true
-                        try {
-                            val offline = DownloadManager.getDownloadedComicPages(comicId, nextCh.path)
-                            var nextPages = offline ?: withTimeoutOrNull(18_000L) {
-                                KeiyoushiComicApi.fetchChapterPages(nextCh.path)
-                            }.orEmpty()
-                            if (!nextCh.path.contains("bacakomik.", ignoreCase = true) &&
-                                nextPages.any { it.contains("yuucdn.net", ignoreCase = true) }
-                            ) {
-                                val slug = com.literate.novel.data.SearchAliasHelper.normalize(comic.title).replace(" ", "-")
-                                val numStr = nextCh.number.toString()
-                                val padded = numStr.padStart(2, '0')
-                                val ki = withTimeoutOrNull(12_000L) {
-                                    com.literate.novel.data.KomikIndoApi.fetchChapterPages("https://komikindo.ch/$slug-chapter-$padded/")
-                                        .ifEmpty { com.literate.novel.data.KomikIndoApi.fetchChapterPages("https://komikindo.ch/$slug-chapter-$numStr/") }
-                                }.orEmpty()
-                                if (ki.isNotEmpty()) nextPages = ki
-                            }
-                            if (nextPages.isNotEmpty()) {
-                                val appended = buildList {
-                                    add(ComicStreamEntry.Bridge(nextCh.number, nextCh.title))
-                                    nextPages.forEachIndexed { idx, u ->
-                                        add(ComicStreamEntry.Page(nextCh.number, nextCh.title, u, idx))
-                                    }
-                                }
-                                streamEntries = streamEntries + appended
-                                loadedChapterNumbers = loadedChapterNumbers + nextCh.number
-                            }
-                        } finally {
-                            isAppendingNext = false
-                        }
-                    }
-                }
-            }
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }.collectLatest { lastVis ->
+            viewModel.onLastVisibleChanged(lastVis)
+        }
     }
 
     LaunchedEffect(comicId, currentChapterNumber, streamEntries.size) {
         if (streamEntries.isEmpty()) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collectLatest {
-                delay(250)
-                saveCurrentComicProgress()
-            }
+        snapshotFlow {
+            listState.firstVisibleItemIndex to
+                listState.firstVisibleItemScrollOffset
+        }.collectLatest {
+            delay(250)
+            saveCurrentComicProgress()
+        }
     }
 
-    val progressFraction by remember(comicId, currentChapterNumber, streamEntries.size, listState) {
+    val progressFraction by remember(
+        comicId, currentChapterNumber, streamEntries.size, listState
+    ) {
         derivedStateOf {
             val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            if (total <= 0 || streamEntries.isEmpty()) 0f
-            else {
-                val activeCh = activeChapterNumber
-                val chStart = streamEntries.indexOfFirst { it.chapterNumber == activeCh }.coerceAtLeast(0)
-                val chEnd = streamEntries.indexOfLast { it.chapterNumber == activeCh }.coerceAtLeast(chStart)
-                val chSpan = (chEnd - chStart).coerceAtLeast(1)
-                val firstVis = listState.firstVisibleItemIndex
-                val lastVis = info.visibleItemsInfo.lastOrNull()?.index ?: firstVis
-                if (firstVis <= chStart && listState.firstVisibleItemScrollOffset == 0) 0f
-                else if (lastVis >= chEnd) 1f
-                else ((firstVis - chStart).toFloat() / chSpan.toFloat()).coerceIn(0f, 1f)
-            }
+            comicProgressFraction(
+                entries = streamEntries,
+                activeChapterNumber = activeChapterNumber,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleScrollOffset = listState.firstVisibleItemScrollOffset,
+                lastVisibleIndex =
+                    info.visibleItemsInfo.lastOrNull()?.index
+                        ?: listState.firstVisibleItemIndex,
+                totalItemsCount = info.totalItemsCount
+            )
         }
     }
     val progressPercent = (progressFraction * 100f).roundToInt().coerceIn(0, 100)
@@ -305,15 +240,11 @@ fun ComicReaderScreen(
     val hasPrev = activeIndex > 0
     val hasNext = activeIndex < chapters.lastIndex
 
-    LaunchedEffect(comicId, activeChapterNumber, progressPercent, isLoadingPages, hasNext) {
-        val totalCh = chapters.size.coerceAtLeast(1)
+    LaunchedEffect(
+        comicId, activeChapterNumber, progressPercent, isLoadingPages, hasNext
+    ) {
         if (!isLoadingPages && !hasNext && progressPercent >= 100) {
-            ComicRepository.updateComicReadingProgress(
-                comic = comic,
-                currentChapter = activeChapterNumber,
-                totalChapters = totalCh,
-                isChapterFinished = true
-            )
+            viewModel.onMarkFinished(activeChapterNumber)
         }
     }
 
@@ -368,8 +299,12 @@ fun ComicReaderScreen(
                     Surface(
                         modifier = Modifier
                             .padding(end = 6.dp)
+                            .minimumInteractiveComponentSize()
                             .size(32.dp)
-                            .clickable { isFullscreen = true },
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                            }
+                            .clickable { viewModel.onFullscreenChange(true) },
                         color = Color(0xFF000000),
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -385,23 +320,22 @@ fun ComicReaderScreen(
 
                     if (activeChapter != null) {
                         val dlTarget = activeChapter
-                        val isDl = DownloadManager.isComicChapterDownloaded(comicId, dlTarget.path)
-                        val isDlNow = DownloadManager.isComicChapterDownloading(comicId, dlTarget.path)
+                        val isDl = dlTarget.path in data.downloadedChapterPaths
+                        val isDlNow = dlTarget.path in data.downloadingChapterPaths
                         Surface(
                             modifier = Modifier
                                 .padding(end = 6.dp)
+                                .minimumInteractiveComponentSize()
                                 .size(32.dp)
-                                .clickable {
-                                    if (isDlNow) {
-                                        DownloadManager.cancelComicDownload(
-                                            comicId, dlTarget.path
-                                        )
-                                    } else if (!isDl) {
-                                        scope.launch {
-                                            DownloadManager.downloadComicChapter(comicId, dlTarget)
-                                        }
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = when {
+                                        isDlNow -> "Mengunduh chapter, ketuk untuk membatalkan"
+                                        isDl -> "Chapter tersimpan offline"
+                                        else -> "Unduh chapter"
                                     }
-                                },
+                                }
+                                .clickable { viewModel.onDownloadToggle(dlTarget) },
                             color = Color(0xFF000000),
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -429,7 +363,7 @@ fun ComicReaderScreen(
                         }
                     }
 
-                    IconButton(onClick = { showChapterListDialog = true }) {
+                    IconButton(onClick = { viewModel.onChapterListShown() }) {
                         Icon(
                             imageVector = Icons.Default.Menu,
                             contentDescription = "Daftar Chapter",
@@ -448,7 +382,7 @@ fun ComicReaderScreen(
                 .onSizeChanged { readerSize = it }
                 .pointerInput(Unit) {
                     detectTapGestures(
-                        onTap = { isFullscreen = !isFullscreen },
+                        onTap = { viewModel.onToggleFullscreen() },
                         onDoubleTap = { tap ->
                             if (zoomScale > 1.05f) {
                                 zoomScale = 1f
@@ -542,7 +476,7 @@ fun ComicReaderScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
-                            onClick = { retryKey++ },
+                            onClick = { viewModel.onRetry() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
                                 contentColor = Color.Black
@@ -657,7 +591,7 @@ fun ComicReaderScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(
-                            onClick = { if (hasPrev) currentChapterNumber = chapters[activeIndex - 1].number },
+                            onClick = { if (hasPrev) viewModel.onChapterSelected(chapters[activeIndex - 1].number) },
                             enabled = hasPrev
                         ) {
                             Text(
@@ -669,7 +603,13 @@ fun ComicReaderScreen(
                         }
 
                         Surface(
-                            modifier = Modifier.clickable { showChapterListDialog = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Daftar Chapter"
+                                }
+                                .clickable { viewModel.onChapterListShown() },
                             color = BgDark,
                             shape = RoundedCornerShape(6.dp)
                         ) {
@@ -686,7 +626,7 @@ fun ComicReaderScreen(
                         }
 
                         TextButton(
-                            onClick = { if (hasNext) currentChapterNumber = chapters[activeIndex + 1].number },
+                            onClick = { if (hasNext) viewModel.onChapterSelected(chapters[activeIndex + 1].number) },
                             enabled = hasNext
                         ) {
                             Text(
@@ -716,7 +656,7 @@ fun ComicReaderScreen(
             }
         }
         AlertDialog(
-            onDismissRequest = { showChapterListDialog = false },
+            onDismissRequest = { viewModel.onChapterListDismissed() },
             containerColor = CardDark,
             title = {
                 Text(
@@ -760,9 +700,12 @@ fun ComicReaderScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                    }
                                     .clickable {
-                                        currentChapterNumber = ch.number
-                                        showChapterListDialog = false
+                                        viewModel.onChapterSelected(ch.number)
                                     },
                                 color = if (isCurrent) MintPrimary.copy(alpha = 0.16f) else InputBg,
                                 shape = RoundedCornerShape(6.dp)
@@ -805,7 +748,7 @@ fun ComicReaderScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showChapterListDialog = false }) {
+                TextButton(onClick = { viewModel.onChapterListDismissed() }) {
                     Text("Tutup", color = MintSecondary)
                 }
             }
