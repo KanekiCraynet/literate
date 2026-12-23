@@ -66,10 +66,16 @@ internal object IndoWebNovelApi : NovelProvider {
             // number is the catalog chapter count. No genre or
             // status on the card: status stays Unknown instead
             // of a fake Ongoing (audit 23 Dec 2026).
-            val after = html.substring(
-                m.range.last,
-                (m.range.last + 1500).coerceAtMost(html.length)
+            // Bound the look-ahead at the next card so a card
+            // without its own latest-chapter link never
+            // inherits the following novel's count.
+            val nextCard = html.indexOf(
+                "flexbox3-item", m.range.last
+            ).takeIf { it > m.range.last } ?: html.length
+            val afterEnd = minOf(
+                m.range.last + 1500, nextCard, html.length
             )
+            val after = html.substring(m.range.last, afterEnd)
             val latest = Regex(
                 """-(?:chapter|chaoter|chpater|chatper)-(\d+)-"""
             ).find(after)?.groupValues?.get(1)?.toIntOrNull() ?: 0

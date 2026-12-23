@@ -30,12 +30,39 @@ internal object ChapterNumberMigration {
     fun needsMigration(novelId: String): Boolean =
         MIGRATING_PREFIXES.any { novelId.startsWith(it) }
 
-    /** Old positional slot -> new source number, for every
-     * slot the new list can name. */
-    fun mappingFor(chapters: List<ChapterItem>): Map<Int, Int> =
-        chapters.mapIndexed { index, chapter ->
-            (index + 1) to chapter.number
-        }.toMap()
+    /**
+     * Old positional slot -> new source number.
+     *
+     * Old numbering differed per provider: NovelVibes,
+     * LightNovelsAI and LightNovelsTranslations numbered by
+     * full-list position with locked chapters occupying their
+     * slot, so their old slot indexes the merged
+     * readable+locked list (a locked slot maps to the nearest
+     * readable chapter at or before it). The other migrating
+     * providers numbered readable chapters only.
+     */
+    fun mappingFor(detail: Novel): Map<Int, Int> {
+        val fullListOld = detail.id.startsWith("nv_") ||
+            detail.id.startsWith("lnai_") ||
+            detail.id.startsWith("lnt_")
+        if (!fullListOld) {
+            return detail.chaptersList.mapIndexed { index, chapter ->
+                (index + 1) to chapter.number
+            }.toMap()
+        }
+        val merged = (detail.chaptersList + detail.lockedChapters)
+            .sortedBy { it.number }
+        val out = HashMap<Int, Int>()
+        var lastReadable: Int? = null
+        for ((index, chapter) in merged.withIndex()) {
+            if (!chapter.locked) lastReadable = chapter.number
+            val target = if (chapter.locked) {
+                lastReadable
+            } else chapter.number
+            if (target != null) out[index + 1] = target
+        }
+        return out
+    }
 
     /** Migrated progress, or null when there is nothing to do. */
     fun migrateProgress(
@@ -45,7 +72,7 @@ internal object ChapterNumberMigration {
         if (progress == null || detail.chaptersList.isEmpty()) {
             return null
         }
-        val mapping = mappingFor(detail.chaptersList)
+        val mapping = mappingFor(detail)
         val old = progress.currentChapter
         val mapped = mapping[old]
             ?: detail.chaptersList.last().number

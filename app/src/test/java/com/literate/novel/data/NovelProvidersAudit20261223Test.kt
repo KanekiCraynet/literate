@@ -304,8 +304,25 @@ class NovelProvidersAudit20261223Test {
         assertEquals(
             mapOf(1 to 29, 2 to 30),
             ChapterNumberMigration.mappingFor(
-                detail.chaptersList.take(2)
+                detail.copy(chaptersList = detail.chaptersList.take(2))
             )
+        )
+        // NovelVibes old slots counted locked chapters too:
+        // old slot 3 is the locked chapter, maps back to 2.
+        val nvDetail = detail.copy(
+            id = "nv_600",
+            chaptersList = listOf(
+                ChapterItem(1, "TRPM 1"),
+                ChapterItem(2, "TRPM 2"),
+                ChapterItem(4, "TRPM 4")
+            ),
+            lockedChapters = listOf(
+                ChapterItem(3, "TRPM 3", locked = true)
+            )
+        )
+        assertEquals(
+            mapOf(1 to 1, 2 to 2, 3 to 2, 4 to 4),
+            ChapterNumberMigration.mappingFor(nvDetail)
         )
     }
 

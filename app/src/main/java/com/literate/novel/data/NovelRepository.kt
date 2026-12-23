@@ -177,9 +177,7 @@ object NovelRepository {
         if (!detail.chapterListComplete) return
         val migrated = GuestStorage.loadSourceNumberMigrated()
         if (novelId in migrated) return
-        val mapping = ChapterNumberMigration.mappingFor(
-            detail.chaptersList
-        )
+        val mapping = ChapterNumberMigration.mappingFor(detail)
         if (mapping.isNotEmpty()) {
             DownloadManager.migrateNovelDownloads(novelId, mapping)
         }
