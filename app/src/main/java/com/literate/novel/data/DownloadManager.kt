@@ -1274,12 +1274,20 @@ object DownloadManager {
         for ((old, new) in mapping) {
             if (old == new) continue
             val body = File(dir, "ch_$old.txt")
+            val stagedBody = File(dir, "ch_mig_$old.txt")
+            // Process death mid-migration leaves the staged
+            // file behind: complete it on retry instead of
+            // stranding the download.
+            if (!body.exists() && stagedBody.exists()) {
+                staged.add(old to new)
+                continue
+            }
             if (!body.exists()) continue
             if (File(dir, "ch_$new.txt").exists() &&
                 mapping.values.count { it == new } == 1 &&
                 new !in mapping.keys
             ) continue
-            val tmpBody = File(dir, "ch_mig_$old.txt")
+            val tmpBody = stagedBody
             val tmpSide = File(dir, "ch_mig_$old.url")
             if (tmpBody.exists()) continue
             if (body.renameTo(tmpBody)) {

@@ -175,6 +175,8 @@ object NovelRepository {
     private fun migrateToSourceNumbers(novelId: String, detail: Novel) {
         if (!ChapterNumberMigration.needsMigration(novelId)) return
         if (!detail.chapterListComplete) return
+        // An empty list must not burn the one-time marker.
+        if (detail.chaptersList.isEmpty()) return
         val migrated = GuestStorage.loadSourceNumberMigrated()
         if (novelId in migrated) return
         val mapping = ChapterNumberMigration.mappingFor(detail)

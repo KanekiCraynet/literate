@@ -446,10 +446,10 @@ internal fun assignSourceNumbers(
                 if (last == 0) leadingKey(vol) else last + 1
             }
             key = vol * 10000 + ch
-            if (chapter != null) {
-                lastInVolume[vol] =
-                    maxOf(lastInVolume[vol] ?: 0, chapter)
-            }
+            // Trailing specials continue the volume sequence
+            // too, so two in a row never collide.
+            lastInVolume[vol] =
+                maxOf(lastInVolume[vol] ?: 0, ch)
         } else {
             // Special between chapters takes the next number
             // only when no real chapter claims it next.

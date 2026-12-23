@@ -70,7 +70,9 @@ internal object KaoriTranslationApi : NovelProvider {
         }
         val window = entries.drop((p - 1) * CHUNK).take(CHUNK)
         val novels = groupFeedNovels(window)
-        return NovelPage(novels, fetchedRaw < total)
+        val hasNext = entries.size > p * CHUNK ||
+            (total != Int.MAX_VALUE && fetchedRaw < total)
+        return NovelPage(novels, hasNext)
     }
 
     override suspend fun fetchDetail(slug: String): Novel? {
