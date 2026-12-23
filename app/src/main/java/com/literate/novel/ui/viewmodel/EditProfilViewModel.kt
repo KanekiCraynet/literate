@@ -196,6 +196,7 @@ class EditProfilViewModel(
                 editingField = null,
                 fieldError = null,
                 isCheckingUsername = false,
+                isSubmittingEmail = false,
                 isUsernameAvailable = null
             )
         }
@@ -211,7 +212,18 @@ class EditProfilViewModel(
         val next = if (field == EditProfileField.USERNAME) {
             value.replace(" ", "").lowercase()
         } else value
-        _uiState.update { it.copy(fieldValue = next, fieldError = null) }
+        _uiState.update {
+            it.copy(
+                fieldValue = next,
+                fieldError = null,
+                // An abandoned submit must not leave the
+                // dialog buttons disabled.
+                isSubmittingEmail = false,
+                isCheckingUsername = if (field == EditProfileField.USERNAME) {
+                    it.isCheckingUsername
+                } else false
+            )
+        }
         if (field != EditProfileField.USERNAME) return
         usernameCheckJob?.cancel()
         val clean = next.trim().removePrefix("@").lowercase()

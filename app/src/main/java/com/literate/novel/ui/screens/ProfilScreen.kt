@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
@@ -582,9 +583,15 @@ fun ProfilScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clickable { viewModel.onConfirmedAdultChange(!confirmedAdult) }
+                            .toggleable(
+                                value = confirmedAdult,
+                                role = Role.Checkbox,
+                                onValueChange = { viewModel.onConfirmedAdultChange(it) }
+                            )
                     ) {
-                        Checkbox(checked = confirmedAdult, onCheckedChange = { viewModel.onConfirmedAdultChange(it) })
+                        // Decorative: the row is the one
+                        // toggleable control carrying the label.
+                        Checkbox(checked = confirmedAdult, onCheckedChange = null)
                         Text(
                             text = "Saya menyatakan sudah berusia 18 tahun atau lebih",
                             color = Color.White,

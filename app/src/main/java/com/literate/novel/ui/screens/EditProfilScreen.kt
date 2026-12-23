@@ -170,8 +170,8 @@ fun EditProfilScreen(
                         ) {
                             Surface(
                                 modifier = Modifier
-                                    .size(36.dp)
                                     .minimumInteractiveComponentSize()
+                                    .size(36.dp)
                                     .semantics(mergeDescendants = true) {
                                         role = Role.Button
                                     }
@@ -313,8 +313,8 @@ fun EditProfilScreen(
                     trailingContent = {
                         Surface(
                             modifier = Modifier
-                                .size(32.dp)
                                 .minimumInteractiveComponentSize()
+                                .size(32.dp)
                                 .semantics(mergeDescendants = true) {
                                     role = Role.Button
                                     contentDescription = "Salin username"

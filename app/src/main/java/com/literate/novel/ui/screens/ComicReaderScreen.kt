@@ -299,8 +299,8 @@ fun ComicReaderScreen(
                     Surface(
                         modifier = Modifier
                             .padding(end = 6.dp)
-                            .size(32.dp)
                             .minimumInteractiveComponentSize()
+                            .size(32.dp)
                             .semantics(mergeDescendants = true) {
                                 role = Role.Button
                             }
@@ -325,8 +325,8 @@ fun ComicReaderScreen(
                         Surface(
                             modifier = Modifier
                                 .padding(end = 6.dp)
-                                .size(32.dp)
                                 .minimumInteractiveComponentSize()
+                                .size(32.dp)
                                 .semantics(mergeDescendants = true) {
                                     role = Role.Button
                                     contentDescription = when {

@@ -822,8 +822,8 @@ fun LiterateTopBar(
             }.value
             Surface(
                 modifier = Modifier
-                    .size(34.dp)
                     .minimumInteractiveComponentSize()
+                    .size(34.dp)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         contentDescription = "Profil"

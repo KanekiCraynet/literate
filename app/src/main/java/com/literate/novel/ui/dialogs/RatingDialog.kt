@@ -84,19 +84,23 @@ fun RatingDialog(
                     ) {
                         for (i in 1..5) {
                             val filled = selectedRating >= i
-                            Icon(
-                                imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
-                                contentDescription = "$i Bintang",
-                                tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                            Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .minimumInteractiveComponentSize()
+                                    .size(48.dp)
                                     .semantics(mergeDescendants = true) {
                                         role = Role.RadioButton
                                         selected = selectedRating == i.toFloat()
                                     }
-                                    .clickable { selectedRating = i.toFloat() }
-                            )
+                                    .clickable { selectedRating = i.toFloat() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
+                                    contentDescription = "$i Bintang",
+                                    tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))

@@ -445,8 +445,8 @@ fun ReaderScreen(
                     Surface(
                         modifier = Modifier
                             .padding(end = 5.dp)
-                            .size(32.dp)
                             .minimumInteractiveComponentSize()
+                            .size(32.dp)
                             .semantics(mergeDescendants = true) {
                                 role = Role.Button
                             }
@@ -483,8 +483,8 @@ fun ReaderScreen(
                 Surface(
                     modifier = Modifier
                         .padding(end = 5.dp)
-                        .size(32.dp)
                         .minimumInteractiveComponentSize()
+                        .size(32.dp)
                         .semantics(mergeDescendants = true) { role = Role.Button }
                         .clickable { viewModel.onWordReplaceDialogShown() },
                     color = themeMode.bg,
@@ -503,8 +503,8 @@ fun ReaderScreen(
                 Surface(
                     modifier = Modifier
                         .padding(end = 5.dp)
-                        .size(32.dp)
                         .minimumInteractiveComponentSize()
+                        .size(32.dp)
                         .semantics(mergeDescendants = true) { role = Role.Button }
                         .clickable { viewModel.onFullscreenChange(true) },
                     color = themeMode.bg,

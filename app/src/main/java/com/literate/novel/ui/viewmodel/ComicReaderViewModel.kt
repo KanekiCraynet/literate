@@ -270,6 +270,10 @@ class ComicReaderViewModel(
         val state = _uiState.value
         val comic = state.data.comic ?: return
         val entries = state.streamEntries
+        // Nothing loaded for this chapter yet: saving now would
+        // persist a bogus position and, on the last chapter, a
+        // premature finished flag.
+        if (entries.none { it.chapterNumber == activeChapterNumber }) return
         val activeStart = entries.indexOfFirst {
             it.chapterNumber == activeChapterNumber
         }.coerceAtLeast(0)
