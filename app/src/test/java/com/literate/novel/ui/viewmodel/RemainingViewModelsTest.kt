@@ -8,9 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -88,21 +86,21 @@ class RemainingViewModelsTest {
             catalogChanges = catalog
         )
         vm.onInitialGenre("Semua")
-        advanceTimeBy(101)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(101)
+        dispatcher.scheduler.runCurrent()
         assertEquals(listOf(""), loads)
 
         vm.onSearchQueryChange("x")
-        advanceTimeBy(500)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(500)
+        dispatcher.scheduler.runCurrent()
         assertEquals(listOf(""), loads)
 
         vm.onSearchQueryChange("xy")
-        advanceTimeBy(179)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(179)
+        dispatcher.scheduler.runCurrent()
         assertEquals(listOf(""), loads)
-        advanceTimeBy(2)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(2)
+        dispatcher.scheduler.runCurrent()
         assertEquals(listOf("", "xy"), loads)
         assertEquals("xy", vm.uiState.value.debouncedQuery)
         assertFalse(vm.uiState.value.isActionLoading)
@@ -146,8 +144,8 @@ class RemainingViewModelsTest {
             searchComics = { emptyList() }
         )
         vm.onSearchInputChanged("s", "Semua")
-        advanceTimeBy(1000)
-        runCurrent()
+        dispatcher.scheduler.advanceTimeBy(1000)
+        dispatcher.scheduler.runCurrent()
         assertTrue(vm.uiState.value.novelResults.isEmpty())
         assertEquals(0, remoteLoads)
 
@@ -155,8 +153,8 @@ class RemainingViewModelsTest {
         // Instant-local scoring runs on Dispatchers.Default (real
         // threads), so poll briefly instead of only advancing time.
         repeat(50) {
-            advanceTimeBy(200)
-            runCurrent()
+            dispatcher.scheduler.advanceTimeBy(200)
+            dispatcher.scheduler.runCurrent()
             if (remoteLoads == 1 && !vm.uiState.value.isSearching) {
                 return@repeat
             }
@@ -174,8 +172,8 @@ class RemainingViewModelsTest {
         // Instant-local scoring runs on Dispatchers.Default (real
         // threads), so poll briefly instead of only advancing time.
         repeat(50) {
-            advanceTimeBy(200)
-            runCurrent()
+            dispatcher.scheduler.advanceTimeBy(200)
+            dispatcher.scheduler.runCurrent()
             if (remoteLoads == 1 && !vm.uiState.value.isSearching) {
                 return@repeat
             }
@@ -219,9 +217,9 @@ class RemainingViewModelsTest {
             formattedCacheSize = { "1 MB" },
             clearCache = {}
         )
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         vm.onAppSettingsChange { it.copy(fullscreenReader = false) }
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         assertFalse(vm.uiState.value.appSettings.fullscreenReader)
         assertFalse(vm.uiState.value.isSaved)
 
@@ -234,7 +232,7 @@ class RemainingViewModelsTest {
         vm.onFontStyleSelected("SERIF")
         assertEquals("SERIF", savedSettings.last().readerFontStyle)
         assertTrue(savedPrefs.last().useSerifFont)
-        runCurrent()
+        dispatcher.scheduler.runCurrent()
         assertEquals("Serif", vm.uiState.value.fontLabel)
 
         vm.onSaveClick()
