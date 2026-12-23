@@ -42,6 +42,14 @@ authoritative detail.
   (`ComicRepository`, `NovelRepository`, `GuestStorage`,
   `SupabaseSync`) directly (enforced by the architecture
   metrics check in CI).
+- Internal refactor, no behaviour change: comic downloads moved
+  out of `DownloadManager` into `ComicDownloadStore`, reader
+  settings/word-rule events out of `ReaderViewModel` into
+  `ReaderSettingsController`, and bookshelf/progress persistence
+  out of `GuestStorage` into `GuestShelfProgressStore` (all plain
+  classes, delegation keeps call sites identical). The
+  architecture metrics check now also enforces a singleton
+  budget (46) so new collaborators cannot be new singletons.
 
 ## [1.3.27] - 2026-12-23
 

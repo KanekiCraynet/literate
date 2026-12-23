@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Print repeatable architecture metrics for the incremental rewrite.
 
-The goal is trend visibility, not a vanity score. `--check` currently guards
-only the boundary established by phase 1: data code must not depend on UI.
+The goal is trend visibility, not a vanity score. `--check` guards
+the boundary established by phase 1 (data code must not depend on
+UI), the comic source registry floor, and the singleton budget
+below.
 """
 
 from __future__ import annotations
@@ -15,6 +17,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "app/src/main/java/com/literate/novel"
 TEST = ROOT / "app/src/test"
+
+# Singleton budget (ratchet, 23 Dec 2026): 46 top-level `object`
+# declarations. Remaining categories, honestly: ~17 provider APIs
+# (BacaKomikApi, KiryuuApi, ...; stateless HTTP facades), the
+# legacy repositories/storage the ViewModels still reach through
+# default seams (ComicRepository, NovelRepository, GuestStorage,
+# SupabaseSync, DownloadManager), and infra/util singletons
+# (ResilientHttp, LiterateCache, AgeGate, AppLog, ...). New code
+# must be a plain class owned by its caller (see
+# ComicDownloadStore, GuestShelfProgressStore,
+# ReaderSettingsController); converting a remaining object lowers
+# this budget in the same PR, never raises it.
+SINGLETON_BUDGET = 46
+
 
 
 def read(path: Path) -> str:
@@ -159,6 +175,14 @@ def main() -> int:
             "architecture check failed: UI screens/dialogs/components "
             "read ComicRepository/NovelRepository/GuestStorage/"
             "SupabaseSync directly; go through a ViewModel seam"
+        )
+        return 1
+    if args.check and metrics["singleton_objects"] > SINGLETON_BUDGET:
+        print(
+            "architecture check failed: singleton_objects "
+            f"{metrics['singleton_objects']} exceeds budget "
+            f"{SINGLETON_BUDGET}; new collaborators must be plain "
+            "classes, not objects"
         )
         return 1
     if args.check and metrics["data_to_ui_refs"] != 0:
