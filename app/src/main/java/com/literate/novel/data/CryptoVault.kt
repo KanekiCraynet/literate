@@ -13,6 +13,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import com.literate.novel.core.AppLog
 
 object CryptoVault {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -124,7 +125,8 @@ object CryptoVault {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateLocalKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CryptoVault", e)
             ""
         }
     }
@@ -264,7 +266,8 @@ object CryptoVault {
         return try {
             val decoded = Base64.decode(b64Master, Base64.NO_WRAP)
             if (decoded.size == 32) decoded else null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CryptoVault", e)
             null
         }
     }
@@ -293,7 +296,8 @@ object CryptoVault {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CryptoVault", e)
             null
         }
     }

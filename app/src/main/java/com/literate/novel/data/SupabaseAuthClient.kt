@@ -3,6 +3,7 @@ package com.literate.novel.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.literate.novel.core.AppLog
 
 /**
  * Auth flows extracted verbatim from [SupabaseSync]: username and
@@ -433,7 +434,10 @@ internal class SupabaseAuthClient(
                     IllegalStateException(parseErrorMessage(body) ?: "Kode verifikasi salah atau kedaluwarsa")
                 )
             }
-            val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+            val json = try { JSONObject(body) } catch (e: Exception) {
+                AppLog.swallowed("SupabaseAuthClient", e)
+                JSONObject()
+            }
             val newAccess = json.optString("access_token", "")
             val newRefresh = json.optString("refresh_token", "")
             val newUid = json.optJSONObject("user")?.optString("id", "")?.ifBlank { currentUserId() } ?: currentUserId()

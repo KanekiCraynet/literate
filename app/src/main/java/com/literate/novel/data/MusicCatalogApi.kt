@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import com.literate.novel.core.AppLog
 
 object MusicCatalogApi {
     private const val DEEZER_SEARCH_URL = "https://api.deezer.com/search"
@@ -135,7 +136,8 @@ object MusicCatalogApi {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("MusicCatalogApi", e)
         }
         return out
     }
@@ -144,7 +146,8 @@ object MusicCatalogApi {
         val body = httpGet("$DEEZER_TRACK_URL/$trackId") ?: return null
         return try {
             JSONObject(body).optString("preview", "").trim().takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("MusicCatalogApi", e)
             null
         }
     }
@@ -187,7 +190,8 @@ object MusicCatalogApi {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("MusicCatalogApi", e)
         }
         return out
     }

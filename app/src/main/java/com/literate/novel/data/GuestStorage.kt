@@ -18,6 +18,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.literate.novel.core.AppLog
 
 data class SavedUserReview(
     val novelId: String,
@@ -145,6 +146,11 @@ object GuestStorage {
     }
 
     private var prefs: SharedPreferences? = null
+
+    // Settings + reader scroll persistence, extracted from this
+    // god object (review 23 Dec 2026); delegation keeps every
+    // existing call site and prefs key identical.
+    private val settingsStore = GuestSettingsStore { prefs }
     private var appFilesDir: java.io.File? = null
 
     fun init(context: Context) {
@@ -591,7 +597,8 @@ object GuestStorage {
                 val g = arr.optString(i)
                 if (g.isNotBlank()) genres.add(g)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         val rawName = p.getString("profile_name", defaultProfile.name) ?: defaultProfile.name
         val rawEmail = p.getString("profile_email", "") ?: ""
@@ -706,7 +713,8 @@ object GuestStorage {
                 previewUrl = obj.optString("previewUrl", ""),
                 lyricOffsetMs = obj.optLong("lyricOffsetMs", startSec * 1000L)
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             null
         }
     }
@@ -760,7 +768,8 @@ object GuestStorage {
                 )
             }
             list
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             emptyList()
         }
     }
@@ -804,7 +813,8 @@ object GuestStorage {
                 val shelf = BookshelfType.entries.find { it.name == shelfName }
                 if (shelf != null) result[id] = shelf
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return result
     }
@@ -981,7 +991,8 @@ object GuestStorage {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return list
     }
@@ -1068,7 +1079,8 @@ object GuestStorage {
                     updatedAtMs = item.optLong("updatedAtMs", 0L)
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return result
     }
@@ -1123,62 +1135,23 @@ object GuestStorage {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return result
     }
 
-    fun saveNotificationSettings(s: NotificationSettings) {
-        val p = prefs ?: return
-        p.edit()
-            .putBoolean("notif_app", s.appNotification)
-            .putBoolean("notif_email", s.emailNotification)
-            .putBoolean("notif_ch", s.newChapter)
-            .putBoolean("notif_reply", s.reviewReply)
-            .putBoolean("notif_rec", s.novelRecommendation)
-            .putBoolean("notif_rem", s.readingReminder)
-            .putBoolean("notif_update", s.appUpdate)
-            .putBoolean("notif_quiet", s.quietTimeEnabled)
-            .putString("notif_quiet_range", s.quietTimeRange)
-            .apply()
-    }
+    fun saveNotificationSettings(s: NotificationSettings) =
+        settingsStore.saveNotificationSettings(s)
 
-    fun loadNotificationSettings(): NotificationSettings {
-        val p = prefs ?: return NotificationSettings()
-        if (!p.contains("notif_app")) return NotificationSettings()
-        return NotificationSettings(
-            appNotification = p.getBoolean("notif_app", true),
-            emailNotification = p.getBoolean("notif_email", false),
-            newChapter = p.getBoolean("notif_ch", true),
-            reviewReply = p.getBoolean("notif_reply", true),
-            novelRecommendation = p.getBoolean("notif_rec", false),
-            readingReminder = p.getBoolean("notif_rem", true),
-            appUpdate = p.getBoolean("notif_update", true),
-            quietTimeEnabled = p.getBoolean("notif_quiet", true),
-            quietTimeRange = p.getString("notif_quiet_range", "22.00 – 07.00") ?: "22.00 – 07.00"
-        )
-    }
+    fun loadNotificationSettings(): NotificationSettings =
+        settingsStore.loadNotificationSettings()
 
-    fun savePrivacySettings(s: PrivacySettings) {
-        val p = prefs ?: return
-        p.edit()
-            .putString("priv_vis", s.profileVisibility)
-            .putBoolean("priv_lib", s.showLibrary)
-            .putBoolean("priv_prog", s.showReadingProgress)
-            .putBoolean("priv_rev", s.showRatingAndReview)
-            .apply()
-    }
+    fun savePrivacySettings(s: PrivacySettings) =
+        settingsStore.savePrivacySettings(s)
 
-    fun loadPrivacySettings(): PrivacySettings {
-        val p = prefs ?: return PrivacySettings()
-        if (!p.contains("priv_vis")) return PrivacySettings()
-        return PrivacySettings(
-            profileVisibility = p.getString("priv_vis", "Publik") ?: "Publik",
-            showLibrary = p.getBoolean("priv_lib", false),
-            showReadingProgress = p.getBoolean("priv_prog", false),
-            showRatingAndReview = p.getBoolean("priv_rev", true)
-        )
-    }
+    fun loadPrivacySettings(): PrivacySettings =
+        settingsStore.loadPrivacySettings()
 
     fun saveComments(map: Map<String, List<CommentItem>>) {
         val p = prefs ?: return
@@ -1225,108 +1198,35 @@ object GuestStorage {
                 }
                 if (list.isNotEmpty()) result[novelId] = list
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return result
     }
 
-    fun saveReaderPrefs(r: ReaderPrefs) {
-        val p = prefs ?: return
-        p.edit()
-            .putString("reader_theme", r.themeName)
-            .putInt("reader_font_size", r.fontSizeSp)
-            .putFloat("reader_line_height", r.lineHeightMultiplier)
-            .putBoolean("reader_serif", r.useSerifFont)
-            .apply()
-    }
+    fun saveReaderPrefs(r: ReaderPrefs) =
+        settingsStore.saveReaderPrefs(r)
 
-    fun loadReaderPrefs(): ReaderPrefs {
-        val p = prefs ?: return ReaderPrefs()
-        return ReaderPrefs(
-            themeName = p.getString("reader_theme", "DARK") ?: "DARK",
-            fontSizeSp = p.getInt("reader_font_size", 16),
-            lineHeightMultiplier = p.getFloat("reader_line_height", 1.7f),
-            useSerifFont = p.getBoolean("reader_serif", false)
-        )
-    }
+    fun loadReaderPrefs(): ReaderPrefs =
+        settingsStore.loadReaderPrefs()
 
-    fun saveAppSettings(s: AppSettings) {
-        val p = prefs ?: return
-        p.edit()
-            .putString("app_theme", s.appTheme)
-            .putString("app_custom_font_name", s.customFontName)
-            .putString("app_custom_font_path", s.customFontPath)
-            .putString("app_reader_font_style", s.readerFontStyle)
-            .putBoolean("app_auto_next_ch", s.autoNextChapterScroll)
-            .putBoolean("app_fullscreen_reader", s.fullscreenReader)
-            .putBoolean("app_keep_screen_on", s.keepScreenOn)
-            .putBoolean("app_auto_translate_id", s.autoTranslateId)
-            .putBoolean("app_auto_preload_next", s.autoPreloadNext)
-            .apply()
-    }
+    fun saveAppSettings(s: AppSettings) =
+        settingsStore.saveAppSettings(s)
 
-    fun loadAppSettings(): AppSettings {
-        val p = prefs ?: return AppSettings()
-        return AppSettings(
-            appTheme = p.getString("app_theme", "AMOLED") ?: "AMOLED",
-            customFontName = p.getString("app_custom_font_name", "") ?: "",
-            customFontPath = p.getString("app_custom_font_path", "") ?: "",
-            readerFontStyle = p.getString("app_reader_font_style", "SANS") ?: "SANS",
-            autoNextChapterScroll = p.getBoolean("app_auto_next_ch", true),
-            fullscreenReader = p.getBoolean("app_fullscreen_reader", true),
-            keepScreenOn = p.getBoolean("app_keep_screen_on", true),
-            autoTranslateId = p.getBoolean("app_auto_translate_id", true),
-            autoPreloadNext = p.getBoolean("app_auto_preload_next", true)
-        )
-    }
+    fun loadAppSettings(): AppSettings =
+        settingsStore.loadAppSettings()
 
-    fun saveReaderScrollPosition(novelId: String, pos: ReaderScrollPosition) {
-        val p = prefs ?: return
-        val obj = JSONObject().apply {
-            put("chapterNumber", pos.chapterNumber)
-            put("itemIndex", pos.itemIndex)
-            put("scrollOffset", pos.scrollOffset)
-        }
-        p.edit().putString("reader_scroll_$novelId", obj.toString()).apply()
-    }
+    fun saveReaderScrollPosition(novelId: String, pos: ReaderScrollPosition) =
+        settingsStore.saveReaderScrollPosition(novelId, pos)
 
-    fun loadReaderScrollPosition(novelId: String): ReaderScrollPosition? {
-        val raw = prefs?.getString("reader_scroll_$novelId", null) ?: return null
-        return try {
-            val obj = JSONObject(raw)
-            ReaderScrollPosition(
-                chapterNumber = obj.optInt("chapterNumber", 1),
-                itemIndex = obj.optInt("itemIndex", 0),
-                scrollOffset = obj.optInt("scrollOffset", 0)
-            )
-        } catch (_: Exception) {
-            null
-        }
-    }
+    fun loadReaderScrollPosition(novelId: String): ReaderScrollPosition? =
+        settingsStore.loadReaderScrollPosition(novelId)
 
-    fun saveComicScrollPosition(comicId: String, pos: ReaderScrollPosition) {
-        val p = prefs ?: return
-        val obj = JSONObject().apply {
-            put("chapterNumber", pos.chapterNumber)
-            put("itemIndex", pos.itemIndex)
-            put("scrollOffset", pos.scrollOffset)
-        }
-        p.edit().putString("comic_scroll_$comicId", obj.toString()).apply()
-    }
+    fun saveComicScrollPosition(comicId: String, pos: ReaderScrollPosition) =
+        settingsStore.saveComicScrollPosition(comicId, pos)
 
-    fun loadComicScrollPosition(comicId: String): ReaderScrollPosition? {
-        val raw = prefs?.getString("comic_scroll_$comicId", null) ?: return null
-        return try {
-            val obj = JSONObject(raw)
-            ReaderScrollPosition(
-                chapterNumber = obj.optInt("chapterNumber", 1),
-                itemIndex = obj.optInt("itemIndex", 0),
-                scrollOffset = obj.optInt("scrollOffset", 0)
-            )
-        } catch (_: Exception) {
-            null
-        }
-    }
+    fun loadComicScrollPosition(comicId: String): ReaderScrollPosition? =
+        settingsStore.loadComicScrollPosition(comicId)
 
     data class ComicProgressEntry(
         val comicId: String,
@@ -1472,7 +1372,8 @@ object GuestStorage {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return list.sortedByDescending { it.updatedAt }
     }
@@ -1511,7 +1412,8 @@ object GuestStorage {
                     )
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
         }
         return result
     }
@@ -1628,7 +1530,8 @@ object GuestStorage {
         if (raw.isBlank()) return null
         return try {
             android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             null
         }
     }
@@ -1638,7 +1541,8 @@ object GuestStorage {
         if (raw.isBlank()) return null
         return try {
             android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             null
         }
     }
@@ -1737,7 +1641,8 @@ object GuestStorage {
         if (cleanHandle.length <= 1) return
         val mapJson = try {
             JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             JSONObject()
         }
         mapJson.put(cleanHandle, email.trim())
@@ -1750,7 +1655,8 @@ object GuestStorage {
         val newHandle = "@" + newUsername.trim().removePrefix("@").lowercase()
         val mapJson = try {
             JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             JSONObject()
         }
         if (oldHandle != newHandle && oldHandle.length > 1) {
@@ -1770,7 +1676,8 @@ object GuestStorage {
         return try {
             val mapJson = JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
             mapJson.has(target)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("GuestStorage", e)
             false
         }
     }

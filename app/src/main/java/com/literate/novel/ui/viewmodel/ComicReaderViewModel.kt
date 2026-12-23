@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import com.literate.novel.core.AppLog
 
 /**
  * Comic reader in the singleton-to-ViewModel migration, following
@@ -349,14 +350,12 @@ class ComicReaderViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Append failure is silent, as pre-ViewModel: the
-                // reader keeps the loaded stream and retries on
-                // the next near-end scroll emission.
+            } catch (e: Exception) {
+                AppLog.swallowed("ComicReaderViewModel", e)
             } finally {
                 if (active && gen == generation) {
-                    _uiState.update { it.copy(isAppendingNext = false) }
-                }
+                _uiState.update { it.copy(isAppendingNext = false) }
+            }
             }
         }
     }

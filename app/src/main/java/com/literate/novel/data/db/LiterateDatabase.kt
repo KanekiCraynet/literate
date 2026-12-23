@@ -31,10 +31,25 @@ data class ReadingProgressEntity(
 
 @Dao
 interface ReadingProgressDao {
-    @Query("SELECT * FROM reading_progress")
+    // Explicit columns, newest first (review 23 Dec 2026: no
+    // unbounded star-selects). The observe Flow is bounded at
+    // 5000, far above the local caps (500 progress / 1000 meta).
+    // getAll/getByType below deliberately have NO limit: they feed
+    // full-state hydration whose mirror replace deletes every row
+    // before reinserting the winner map, so a truncated read
+    // would permanently delete the rows past the limit.
+    @Query(
+        "SELECT itemId, itemType, currentChapter, totalChapters, " +
+            "lastReadText, updatedAtMs FROM reading_progress " +
+            "ORDER BY updatedAtMs DESC LIMIT 5000"
+    )
     fun observeAll(): Flow<List<ReadingProgressEntity>>
 
-    @Query("SELECT * FROM reading_progress")
+    @Query(
+        "SELECT itemId, itemType, currentChapter, totalChapters, " +
+            "lastReadText, updatedAtMs FROM reading_progress " +
+            "ORDER BY updatedAtMs DESC"
+    )
     suspend fun getAll(): List<ReadingProgressEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -70,10 +85,18 @@ data class BookshelfEntity(
 
 @Dao
 interface BookshelfDao {
-    @Query("SELECT * FROM bookshelves WHERE itemType = :itemType")
+    @Query(
+        "SELECT itemId, itemType, shelf, updatedAtMs FROM bookshelves " +
+            "WHERE itemType = :itemType " +
+            "ORDER BY updatedAtMs DESC LIMIT 5000"
+    )
     fun observeByType(itemType: String): Flow<List<BookshelfEntity>>
 
-    @Query("SELECT * FROM bookshelves WHERE itemType = :itemType")
+    @Query(
+        "SELECT itemId, itemType, shelf, updatedAtMs FROM bookshelves " +
+            "WHERE itemType = :itemType " +
+            "ORDER BY updatedAtMs DESC"
+    )
     suspend fun getByType(itemType: String): List<BookshelfEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

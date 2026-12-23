@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
+import com.literate.novel.core.AppLog
 
 object ShinigamiApi {
     private const val API_BASE = "https://api.shinigami.io/v1"
@@ -106,7 +107,8 @@ object ShinigamiApi {
                 )
             }
             out
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("ShinigamiApi", e)
             emptyList()
         }
     }
@@ -125,7 +127,8 @@ object ShinigamiApi {
             val cover = d.optString("cover_portrait_url").trim()
                 .ifBlank { d.optString("cover_image_url").trim() }
             title to cover
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("ShinigamiApi", e)
             null
         }
     }
@@ -241,7 +244,8 @@ object ShinigamiApi {
                 }
             }
             pages
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("ShinigamiApi", e)
             emptyList()
         }
     }

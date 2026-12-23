@@ -32,7 +32,7 @@ jobs:
   regression:
     name: Jazzer regression corpus
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -61,7 +61,7 @@ jobs:
   fuzz:
     name: Jazzer fuzz ${{ matrix.target }}
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false

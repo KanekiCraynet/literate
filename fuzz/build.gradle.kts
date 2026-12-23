@@ -5,8 +5,9 @@
 // JUnit 5. Keeping fuzzing here means the app test platform is untouched.
 //
 // SafeHttps.kt is compiled from its single canonical location in the app
-// module (it depends only on java.net), so the fuzzer exercises the exact
-// code that ships — there is no copy to drift.
+// module (it depends only on java.net plus core/AppLog, which is pure
+// java.util.logging), so the fuzzer exercises the exact code that
+// ships — there is no copy to drift.
 plugins {
     alias(libs.plugins.kotlin.jvm)
 }
@@ -20,6 +21,8 @@ sourceSets {
         kotlin {
             srcDir("../app/src/main/java/com/literate/novel/core/network")
             include("SafeHttps.kt")
+            srcDir("../app/src/main/java/com/literate/novel/core")
+            include("AppLog.kt")
         }
     }
 }

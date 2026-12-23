@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -169,8 +170,15 @@ fun ReaderScreen(
     val useSerifFont = uiState.useSerifFont
 
     // Scroll state is platform state and stays in the composable,
-    // reset per chapter as before.
-    val listState = remember(novelId, currentChapterNumber) {
+    // reset per chapter as before. rememberSaveable + the
+    // LazyListState saver survive process death: the exact index
+    // and offset come back from saved instance state even when the
+    // debounced SharedPreferences scroll save (apply(), async)
+    // never reached disk before the kill (review 23 Dec 2026).
+    val listState = rememberSaveable(
+        novelId, currentChapterNumber,
+        saver = LazyListState.Saver
+    ) {
         LazyListState()
     }
 
@@ -233,7 +241,11 @@ fun ReaderScreen(
         )
     }
 
-    var scrollRestored by remember(novelId, currentChapterNumber) {
+    // Saveable together with the list state, same inputs: after
+    // process death the bundle position is exact, and a restored
+    // flag stops the prefs-based effect below from overwriting it
+    // with a staler debounced save.
+    var scrollRestored by rememberSaveable(novelId, currentChapterNumber) {
         mutableStateOf(false)
     }
     LaunchedEffect(
@@ -255,6 +267,16 @@ fun ReaderScreen(
             // Flag only after the scroll lands: a partial
             // growing the list cancels this effect mid-scroll,
             // and the retry must still be allowed.
+            scrollRestored = true
+            viewModel.onScrollRestored()
+        } else if (loadFinished && paragraphs.isNotEmpty() &&
+            !scrollRestored
+        ) {
+            // No prefs position to restore (none, zero, or another
+            // chapter): close the restore phase anyway. Otherwise
+            // the saveable flag stays false while the user scrolls,
+            // and after process death an intermediate prefs save
+            // would overwrite the exact bundle position.
             scrollRestored = true
             viewModel.onScrollRestored()
         }

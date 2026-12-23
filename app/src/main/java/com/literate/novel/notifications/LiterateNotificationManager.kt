@@ -15,6 +15,7 @@ import com.literate.novel.MainActivity
 import com.literate.novel.R
 import com.literate.novel.data.NotificationSettings
 import java.util.Calendar
+import com.literate.novel.core.AppLog
 
 object LiterateNotificationManager {
     const val CHANNEL_CHAPTERS = "literate_chapters"
@@ -193,7 +194,8 @@ object LiterateNotificationManager {
 
         try {
             NotificationManagerCompat.from(context).notify(notifId, notif)
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            AppLog.swallowed("LiterateNotificationManager", e)
         }
     }
 }

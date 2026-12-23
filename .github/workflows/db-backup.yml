@@ -30,7 +30,7 @@ concurrency:
 jobs:
   backup:
     name: Encrypted database backup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: database-backup
     env:
@@ -54,7 +54,7 @@ jobs:
           echo "$BACKUP_GPG_PUBLIC_KEY" | gpg --batch --import
           fingerprint="$(gpg --batch --with-colons --list-keys \
             | awk -F: '/^fpr:/ {print $10; exit}')"
-          docker run --rm -e PGCONNECT_TIMEOUT=30 postgres:17 \
+          docker run --rm -e PGCONNECT_TIMEOUT=30 postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 \
             pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner \
             > "literate-$stamp.dump"
           gpg --batch --yes --trust-model always \

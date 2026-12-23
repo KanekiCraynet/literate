@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.literate.novel.core.AppLog
 
 object ComicRepository {
 
@@ -779,7 +780,8 @@ object ComicRepository {
                         adultJob.await()
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        AppLog.swallowed("ComicRepository", e)
                         emptyList()
                     }
                     if (adultItems.isEmpty()) return@launch

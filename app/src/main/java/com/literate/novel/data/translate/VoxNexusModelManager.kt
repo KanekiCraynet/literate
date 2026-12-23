@@ -21,6 +21,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
+import com.literate.novel.core.AppLog
 
 /**
  * Optional on-device model lifecycle: resumable download, SAF import,
@@ -277,7 +278,8 @@ object VoxNexusModelManager {
     private fun markerMatches(model: File): Boolean = try {
         markerFile?.readText()?.trim() ==
             "${model.length()}:${model.lastModified()}:$MODEL_SHA256"
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        AppLog.swallowed("VoxNexusModelManager", e)
         false
     }
 

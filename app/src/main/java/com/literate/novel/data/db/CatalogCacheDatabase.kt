@@ -34,7 +34,14 @@ data class CatalogCacheEntity(
 
 @Dao
 interface CatalogCacheDao {
-    @Query("SELECT * FROM catalog_cache WHERE cacheKey = :cacheKey ORDER BY position ASC")
+    // LIMIT matches CatalogCache.MAX_ROWS_PER_KEY (300): the read
+    // can never return more than the write path stores.
+    @Query(
+        "SELECT cacheKey, position, itemId, title, type, path, " +
+            "coverUrl, status, genresJson, estimatedChapters, " +
+            "updatedAtMs FROM catalog_cache " +
+            "WHERE cacheKey = :cacheKey ORDER BY position ASC LIMIT 300"
+    )
     suspend fun getByKey(cacheKey: String): List<CatalogCacheEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

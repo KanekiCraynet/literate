@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import com.literate.novel.core.AppLog
 
 object NovelRepository {
 
@@ -277,7 +278,8 @@ object NovelRepository {
             if (file.exists() && LiterateCache.isSafeLocalMediaFile(file)) {
                 androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.createFromFile(file))
             } else null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("NovelRepository", e)
             null
         }
     }

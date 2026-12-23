@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import com.literate.novel.core.AppLog
 
 /**
  * HTTP transport for [SupabaseSync], extracted verbatim: JSON
@@ -32,7 +33,8 @@ internal class SupabaseHttpClient(
             obj.optString("error_description").ifBlank {
                 obj.optString("msg").ifBlank { obj.optString("message") }
             }.ifBlank { null }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SupabaseHttpClient", e)
             null
         }
     }
@@ -77,7 +79,8 @@ internal class SupabaseHttpClient(
                 } else {
                     null
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("SupabaseHttpClient", e)
                 null
             }
         }
@@ -133,7 +136,10 @@ internal class SupabaseHttpClient(
         ) ?: return 0 to ""
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (_: Exception) { "" }
+        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (e: Exception) {
+            AppLog.swallowed("SupabaseHttpClient", e)
+            ""
+        }
         conn.disconnect()
         return code to resp
     }

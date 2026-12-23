@@ -5,6 +5,7 @@ import com.literate.novel.core.network.SafeHttps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import com.literate.novel.core.AppLog
 
 object FlipHtml5Api {
 
@@ -44,7 +45,8 @@ object FlipHtml5Api {
         return try {
             val arr = JSONArray(raw.substring(eqIdx, endIdx + 1))
             List(arr.length()) { i -> arr.optString(i, "") }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("FlipHtml5Api", e)
             emptyList()
         }
     }

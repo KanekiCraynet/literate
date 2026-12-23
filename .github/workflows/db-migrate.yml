@@ -21,7 +21,7 @@ concurrency:
 jobs:
   migrate:
     name: Apply migrations
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: database
     env:
@@ -47,26 +47,6 @@ jobs:
           }
 
       - name: Apply pending migrations in order
-        run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -c "
-            create table if not exists public.schema_migrations (
-              name text primary key,
-              applied_at timestamptz not null default now()
-            );
-            alter table public.schema_migrations enable row level security;
-            revoke all on public.schema_migrations
-              from public, anon, authenticated;"
-          for f in supabase/migrations/*.sql; do
-            name="$(basename "$f")"
-            applied="$(psql "$SUPABASE_DB_URL" -tA -c \
-              "select count(*) from public.schema_migrations where name = '$name'")"
-            if [ "$applied" != "0" ]; then
-              echo "Skip $name (already applied)"
-              continue
-            fi
-            echo "Applying $name"
-            psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --single-transaction \
-              -f "$f" \
-              -c "insert into public.schema_migrations (name) values ('$name')"
-          done
-          echo "Migrations up to date."
+        # Shared with the DB workflow so CI proves the exact code
+        # path production runs, checksum ledger included.
+        run: ./supabase/apply-migrations.sh "$SUPABASE_DB_URL"

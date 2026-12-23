@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URL
 import java.nio.charset.Charset
+import com.literate.novel.core.AppLog
 
 /**
  * Maximum response body accepted from any network fetch: 10 MB, matching the
@@ -66,7 +67,8 @@ fun InputStream.readCappedText(
 fun hostOf(rawUrl: String): String? {
     return try {
         URL(rawUrl).host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        AppLog.swallowed("NetworkUtils", e)
         null
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -147,8 +148,18 @@ fun ComicReaderScreen(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var readerSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val listState = remember(comicId, currentChapterNumber) { LazyListState() }
-    var restoredScrollForChapter by remember(comicId, currentChapterNumber) {
+    // Saveable so chapter scroll survives process death even if
+    // the async prefs scroll save never reached disk.
+    val listState = rememberSaveable(
+        comicId, currentChapterNumber,
+        saver = LazyListState.Saver
+    ) { LazyListState() }
+    // Saveable together with the list state (see ReaderScreen):
+    // a restored flag stops the prefs effect, including its
+    // scroll-to-top branch, from clobbering the bundle position.
+    var restoredScrollForChapter by rememberSaveable(
+        comicId, currentChapterNumber
+    ) {
         mutableStateOf(false)
     }
 

@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.OutputStreamWriter
+import com.literate.novel.core.AppLog
 
 object SearchAliasHelper {
     private val curatedAliasGroups: List<List<String>> = listOf(
@@ -202,7 +203,8 @@ object SearchAliasHelper {
             null
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SearchAliasHelper", e)
             null
         } finally {
             conn.disconnect()
@@ -244,7 +246,8 @@ object SearchAliasHelper {
             } else null
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SearchAliasHelper", e)
             null
         } finally {
             conn.disconnect()
@@ -266,7 +269,8 @@ object SearchAliasHelper {
                 if (romaji.isNotBlank() && romaji != "null") out.add(romaji)
                 if (english.isNotBlank() && english != "null") out.add(english)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SearchAliasHelper", e)
         }
         return out.toList()
     }
