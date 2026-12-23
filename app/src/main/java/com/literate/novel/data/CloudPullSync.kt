@@ -31,6 +31,9 @@ internal class CloudPullSync(
     private val lastLocalOrderEditMs: () -> Long,
     private val bumpCollectionOrderVersion: () -> Unit
 ) {
+    private val pullPagination = PullPagination()
+    private val pullFieldCaps = PullFieldCaps()
+
     suspend fun pullFromCloud(): Boolean {
         val uid = currentUserId()
         val token = currentAccessToken()
@@ -194,7 +197,7 @@ internal class CloudPullSync(
             // Keyset-paged pull (see PullPagination): only the
             // columns read below; display order is restored after.
             var pageError: Pair<Int, String>? = null
-            val fetched = PullPagination.collect(
+            val fetched = pullPagination.collect(
                 idOf = { row -> row?.optLong("id", -1L) ?: -1L }
             ) { afterId, limit ->
                 val (code, body) = requestJson(
@@ -223,7 +226,7 @@ internal class CloudPullSync(
                     recordSyncException(
                         "Tarik koleksi cloud",
                         IllegalStateException(
-                            "Koleksi cloud melebihi batas ${PullPagination.MAX_ROWS} baris"
+                            "Koleksi cloud melebihi batas ${pullPagination.MAX_ROWS} baris"
                         )
                     )
                 }
@@ -249,13 +252,13 @@ internal class CloudPullSync(
             for ((i, row) in rows.withIndex()) {
                 val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
-                val itemId = PullFieldCaps.itemIdOrNull(
+                val itemId = pullFieldCaps.itemIdOrNull(
                     obj.optString("item_id", "")
                 ) ?: continue
-                val title = PullFieldCaps.title(
+                val title = pullFieldCaps.title(
                     obj.optString("title", "")
                 )
-                val coverUrl = PullFieldCaps.coverUrl(
+                val coverUrl = pullFieldCaps.coverUrl(
                     obj.optString("cover_url", "")
                 )
                 val sortOrder = obj.optInt("sort_order", i)
@@ -337,7 +340,7 @@ internal class CloudPullSync(
             val pullEpoch = progressDeleteEpoch()
             // Keyset-paged pull (see PullPagination).
             var pageError: Pair<Int, String>? = null
-            val rows = PullPagination.collect(
+            val rows = pullPagination.collect(
                 idOf = { row -> row?.optLong("id", -1L) ?: -1L }
             ) { afterId, limit ->
                 val (code, body) = requestJson(
@@ -366,7 +369,7 @@ internal class CloudPullSync(
                     recordSyncException(
                         "Tarik progres cloud",
                         IllegalStateException(
-                            "Progres cloud melebihi batas ${PullPagination.MAX_ROWS} baris"
+                            "Progres cloud melebihi batas ${pullPagination.MAX_ROWS} baris"
                         )
                     )
                 }
@@ -380,7 +383,7 @@ internal class CloudPullSync(
             for (row in rows) {
                 val obj = row ?: continue
                 val itemType = obj.optString("item_type", "")
-                val itemId = PullFieldCaps.itemIdOrNull(
+                val itemId = pullFieldCaps.itemIdOrNull(
                     obj.optString("item_id", "")
                 ) ?: continue
                 val curCh = obj.optInt("current_chapter", 1).coerceAtLeast(1)

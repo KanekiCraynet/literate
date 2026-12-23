@@ -12,39 +12,40 @@ import org.junit.Test
  * idle/failing, stay capped, and snap back when data changes.
  */
 class SyncBackoffTest {
+    private val backoff = SyncBackoff()
 
     @Test
     fun `change resets to initial interval`() {
         assertEquals(
-            SyncBackoff.INITIAL_MS,
-            SyncBackoff.nextDelayMs(SyncBackoff.MAX_MS, changed = true, failed = false)
+            backoff.INITIAL_MS,
+            backoff.nextDelayMs(backoff.MAX_MS, changed = true, failed = false)
         )
         assertEquals(
-            SyncBackoff.INITIAL_MS,
-            SyncBackoff.nextDelayMs(SyncBackoff.MAX_MS, changed = true, failed = true)
+            backoff.INITIAL_MS,
+            backoff.nextDelayMs(backoff.MAX_MS, changed = true, failed = true)
         )
     }
 
     @Test
     fun `idle interval grows monotonically to the cap`() {
-        var delay = SyncBackoff.INITIAL_MS
+        var delay = backoff.INITIAL_MS
         repeat(60) {
-            val next = SyncBackoff.nextDelayMs(delay, changed = false, failed = false)
+            val next = backoff.nextDelayMs(delay, changed = false, failed = false)
             assertTrue(next >= delay)
-            assertTrue(next <= SyncBackoff.MAX_MS)
+            assertTrue(next <= backoff.MAX_MS)
             delay = next
         }
-        assertEquals(SyncBackoff.MAX_MS, delay)
+        assertEquals(backoff.MAX_MS, delay)
     }
 
     @Test
     fun `failures back off faster than idle and stay capped`() {
-        val idle = SyncBackoff.nextDelayMs(SyncBackoff.INITIAL_MS, changed = false, failed = false)
-        val failed = SyncBackoff.nextDelayMs(SyncBackoff.INITIAL_MS, changed = false, failed = true)
+        val idle = backoff.nextDelayMs(backoff.INITIAL_MS, changed = false, failed = false)
+        val failed = backoff.nextDelayMs(backoff.INITIAL_MS, changed = false, failed = true)
         assertTrue(failed > idle)
         assertEquals(
-            SyncBackoff.MAX_MS,
-            SyncBackoff.nextDelayMs(SyncBackoff.MAX_MS, changed = false, failed = true)
+            backoff.MAX_MS,
+            backoff.nextDelayMs(backoff.MAX_MS, changed = false, failed = true)
         )
     }
 
@@ -71,10 +72,10 @@ class SyncBackoffTest {
     @Test
     fun `interval never drops below initial`() {
         assertTrue(
-            SyncBackoff.nextDelayMs(0L, changed = false, failed = false) >= SyncBackoff.INITIAL_MS
+            backoff.nextDelayMs(0L, changed = false, failed = false) >= backoff.INITIAL_MS
         )
         assertTrue(
-            SyncBackoff.nextDelayMs(0L, changed = false, failed = true) >= SyncBackoff.INITIAL_MS
+            backoff.nextDelayMs(0L, changed = false, failed = true) >= backoff.INITIAL_MS
         )
     }
 

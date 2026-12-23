@@ -40,6 +40,7 @@ fun JelajahScreen(
     onNovelClick: (String) -> Unit = {}
 ) {
     val viewModel: JelajahViewModel = viewModel()
+    val catalogWindow = remember { CatalogWindow() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery = uiState.searchQuery
     val selectedGenre = uiState.selectedGenre
@@ -323,7 +324,7 @@ fun JelajahScreen(
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 if (uiState.catalog.isLoadingRemote && combinedNovels.isNotEmpty() &&
-                    CatalogWindow.needsFetch(visibleLimit, combinedNovels.size)
+                    catalogWindow.needsFetch(visibleLimit, combinedNovels.size)
                 ) {
                     Box(
                         modifier = Modifier
@@ -337,7 +338,7 @@ fun JelajahScreen(
                             modifier = Modifier.size(24.dp)
                         )
                     }
-                } else if (CatalogWindow.hasMore(
+                } else if (catalogWindow.hasMore(
                         visibleLimit, combinedNovels.size,
                         uiState.catalog.hasMoreRemote
                     )

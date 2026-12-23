@@ -3,6 +3,7 @@ package com.literate.novel.ui.viewmodel
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.literate.novel.data.CATALOG_PAGE_SIZE
 import com.literate.novel.data.CatalogWindow
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
@@ -40,7 +41,7 @@ data class JelajahUiState(
     val selectedStatus: String = "Semua",
     val showFilters: Boolean = false,
     val isActionLoading: Boolean = false,
-    val visibleLimit: Int = CatalogWindow.PAGE_SIZE,
+    val visibleLimit: Int = CATALOG_PAGE_SIZE,
     val catalog: JelajahCatalogSnapshot = JelajahCatalogSnapshot(),
     val combinedNovels: List<Novel> = emptyList()
 )
@@ -119,6 +120,7 @@ class JelajahViewModel(
         )
     }
 ) : ViewModel() {
+    private val catalogWindow = CatalogWindow()
 
     private val _uiState = MutableStateFlow(JelajahUiState())
     val uiState: StateFlow<JelajahUiState> = _uiState.asStateFlow()
@@ -186,12 +188,12 @@ class JelajahViewModel(
     /** "Muat lebih banyak": widen the window, fetch if it outruns data. */
     fun onLoadMoreClick() {
         val state = _uiState.value
-        val needsFetch = CatalogWindow.needsFetch(
+        val needsFetch = catalogWindow.needsFetch(
             state.visibleLimit, state.combinedNovels.size
         )
         _uiState.update {
             it.copy(
-                visibleLimit = CatalogWindow.next(
+                visibleLimit = catalogWindow.next(
                     it.visibleLimit, it.combinedNovels.size
                 )
             )
@@ -215,7 +217,7 @@ class JelajahViewModel(
     private fun scheduleLoad() {
         loadJob?.cancel()
         val generation = ++loadGeneration
-        _uiState.update { it.copy(visibleLimit = CatalogWindow.PAGE_SIZE) }
+        _uiState.update { it.copy(visibleLimit = CATALOG_PAGE_SIZE) }
         val state = _uiState.value
         val q = state.searchQuery.trim()
         if (q.length == 1) return

@@ -21,6 +21,7 @@ import java.io.File
 import com.literate.novel.core.AppLog
 
 object DownloadManager {
+    private val chapterFiles = DownloadChapterFiles()
     private var downloadsRoot: File? = null
     // Identity+body snapshot lock: reader and writer replacement
     // sequence must not interleave.
@@ -270,19 +271,19 @@ object DownloadManager {
     // Staging/swap recovery and page validation live in
     // DownloadChapterFiles; delegation keeps call sites identical.
     internal fun isTempChapterDirName(name: String): Boolean =
-        DownloadChapterFiles.isTempChapterDirName(name)
+        chapterFiles.isTempChapterDirName(name)
 
     internal fun stagingDirName(chapterId: String): String =
-        DownloadChapterFiles.stagingDirName(chapterId)
+        chapterFiles.stagingDirName(chapterId)
 
     internal fun isResumeStaging(dir: File): Boolean =
-        DownloadChapterFiles.isResumeStaging(dir)
+        chapterFiles.isResumeStaging(dir)
 
     internal fun recoverInterruptedComicSwaps(
         comicsDir: File,
         isActive: (comicId: String, chapterId: String) -> Boolean =
             { _, _ -> false }
-    ) = DownloadChapterFiles.recoverInterruptedComicSwaps(comicsDir, isActive)
+    ) = chapterFiles.recoverInterruptedComicSwaps(comicsDir, isActive)
 
     internal fun isEnglishNovelId(novelId: String): Boolean {
         val base = baseNovelId(novelId)

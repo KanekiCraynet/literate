@@ -12,8 +12,8 @@ package com.literate.novel.data
  * by versionCode: split APKs ship versionCode base*10 + abiIndex, so a
  * versionCode comparison across variants would be meaningless.
  */
-object UpdatePolicy {
-    const val LATEST_RELEASE_API =
+class UpdatePolicy {
+    val LATEST_RELEASE_API =
         "https://api.github.com/repos/KanekiCraynet/literate/releases/latest"
 
     fun cleanVersion(raw: String): String {

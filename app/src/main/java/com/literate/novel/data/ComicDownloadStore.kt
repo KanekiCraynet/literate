@@ -33,6 +33,7 @@ internal class ComicDownloadStore(
 ) {
     private val downloadsRoot: File?
         get() = downloadsRootProvider()
+    private val chapterFiles = DownloadChapterFiles()
 
     /**
      * Adult downloads are kept on disk across logout (they are
@@ -55,13 +56,13 @@ internal class ComicDownloadStore(
         activeDownloads[comicWorkKey(comicId, chapterKey)] == true
 
     internal fun isValidImageBytes(bytes: ByteArray): Boolean =
-        DownloadChapterFiles.isValidImageBytes(bytes)
+        chapterFiles.isValidImageBytes(bytes)
 
     internal fun isValidImageFile(file: File): Boolean =
-        DownloadChapterFiles.isValidImageFile(file)
+        chapterFiles.isValidImageFile(file)
 
     internal fun manifestPageNames(dir: File): List<String>? =
-        DownloadChapterFiles.manifestPageNames(dir)
+        chapterFiles.manifestPageNames(dir)
 
     fun getDownloadedComicPages(comicId: String, chapterKey: String): List<String>? {
         if (adultDownloadLocked(comicId, AgeGate.isAdult())) return null
@@ -219,7 +220,7 @@ internal class ComicDownloadStore(
                 // chapter never gets a manifest (downloaded
                 // marker), and validated pages survive the attempt
                 // so a retry fetches only what is missing.
-                val staging = File(parent, DownloadChapterFiles.stagingDirName(chId))
+                val staging = File(parent, chapterFiles.stagingDirName(chId))
                 try {
                     val sourceJson = JSONArray(pageUrls).toString()
                     val stagingBound = runCatching {

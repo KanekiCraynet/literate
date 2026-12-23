@@ -22,7 +22,7 @@ package com.literate.novel.data
  * - Runs once per novel, only against a complete detail
  *   list, so a partial fallback cannot bake in a wrong map.
  */
-internal object ChapterNumberMigration {
+internal class ChapterNumberMigration {
     private val MIGRATING_PREFIXES = listOf(
         "kk_", "iw_", "kt_", "rue_", "nv_", "lnt_", "lnai_"
     )

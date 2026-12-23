@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ApkAssetSelectorTest {
+    private val selector = ApkAssetSelector()
 
     private val splitReleaseAssets = listOf(
         "LITERATE-v1.4.0-arm64-v8a.apk",
@@ -18,7 +19,7 @@ class ApkAssetSelectorTest {
     fun `arm64 device gets arm64 split`() {
         assertEquals(
             "LITERATE-v1.4.0-arm64-v8a.apk",
-            ApkAssetSelector.selectApkAssetName(
+            selector.selectApkAssetName(
                 splitReleaseAssets,
                 listOf("arm64-v8a", "armeabi-v7a", "armeabi")
             )
@@ -29,7 +30,7 @@ class ApkAssetSelectorTest {
     fun `32-bit device gets armeabi-v7a split`() {
         assertEquals(
             "LITERATE-v1.4.0-armeabi-v7a.apk",
-            ApkAssetSelector.selectApkAssetName(
+            selector.selectApkAssetName(
                 splitReleaseAssets,
                 listOf("armeabi-v7a", "armeabi")
             )
@@ -40,7 +41,7 @@ class ApkAssetSelectorTest {
     fun `unknown ABI falls back to universal APK`() {
         assertEquals(
             "LITERATE-v1.4.0.apk",
-            ApkAssetSelector.selectApkAssetName(splitReleaseAssets, listOf("x86_64"))
+            selector.selectApkAssetName(splitReleaseAssets, listOf("x86_64"))
         )
     }
 
@@ -48,7 +49,7 @@ class ApkAssetSelectorTest {
     fun `old universal-only release still works`() {
         assertEquals(
             "LITERATE-v1.3.0.apk",
-            ApkAssetSelector.selectApkAssetName(
+            selector.selectApkAssetName(
                 listOf("LITERATE-v1.3.0.apk", "LITERATE-v1.3.0.aab"),
                 listOf("arm64-v8a")
             )
@@ -58,7 +59,7 @@ class ApkAssetSelectorTest {
     @Test
     fun `split-only release without matching ABI fails safe`() {
         assertNull(
-            ApkAssetSelector.selectApkAssetName(
+            selector.selectApkAssetName(
                 listOf("LITERATE-v1.4.0-arm64-v8a.apk"),
                 listOf("armeabi-v7a")
             )
@@ -68,7 +69,7 @@ class ApkAssetSelectorTest {
     @Test
     fun `no APK asset returns null`() {
         assertNull(
-            ApkAssetSelector.selectApkAssetName(
+            selector.selectApkAssetName(
                 listOf("LITERATE-v1.4.0.aab", "SHA256SUMS.txt"),
                 listOf("arm64-v8a")
             )

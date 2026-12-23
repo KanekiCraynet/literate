@@ -380,18 +380,29 @@ WorkManager sync, then navigation and OkHttp/Coil.
   1,114; bookshelf/progress persistence, caches, and generation
   counters in `GuestShelfProgressStore`, on top of the earlier
   profile/social/comic-library/settings/session stores).
-  `ComicRepository` is 1,104 and `MainActivity` 1,056; both are
-  still large and were not split in this pass. Delegation keeps
+  A third pass the same day split `ComicRepository` (1,104 ->
+  647; ranked search in `ComicSearchEngine`, cloud progress
+  merge in `ComicCloudProgressMerger`, catalog rules in
+  `ComicCatalogRules`, provider fan-out in
+  `ComicCatalogFetcher`, cross-source chapter enrichment in
+  `ComicChapterEnrichment`) and `MainActivity` (1,056 -> 681;
+  drawer in `AppDrawerContent`, global-search/detail overlays
+  in `AppOverlayContent`/`GlobalSearchOverlay`). Delegation keeps
   every existing call site, prefs key, JSON shape, work key,
   and the adult age-gate lock identical.
-- **Singleton budget.** 64 top-level `object` declarations
-  remain (46 plain + 18 `internal object`): stateless
+- **Singleton budget.** 54 top-level `object` declarations
+  remain: stateless
   provider APIs, the legacy
   repositories/storage ViewModels still reach through default
   seams, and infra/util singletons (`ResilientHttp`,
-  `LiterateCache`, `AgeGate`, ...). They were not rewritten in
-  this pass; instead `scripts/architecture_metrics.py --check`
-  enforces an exact ratchet budget of 64 in CI, so a new collaborator
+  `LiterateCache`, `AgeGate`, ...). Ten stateless utils
+  (`ComicChapterResolver`, `CatalogWindow`, `SyncBackoff`,
+  `PullPagination`, `PullFieldCaps`, `SyncPayloads`,
+  `DownloadChapterFiles`, `ChapterNumberMigration`,
+  `ApkAssetSelector`, `UpdatePolicy`) became plain classes
+  owned by their callers in the third pass, and
+  `scripts/architecture_metrics.py --check`
+  enforces an exact ratchet budget of 54 in CI, so a new collaborator
   must be a plain class and converting a remaining object
   lowers the budget in the same PR. The baseline
   profile is still a hand-written seed (see Startup above),

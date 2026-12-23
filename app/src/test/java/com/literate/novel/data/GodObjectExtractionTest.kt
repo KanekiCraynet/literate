@@ -21,6 +21,8 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 class GodObjectExtractionTest {
+    private val chapterFiles = DownloadChapterFiles()
+    private val chapterResolver = ComicChapterResolver()
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -149,42 +151,42 @@ class GodObjectExtractionTest {
             ComicChapter(50, "Chapter 50", "/50"),
             ComicChapter(51, "Chapter 51", "/51")
         )
-        val sanitized = ComicChapterResolver.sanitizeChapters(chapters)
+        val sanitized = chapterResolver.sanitizeChapters(chapters)
         assertEquals(listOf(50, 51, 53), sanitized.map { it.number })
         assertEquals(listOf(1, 2, 3), sanitized.map { it.position })
         // Delegation on the old object returns the same result.
         assertEquals(sanitized, ComicRepository.sanitizeChapters(chapters))
         assertEquals(
             53,
-            ComicChapterResolver.resolveResumeChapter(sanitized, 3, true)?.number
+            chapterResolver.resolveResumeChapter(sanitized, 3, true)?.number
         )
         assertEquals(
             51,
-            ComicChapterResolver.resolveResumeChapter(sanitized, 51, false)?.number
+            chapterResolver.resolveResumeChapter(sanitized, 51, false)?.number
         )
         assertEquals(
             3 to 3,
-            ComicChapterResolver.comicProgressPosition(sanitized, 53, 3)
+            chapterResolver.comicProgressPosition(sanitized, 53, 3)
         )
     }
 
     @Test
     fun `download chapter files staging and manifest rules`() {
-        assertEquals("ch1.tmp-0", DownloadChapterFiles.stagingDirName("ch1"))
-        assertTrue(DownloadChapterFiles.isTempChapterDirName("ch1.old-200"))
+        assertEquals("ch1.tmp-0", chapterFiles.stagingDirName("ch1"))
+        assertTrue(chapterFiles.isTempChapterDirName("ch1.old-200"))
         val dir = tmp.newFolder("chapter")
         File(dir, "manifest.json").writeText(
             """["page_001.jpg","page_002.jpg"]"""
         )
         assertEquals(
             listOf("page_001.jpg", "page_002.jpg"),
-            DownloadChapterFiles.manifestPageNames(dir)
+            chapterFiles.manifestPageNames(dir)
         )
         assertEquals(
-            DownloadChapterFiles.manifestPageNames(dir),
+            chapterFiles.manifestPageNames(dir),
             DownloadManager.manifestPageNames(dir)
         )
         File(dir, "manifest.json").writeText("""["../evil.jpg"]""")
-        assertNull(DownloadChapterFiles.manifestPageNames(dir))
+        assertNull(chapterFiles.manifestPageNames(dir))
     }
 }
