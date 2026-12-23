@@ -12,7 +12,13 @@ data class ChapterItem(
     val content: String? = null,
     val externalUrl: String? = null,
     /** Body fingerprint for device-local recovery copies. */
-    val offlineFingerprint: String? = null
+    val offlineFingerprint: String? = null,
+    /** Source-locked (premium/VIP/wait) chapter: shown as a
+     * marker in the detail list, never opened or downloaded.
+     * Locked chapters live in [Novel.lockedChapters], not in
+     * chaptersList, so reader/progress only see readable ones. */
+    val locked: Boolean = false,
+    val lockedLabel: String = ""
 )
 
 @Immutable
@@ -48,9 +54,23 @@ data class ReadingProgress(
 ) {
     val percentage: Int
         get() = if (totalChapters > 0) {
-            ((currentChapter.toFloat() / totalChapters) * 100).toInt()
+            // Duplicate-offset keys read as their source number.
+            val effective = if (currentChapter >= 100000) {
+                currentChapter % 100000
+            } else currentChapter
+            ((effective.toFloat() / totalChapters) * 100).toInt()
                 .coerceIn(0, 100)
         } else 0
+}
+
+/** Human chapter label for a progress key: volume-encoded
+ * keys read "Vol 12 Bab 8", duplicate-offset keys read as
+ * their source number. */
+fun Novel.displayChapterNumber(number: Int): String = when {
+    volumeEncodedChapters && number >= 10000 ->
+        "Vol ${number / 10000} Bab ${number % 10000}"
+    number >= 100000 -> "Bab ${number % 100000}"
+    else -> "Bab $number"
 }
 
 enum class BookshelfType(val label: String) {
@@ -85,7 +105,18 @@ data class Novel(
      * Kakuyomu isSexual, Syosetsu isr15, IndoWebNovel adult label,
      * RanahNovel Mature/Smut genre. LightNovelsAI is gated whole
      * by prefix in AgeGate instead. */
-    val isAdult: Boolean = false
+    val isAdult: Boolean = false,
+    /** Source-locked chapters (premium/VIP/wait), display only. */
+    val lockedChapters: List<ChapterItem> = emptyList(),
+    /** Honest gap/premium note for the chapter list header,
+     * e.g. chapters past a point are premium at the source. */
+    val chapterNote: String = "",
+    /** False when the chapter list is a partial fallback;
+     * progress migration must wait for a complete list. */
+    val chapterListComplete: Boolean = true,
+    /** Chapter numbers encode volume*10000+chapter because the
+     * source restarts numbering per volume (Kaori/RueNovel). */
+    val volumeEncodedChapters: Boolean = false
 )
 
 @Immutable

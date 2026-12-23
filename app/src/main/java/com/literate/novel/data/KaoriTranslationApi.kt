@@ -20,22 +20,59 @@ internal object KaoriTranslationApi : NovelProvider {
     override val hosts = setOf("kaoritranslation.blogspot.com")
     private const val BASE = "https://kaoritranslation.blogspot.com"
     private const val LANG = "Bahasa Indonesia (Kaori Translation)"
+    private const val LANG_EN = "English (Kaori Translation)"
+
+    /** [ENG] series are English fan translations mislabeled
+     * Indonesian, so auto-translate never ran (audit 23 Dec
+     * 2026). Detected from the label/title prefix. */
+    internal fun isEnglishSeries(label: String): Boolean =
+        label.trimStart().startsWith("[ENG]", ignoreCase = true)
+
+    internal fun languageOf(label: String): String =
+        if (isEnglishSeries(label)) LANG_EN else LANG
     private const val CHUNK = 24
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
-        val start = (p - 1) * CHUNK + 1
-        val url = buildString {
-            append("$BASE/feeds/posts/summary?alt=json&max-results=$CHUNK")
-            append("&start-index=$start")
-            if (query.isNotBlank()) append("&q=${encodeQuery(query)}")
+        // Feed pages return a variable raw count (24, then 16),
+        // so start-index=(p-1)*24+1 skipped entries 41-48
+        // forever (audit 23 Dec 2026). Walk chunks advancing
+        // by the raw count actually returned, then slice the
+        // entry window for this page. Chunks are cached.
+        val wanted = p * CHUNK
+        val entries = ArrayList<FeedEntry>()
+        var total = Int.MAX_VALUE
+        var fetchedRaw = 0
+        var start = 1
+        // Window slices kept entries, so walk until enough
+        // kept entries arrived (blank entries dropped by the
+        // parser must not shift page boundaries).
+        while (entries.size < wanted && fetchedRaw < total &&
+            start <= 5000
+        ) {
+            val url = buildString {
+                append("$BASE/feeds/posts/summary?alt=json")
+                append("&max-results=$CHUNK&start-index=$start")
+                if (query.isNotBlank()) {
+                    append("&q=${encodeQuery(query)}")
+                }
+            }
+            val raw = providerGet(
+                "kt_cat_${start}_${query.hashCode()}", url, hosts
+            ) { ProviderPayload.isJsonObjectField(it, "feed") }
+                ?: break
+            val parsed = parseFeedPage(raw)
+            total = parsed.first
+            if (parsed.third == 0) break
+            entries.addAll(parsed.second)
+            fetchedRaw += parsed.third
+            start += parsed.third
         }
-        val raw = providerGet(
-            "kt_cat_${p}_${query.hashCode()}", url, hosts
-        ) { ProviderPayload.isJsonObjectField(it, "feed") }
-            ?: return NovelPage(emptyList(), false)
-        val novels = parseFeedNovels(raw)
-        return NovelPage(novels, novels.isNotEmpty())
+        val window = entries.drop((p - 1) * CHUNK).take(CHUNK)
+        val novels = groupFeedNovels(window)
+        val hasNext = entries.size > p * CHUNK ||
+            (total != Int.MAX_VALUE && fetchedRaw < total)
+        return NovelPage(novels, hasNext)
     }
 
     override suspend fun fetchDetail(slug: String): Novel? {
@@ -71,9 +108,16 @@ internal object KaoriTranslationApi : NovelProvider {
         if (fetchedRaw < total) return null
         val ordered = entries.reversed()
             .filterNot { isLandingEntry(it.title, slug) }
+        // Source (volume, chapter) numbers as progress keys:
+        // prolog/ilustrasi take chapter 0 of their volume and
+        // never shift Chapter 1 (owner decision 23 Dec 2026).
+        val numbered = assignSourceNumbers(
+            ordered.map { it.title },
+            ordered.map { it.link }
+        )
         val chapters = ordered.mapIndexed { index, entry ->
             ChapterItem(
-                number = index + 1,
+                number = numbered.numbers[index],
                 title = entry.title,
                 externalUrl = entry.link
             )
@@ -82,8 +126,9 @@ internal object KaoriTranslationApi : NovelProvider {
             this, slug, slug,
             coverUrl = entries.firstNotNullOfOrNull { it.thumbnail } ?: "",
             chapters = chapters.size,
-            language = LANG,
-            chaptersList = chapters
+            language = languageOf(slug),
+            chaptersList = chapters,
+            volumeEncodedChapters = numbered.volumeEncoded
         )
     }
 
@@ -176,8 +221,10 @@ internal object KaoriTranslationApi : NovelProvider {
         return Triple(total, entries, arr.length())
     }
 
-    internal fun parseFeedNovels(raw: String): List<Novel> {
-        val entries = parseFeed(raw).second
+    internal fun parseFeedNovels(raw: String): List<Novel> =
+        groupFeedNovels(parseFeed(raw).second)
+
+    internal fun groupFeedNovels(entries: List<FeedEntry>): List<Novel> {
         val byLabel = LinkedHashMap<String, FeedEntry>()
         for (entry in entries) {
             for (label in entry.labels) {
@@ -189,7 +236,7 @@ internal object KaoriTranslationApi : NovelProvider {
             providerNovel(
                 this, label, label,
                 coverUrl = entry.thumbnail ?: "",
-                language = LANG
+                language = languageOf(label)
             )
         }
     }

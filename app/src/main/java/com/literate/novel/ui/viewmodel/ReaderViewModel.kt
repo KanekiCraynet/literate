@@ -202,13 +202,20 @@ internal fun filterReaderChapters(
     }
 }
 
-/** Exact chapter index, else the first chapter, as before. */
+/**
+ * Exact chapter index; a stored number that is now locked or
+ * gone (source-number migration, wait-locked RanahNovel)
+ * resumes at the nearest readable chapter at or before it,
+ * never silently back at chapter 1.
+ */
 internal fun readerChapterIndex(
     chapters: List<ChapterItem>,
     chapterNumber: Int
 ): Int {
     val exact = chapters.indexOfFirst { it.number == chapterNumber }
-    return if (exact >= 0) exact else 0
+    if (exact >= 0) return exact
+    val before = chapters.indexOfLast { it.number < chapterNumber }
+    return if (before >= 0) before else 0
 }
 
 /** Unknown stored theme names fall back to DARK, as before. */

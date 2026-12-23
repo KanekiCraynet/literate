@@ -72,6 +72,9 @@ class NovelProvidersTest {
     fun `kakuyomu apollo works detail and episode parse`() {
         val apollo = """
             {"props":{"pageProps":{"__APOLLO_STATE__":{
+              "ROOT_QUERY":{"searchWorks({\"query\":\"\"})":{
+                "nodes":[{"__ref":"Work:11054822668302556025"}],
+                "pageInfo":{"hasNextPage":false},"totalCount":1}},
               "Work:11054822668302556025":{
                 "id":"11054822668302556025","title":"Judul JP",
                 "author":{"__ref":"UserAccount:1"},
@@ -196,7 +199,7 @@ class NovelProvidersTest {
                "premium_locked":true}
             ]}"""
         )
-        assertEquals(mapOf(1 to "Bab 1: Mulai"), titles)
+        assertEquals(mapOf(1 to "Bab 1: Mulai", 2 to "Bab 2"), titles)
 
         assertNull(
             RanahNovelApi.parseContent(
@@ -402,6 +405,7 @@ class NovelProvidersTest {
         assertTrue(content!!.contains("本文"))
         val html = """<script id="__NEXT_DATA__" type="application/json">""" +
             """{"props":{"pageProps":{"__APOLLO_STATE__":{""" +
+            """"ROOT_QUERY":{"searchWorks({})":{"nodes":[{"__ref":"Work:123"}],"pageInfo":{"hasNextPage":false}}},""" +
             """"Work:123":{"id":"123","title":"Judul","isSexual":true,""" +
             """"publicEpisodeCount":1}}}}}""" + "</script>"
         assertTrue(KakuyomuApi.parseWorks(html)[0].isAdult)
@@ -498,7 +502,7 @@ class NovelProvidersTest {
               {"num":3,"title":"Bab 3","published":false,"premium_locked":false}
             ]}"""
         )
-        assertEquals(mapOf(1 to "Bab 1"), titles)
+        assertEquals(mapOf(1 to "Bab 1", 2 to "Bab 2", 3 to "Bab 3"), titles)
         assertEquals(setOf(2, 3), locked)
     }
 

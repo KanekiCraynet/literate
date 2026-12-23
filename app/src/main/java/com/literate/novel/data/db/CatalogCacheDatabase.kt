@@ -46,10 +46,16 @@ interface CatalogCacheDao {
     @Query("DELETE FROM catalog_cache WHERE updatedAtMs < :cutoffMs")
     suspend fun deleteOlderThan(cutoffMs: Long)
 
-    /** Adult rows (nh_/ms_ prefixes) must not outlive a locked gate. */
+    /** Adult rows must not outlive a locked gate: comic
+     * prefixes plus whole-gated/per-title adult novel
+     * prefixes (lnai_/kk_/syo_/iw_, audit 23 Dec 2026).
+     * Per-title adult ids under other prefixes are filtered
+     * on read via AgeGate.isAdultItem. */
     @Query(
-        "DELETE FROM catalog_cache " +
-            "WHERE substr(itemId, 1, 3) IN ('nh_', 'ms_')"
+        "DELETE FROM catalog_cache WHERE " +
+            "substr(itemId, 1, 3) IN ('nh_', 'ms_', 'kk_', 'iw_') " +
+            "OR substr(itemId, 1, 4) = 'syo_' " +
+            "OR substr(itemId, 1, 5) = 'lnai_'"
     )
     suspend fun deleteAdultItems()
 

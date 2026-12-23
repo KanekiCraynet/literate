@@ -94,10 +94,19 @@ fun DetailNovelScreen(
     val novel = data.novel
     val listState = rememberLazyListState()
     LaunchedEffect(novelId) { listState.scrollToItem(0) }
-    val inlineFilteredChapters = remember(
-        novel.chaptersList, uiState.inlineChapterQuery
+    // Locked (premium/VIP/wait) chapters render as markers in
+    // source-number order; they are not in chaptersList, so
+    // reader/progress/download never see them.
+    val allDisplayChapters = remember(
+        novel.chaptersList, novel.lockedChapters
     ) {
-        filterChapters(novel.chaptersList, uiState.inlineChapterQuery)
+        (novel.chaptersList + novel.lockedChapters)
+            .sortedBy { it.number }
+    }
+    val inlineFilteredChapters = remember(
+        allDisplayChapters, uiState.inlineChapterQuery
+    ) {
+        filterChapters(allDisplayChapters, uiState.inlineChapterQuery)
     }
     val inlineDisplayedChapters = remember(
         inlineFilteredChapters,
@@ -407,6 +416,14 @@ fun DetailNovelScreen(
                     trailingText = if (novel.chaptersList.size > 20) "Semua" else null,
                     onTrailingClick = { viewModel.onAllChaptersDialogShown() }
                 )
+                if (novel.chapterNote.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = novel.chapterNote,
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 if (novel.chaptersList.size > 15) {
                     OutlinedTextField(
@@ -494,7 +511,9 @@ fun DetailNovelScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clickable { onReadChapter(novel.id, chapter.number) },
+                        .clickable(enabled = !chapter.locked) {
+                            onReadChapter(novel.id, chapter.number)
+                        },
                     color = CardDark,
                     shape = RoundedCornerShape(8.dp)
                 ) {
@@ -517,11 +536,19 @@ fun DetailNovelScreen(
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = when {
+                                    chapter.locked ->
+                                        chapter.lockedLabel.ifBlank {
+                                            "Terkunci di sumber"
+                                        }
                                     isDlNow -> "Mengunduh di latar belakang · ketuk ikon untuk batal"
                                     isDl -> "Tersimpan offline · ${chapter.readTime}"
                                     else -> chapter.readTime
                                 },
-                                color = if (isDl || isDlNow) MintPrimary else TextMuted,
+                                color = when {
+                                    chapter.locked -> TextSecondary
+                                    isDl || isDlNow -> MintPrimary
+                                    else -> TextMuted
+                                },
                                 fontSize = 11.sp
                             )
                         }
@@ -529,7 +556,9 @@ fun DetailNovelScreen(
                         Surface(
                             modifier = Modifier
                                 .size(32.dp)
-                                .clickable { viewModel.onDownloadChapter(chapter) },
+                                .clickable(enabled = !chapter.locked) {
+                                    viewModel.onDownloadChapter(chapter)
+                                },
                             color = if (isDl) MintPrimary.copy(alpha = 0.16f) else InputBg,
                             shape = RoundedCornerShape(6.dp)
                         ) {
@@ -684,8 +713,8 @@ fun DetailNovelScreen(
     if (uiState.showAllChaptersDialog) {
         val chapterQuery = uiState.dialogChapterQuery
         val chapterLimit = uiState.dialogChapterLimit
-        val filteredChapters = remember(novel.chaptersList, chapterQuery) {
-            filterChapters(novel.chaptersList, chapterQuery)
+        val filteredChapters = remember(allDisplayChapters, chapterQuery) {
+            filterChapters(allDisplayChapters, chapterQuery)
         }
         val displayedChapters = remember(
             filteredChapters, chapterQuery, chapterLimit
@@ -768,7 +797,7 @@ fun DetailNovelScreen(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
+                                        .clickable(enabled = !ch.locked) {
                                             viewModel.onAllChaptersDialogDismissed()
                                             onReadChapter(novel.id, ch.number)
                                         },
@@ -791,8 +820,14 @@ fun DetailNovelScreen(
                                                 maxLines = 2
                                             )
                                             Text(
-                                                text = ch.readTime,
-                                                color = TextMuted,
+                                                text = if (ch.locked) {
+                                                    ch.lockedLabel.ifBlank {
+                                                        "Terkunci di sumber"
+                                                    }
+                                                } else ch.readTime,
+                                                color = if (ch.locked) {
+                                                    TextSecondary
+                                                } else TextMuted,
                                                 fontSize = 11.sp
                                             )
                                         }

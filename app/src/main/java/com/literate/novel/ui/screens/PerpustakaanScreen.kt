@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.Novel
+import com.literate.novel.data.displayChapterNumber
 import com.literate.novel.ui.components.CollectionGridItem
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.ManageCollectionToolbar
@@ -430,7 +431,7 @@ fun PerpustakaanScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Chapter ${progress.currentChapter} / ${progress.totalChapters}",
+                                    text = novel.displayChapterNumber(progress.currentChapter),
                                     color = TextSecondary,
                                     fontSize = 11.sp
                                 )

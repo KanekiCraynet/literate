@@ -26,7 +26,8 @@ internal class ChapterLoader(
     private val novelsSetter: (List<Novel>) -> Unit,
     private val remoteNovelsProvider: () -> List<Novel>,
     private val remoteNovelsSetter: (List<Novel>) -> Unit,
-    private val appSettingsProvider: () -> AppSettings
+    private val appSettingsProvider: () -> AppSettings,
+    private val onDetailLoaded: (String, Novel) -> Unit = { _, _ -> }
 ) {
     private var novels: List<Novel>
         get() = novelsProvider()
@@ -118,6 +119,10 @@ internal class ChapterLoader(
                         } else if (detail != null &&
                             detail.chaptersList.isNotEmpty()
                         ) {
+                            // Source-number migration runs
+                            // against the complete detail list
+                            // before it installs.
+                            onDetailLoaded(novelId, detail)
                             hasMoreChaptersMap[novelId] = false
                             val updater: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
@@ -357,7 +362,13 @@ internal class ChapterLoader(
             }.getOrNull()
         }
         if (raw.isNullOrBlank()) return@withContext null
-        val needsTranslation = isSyosetsu || provider?.needsTranslation == true
+        // Kaori [ENG] series: provider is Indonesian overall,
+        // the per-title language carries the English signal.
+        val novelLanguage = getNovelById(novelId)
+            ?.originalLanguage.orEmpty()
+        val needsTranslation = isSyosetsu ||
+            provider?.needsTranslation == true ||
+            novelLanguage.startsWith("English")
         if (!needsTranslation || !autoTranslate) return@withContext raw
         return@withContext AutoTranslator.translateEnToId(
             raw,

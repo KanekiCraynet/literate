@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.Novel
+import com.literate.novel.data.displayChapterNumber
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
@@ -266,7 +267,7 @@ fun BerandaScreen(
                                     )
                                     Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = "Bab ${prog?.currentChapter ?: 1} dari ${novel.chapters}",
+                                        text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter",
                                         color = TextSecondary,
                                         fontSize = 11.sp
                                     )

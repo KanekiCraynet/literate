@@ -85,8 +85,12 @@ fun JelajahScreen(
                     novel.title.contains(q, ignoreCase = true) ||
                         novel.author.contains(q, ignoreCase = true)
                 }
-            val matchesGenre = selectedGenre == "Semua" || novel.genres.any { it.equals(selectedGenre, ignoreCase = true) }
-            val matchesStatus = selectedStatus == "Semua" || novel.status.equals(selectedStatus, ignoreCase = true)
+            val matchesGenre = selectedGenre == "Semua" ||
+                novel.genres.any { it.equals(selectedGenre, ignoreCase = true) } ||
+                novel.genres.isEmpty() || novel.genres == listOf("Novel")
+            val matchesStatus = selectedStatus == "Semua" ||
+                novel.status.equals(selectedStatus, ignoreCase = true) ||
+                novel.status.equals("Unknown", ignoreCase = true)
             matchesQuery && matchesGenre && matchesStatus
         }
     }

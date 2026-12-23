@@ -74,7 +74,7 @@ object CatalogCache {
         cacheKey: String,
         adult: Boolean
     ): List<ComicItem> = dao.getByKey(cacheKey)
-        .filter { adult || !(it.itemId.startsWith("ms_") || it.itemId.startsWith("nh_")) }
+        .filter { adult || !AgeGate.isAdultItem(it.itemId) }
         .map { row ->
             ComicItem(
                 id = row.itemId,
