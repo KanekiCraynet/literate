@@ -72,7 +72,8 @@ internal object RanahNovelApi : NovelProvider {
             locked.addAll(rangeLocked)
             from = to + 1
         }
-        if (!complete) return base
+        // Incomplete ranges still drop known locked numbers;
+        // only unknown ranges keep placeholders.
         val chapters = base.chaptersList
             .filter { it.number !in locked }
             .map { chapter ->

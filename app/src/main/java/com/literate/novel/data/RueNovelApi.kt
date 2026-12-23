@@ -36,7 +36,8 @@ internal object RueNovelApi : NovelProvider {
     internal fun isLandingTitle(title: String): Boolean {
         val t = title.lowercase()
         return t.contains("bahasa indonesia") &&
-            !t.contains("chapter") && !t.contains("bab")
+            !Regex("(?<![a-z])(chapter|bab)(?![a-z])")
+                .containsMatchIn(t)
     }
 
     private fun fields(vararg names: String): String =
