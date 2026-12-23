@@ -1149,19 +1149,16 @@ object DownloadManager {
                 } catch (_: Exception) {
                     null
                 }
-                if (isEnglishNovelId(novelId) &&
-                    identity.exists() && previousIdentity == null
-                ) {
-                    // Existing binding cannot be established:
-                    // refuse rather than risk certifying new text
-                    // under the old identity.
-                    return@withContext false
-                }
-                if (isEnglishNovelId(novelId) &&
-                    previousIdentity != null &&
+                if (isEnglishNovelId(novelId) && identity.exists() &&
                     previousIdentity != chapter.externalUrl &&
-                    identity.exists() && !identity.delete()
+                    !identity.delete()
                 ) {
+                    // Binding is for another chapter, or empty/
+                    // unreadable (previousIdentity null): remove
+                    // it (verified) before writing, so new text is
+                    // never certified under the old identity and a
+                    // corrupt sidecar cannot block re-download
+                    // forever. Same-URL replacement keeps binding.
                     return@withContext false
                 }
                 // Atomic staging+rename: a crash/full disk mid-write

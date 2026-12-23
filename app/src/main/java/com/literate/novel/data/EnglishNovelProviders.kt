@@ -199,7 +199,9 @@ internal abstract class WpCategoryNovelProvider(
         posts: List<EnPost>
     ): List<Pair<Int, EnPost>> =
         posts.mapIndexedNotNull { i, post ->
-            if (isLockedEnglishTitle(post.title)) null else (i + 1) to post
+            if (post.slug.isBlank() || post.title.isBlank() ||
+                isLockedEnglishTitle(post.title)
+            ) null else (i + 1) to post
         }
 
     internal data class EnPost(
@@ -215,12 +217,17 @@ internal abstract class WpCategoryNovelProvider(
             ?: return emptyList()
         val out = ArrayList<EnPost>()
         for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
+            // Blank/malformed posts stay as placeholders: dropping
+            // them would renumber every later chapter.
+            val obj = arr.optJSONObject(i)
+            if (obj == null) {
+                out.add(EnPost(0, "", "", "", 0))
+                continue
+            }
             val slug = obj.optString("slug")
             val title = htmlText(
                 obj.optJSONObject("title")?.optString("rendered").orEmpty()
             )
-            if (slug.isBlank() || title.isBlank()) continue
             out.add(
                 EnPost(
                     obj.optInt("id", 0),

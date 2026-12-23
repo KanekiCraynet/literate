@@ -627,10 +627,16 @@ object NovelRepository {
      * catalog row at its number points at a different source. */
     internal fun isDisplacedDownload(
         meta: DownloadManager.RecoveryMeta?,
-        row: ChapterItem?
+        row: ChapterItem?,
+        catalogComplete: Boolean = false
     ): Boolean =
         meta?.identity == null || meta.hashValid != true ||
-            (row != null && row.externalUrl != meta.identity)
+            (row != null && row.externalUrl != meta.identity) ||
+            // Loaded, complete catalog with a gap at this number:
+            // the chapter was locked/removed, copy needs recovery.
+            // Detail not loaded yet (catalogComplete false) is not
+            // displacement.
+            (row == null && catalogComplete)
 
     /**
      * Offline-only entries for downloaded chapters whose provider
@@ -658,7 +664,9 @@ object NovelRepository {
                     isDisplacedDownload(
                         snapshot[number],
                         base.chaptersList
-                            .firstOrNull { it.number == number }
+                            .firstOrNull { it.number == number },
+                        catalogComplete = base.chaptersList
+                            .isNotEmpty() && !hasMoreChapters(id)
                     )
                 }.toSet()
                 val syntheticId = "legacy_offline__$id"

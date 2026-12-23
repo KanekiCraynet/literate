@@ -106,6 +106,26 @@ class ExternalReviewFixTest {
             )
         )
         assertTrue(NovelRepository.isDisplacedDownload(null, null))
+        // Complete loaded catalog with a gap at this number
+        // (locked/removed since download): displaced.
+        assertTrue(
+            NovelRepository.isDisplacedDownload(
+                meta, null, catalogComplete = true
+            )
+        )
+    }
+
+    @Test
+    fun `blank post keeps its number slot`() {
+        val posts = NovelVibesApi.parsePosts(
+            """[{"slug":"a-1","title":{"rendered":"Chapter 1"}},
+                {"slug":"","title":{"rendered":""}},
+                {"slug":"a-3","title":{"rendered":"Chapter 3"}}]"""
+        )
+        assertEquals(
+            listOf(1, 3),
+            NovelVibesApi.visiblePostsWithNumbers(posts).map { it.first }
+        )
     }
 
     @Test
