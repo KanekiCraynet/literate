@@ -1326,8 +1326,14 @@ object DownloadManager {
             } else {
                 // Target appeared meanwhile: restore the old
                 // slot rather than losing the copy.
-                tmpBody.renameTo(File(dir, "ch_$old.txt"))
-                tmpSide.renameTo(File(dir, "ch_$old.url"))
+                // Restore the old slot unless a re-download
+                // already occupies it (rename overwrites on
+                // Android).
+                val oldBody = File(dir, "ch_$old.txt")
+                if (!oldBody.exists()) {
+                    tmpBody.renameTo(oldBody)
+                    tmpSide.renameTo(File(dir, "ch_$old.url"))
+                }
             }
         }
         if (renamed.isNotEmpty()) {

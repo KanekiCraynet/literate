@@ -549,10 +549,17 @@ object NovelRepository {
         val lastNumber = target.chaptersList.lastOrNull()?.number
             ?: target.chapters
         val total = maxOf(
-            target.chapters, lastNumber, chapterNumber
+            target.chapters, lastNumber
         ).coerceAtLeast(1)
-        // Chapter 0 is a real prolog/ilustrasi slot.
-        val clamped = chapterNumber.coerceIn(0, total)
+        // Chapter 0 (and a second leading special at -1) is a
+        // real prolog/ilustrasi slot; duplicate-offset keys
+        // (100001) stay stored verbatim so resume finds the
+        // exact chapter, without inflating the total.
+        val clamped = if (chapterNumber >= 100000) {
+            chapterNumber
+        } else {
+            chapterNumber.coerceIn(-10, total)
+        }
         val newProgress = ReadingProgress(
             currentChapter = clamped,
             // Sparse numbers: total is the last number, not the

@@ -54,7 +54,11 @@ data class ReadingProgress(
 ) {
     val percentage: Int
         get() = if (totalChapters > 0) {
-            ((currentChapter.toFloat() / totalChapters) * 100).toInt()
+            // Duplicate-offset keys read as their source number.
+            val effective = if (currentChapter >= 100000) {
+                currentChapter % 100000
+            } else currentChapter
+            ((effective.toFloat() / totalChapters) * 100).toInt()
                 .coerceIn(0, 100)
         } else 0
 }
