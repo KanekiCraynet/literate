@@ -52,7 +52,7 @@ internal class ComicCatalogFetcher(
                 val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
                 listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await(), ik.await())
             }
-            if (!isCurrent()) return null
+            if (!isCurrent()) { adultDeferred?.cancel(); return null }
             results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
         } else if (typeFilter == null && reset) {
             if (AgeGate.isAdult()) {
@@ -78,7 +78,7 @@ internal class ComicCatalogFetcher(
                 val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
                 listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ky.await(), ik.await())
             }
-            if (!isCurrent()) return null
+            if (!isCurrent()) { adultDeferred?.cancel(); return null }
             interleaveSources(listOf(results[0], results[3], results[5], results[6], results[2], results[1], results[4]))
         } else {
             val subPage = rules.catalogSubPage(currentPage)
@@ -114,7 +114,7 @@ internal class ComicCatalogFetcher(
                 }
                 listOf(sg.await(), ki.await(), ky.await(), ik.await(), km.awaitAll().flatten(), md.await())
             }
-            if (!isCurrent()) return null
+            if (!isCurrent()) { adultDeferred?.cancel(); return null }
             interleaveSources(results)
         }
         return Result(fetched, adultDeferred)
