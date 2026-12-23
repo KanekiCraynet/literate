@@ -1235,7 +1235,9 @@ object DownloadManager {
 
     fun deleteNovelChapterDownload(novelId: String, chapterNumber: Int) {
         val root = downloadsRoot ?: return
-        val sId = safeKey(novelId)
+        // Same base ID as the readers: a legacy_offline__ alias
+        // deletes the underlying copy, not a prefixed ghost dir.
+        val sId = safeKey(baseNovelId(novelId))
         File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
         File(root, "novels/$sId/ch_$chapterNumber.url").delete()
         val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
