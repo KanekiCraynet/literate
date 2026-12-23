@@ -129,9 +129,10 @@ internal abstract class WpCategoryNovelProvider(
         var cover = ""
         var coverTried = false
         var page = 1
-        // Safety cap only (10,000 posts); hitting it with a full
-        // last page means the list is unconfirmed, not complete.
-        while (page <= 100) {
+        // Safety cap only (10,000 posts + one past-the-end
+        // confirmation page); a full page beyond that means the
+        // list is unconfirmed, not complete.
+        while (page <= 101) {
             val url = "$base/wp-json/wp/v2/posts?categories=$categoryId" +
                 "&per_page=100&page=$page&orderby=date&order=asc" +
                 "&_fields=id,slug,title,link,featured_media"
@@ -156,7 +157,7 @@ internal abstract class WpCategoryNovelProvider(
             if (rawCount < 100) break
             page++
         }
-        if (page > 100) return null
+        if (page > 101) return null
         // Numbers are positions in the full post list, locked
         // chapters included (gaps allowed): progress, resume and
         // completion key on them, so a chapter unlocking mid-list
