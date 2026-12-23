@@ -382,7 +382,7 @@ WorkManager sync, then navigation and OkHttp/Coil.
   `DownloadChapterFiles`), `ReaderViewModel` 1,154 (was 1,251;
   pure helpers in `ReaderTextHelpers`), `ComicRepository`
   1,104 (was 1,203; chapter identity rules in
-  `ComicChapterResolver`), and `CommonComponents` 626 (was
+  `ComicChapterResolver`), and `CommonComponents` 625 (was
   1,107; `ImageCache` in its own file). Delegation keeps every
   existing call site, prefs key, and JSON shape identical.
   Still large and **not** split in that pass: `SupabaseSync`

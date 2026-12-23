@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.literate.novel.core.network.SafeHttps
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.sanitizeUrlForLog
 import com.literate.novel.ui.theme.*
