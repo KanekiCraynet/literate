@@ -372,25 +372,28 @@ WorkManager sync, then navigation and OkHttp/Coil.
   instrumented (`androidTest`) tests, so on-device behaviour
   (real rendering, baseline-profile generation) is unverified
   by CI.
-- **God objects.** After the 23 Dec 2026 extractions
-  `GuestStorage` is 1,114 lines (was 1,566; profile/music,
-  reviews/comments, and comic-library persistence moved to
-  `GuestProfileStore`, `GuestSocialStore`, and
-  `GuestComicLibraryStore`, on top of the earlier settings and
-  session stores), `DownloadManager` 1,189 (was 1,302;
-  staging/swap recovery and page validation in
-  `DownloadChapterFiles`), `ReaderViewModel` 1,154 (was 1,251;
-  pure helpers in `ReaderTextHelpers`), `ComicRepository`
-  1,104 (was 1,203; chapter identity rules in
-  `ComicChapterResolver`), and `CommonComponents` 625 (was
-  1,107; `ImageCache` in its own file). Delegation keeps every
-  existing call site, prefs key, and JSON shape identical.
-  Still large and **not** split in that pass: `SupabaseSync`
-  (1,310; remaining code is session/identity orchestration
-  wired into sync state, so extracting it needs a designed
-  seam, not a file move), `ReaderScreen` (1,307; one giant
-  composable) and `ProfilScreen` (1,225). Split those before
-  adding responsibilities to any of them. The baseline
+- **God objects.** After the second 23 Dec 2026 extraction pass
+  `DownloadManager` is 877 lines (was 1,189; comic downloads in
+  the plain class `ComicDownloadStore`), `ReaderViewModel`
+  1,101 (was 1,154; chrome/settings/word-rule events in
+  `ReaderSettingsController`), and `GuestStorage` 904 (was
+  1,114; bookshelf/progress persistence, caches, and generation
+  counters in `GuestShelfProgressStore`, on top of the earlier
+  profile/social/comic-library/settings/session stores).
+  `ComicRepository` is 1,104 and `MainActivity` 1,056; both are
+  still large and were not split in this pass. Delegation keeps
+  every existing call site, prefs key, JSON shape, work key,
+  and the adult age-gate lock identical.
+- **Singleton budget.** 64 top-level `object` declarations
+  remain (46 plain + 18 `internal object`): stateless
+  provider APIs, the legacy
+  repositories/storage ViewModels still reach through default
+  seams, and infra/util singletons (`ResilientHttp`,
+  `LiterateCache`, `AgeGate`, ...). They were not rewritten in
+  this pass; instead `scripts/architecture_metrics.py --check`
+  enforces an exact ratchet budget of 64 in CI, so a new collaborator
+  must be a plain class and converting a remaining object
+  lowers the budget in the same PR. The baseline
   profile is still a hand-written seed (see Startup above),
   so no startup improvement is claimed.
 - **No Gradle lockfile.** Resolved dependency versions are not pinned;

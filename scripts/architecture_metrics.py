@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Print repeatable architecture metrics for the incremental rewrite.
 
-The goal is trend visibility, not a vanity score. `--check` currently guards
-only the boundary established by phase 1: data code must not depend on UI.
+The goal is trend visibility, not a vanity score. `--check` guards
+the boundary established by phase 1 (data code must not depend on
+UI), the comic source registry floor, and the singleton budget
+below.
 """
 
 from __future__ import annotations
@@ -15,6 +17,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "app/src/main/java/com/literate/novel"
 TEST = ROOT / "app/src/test"
+
+# Singleton budget (ratchet, 23 Dec 2026): 64 top-level `object`
+# declarations (46 plain + 18 `internal object`; the count below
+# covers both, plus `public`/`private object`, so no variant
+# bypasses it). Remaining categories, honestly: provider APIs
+# (BacaKomikApi, KiryuuApi, RueNovelApi, ...; stateless HTTP
+# facades), the legacy repositories/storage the ViewModels still
+# reach through default seams (ComicRepository, NovelRepository,
+# GuestStorage, SupabaseSync, DownloadManager), and infra/util
+# singletons (ResilientHttp, LiterateCache, AgeGate, AppLog,
+# ...). New code must be a plain class owned by its caller (see
+# ComicDownloadStore, GuestShelfProgressStore,
+# ReaderSettingsController). The check is exact, not a ceiling:
+# converting a remaining object must lower this budget in the
+# same PR, so a freed slot cannot be reused later.
+SINGLETON_BUDGET = 64
+
 
 
 def read(path: Path) -> str:
@@ -105,7 +124,7 @@ def main() -> int:
         "kotlin_files": len(files),
         "kotlin_lines": sum(line_counts.values()),
         "singleton_objects": sum(
-            len(re.findall(r"(?m)^object ", text)) for text in code.values()
+            len(re.findall(r"(?m)^(?:public |internal |private )?object ", text)) for text in code.values()
         ),
         "provider_api_files": len(list((MAIN / "data").glob("*Api.kt"))),
         "comic_sources_registered": comic_sources,
@@ -159,6 +178,15 @@ def main() -> int:
             "architecture check failed: UI screens/dialogs/components "
             "read ComicRepository/NovelRepository/GuestStorage/"
             "SupabaseSync directly; go through a ViewModel seam"
+        )
+        return 1
+    if args.check and metrics["singleton_objects"] != SINGLETON_BUDGET:
+        print(
+            "architecture check failed: singleton_objects "
+            f"{metrics['singleton_objects']} != budget "
+            f"{SINGLETON_BUDGET}; new collaborators must be plain "
+            "classes, not objects, and converting an object must "
+            "lower SINGLETON_BUDGET in the same PR"
         )
         return 1
     if args.check and metrics["data_to_ui_refs"] != 0:

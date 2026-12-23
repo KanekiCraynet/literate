@@ -1031,124 +1031,71 @@ class ReaderViewModel(
         saveScrollPosition(novelId, pos)
     }
 
-    fun onFullscreenChange(fullscreen: Boolean) =
-        _uiState.update { it.copy(isFullscreen = fullscreen) }
-
-    fun onToggleFullscreen() = _uiState.update {
-        it.copy(isFullscreen = !it.isFullscreen)
+    // Chrome/settings/word-rule events, extracted to
+    // ReaderSettingsController; delegation keeps call sites and
+    // saved preferences identical.
+    private val settings by lazy {
+        ReaderSettingsController(
+            novelId = novelId,
+            _uiState = _uiState,
+            saveReaderPrefs = saveReaderPrefs,
+            saveWordReplacements = saveWordReplacements
+        )
     }
+
+    fun onFullscreenChange(fullscreen: Boolean) =
+        settings.onFullscreenChange(fullscreen)
+
+    fun onToggleFullscreen() = settings.onToggleFullscreen()
 
     /** Back exits fullscreen first; true when handled here. */
-    fun onBackPressed(): Boolean {
-        if (!_uiState.value.isFullscreen) return false
-        _uiState.update { it.copy(isFullscreen = false) }
-        return true
-    }
+    fun onBackPressed(): Boolean = settings.onBackPressed()
 
-    fun onSettingsDialogShown() = _uiState.update {
-        it.copy(showSettingsDialog = true)
-    }
+    fun onSettingsDialogShown() = settings.onSettingsDialogShown()
 
-    fun onSettingsDialogDismissed() = _uiState.update {
-        it.copy(showSettingsDialog = false)
-    }
+    fun onSettingsDialogDismissed() =
+        settings.onSettingsDialogDismissed()
 
-    fun onChapterListDialogShown() = _uiState.update {
-        it.copy(showChapterListDialog = true, chapterQuery = "")
-    }
+    fun onChapterListDialogShown() =
+        settings.onChapterListDialogShown()
 
-    fun onChapterListDialogDismissed() = _uiState.update {
-        it.copy(showChapterListDialog = false)
-    }
+    fun onChapterListDialogDismissed() =
+        settings.onChapterListDialogDismissed()
 
-    fun onWordReplaceDialogShown() = _uiState.update {
-        it.copy(
-            showWordReplaceDialog = true,
-            wordFrom = "",
-            wordTo = "",
-            wordWholeWordOnly = true
-        )
-    }
+    fun onWordReplaceDialogShown() =
+        settings.onWordReplaceDialogShown()
 
-    fun onWordReplaceDialogDismissed() = _uiState.update {
-        it.copy(showWordReplaceDialog = false)
-    }
+    fun onWordReplaceDialogDismissed() =
+        settings.onWordReplaceDialogDismissed()
 
     fun onChapterQueryChange(query: String) =
-        _uiState.update { it.copy(chapterQuery = query) }
+        settings.onChapterQueryChange(query)
 
-    private fun savePrefs(state: ReaderUiState) {
-        saveReaderPrefs(
-            ReaderPrefs(
-                themeName = state.themeName,
-                fontSizeSp = state.fontSizeSp,
-                lineHeightMultiplier = state.lineHeightMultiplier,
-                useSerifFont = state.useSerifFont
-            )
-        )
-    }
+    fun onThemeSelected(themeName: String) =
+        settings.onThemeSelected(themeName)
 
-    fun onThemeSelected(themeName: String) {
-        _uiState.update {
-            it.copy(themeName = normalizeReaderThemeName(themeName))
-        }
-        savePrefs(_uiState.value)
-    }
+    fun onFontSizeDecrease() = settings.onFontSizeDecrease()
 
-    fun onFontSizeDecrease() {
-        if (_uiState.value.fontSizeSp <= 13) return
-        _uiState.update { it.copy(fontSizeSp = it.fontSizeSp - 1) }
-        savePrefs(_uiState.value)
-    }
+    fun onFontSizeIncrease() = settings.onFontSizeIncrease()
 
-    fun onFontSizeIncrease() {
-        if (_uiState.value.fontSizeSp >= 24) return
-        _uiState.update { it.copy(fontSizeSp = it.fontSizeSp + 1) }
-        savePrefs(_uiState.value)
-    }
+    fun onSerifFontSelected(useSerif: Boolean) =
+        settings.onSerifFontSelected(useSerif)
 
-    fun onSerifFontSelected(useSerif: Boolean) {
-        _uiState.update { it.copy(useSerifFont = useSerif) }
-        savePrefs(_uiState.value)
-    }
-
-    fun onLineHeightSelected(multiplier: Float) {
-        _uiState.update { it.copy(lineHeightMultiplier = multiplier) }
-        savePrefs(_uiState.value)
-    }
+    fun onLineHeightSelected(multiplier: Float) =
+        settings.onLineHeightSelected(multiplier)
 
     fun onWordFromChange(value: String) =
-        _uiState.update { it.copy(wordFrom = value) }
+        settings.onWordFromChange(value)
 
     fun onWordToChange(value: String) =
-        _uiState.update { it.copy(wordTo = value) }
+        settings.onWordToChange(value)
 
     fun onWordWholeWordChange(value: Boolean) =
-        _uiState.update { it.copy(wordWholeWordOnly = value) }
+        settings.onWordWholeWordChange(value)
 
     /** Add or replace a word rule, as before. */
-    fun onAddWordRuleClick() {
-        val state = _uiState.value
-        val cleanFrom = state.wordFrom.trim()
-        val cleanTo = state.wordTo.trim()
-        if (cleanFrom.isEmpty() || cleanTo.isEmpty()) return
-        val updated = state.wordRules.filterNot {
-            it.from.equals(cleanFrom, ignoreCase = true)
-        } + WordReplaceRule(
-            from = cleanFrom,
-            to = cleanTo,
-            wholeWord = state.wordWholeWordOnly
-        )
-        _uiState.update {
-            it.copy(wordRules = updated, wordFrom = "", wordTo = "")
-        }
-        saveWordReplacements(novelId, updated)
-    }
+    fun onAddWordRuleClick() = settings.onAddWordRuleClick()
 
-    fun onRemoveWordRuleClick(index: Int) {
-        val updated = _uiState.value.wordRules
-            .filterIndexed { i, _ -> i != index }
-        _uiState.update { it.copy(wordRules = updated) }
-        saveWordReplacements(novelId, updated)
-    }
+    fun onRemoveWordRuleClick(index: Int) =
+        settings.onRemoveWordRuleClick(index)
 }

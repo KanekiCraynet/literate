@@ -379,7 +379,10 @@ dependencies {
 // enough that deleting tests or landing a large untested module fails.
 // Measured 22 Dec 2026 after the Robolectric/JaCoCo fix in testOptions:
 // LINE 20.97%, BRANCH 15.99% (the earlier 12.57%/9.52% CI figure
-// undercounted every Robolectric-covered line).
+// undercounted every Robolectric-covered line). Re-measured
+// 23 Dec 2026 on InstaBox (551 tests): LINE 30.19%, BRANCH
+// 23.99%; floor raised by about half the gain since the last
+// measurement, keeping ~5 points of churn margin.
 // Ratchet rule: when a PR raises measured coverage by >= 1 point, raise
 // the floor by about half the gain in the same PR; never lower the
 // floor to make a PR pass — add tests or split the change instead.
@@ -416,12 +419,12 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
             limit {
                 counter = "LINE"
                 value = "COVEREDRATIO"
-                minimum = "0.19".toBigDecimal()
+                minimum = "0.25".toBigDecimal()
             }
             limit {
                 counter = "BRANCH"
                 value = "COVEREDRATIO"
-                minimum = "0.14".toBigDecimal()
+                minimum = "0.19".toBigDecimal()
             }
         }
     }
