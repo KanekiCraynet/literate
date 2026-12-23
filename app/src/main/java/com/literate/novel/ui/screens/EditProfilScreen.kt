@@ -390,11 +390,28 @@ fun EditProfilScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { viewModel.onMusicPickerShown() }
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            // Picker action on the label only:
+                            // trim/delete IconButtons stay
+                            // separate accessible controls.
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription =
+                                            "Ganti musik profil"
+                                    }
+                                    .clickable {
+                                        viewModel.onMusicPickerShown()
+                                    }
+                                    .wrapContentHeight(
+                                        Alignment.CenterVertically
+                                    )
+                            ) {
                                 Text(
                                     text = "Lagu Terpasang",
                                     color = TextSecondary,
