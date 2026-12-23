@@ -270,7 +270,7 @@ internal fun DownloadFolderSection() {
         ) {
             Text(
                 text = if (exportFolder == null) "Pilih folder download" else "Ganti folder download",
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -293,7 +293,7 @@ internal fun DownloadFolderSection() {
                     } else {
                         "Salin ulang semua download ke folder ini"
                     },
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
