@@ -34,7 +34,6 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.data.ComicItem
-import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.Novel
 import com.literate.novel.data.displayChapterNumber
 import com.literate.novel.ui.components.CollectionGridItem
@@ -117,7 +116,7 @@ fun PerpustakaanScreen(
 
         // Local cap dropped oldest entries: say so, with a
         // dismiss, instead of losing progress/meta silently.
-        GuestStorage.capDropNotice?.let { notice ->
+        uiState.capDropNotice?.let { notice ->
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -132,7 +131,7 @@ fun PerpustakaanScreen(
                         )
                         TextButton(
                             onClick = {
-                                GuestStorage.dismissCapDropNotice()
+                                viewModel.onDismissCapDropNotice()
                             }
                         ) {
                             Text("Mengerti")

@@ -42,13 +42,13 @@ and OAuth `state` are completed after sign-in (see
 
 | File | Role |
 | --- | --- |
-| `NovelRepository.kt` (~1,000 lines) | Novel catalogue, bookshelf logic, reading progress, genre normalisation. The largest file in the repo. |
+| `NovelRepository.kt` (~1,000 lines) | Novel catalogue, bookshelf logic, reading progress, genre normalisation |
 | `ComicRepository.kt` | Comic catalogue, chapters, progress, cloud sync |
-| `SupabaseSync.kt` (~1,600 lines) | Supabase Auth (email/password, OTP, Google Sign-In), REST and Storage synchronisation by short-interval polling |
+| `SupabaseSync.kt` (~1,300 lines) | Supabase Auth (email/password, OTP, Google Sign-In), REST and Storage synchronisation by short-interval polling; cloud writes live in `CloudWriteSync.kt` |
 | `CryptoVault.kt` | Android Keystore AES-256-GCM + PBKDF2 encryption vault for tokens |
 | `GuestStorage.kt` | SharedPreferences persistence for guest mode (secrets via `CryptoVault`), Room dual-write for shelves/progress |
 | `LiterateCache.kt` | Adaptive RAM + disk cache |
-| `DownloadManager.kt` | Offline novel/comic chapter storage |
+| `DownloadManager.kt` (~1,300 lines) | Offline novel/comic chapter storage; the WorkManager queue lives in `DownloadWorkScheduler.kt`, SAF export in `DownloadExporter.kt` |
 | `AppUpdater.kt` | Checks GitHub Releases over HTTPS with a host allowlist, follows at most 6 redirects, verifies the APK signature before install |
 | `AutoTranslator.kt` | On-device ML Kit translation with a cloud fallback |
 | `NovelModel.kt` | Domain models |
@@ -183,12 +183,20 @@ copy its shape, not the singleton access in unmigrated screens.
 Migration order (strangler, one screen per PR, no visible behaviour
 change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail (done) →
 Reader (done) → Komik catalog (done) → ComicReader, Profil and
-EditProfil (done). The remaining screens (Beranda, Jelajah,
-GlobalSearch, InformasiAkun, Bantuan and the comic detail
-composable in `KomikScreen.kt`) still read singletons directly
-and migrate only when touched, following the same pattern. The
-singleton behind a migrated screen is replaced only after the
-screen no longer reads it directly.
+EditProfil (done) → Beranda, Jelajah, GlobalSearch,
+InformasiAkun, Bantuan (done) → comic detail and the auth
+dialogs (done, seam-only ViewModels: form/detail state stays
+where it was, the ViewModel fronts the singleton calls). No
+screen, dialog, or component reads the four repository
+singletons the metric counts (`ComicRepository`,
+`NovelRepository`, `GuestStorage`, `SupabaseSync`) directly
+any more (`ui_direct_singleton_refs` is 0 and
+`scripts/architecture_metrics.py --check` enforces that
+boundary in CI). Other data singletons (`DownloadManager`,
+`AppUpdater`, `ProfileMusicPlayer`, …) are still called
+directly from the UI and are outside this metric.
+The singleton behind a migrated screen is replaced only after
+the screen no longer reads it directly.
 
 ## Data flow
 
@@ -324,10 +332,10 @@ WorkManager sync, then navigation and OkHttp/Coil.
 ## Known limitations
 
 - **Singleton state, migrating.** Every screen now has a
-  ViewModel (Notifikasi, Privasi, Perpustakaan, Detail, Reader,
-  Komik catalog, ComicReader, Profil, EditProfil, and lastly
-  Beranda, Jelajah, GlobalSearch, Bantuan, InformasiAkun), but
-  the ViewModels still reach the legacy singleton repositories
+  ViewModel (including comic detail and the auth dialogs), and
+  no UI file reads the four counted repository singletons
+  directly, but the
+  ViewModels still reach the legacy singleton repositories
   through their default seams. Do not copy singleton access into
   new code; replace the seams when the repositories themselves
   stop being objects.
@@ -337,11 +345,15 @@ WorkManager sync, then navigation and OkHttp/Coil.
   instrumented (`androidTest`) tests, so on-device behaviour
   (real rendering, baseline-profile generation) is unverified
   by CI.
-- **God objects.** `SupabaseSync` (~1,600 lines),
-  `GuestStorage` (~1,570 lines after the settings and
-  session/account extractions) and `DownloadManager`
-  (~1,530 lines) are the largest files; split them before adding
-  more responsibilities to any of them.
+- **God objects.** `GuestStorage` (~1,570 lines after the
+  settings and session/account extractions) is now the largest
+  file, ahead of `SupabaseSync` (~1,300 lines after the
+  `CloudWriteSync` extraction) and `DownloadManager` (~1,300
+  lines after the `DownloadWorkScheduler` extraction); split
+  them further before adding more responsibilities to any of
+  them. The baseline profile is still a hand-written seed:
+  generating and measuring it needs a physical device (see
+  above), so no startup improvement is claimed.
 - **No Gradle lockfile.** Resolved dependency versions are not pinned;
   the dependency graph is submitted to GitHub on every push to `main`
   (see `docs/ci-cd.md`) so Dependabot still sees the real graph.

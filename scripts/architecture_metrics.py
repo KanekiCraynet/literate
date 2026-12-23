@@ -154,6 +154,13 @@ def main() -> int:
     if args.check and metrics["comic_sources_registered"] < 11:
         print("architecture check failed: comic source registry shrank")
         return 1
+    if args.check and metrics["ui_direct_singleton_refs"] != 0:
+        print(
+            "architecture check failed: UI screens/dialogs/components "
+            "read ComicRepository/NovelRepository/GuestStorage/"
+            "SupabaseSync directly; go through a ViewModel seam"
+        )
+        return 1
     if args.check and metrics["data_to_ui_refs"] != 0:
         print("architecture check failed: data layer depends on UI")
         return 1

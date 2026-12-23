@@ -465,6 +465,7 @@ fun EditProfilScreen(
 
     if (showMusicPicker) {
         ProfileMusicPickerSheet(
+            savedTracks = data.savedMusicTracks,
             onDismiss = { viewModel.onMusicPickerDismissed() },
             onSelectTrack = { selected -> viewModel.onMusicTrackSelected(selected) },
             onShowMessage = onShowMessage

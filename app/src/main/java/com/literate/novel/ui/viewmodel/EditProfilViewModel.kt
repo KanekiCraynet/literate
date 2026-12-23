@@ -53,6 +53,7 @@ data class EditProfilData(
     val bannerColor: Long = 0xFF2B2D31L,
     val avatarText: String = "G",
     val profileMusic: ProfileMusicTrack? = null,
+    val savedMusicTracks: List<ProfileMusicTrack> = emptyList(),
     val isGoogleLinked: Boolean = false,
     val linkedGoogleEmail: String = ""
 )
@@ -85,6 +86,7 @@ class EditProfilViewModel(
             bannerColor = NovelRepository.bannerColor,
             avatarText = NovelRepository.avatarText,
             profileMusic = NovelRepository.profileMusic,
+            savedMusicTracks = NovelRepository.savedMusicTracks,
             isGoogleLinked = SupabaseSync.isGoogleLinked,
             linkedGoogleEmail = SupabaseSync.linkedGoogleEmail
         )

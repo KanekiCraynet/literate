@@ -33,6 +33,15 @@ authoritative detail.
 - Branch protection now also requires the Jazzer regression
   corpus check (CodeQL Analyze was already required; the fuzz
   regression ran on every PR but was advisory).
+- Internal refactor, no behaviour change: the cloud write path
+  moved out of `SupabaseSync` into `CloudWriteSync` and the
+  WorkManager download queue out of `DownloadManager` into
+  `DownloadWorkScheduler`; the comic detail screen and auth
+  dialogs now reach the repositories through ViewModel seams,
+  so no UI file reads the four counted repository singletons
+  (`ComicRepository`, `NovelRepository`, `GuestStorage`,
+  `SupabaseSync`) directly (enforced by the architecture
+  metrics check in CI).
 
 ## [1.3.27] - 2026-12-23
 
