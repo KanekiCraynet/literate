@@ -134,21 +134,21 @@ internal class CloudWriteSync(
                     put("sort_order", sortOrder)
                 }
                 val (code, body) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
-                    bearer = currentAccessToken(),
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
+                    "POST",
+                    "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
+                    currentAccessToken(),
+                    "resolution=merge-duplicates",
+                    payload.toString()
                 )
                 recordSyncResult(
                     "Sinkron koleksi", code, body,
-                    key = key, generation = generation
+                    key, generation
                 )
                 clearCollectionsSnapshot()
                 resetPollDelay()
             } catch (e: Exception) {
                 recordSyncException(
-                    "Sinkron koleksi", e, key = key, generation = generation
+                    "Sinkron koleksi", e, key, generation
                 )
             }
         }
@@ -168,19 +168,21 @@ internal class CloudWriteSync(
                 val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
                 val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
                 val (code, body) = requestJson(
-                    method = "DELETE",
-                    url = "$baseUrl/rest/v1/collections?user_id=eq.${currentUserId()}&item_type=eq.$encType&item_id=eq.$encId",
-                    bearer = currentAccessToken()
+                    "DELETE",
+                    "$baseUrl/rest/v1/collections?user_id=eq.${currentUserId()}&item_type=eq.$encType&item_id=eq.$encId",
+                    currentAccessToken(),
+                    null,
+                    null
                 )
                 recordSyncResult(
                     "Hapus koleksi cloud", code, body,
-                    key = key, generation = generation
+                    key, generation
                 )
                 clearCollectionsSnapshot()
                 resetPollDelay()
             } catch (e: Exception) {
                 recordSyncException(
-                    "Hapus koleksi cloud", e, key = key, generation = generation
+                    "Hapus koleksi cloud", e, key, generation
                 )
             }
         }
@@ -217,23 +219,27 @@ internal class CloudWriteSync(
                             val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
                             val body = JSONObject().apply { put("sort_order", idx) }.toString()
                             requestJson(
-                                method = "PATCH",
-                                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                                bearer = token,
-                                body = body
+                                "PATCH",
+                                "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                                token,
+                                null,
+                                body
                             )
                         }
                     }.awaitAll().firstOrNull { it.first !in 200..299 }?.let { (code, body) ->
                         recordSyncHttpError(
                             "Sinkron urutan koleksi", code, body,
-                            generation = generation
+                            "Sinkron urutan koleksi", generation
                         )
                     } ?: recordSyncSuccess("Sinkron urutan koleksi", generation)
                 }
                 clearCollectionsSnapshot()
                 resetPollDelay()
             } catch (e: Exception) {
-                recordSyncException("Sinkron urutan koleksi", e, generation = generation)
+                recordSyncException(
+                        "Sinkron urutan koleksi", e,
+                        "Sinkron urutan koleksi", generation
+                    )
             } finally {
                 setSyncPauseUntil(System.currentTimeMillis() + 2000L)
             }
@@ -277,18 +283,19 @@ internal class CloudWriteSync(
                 val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
                 val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
                 val (code, body) = requestJson(
-                    method = "DELETE",
-                    url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                    bearer = currentAccessToken()
+                    "DELETE",
+                    "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
+                    currentAccessToken(),
+                    null,
+                    null
                 )
                 deleted = recordSyncResult(
                     "Hapus progres cloud", code, body,
-                    key = key, generation = generation
+                    key, generation
                 )
             } catch (e: Exception) {
                 recordSyncException(
-                    "Hapus progres cloud", e, key = key,
-                    generation = generation
+                    "Hapus progres cloud", e, key, generation
                 )
             } finally {
                 // On failure the cloud row still exists and the
@@ -362,22 +369,21 @@ internal class CloudWriteSync(
                     put("last_read_at", formatCloudTimestampMs(clientUpdatedAtMs))
                 }
                 val (code, body) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/reading_progress?on_conflict=user_id,item_type,item_id",
-                    bearer = token,
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
+                    "POST",
+                    "$baseUrl/rest/v1/reading_progress?on_conflict=user_id,item_type,item_id",
+                    token,
+                    "resolution=merge-duplicates",
+                    payload.toString()
                 )
                 recordSyncResult(
                     "Sinkron progres baca", code, body,
-                    key = key, generation = generation
+                    key, generation
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 recordSyncException(
-                    "Sinkron progres baca", e, key = key,
-                    generation = generation
+                    "Sinkron progres baca", e, key, generation
                 )
             } finally {
                 // A cancelled (superseded) job must not clear the
@@ -421,15 +427,21 @@ internal class CloudWriteSync(
                     uid, appSettings, notificationSettings, privacySettings
                 )
                 val (code, body) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/user_settings?on_conflict=user_id",
-                    bearer = token,
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
+                    "POST",
+                    "$baseUrl/rest/v1/user_settings?on_conflict=user_id",
+                    token,
+                    "resolution=merge-duplicates",
+                    payload.toString()
                 )
-                recordSyncResult("Sinkron pengaturan", code, body, generation = generation)
+                recordSyncResult(
+                    "Sinkron pengaturan", code, body,
+                    "Sinkron pengaturan", generation
+                )
             } catch (e: Exception) {
-                recordSyncException("Sinkron pengaturan", e, generation = generation)
+                recordSyncException(
+                    "Sinkron pengaturan", e,
+                    "Sinkron pengaturan", generation
+                )
             }
         }
     }
