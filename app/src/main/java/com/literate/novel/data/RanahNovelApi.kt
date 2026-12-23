@@ -1,5 +1,9 @@
 package com.literate.novel.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 
 /**
@@ -36,7 +40,12 @@ internal object RanahNovelApi : NovelProvider {
     }
 
     override suspend fun fetchDetail(slug: String): Novel? {
-        if (!isPathSafeToken(slug)) return null
+        // Korean slugs arrive percent-encoded and must not be
+        // dropped (4/24 on catalog page 3, audit 23 Dec 2026).
+        if (slug.isBlank() || slug.contains("/") ||
+            slug.contains("..") ||
+            !slug.all { it.isLetterOrDigit() || it in "-_%" }
+        ) return null
         val html = providerGet(
             "rn_detail_$slug", "$BASE/novel/$slug", hosts,
             htmlValidator("novel-title-block", "chapter-accordion")
@@ -44,60 +53,100 @@ internal object RanahNovelApi : NovelProvider {
         val base = parseDetail(slug, html) ?: return null
         if (base.chapters <= 0) return base
         // Titles endpoint caps ranges at 100 (1-500 answers 400,
-        // verified 23 Dec 2026). Fetch every range so premium /
-        // unpublished chapters leave the list entirely instead of
-        // only losing their title in the first 25. A failed range
-        // keeps the placeholder list rather than publishing a
-        // partial one as complete.
-        val titles = HashMap<Int, String>()
-        val locked = HashSet<Int>()
+        // verified 23 Dec 2026). Ranges fetch 4-way parallel:
+        // sequential was 18-31 requests for a long title.
+        // Premium, unpublished and wait-locked chapters leave
+        // the readable list and become locked markers; a failed
+        // range keeps placeholders only for its own numbers and
+        // marks the list incomplete instead of publishing a
+        // partial list as complete.
+        val ranges = ArrayList<Pair<Int, Int>>()
         var from = 1
-        var complete = true
         while (from <= base.chapters) {
             val to = minOf(from + 99, base.chapters)
-            val raw = providerGet(
-                "rn_chapters_${slug}_${from}_$to",
-                "$BASE/novel/$slug/chapters?from=$from&to=$to",
-                hosts
-            ) { r ->
-                runCatching { JSONObject(r).has("chapters") }
-                    .getOrDefault(false)
-            }
-            if (raw.isNullOrBlank()) {
-                complete = false
-                break
-            }
-            val (rangeTitles, rangeLocked) = parseChapterRange(raw)
-            titles.putAll(rangeTitles)
-            locked.addAll(rangeLocked)
+            ranges.add(from to to)
             from = to + 1
         }
-        // Incomplete ranges still drop known locked numbers;
-        // only unknown ranges keep placeholders.
+        val semaphore = Semaphore(4)
+        val results = coroutineScope {
+            ranges.map { (rangeFrom, rangeTo) ->
+                async {
+                    semaphore.withPermit {
+                        val raw = providerGet(
+                            "rn_chapters_${slug}_${rangeFrom}_$rangeTo",
+                            "$BASE/novel/$slug/chapters" +
+                                "?from=$rangeFrom&to=$rangeTo",
+                            hosts
+                        ) { r ->
+                            runCatching {
+                                JSONObject(r).has("chapters")
+                            }.getOrDefault(false)
+                        }
+                        if (raw.isNullOrBlank()) null
+                        else parseChapterRange(raw)
+                    }
+                }
+            }.map { it.await() }
+        }
+        val titles = HashMap<Int, String>()
+        val lockedNums = HashSet<Int>()
+        var complete = true
+        for (result in results) {
+            if (result == null) {
+                complete = false
+                continue
+            }
+            titles.putAll(result.first)
+            lockedNums.addAll(result.second)
+        }
         val chapters = base.chaptersList
-            .filter { it.number !in locked }
+            .filter { it.number !in lockedNums }
             .map { chapter ->
                 titles[chapter.number]?.let {
                     chapter.copy(title = it)
                 } ?: chapter
             }
+        val lockedChapters = base.chaptersList
+            .filter { it.number in lockedNums }
+            .map { chapter ->
+                chapter.copy(
+                    title = titles[chapter.number] ?: chapter.title,
+                    locked = true,
+                    lockedLabel = "Premium / menunggu unlock " +
+                        "di RanahNovel"
+                )
+            }
         return base.copy(
             chapters = chapters.size,
-            chaptersList = chapters
+            chaptersList = chapters,
+            lockedChapters = lockedChapters,
+            chapterNote = when {
+                lockedChapters.isNotEmpty() ->
+                    "${lockedChapters.size} chapter premium/" +
+                        "menunggu unlock di sumber tidak " +
+                        "termasuk daftar baca."
+                !complete ->
+                    "Sebagian daftar chapter gagal dimuat; " +
+                        "judul sementara ditampilkan."
+                else -> ""
+            },
+            chapterListComplete = complete
         )
     }
 
     override suspend fun fetchContent(url: String): String? {
         val html = providerGet(
-            "rn_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            htmlValidator("chapter-content")
-        ) ?: return null
+            "rn_content_v2_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { raw ->
+            ProviderPayload.isHtml(raw, "chapter-content") &&
+                parseContent(raw) != null
+        } ?: return null
         return parseContent(html)
     }
 
     internal fun parseCatalog(html: String): List<Novel> {
         val heading = Regex(
-            """<h2[^>]*>\s*<a href="/novel/([a-z0-9][a-z0-9\-]*)">([\s\S]*?)</a>""",
+            """<h2[^>]*>\s*<a href="/novel/([^"/]+)">([\s\S]*?)</a>""",
             RegexOption.IGNORE_CASE
         )
         return heading.findAll(html).mapNotNull { m ->
@@ -116,17 +165,43 @@ internal object RanahNovelApi : NovelProvider {
             )
             val cover = Regex("""<img[^>]+src="([^"]+)"""")
                 .findAll(before).lastOrNull()?.groupValues?.get(1).orEmpty()
+            val after = html.substring(
+                m.range.last,
+                (m.range.last + 2500).coerceAtMost(html.length)
+            )
             val progress = Regex("""(\d+)\s*/\s*(\d+)\s*chapter""")
-                .find(html.substring(m.range.last, (m.range.last + 2500).coerceAtMost(html.length)))
+                .find(after)
             val total = progress?.groupValues?.get(2)?.toIntOrNull() ?: 0
+            // Card carries author + genre tags right after the
+            // heading; catalog genre was always "Novel" and
+            // Adult/Mature titles entered ungated (audit
+            // 23 Dec 2026).
+            val cardGenres = Regex(
+                """card-genres">([\s\S]{0,800}?)</div>"""
+            ).find(after)?.groupValues?.get(1)?.let { row ->
+                Regex(""">([^<]+)</a>""").findAll(row)
+                    .map { htmlText(it.groupValues[1]) }
+                    .filter { it.isNotBlank() }.toList()
+            }.orEmpty()
+            val author = Regex(
+                """href="/author/[^"]+">\s*([^<]+?)\s*</a>"""
+            ).find(after)?.groupValues?.get(1)
+                ?.let(::htmlText).orEmpty()
             providerNovel(
                 this, slug, title,
                 coverUrl = absoluteUrl(BASE, cover),
-                status = if (statusWindow.contains("status-completed")) {
-                    "Completed"
-                } else "Ongoing",
+                status = when {
+                    statusWindow.contains("status-completed") ->
+                        "Completed"
+                    statusWindow.contains("status-ongoing") ->
+                        "Ongoing"
+                    else -> STATUS_UNKNOWN
+                },
                 chapters = total,
-                language = LANG
+                genres = normalizeGenres(cardGenres),
+                author = author,
+                language = LANG,
+                isAdult = hasAdultGenre(cardGenres)
             )
         }.distinctBy { it.id }.toList()
     }
@@ -175,16 +250,12 @@ internal object RanahNovelApi : NovelProvider {
             coverUrl = absoluteUrl(BASE, cover),
             status = detailStatus,
             chapters = total,
-            genres = genres,
+            genres = normalizeGenres(genres),
             author = author,
             language = LANG,
             synopsis = synopsis,
             chaptersList = chapters,
-            isAdult = allGenres.any {
-                it.equals("Mature", true) ||
-                    it.equals("Smut", true) ||
-                    it.equals("Adult", true)
-            }
+            isAdult = hasAdultGenre(allGenres)
         )
     }
 
@@ -204,10 +275,19 @@ internal object RanahNovelApi : NovelProvider {
             val obj = arr.optJSONObject(i) ?: continue
             val num = obj.optInt("num", 0)
             if (num <= 0) continue
+            // wait_state other than "none" is a timed lock
+            // with empty body, same as premium_locked: 75/164
+            // chapters of a sampled title (audit 23 Dec 2026).
+            val waitState = obj.optString("wait_state", "none")
             if (!obj.optBoolean("published", true) ||
-                obj.optBoolean("premium_locked", false)
+                obj.optBoolean("premium_locked", false) ||
+                (waitState.isNotBlank() &&
+                    !waitState.equals("none", true))
             ) {
                 locked.add(num)
+                val lockedTitle = obj.optString("title")
+                    .replace("**", "").trim()
+                if (lockedTitle.isNotBlank()) out[num] = lockedTitle
                 continue
             }
             val title = obj.optString("title").replace("**", "").trim()

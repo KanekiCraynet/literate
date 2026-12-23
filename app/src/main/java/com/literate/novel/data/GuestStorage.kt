@@ -182,6 +182,19 @@ object GuestStorage {
             ?.commit()
     }
 
+    /** Novels whose stored progress/downloads already moved
+     * from positional chapter numbers to source numbers
+     * (23 Dec 2026). Migration runs once per novel, when a
+     * complete detail list first loads. */
+    fun loadSourceNumberMigrated(): Set<String> =
+        prefs?.getStringSet("source_number_migrated", emptySet())
+            ?.toSet().orEmpty()
+
+    fun saveSourceNumberMigrated(ids: Set<String>) {
+        prefs?.edit()?.putStringSet("source_number_migrated", ids)
+            ?.commit()
+    }
+
     private var appContext: Context? = null
 
     fun appContextOrNull(): Context? = appContext

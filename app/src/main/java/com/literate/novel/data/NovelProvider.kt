@@ -262,7 +262,7 @@ internal fun providerNovel(
     slug: String,
     title: String,
     coverUrl: String = "",
-    status: String = "Ongoing",
+    status: String = STATUS_UNKNOWN,
     chapters: Int = 0,
     genres: List<String> = emptyList(),
     author: String = "Unknown",
@@ -271,7 +271,11 @@ internal fun providerNovel(
     chaptersList: List<ChapterItem> = emptyList(),
     rating: Double = 0.0,
     releaseYear: Int = 0,
-    isAdult: Boolean = false
+    isAdult: Boolean = false,
+    lockedChapters: List<ChapterItem> = emptyList(),
+    chapterNote: String = "",
+    chapterListComplete: Boolean = true,
+    volumeEncodedChapters: Boolean = false
 ): Novel = Novel(
     id = provider.novelId(slug),
     title = title,
@@ -288,8 +292,51 @@ internal fun providerNovel(
         "Novel dari ${provider.displayName}, dibaca langsung dari sumbernya."
     },
     chaptersList = chaptersList,
-    isAdult = isAdult
+    isAdult = isAdult,
+    lockedChapters = lockedChapters,
+    chapterNote = chapterNote,
+    chapterListComplete = chapterListComplete,
+    volumeEncodedChapters = volumeEncodedChapters
 )
+
+/** Status the source does not state. Filters treat it as
+ * matching both Ongoing and Completed: unknown is not a fake
+ * Ongoing that hides the provider from the Completed filter
+ * (audit 23 Dec 2026). */
+internal const val STATUS_UNKNOWN = "Unknown"
+
+/** Genre label normalized to the Jelajah filter vocabulary:
+ * LOVE_STORY -> Romance, "Martial-Arts" -> Martial Arts,
+ * Japanese Syosetsu keywords mapped by the caller. */
+internal fun normalizeGenre(raw: String): String {
+    val clean = raw.trim().replace('_', ' ').replace('-', ' ')
+        .replace(Regex("\\s+"), " ")
+    val mapped = when (clean.lowercase()) {
+        "love story", "love", "romance" -> "Romance"
+        "sci fi", "science fiction" -> "Sci-Fi"
+        "slice of life" -> "Slice of Life"
+        "martial arts" -> "Martial Arts"
+        "school life" -> "School Life"
+        "different world (isekai)", "isekai" -> "Isekai"
+        "light novel", "web novel", "novel" -> ""
+        else -> clean.split(" ").joinToString(" ") { word ->
+            word.lowercase().replaceFirstChar { it.uppercase() }
+        }
+    }
+    return mapped
+}
+
+internal fun normalizeGenres(raw: List<String>): List<String> =
+    raw.map(::normalizeGenre).filter { it.isNotBlank() }
+        .distinct().take(6)
+
+/** Adult genre signal shared by catalog/detail parsers. */
+internal fun hasAdultGenre(genres: List<String>): Boolean =
+    genres.any {
+        it.equals("Adult", true) || it.equals("Mature", true) ||
+            it.equals("Smut", true) || it.equals("Ecchi", true) ||
+            it.equals("Hentai", true)
+    }
 
 /** Chapter number from a title like "Chapter 12", "Bab 3", "Vol 2 Chapter 5". */
 internal fun chapterNumberOf(title: String, fallback: Int): Int {
@@ -298,4 +345,122 @@ internal fun chapterNumberOf(title: String, fallback: Int): Int {
         RegexOption.IGNORE_CASE
     ).find(title) ?: Regex("""(\d+)""").find(title)
     return match?.groupValues?.get(1)?.toIntOrNull() ?: fallback
+}
+
+/** (volume, chapter) the source itself prints, or nulls.
+ * Covers "Volume 4 Chapter 17", "Chapter 3068", "Bab 484",
+ * "第12話", leading "12 The Threat", trailing "TRPM 01",
+ * slug "...-chapter-29". Specials (prolog/ilustrasi/epilog)
+ * carry a volume but no chapter. */
+internal fun sourceVolumeChapter(
+    title: String,
+    slug: String = ""
+): Pair<Int?, Int?> {
+    val volume = Regex(
+        """(?:volume|vol\.?)\s*(\d+)""", RegexOption.IGNORE_CASE
+    ).find(title)?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex("""vol(\d+)""", RegexOption.IGNORE_CASE)
+            .find(slug)?.groupValues?.get(1)?.toIntOrNull()
+    val chapter = Regex(
+        """(?:chapter|chaoter|chpater|chatper|bab|episode|ep\.?)\s*[-#]?\s*(\d+)""",
+        RegexOption.IGNORE_CASE
+    ).find(title)?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex("""第\s*(\d+)\s*話""").find(title)
+            ?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex(
+            """(?:chapter|chaoter|chpater|chatper)-(\d+)""",
+            RegexOption.IGNORE_CASE
+        ).find(slug)?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex("""^\s*(\d+)\b""").find(title)
+            ?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex("""\b(\d+)[^\d]*$""")
+            .find(title.replace("🔐", "").replace("🔒", "").trim())
+            ?.groupValues?.get(1)?.toIntOrNull()
+    return volume to chapter
+}
+
+internal data class NumberedChapters(
+    val numbers: List<Int>,
+    val volumeEncoded: Boolean
+)
+
+/**
+ * Source numbers as progress keys (owner decision 23 Dec 2026).
+ * Plain source chapter when it is unique and monotonic (gaps
+ * kept: LightNovelsAI 29..361). When numbering restarts per
+ * volume (Kaori/RueNovel) the key encodes volume*10000+chapter
+ * so Vol 2 Chapter 1 never collides with Vol 1 Chapter 1;
+ * specials (prolog/ilustrasi) take chapter 0 of their volume,
+ * epilog/extra continue after the volume's last chapter, so
+ * they never shift real chapters. Duplicate source numbers
+ * (NovelVibes 335 twice) keep the first and offset later ones
+ * by +100000 per repeat: unique, stable, title still shows
+ * the source number.
+ */
+internal fun assignSourceNumbers(
+    titles: List<String>,
+    slugs: List<String> = List(titles.size) { "" }
+): NumberedChapters {
+    val parsed = titles.mapIndexed { i, title ->
+        sourceVolumeChapter(title, slugs.getOrElse(i) { "" })
+    }
+    val chapters = parsed.map { it.second }
+    val numbered = chapters.filterNotNull()
+    val restarts = numbered.zipWithNext().any { (a, b) -> b < a }
+    val volumeEncoded = restarts &&
+        parsed.any { (it.first ?: 1) > 1 }
+    // Specials before the first numbered chapter of a volume
+    // (ilustrasi + prolog) count up to chapter 0: -1, 0.
+    val leadingSpecials = HashMap<Int, Int>()
+    val seenNumbered = HashSet<Int>()
+    for ((volume, chapter) in parsed) {
+        val vol = if (volumeEncoded) volume ?: 1 else 0
+        if (chapter != null) seenNumbered.add(vol)
+        else if (vol !in seenNumbered) {
+            leadingSpecials[vol] = (leadingSpecials[vol] ?: 0) + 1
+        }
+    }
+    val leadingAssigned = HashMap<Int, Int>()
+    fun leadingKey(vol: Int): Int {
+        val total = leadingSpecials[vol] ?: 1
+        val idx = leadingAssigned.getOrDefault(vol, 0)
+        leadingAssigned[vol] = idx + 1
+        return idx - (total - 1)
+    }
+    val used = HashSet<Int>()
+    val out = ArrayList<Int>(titles.size)
+    var lastInVolume = HashMap<Int, Int>()
+    var lastPlain = 0
+    for ((index, pair) in parsed.withIndex()) {
+        val (volume, chapter) = pair
+        var key: Int
+        if (volumeEncoded) {
+            val vol = volume ?: 1
+            val ch = chapter ?: run {
+                val last = lastInVolume[vol] ?: 0
+                if (last == 0) leadingKey(vol) else last + 1
+            }
+            key = vol * 10000 + ch
+            if (chapter != null) {
+                lastInVolume[vol] =
+                    maxOf(lastInVolume[vol] ?: 0, chapter)
+            }
+        } else {
+            // Special between chapters takes the next number
+            // only when no real chapter claims it next.
+            val nextNumbered = parsed.drop(index + 1)
+                .firstNotNullOfOrNull { it.second }
+            key = chapter ?: when {
+                lastPlain == 0 -> leadingKey(0)
+                nextNumbered == lastPlain + 1 -> lastPlain
+                else -> lastPlain + 1
+            }
+            if (chapter != null) lastPlain = maxOf(lastPlain, chapter)
+            else lastPlain = maxOf(lastPlain, key)
+        }
+        var offset = 0
+        while (!used.add(key + offset)) offset += 100000
+        out.add(key + offset)
+    }
+    return NumberedChapters(out, volumeEncoded)
 }

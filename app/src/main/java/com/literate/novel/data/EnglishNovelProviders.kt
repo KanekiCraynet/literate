@@ -1,5 +1,9 @@
 package com.literate.novel.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,26 +73,105 @@ internal abstract class WpCategoryNovelProvider(
     protected open val detailExtraFields: String = ""
     protected open fun isPremiumBody(post: JSONObject): Boolean = false
 
-    private suspend fun fetchCategories(): List<JSONObject> {
-        val out = ArrayList<JSONObject>()
-        var page = 1
-        // NovelVibes carries 1,608 categories (verified
-        // 23 Dec 2026); the old 5-page cap hid 1,108 series.
-        // Pages are cached 24h, so the full walk is rare.
-        while (page <= 20) {
+    /**
+     * All series categories. NovelVibes carries 1,608
+     * categories = 17 pages; sequential fetch measured 24.7s
+     * cold, past the 12s catalog timeout, so the provider
+     * vanished (audit 23 Dec 2026). Pages now fetch 6-way
+     * parallel (measured ~2.2s for 16 pages from InstaBox)
+     * and search uses the WP server-side category search
+     * instead of walking every page.
+     */
+    private suspend fun fetchCategories(
+        query: String = ""
+    ): List<JSONObject> {
+        if (query.isNotBlank()) {
             val url = "$base/wp-json/wp/v2/categories?per_page=100" +
-                "&page=$page&orderby=count&order=desc" +
+                "&search=${encodeQuery(query)}" +
                 "&_fields=id,name,slug,count,parent"
             val raw = providerGet(
-                "${prefix}categories_$page", url, hosts, jsonArrayValidator()
-            ) ?: break
-            val rawCount = runCatching { JSONArray(raw).length() }
-                .getOrDefault(0)
-            out.addAll(parseCategories(raw))
-            if (rawCount < 100) break
-            page++
+                "${prefix}catsearch_${query.hashCode()}",
+                url, hosts, jsonArrayValidator()
+            ) ?: return emptyList()
+            return parseCategories(raw)
+        }
+        // First page tells whether more exist; the rest go
+        // parallel. A failed later page keeps what arrived
+        // rather than emptying the catalog.
+        val first = fetchCategoryPage(1) ?: return emptyList()
+        if (first.second < 100) return first.first
+        val semaphore = Semaphore(6)
+        val rest = coroutineScope {
+            (2..20).map { page ->
+                async {
+                    semaphore.withPermit { fetchCategoryPage(page) }
+                }
+            }.map { it.await() }
+        }
+        val out = ArrayList(first.first)
+        for (pageResult in rest) {
+            if (pageResult == null) break
+            out.addAll(pageResult.first)
+            if (pageResult.second < 100) break
         }
         return out
+    }
+
+    /** Parsed categories + raw count (page-full signal). */
+    private suspend fun fetchCategoryPage(
+        page: Int
+    ): Pair<List<JSONObject>, Int>? {
+        val url = "$base/wp-json/wp/v2/categories?per_page=100" +
+            "&page=$page&orderby=count&order=desc" +
+            "&_fields=id,name,slug,count,parent"
+        val raw = providerGet(
+            "${prefix}categories_$page", url, hosts,
+            jsonArrayValidator()
+        ) ?: return null
+        val rawCount = runCatching { JSONArray(raw).length() }
+            .getOrDefault(0)
+        return parseCategories(raw) to rawCount
+    }
+
+    /** Cover + genres from the category HTML series block.
+     * featured_media=0 on every sampled NovelVibes/LNAI post,
+     * so REST never had a cover; the category page does
+     * (audit 23 Dec 2026). Cached like every provider GET. */
+    internal data class CategoryMeta(
+        val coverUrl: String,
+        val genres: List<String>
+    )
+
+    private suspend fun fetchCategoryMeta(slug: String): CategoryMeta {
+        if (slug.isBlank()) return CategoryMeta("", emptyList())
+        val html = providerGet(
+            "${prefix}catmeta_$slug", "$base/category/$slug/",
+            hosts, htmlValidator("imgseries", "/genre/")
+        ) ?: return CategoryMeta("", emptyList())
+        return parseCategoryMeta(html)
+    }
+
+    internal fun parseCategoryMeta(html: String): CategoryMeta {
+        val start = html.indexOf("imgseries")
+        val block = if (start >= 0) {
+            html.substring(
+                start, (start + 6000).coerceAtMost(html.length)
+            )
+        } else html
+        val cover = Regex("""<img[^>]+src="([^"]+)"""")
+            .findAll(block).map { it.groupValues[1] }
+            .firstOrNull {
+                it.contains("/uploads/") &&
+                    !it.contains("logo", true) &&
+                    !it.contains("loading", true)
+            }.orEmpty()
+        val genres = Regex(
+            """href="[^"]*/genre/[^"/]+/"[^>]*>([^<]+)</a>"""
+        ).findAll(block).map { htmlText(it.groupValues[1]) }
+            .filter { it.isNotBlank() }.distinct().toList()
+        return CategoryMeta(
+            absoluteUrl(base, cover), normalizeGenres(genres)
+        )
     }
 
     internal fun parseCategories(raw: String): List<JSONObject> {
@@ -106,27 +189,48 @@ internal abstract class WpCategoryNovelProvider(
         return out
     }
 
-    private fun categoryToNovel(obj: JSONObject): Novel? {
+    private fun categoryToNovel(
+        obj: JSONObject,
+        meta: CategoryMeta = CategoryMeta("", emptyList())
+    ): Novel? {
         val id = obj.optInt("id", 0)
         val name = htmlText(obj.optString("name"))
         if (id <= 0 || name.isBlank()) return null
         return providerNovel(
             this, id.toString(), name,
+            coverUrl = meta.coverUrl,
             chapters = obj.optInt("count", 0),
-            language = lang
+            genres = meta.genres,
+            language = lang,
+            isAdult = hasAdultGenre(meta.genres)
         )
     }
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
-        val categories = fetchCategories()
-        val filtered = if (query.isBlank()) categories else categories.filter {
+        val categories = fetchCategories(query)
+        val filtered = if (query.isBlank()) categories
+        else categories.filter {
             it.optString("name").contains(query, ignoreCase = true)
         }
-        val novels = filtered
+        val slice = filtered
             .drop((p - 1) * EN_PAGE_SIZE)
             .take(EN_PAGE_SIZE)
-            .mapNotNull { categoryToNovel(it) }
+        // Enrich the visible slice with category-page cover +
+        // genres, bounded parallel; cached after first load.
+        val semaphore = Semaphore(8)
+        val novels = coroutineScope {
+            slice.map { obj ->
+                async {
+                    semaphore.withPermit {
+                        val meta = fetchCategoryMeta(
+                            obj.optString("slug")
+                        )
+                        categoryToNovel(obj, meta)
+                    }
+                }
+            }.mapNotNull { it.await() }
+        }
         return NovelPage(novels, filtered.size > p * EN_PAGE_SIZE)
     }
 
@@ -185,13 +289,89 @@ internal abstract class WpCategoryNovelProvider(
                 externalUrl = chapterUrl(post.slug, post.link)
             )
         }
-        if (chapters.isEmpty()) return baseNovel
+        val meta = fetchCategoryMeta(category.optString("slug"))
+        val readable = visiblePostsWithNumbers(posts)
+        val lockedPosts = posts.filter {
+            it.slug.isNotBlank() && it.title.isNotBlank() &&
+                (it.premiumBody || isLockedEnglishTitle(it.title))
+        }
+        // Source numbers as progress keys for readable and
+        // locked alike (Silver Dragon source 29..361, not
+        // positional 1..333; owner decision 23 Dec 2026).
+        val allTitles = posts.map { it.title }
+        val allSlugs = posts.map { it.slug }
+        val numbered = assignSourceNumbers(allTitles, allSlugs)
+        val numberByPost = posts.mapIndexed { i, post ->
+            post to numbered.numbers[i]
+        }.toMap()
+        val chapters = readable.map { (_, post) ->
+            if (!coverTried && post.featuredMedia > 0) {
+                coverTried = true
+                cover = fetchCover(post.featuredMedia)
+            }
+            ChapterItem(
+                number = numberByPost[post] ?: 0,
+                title = post.title,
+                postId = post.id.takeIf { it > 0 },
+                externalUrl = chapterUrl(post.slug, post.link)
+            )
+        }
+        val lockedChapters = lockedPosts.map { post ->
+            ChapterItem(
+                number = numberByPost[post] ?: 0,
+                title = post.title,
+                postId = post.id.takeIf { it > 0 },
+                externalUrl = chapterUrl(post.slug, post.link),
+                locked = true,
+                lockedLabel = "Premium di $displayName"
+            )
+        }
+        if (chapters.isEmpty() && lockedChapters.isEmpty()) {
+            return baseNovel.copy(
+                coverUrl = meta.coverUrl.ifBlank { baseNovel.coverUrl },
+                genres = meta.genres.ifEmpty { baseNovel.genres },
+                isAdult = baseNovel.isAdult ||
+                    hasAdultGenre(meta.genres)
+            )
+        }
         return baseNovel.copy(
-            coverUrl = cover,
+            coverUrl = cover.ifBlank { meta.coverUrl },
+            genres = meta.genres.ifEmpty { baseNovel.genres },
+            isAdult = baseNovel.isAdult || hasAdultGenre(meta.genres),
+            // Detail count = readable chapters; catalog count
+            // included premium posts (866 vs 478 readable).
             chapters = chapters.size,
-            chaptersList = chapters
+            chaptersList = chapters,
+            lockedChapters = lockedChapters,
+            chapterNote = lockedNote(chapters, lockedChapters),
+            volumeEncodedChapters = numbered.volumeEncoded
         )
     }
+
+    /** Gap/premium marker text: where the readable list stops
+     * or has holes because of premium chapters. */
+    internal fun lockedNote(
+        readable: List<ChapterItem>,
+        locked: List<ChapterItem>
+    ): String {
+        if (locked.isEmpty()) return premiumUnknownNote()
+        val firstLocked = locked.minOf { it.number }
+        val lastLocked = locked.maxOf { it.number }
+        val lastReadable = readable.maxOfOrNull { it.number } ?: 0
+        return if (firstLocked > lastReadable) {
+            "Chapter $firstLocked-$lastLocked premium di " +
+                "$displayName, tidak termasuk daftar baca."
+        } else {
+            "${locked.size} chapter premium di $displayName " +
+                "dilewati (mulai chapter $firstLocked)."
+        }
+    }
+
+    /** LightNovelsAI premium has no lawful detail signal
+     * (title/slug/excerpt/class_list/meta/category HTML all
+     * checked 23 Dec 2026; REST acf is paywall bypass and
+     * banned), so the list warns instead of promising. */
+    protected open fun premiumUnknownNote(): String = ""
 
     private suspend fun fetchCover(mediaId: Int): String {
         val url = "$base/wp-json/wp/v2/media/$mediaId?_fields=source_url"
@@ -282,10 +462,11 @@ internal object NovelVibesApi : WpCategoryNovelProvider(
         "$base/wp-json/wp/v2/posts?slug=${encodeQuery(slug)}"
 
     override suspend fun fetchChapterBody(url: String): String? {
+        // Validator rejects premium bodies so a paywall
+        // response is never cached 24h and blocks unlock.
         val raw = providerGet(
-            "nv_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            jsonArrayValidator()
-        ) ?: return null
+            "nv_content_v2_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { parseRestContent(it) != null } ?: return null
         return parseRestContent(raw)
     }
 
@@ -314,6 +495,11 @@ internal object LightNovelsAiApi : WpCategoryNovelProvider(
         "romance", "fantasy", "action", "drama", "comedy", "mature"
     )
 ) {
+    override fun premiumUnknownNote(): String =
+        "Sebagian chapter akhir di LightNovelsAI premium dan " +
+            "baru ketahuan saat dibuka; daftar ini belum " +
+            "menandai batasnya."
+
     // English text renders only in the chapter page HTML; the REST
     // content field is the untranslated raw.
     override fun chapterUrl(slug: String, link: String): String =
@@ -321,9 +507,11 @@ internal object LightNovelsAiApi : WpCategoryNovelProvider(
 
     override suspend fun fetchChapterBody(url: String): String? {
         val html = providerGet(
-            "lnai_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            htmlValidator("entry-content")
-        ) ?: return null
+            "lnai_content_v2_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { raw ->
+            ProviderPayload.isHtml(raw, "entry-content") &&
+                parseHtmlContent(raw) != null
+        } ?: return null
         return parseHtmlContent(html)
     }
 
@@ -349,16 +537,21 @@ internal object LightNovelsTranslationsApi : NovelProvider {
     private const val LANG = "English (LightNovelsTranslations)"
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
-        // Browse paginates 6 per page to ?paged=18 (~108 novels,
-        // verified 23 Dec 2026); page 1 alone hid the rest and
-        // search only ever saw 6 titles.
+        // Browse paginates 6 per page (~108 novels); search is
+        // server-side via field-search (verified live 23 Dec
+        // 2026) instead of filtering 6 browse titles.
         val p = page.coerceAtLeast(1)
+        val url = if (query.isBlank()) {
+            "$BASE/browse/?paged=$p"
+        } else {
+            "$BASE/browse/?field-search=${encodeQuery(query)}" +
+                "&paged=$p"
+        }
         val html = providerGet(
-            "lnt_browse_$p", "$BASE/browse/?paged=$p", hosts,
+            "lnt_browse_${p}_${query.hashCode()}", url, hosts,
             htmlValidator("/novel/")
         ) ?: return NovelPage(emptyList(), false)
         val novels = parseCatalog(html)
-            .filter { query.isBlank() || it.title.contains(query, true) }
         val hasNext = Regex("""[?&]paged=${p + 1}(?![0-9])""")
             .containsMatchIn(html)
         return NovelPage(novels, hasNext)
@@ -375,58 +568,123 @@ internal object LightNovelsTranslationsApi : NovelProvider {
 
     override suspend fun fetchContent(url: String): String? {
         val html = providerGet(
-            "lnt_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            htmlValidator("text_story")
-        ) ?: return null
+            "lnt_content_v2_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { raw ->
+            ProviderPayload.isHtml(raw, "text_story") &&
+                parseContent(raw) != null
+        } ?: return null
         return parseContent(html)
     }
 
+    /** Site wordmark banner / favicon are not covers. */
+    internal fun isSiteArtwork(url: String): Boolean {
+        val u = url.lowercase()
+        return u.contains("lnt-banner-wordmark") ||
+            u.contains("placeholder") ||
+            u.contains("favicon") ||
+            u.contains("cropped-favicon")
+    }
+
     internal fun parseCatalog(html: String): List<Novel> {
+        // Browse cards carry status, chapter count and genre
+        // links (verified live 23 Dec 2026); the old parser
+        // threw them away and kept the placeholder banner as
+        // cover for 5/6 titles.
+        val card = Regex(
+            """<article class="read_list-story-item">([\s\S]*?)</article>""",
+            RegexOption.IGNORE_CASE
+        )
+        val cards = card.findAll(html).map { it.groupValues[1] }
+            .toList()
+        if (cards.isNotEmpty()) {
+            return cards.mapNotNull { parseCard(it) }
+                .distinctBy { it.id }
+        }
+        // Fallback: bare novel links (search variants).
         val link = Regex(
             """<a[^>]+href="https://lightnovelstranslations\.com/novel/([a-z0-9][a-z0-9\-_]*)/"[^>]*>([\s\S]{0,600}?)</a>""",
             RegexOption.IGNORE_CASE
         )
-        // Each novel renders a thumbnail anchor (alt="Cover
-        // unavailable", placeholder banner) plus a title anchor;
-        // first-wins dedupe kept the placeholder (5/6 titles,
-        // audit 23 Dec 2026). Merge per slug, preferring a real
-        // title and a non-placeholder cover.
         val bySlug = LinkedHashMap<String, Novel>()
         for (m in link.findAll(html)) {
             val slug = m.groupValues[1]
             val inner = m.groupValues[2]
             val title = Regex("""alt="([^"]+)"""").find(inner)
                 ?.groupValues?.get(1)?.let(::htmlText)
-                ?.ifBlank { null }
+                ?.takeIf {
+                    it.isNotBlank() &&
+                        !it.equals("Cover unavailable", true)
+                }
                 ?: htmlText(inner).ifBlank { null }
                 ?: continue
             val cover = Regex("""<img[^>]+src="([^"]+)"""")
                 .find(inner)?.groupValues?.get(1).orEmpty()
             val candidate = providerNovel(
                 this, slug, title,
-                coverUrl = absoluteUrl(BASE, cover),
+                coverUrl = absoluteUrl(BASE, cover)
+                    .takeUnless { isSiteArtwork(it) }.orEmpty(),
                 language = LANG
             )
             val prev = bySlug[slug]
-            bySlug[slug] = when {
-                prev == null -> candidate
-                prev.title.equals("Cover unavailable", true) &&
-                    !candidate.title.equals("Cover unavailable", true) ->
-                    candidate.copy(
-                        coverUrl = candidate.coverUrl.ifBlank {
-                            prev.coverUrl.takeUnless {
-                                it.contains("placeholder", true)
-                            }.orEmpty()
-                        }
-                    )
-                prev.coverUrl.contains("placeholder", true) &&
-                    candidate.coverUrl.isNotBlank() &&
-                    !candidate.coverUrl.contains("placeholder", true) ->
-                    prev.copy(coverUrl = candidate.coverUrl)
-                else -> prev
+            if (prev == null ||
+                (prev.coverUrl.isBlank() &&
+                    candidate.coverUrl.isNotBlank())
+            ) {
+                bySlug[slug] = candidate.copy(
+                    coverUrl = candidate.coverUrl
+                        .ifBlank { prev?.coverUrl.orEmpty() }
+                )
             }
         }
         return bySlug.values.toList()
+    }
+
+    private fun parseCard(cardHtml: String): Novel? {
+        val slug = Regex(
+            """href="https://lightnovelstranslations\.com/novel/([a-z0-9][a-z0-9\-_]*)/""""
+        ).find(cardHtml)?.groupValues?.get(1) ?: return null
+        val title = Regex("""<h3>\s*<a[^>]*>([\s\S]*?)</a>""")
+            .find(cardHtml)?.groupValues?.get(1)
+            ?.let(::htmlText)?.ifBlank { null } ?: return null
+        val cover = Regex("""<img[^>]+src="([^"]+)"""")
+            .find(cardHtml)?.groupValues?.get(1).orEmpty()
+        val meta = Regex(
+            """lnt-b-book-meta">([\s\S]*?)</ul>"""
+        ).find(cardHtml)?.groupValues?.get(1)?.let { row ->
+            Regex("""<li>([^<]+)</li>""").findAll(row)
+                .map { htmlText(it.groupValues[1]) }.toList()
+        }.orEmpty()
+        val status = meta.firstOrNull {
+            it.equals("Ongoing", true) ||
+                it.equals("Completed", true) ||
+                it.equals("Hiatus", true)
+        }?.replaceFirstChar { it.uppercase() } ?: STATUS_UNKNOWN
+        val chapterCount = meta.firstNotNullOfOrNull {
+            Regex("""(\d+)\s*Chapters?""", RegexOption.IGNORE_CASE)
+                .find(it)?.groupValues?.get(1)?.toIntOrNull()
+        } ?: 0
+        val genres = Regex(
+            """lnt-b-book-genres">([\s\S]*?)</div>"""
+        ).find(cardHtml)?.groupValues?.get(1)?.let { row ->
+            Regex(""">([^<]+)</a>""").findAll(row)
+                .map { htmlText(it.groupValues[1]) }
+                .filter { it.isNotBlank() }.toList()
+        }.orEmpty()
+        val synopsis = Regex(
+            """lnt-b-description">([\s\S]*?)</p>"""
+        ).find(cardHtml)?.groupValues?.get(1)
+            ?.let(::htmlText).orEmpty()
+        return providerNovel(
+            this, slug, title,
+            coverUrl = absoluteUrl(BASE, cover)
+                .takeUnless { isSiteArtwork(it) }.orEmpty(),
+            status = status,
+            chapters = chapterCount,
+            genres = normalizeGenres(genres),
+            language = LANG,
+            synopsis = synopsis,
+            isAdult = hasAdultGenre(genres)
+        )
     }
 
     internal fun parseDetail(slug: String, html: String): Novel? {
@@ -435,30 +693,31 @@ internal object LightNovelsTranslationsApi : NovelProvider {
         if (title.isBlank()) return null
         val cover = Regex("""<meta property="og:image" content="([^"]+)"""")
             .find(html)?.groupValues?.get(1).orEmpty()
-        // TOC items carry lock/unlock class (verified live 22 Dec
-        // 2026): VIP read-ahead chapters are class "lock" and are
-        // excluded; latest-release links elsewhere duplicate and
-        // reorder chapters, so only TOC items count.
+            .takeUnless { isSiteArtwork(it) }.orEmpty()
+        // TOC items carry lock/unlock class (verified live
+        // 22-23 Dec 2026): VIP read-ahead chapters become
+        // locked markers instead of the list silently stopping
+        // mid-story. Latest-release links elsewhere duplicate
+        // and reorder chapters, so only TOC items count.
         val tocItems = Regex(
             """<li id="lnt-chapter-\d+"[^>]*class="([^"]*)"[^>]*>""" +
                 """[\s\S]{0,400}?<a href="([^"]+)"(?: title="([^"]*)")?""",
             RegexOption.IGNORE_CASE
         ).findAll(html).toList()
-        val chapters = if (tocItems.isNotEmpty()) {
-            // Number = position in the full TOC, locked included,
-            // so a VIP chapter unlocking must not renumber the
-            // chapters after it (progress keys on number).
-            tocItems.mapIndexedNotNull { i, item ->
-                if ("lock" in item.groupValues[1].split(" ")) null
-                else ChapterItem(
-                    number = i + 1,
-                    title = htmlText(item.groupValues[3])
-                        .ifBlank { "Chapter ${i + 1}" },
-                    externalUrl = item.groupValues[2]
-                )
+        val titles: List<String>
+        val urls: List<String>
+        val lockedFlags: List<Boolean>
+        if (tocItems.isNotEmpty()) {
+            titles = tocItems.mapIndexed { i, item ->
+                htmlText(item.groupValues[3])
+                    .ifBlank { "Chapter ${i + 1}" }
+            }
+            urls = tocItems.map { it.groupValues[2] }
+            lockedFlags = tocItems.map {
+                "lock" in it.groupValues[1].split(" ")
             }
         } else {
-            val urls = Regex(
+            urls = Regex(
                 """href="(https://lightnovelstranslations\.com/novel/${Regex.escape(slug)}/[^"?#]+)"""",
                 RegexOption.IGNORE_CASE
             ).findAll(html)
@@ -466,20 +725,38 @@ internal object LightNovelsTranslationsApi : NovelProvider {
                 .filter { !it.endsWith("/feed/") }
                 .distinct()
                 .toList()
-            urls.mapIndexed { index, url ->
-                ChapterItem(
-                    number = index + 1,
-                    title = "Chapter ${index + 1}",
-                    externalUrl = url
-                )
-            }
+            titles = urls.indices.map { "Chapter ${it + 1}" }
+            lockedFlags = urls.map { false }
         }
+        // Source numbers from TOC titles ("12 Their ...").
+        val numbered = assignSourceNumbers(titles, urls)
+        val all = titles.mapIndexed { i, chapterTitle ->
+            ChapterItem(
+                number = numbered.numbers[i],
+                title = chapterTitle,
+                externalUrl = urls[i],
+                locked = lockedFlags[i],
+                lockedLabel = if (lockedFlags[i]) {
+                    "VIP di LightNovelsTranslations"
+                } else ""
+            )
+        }
+        val chapters = all.filterNot { it.locked }
+        val lockedChapters = all.filter { it.locked }
         return providerNovel(
             this, slug, title,
             coverUrl = absoluteUrl(BASE, cover),
             chapters = chapters.size,
             language = LANG,
-            chaptersList = chapters
+            chaptersList = chapters,
+            lockedChapters = lockedChapters,
+            chapterNote = if (lockedChapters.isNotEmpty()) {
+                "Chapter ${lockedChapters.minOf { it.number }}-" +
+                    "${lockedChapters.maxOf { it.number }} VIP di " +
+                    "LightNovelsTranslations, tidak termasuk " +
+                    "daftar baca."
+            } else "",
+            volumeEncodedChapters = numbered.volumeEncoded
         )
     }
 

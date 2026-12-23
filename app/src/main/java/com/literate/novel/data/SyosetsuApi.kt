@@ -74,7 +74,7 @@ object SyosetsuApi {
         return novels.mapIndexed { idx, n -> n.copy(title = lines[idx], originalTitle = n.title) }
     }
 
-    private fun parseNovelList(jsonRaw: String): List<Novel> {
+    internal fun parseNovelList(jsonRaw: String): List<Novel> {
         val list = ArrayList<Novel>()
         try {
             val arr = JSONArray(jsonRaw)
@@ -88,14 +88,16 @@ object SyosetsuApi {
                 val story = obj.optString("story", "").trim()
                 val totalCh = obj.optInt("general_all_no", 1).coerceAtLeast(1)
                 val endFlag = obj.optInt("end", 1)
-                val novelType = obj.optInt("noveltype", 1)
-                val status = if (novelType == 2 || endFlag == 0) "Completed" else "Ongoing"
+                // Field is novel_type (1 serial, 2 short story);
+                // "noveltype" never exists (audit 23 Dec 2026).
+                val novelType = obj.optInt("novel_type", 1)
+                val status = when {
+                    novelType == 2 || endFlag == 0 -> "Completed"
+                    obj.optInt("isstop", 0) == 1 -> "Hiatus"
+                    else -> "Ongoing"
+                }
                 val keyword = obj.optString("keyword", "")
-                val genres = (listOf("Light Novel") +
-                    keyword.split(Regex("""[\s　]+"""))
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .take(3)).distinct()
+                val genres = syosetsuGenres(obj.optInt("genre", 0), keyword)
                 val releaseYear = obj.optString("general_firstup", "")
                     .take(4).toIntOrNull() ?: 0
 
@@ -115,16 +117,75 @@ object SyosetsuApi {
                         synopsis = story.ifBlank {
                             "Web/Light Novel Jepang dari Syosetsu ($totalCh chapter, otomatis diterjemahkan ke Bahasa Indonesia saat dibaca)."
                         },
-                        // isr15 is the strongest rating signal
-                        // the API exposes (R18 lives on a sister
-                        // site); gate it per title.
-                        isAdult = obj.optInt("isr15", 0) == 1
+                        // One age-gate policy (23 Dec 2026):
+                        // R15 stays gated per owner decision,
+                        // cruel depiction (iszankoku) gates like
+                        // Kakuyomu isViolent. isbl/isgl are
+                        // romance genres without a rating and
+                        // do not gate on their own.
+                        isAdult = obj.optInt("isr15", 0) == 1 ||
+                            obj.optInt("iszankoku", 0) == 1
                     )
                 )
             }
         } catch (_: Exception) {
         }
         return list
+    }
+
+
+    /** Syosetsu genre code + Japanese keywords mapped to the
+     * Jelajah filter vocabulary; raw Japanese keywords never
+     * matched a filter (audit 23 Dec 2026). */
+    internal fun syosetsuGenres(genreCode: Int, keyword: String): List<String> {
+        val byCode = when (genreCode) {
+            101, 102 -> "Romance"
+            201, 202 -> "Fantasy"
+            301, 302 -> "Drama"
+            303 -> "Historical"
+            304 -> "Mystery"
+            305 -> "Horror"
+            306 -> "Action"
+            307 -> "Comedy"
+            401 -> "System"
+            402, 403 -> "Sci-Fi"
+            404 -> "Thriller"
+            else -> ""
+        }
+        val keywordMap = mapOf(
+            "異世界転生" to "Reincarnation",
+            "異世界転移" to "Isekai",
+            "異世界" to "Isekai",
+            "残酷な描写あり" to "Dark",
+            "R15" to "Mature",
+            "ほのぼの" to "Slice of Life",
+            "ハーレム" to "Harem",
+            "学園" to "School Life",
+            "魔法" to "Fantasy",
+            "冒険" to "Adventure",
+            "恋愛" to "Romance",
+            "コメディ" to "Comedy",
+            "シリアス" to "Drama",
+            "バトル" to "Action",
+            "武侠" to "Wuxia",
+            "仙侠" to "Xianxia",
+            "チート" to "System",
+            "無双" to "Action",
+            "復讐" to "Tragedy",
+            "ホラー" to "Horror",
+            "ミステリー" to "Mystery",
+            "歴史" to "Historical",
+            "SF" to "Sci-Fi",
+            "ロボット" to "Mecha",
+            "心理" to "Psychological",
+            "超能力" to "Supernatural",
+            "妖怪" to "Supernatural"
+        )
+        val fromKeywords = keyword.split(Regex("""[\s　]+"""))
+            .mapNotNull { keywordMap[it.trim()] }
+        return (listOf(byCode) + fromKeywords)
+            .filter { it.isNotBlank() }.distinct().take(4)
+            .ifEmpty { listOf("Light Novel") }
     }
 
     suspend fun fetchChapters(ncode: String, page: Int = 1): Pair<List<ChapterItem>, Boolean> =
@@ -152,6 +213,25 @@ object SyosetsuApi {
                         "—",
                         "8 min read",
                         externalUrl = "$WEB_BASE/$cleanCode/$num/"
+                    )
+                )
+            }
+            // Short story (novel_type=2): the work page itself
+            // is the single chapter; /ncode/1/ is 404 (audit
+            // 23 Dec 2026, e.g. n9937fx).
+            if (out.isEmpty() && page <= 1 &&
+                html.contains("js-novel-text")
+            ) {
+                val title = Regex("""<title>([\s\S]*?)</title>""")
+                    .find(html)?.groupValues?.get(1)
+                    ?.let { decodeHtml(it) }.orEmpty()
+                out.add(
+                    ChapterItem(
+                        1,
+                        title.ifBlank { "Chapter 1" },
+                        "—",
+                        "8 min read",
+                        externalUrl = "$WEB_BASE/$cleanCode/"
                     )
                 )
             }

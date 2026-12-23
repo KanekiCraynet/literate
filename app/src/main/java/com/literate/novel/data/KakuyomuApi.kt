@@ -33,8 +33,8 @@ internal object KakuyomuApi : NovelProvider {
             "kk_cat_${p}_${query.hashCode()}", url, hosts,
             htmlValidator("__NEXT_DATA__")
         ) ?: return NovelPage(emptyList(), false)
-        val novels = parseWorks(html)
-        return NovelPage(novels, novels.size >= 20)
+        val (novels, hasNext) = parseSearch(html)
+        return NovelPage(novels, hasNext)
     }
 
     override suspend fun fetchDetail(slug: String): Novel? {
@@ -89,55 +89,131 @@ internal object KakuyomuApi : NovelProvider {
             (0 until arr.length()).map { arr.optString(it) }
                 .filter { it.isNotBlank() }
         }.orEmpty()
-        val genre = work.optString("genre").lowercase()
-            .replaceFirstChar { it.uppercase() }
+        // LOVE_STORY etc. normalized to the filter vocabulary
+        // (Romance), never "Love_story" (audit 23 Dec 2026).
+        val genre = normalizeGenre(work.optString("genre"))
         return providerNovel(
             this, id, title,
             coverUrl = work.optString("ogImageUrl"),
-            status = if (work.optString("serialStatus") == "COMPLETED") {
-                "Completed"
-            } else "Ongoing",
+            status = when (work.optString("serialStatus")) {
+                "COMPLETED" -> "Completed"
+                "RUNNING" -> "Ongoing"
+                else -> STATUS_UNKNOWN
+            },
             chapters = work.optInt("publicEpisodeCount", chaptersList.size),
-            genres = (listOfNotNull(genre.takeIf { it.isNotBlank() }) + tags)
-                .distinct().take(4),
+            genres = normalizeGenres(
+                listOfNotNull(genre.takeIf { it.isNotBlank() }) + tags
+            ),
             author = author,
             language = LANG,
             synopsis = work.optString("introduction").trim()
                 .ifBlank { work.optString("catchphrase").trim() },
             chaptersList = chaptersList,
-            isAdult = work.optBoolean("isSexual", false)
+            // One age-gate policy (23 Dec 2026): sexual or
+            // violent/cruel signals gate the title, same as
+            // Syosetsu R15/zankoku. R15 stays gated per owner.
+            isAdult = work.optBoolean("isSexual", false) ||
+                work.optBoolean("isViolent", false) ||
+                work.optBoolean("isCruel", false)
         )
     }
 
-    internal fun parseWorks(html: String): List<Novel> {
-        val apollo = apolloState(html) ?: return emptyList()
+    /**
+     * Search results are only the searchWorks nodes. The page
+     * also carries 20 hotWorks recommendations; listing every
+     * Work: in Apollo turned a 0-result query into 20 fake
+     * results with hasNext forever (audit 23 Dec 2026).
+     * hasNext/totalCount come from the connection itself.
+     */
+    internal fun parseSearch(html: String): Pair<List<Novel>, Boolean> {
+        val apollo = apolloState(html) ?: return emptyList<Novel>() to false
+        val root = apollo.optJSONObject("ROOT_QUERY")
+            ?: return emptyList<Novel>() to false
+        val searchKey = root.keys().asSequence()
+            .firstOrNull { it.startsWith("searchWorks") }
+            ?: return emptyList<Novel>() to false
+        val connection = root.optJSONObject(searchKey)
+            ?: return emptyList<Novel>() to false
+        val nodes = connection.optJSONArray("nodes")
         val out = ArrayList<Novel>()
-        val keys = apollo.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            if (!key.startsWith("Work:")) continue
-            val work = apollo.optJSONObject(key) ?: continue
-            workToNovel(apollo, work)?.let { out.add(it) }
+        if (nodes != null) {
+            for (i in 0 until nodes.length()) {
+                val ref = nodes.optJSONObject(i)
+                    ?.optString("__ref").orEmpty()
+                val work = apollo.optJSONObject(ref) ?: continue
+                workToNovel(apollo, work)?.let { out.add(it) }
+            }
         }
-        return out.distinctBy { it.id }
+        val hasNext = connection.optJSONObject("pageInfo")
+            ?.optBoolean("hasNextPage", false) ?: false
+        return out.distinctBy { it.id } to hasNext
     }
+
+    internal fun parseWorks(html: String): List<Novel> =
+        parseSearch(html).first
 
     internal fun parseDetail(slug: String, html: String): Novel? {
         val apollo = apolloState(html) ?: return null
         val work = apollo.optJSONObject("Work:$slug") ?: return null
-        val episodeIds = Regex("""/works/$slug/episodes/(\d+)""")
-            .findAll(html).map { it.groupValues[1] }
-            .distinct().toList()
-        val chapters = episodeIds.mapIndexed { index, episodeId ->
-            val title = apollo.optJSONObject("Episode:$episodeId")
+        // Full episode list from the Apollo table of contents:
+        // the HTML only links the first ~7 episodes, so a
+        // 160-episode work listed 7 chapters (audit 23 Dec
+        // 2026). HTML links stay as fallback only.
+        val tocEpisodeIds = ArrayList<String>()
+        val tocRefs = work.optJSONArray("tableOfContentsV2")
+        if (tocRefs != null) {
+            for (i in 0 until tocRefs.length()) {
+                val ref = tocRefs.optJSONObject(i)
+                    ?.optString("__ref").orEmpty()
+                val unions = apollo.optJSONObject(ref)
+                    ?.optJSONArray("episodeUnions") ?: continue
+                for (j in 0 until unions.length()) {
+                    val epRef = unions.optJSONObject(j)
+                        ?.optString("__ref").orEmpty()
+                    val epId = epRef.removePrefix("Episode:")
+                    if (epId.isNotBlank() && epId != epRef) {
+                        tocEpisodeIds.add(epId)
+                    }
+                }
+            }
+        }
+        val episodeIds = tocEpisodeIds.distinct().ifEmpty {
+            Regex("""/works/$slug/episodes/(\d+)""")
+                .findAll(html).map { it.groupValues[1] }
+                .distinct().toList()
+        }
+        val titles = episodeIds.map { episodeId ->
+            apollo.optJSONObject("Episode:$episodeId")
                 ?.optString("title")?.trim().orEmpty()
+        }
+        // Source episode numbers (第N話) as progress keys;
+        // unnumbered specials never shift real episodes.
+        val numbered = assignSourceNumbers(
+            titles.mapIndexed { i, t -> t.ifBlank { "Episode ${i + 1}" } }
+        )
+        val chapters = episodeIds.mapIndexed { index, episodeId ->
             ChapterItem(
-                number = index + 1,
-                title = title.ifBlank { "Episode ${index + 1}" },
+                number = numbered.numbers[index],
+                title = titles[index]
+                    .ifBlank { "Episode ${index + 1}" },
                 externalUrl = "$BASE/works/$slug/episodes/$episodeId"
             )
         }
-        return workToNovel(apollo, work, chapters)
+        val novel = workToNovel(apollo, work, chapters) ?: return null
+        val publicCount = work.optInt("publicEpisodeCount", 0)
+        return novel.copy(
+            // Catalog cover: ogImageUrl is absent on search
+            // works; detail og:image fills it when present.
+            coverUrl = novel.coverUrl.ifBlank {
+                Regex(
+                    """<meta property="og:image" content="([^"]+)""""
+                ).find(html)?.groupValues?.get(1).orEmpty()
+            },
+            chapters = maxOf(publicCount, chapters.size),
+            chapterListComplete = tocEpisodeIds.isNotEmpty() ||
+                publicCount <= chapters.size,
+            volumeEncodedChapters = numbered.volumeEncoded
+        )
     }
 
     internal fun parseContent(html: String): String? {

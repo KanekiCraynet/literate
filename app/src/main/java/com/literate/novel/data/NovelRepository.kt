@@ -161,8 +161,42 @@ object NovelRepository {
         novelsSetter = { novels = it },
         remoteNovelsProvider = { remoteNovels },
         remoteNovelsSetter = { remoteNovels = it },
-        appSettingsProvider = { appSettings }
+        appSettingsProvider = { appSettings },
+        onDetailLoaded = { novelId, detail ->
+            migrateToSourceNumbers(novelId, detail)
+        }
     )
+
+    /**
+     * One-time positional -> source chapter number migration
+     * for stored progress and downloads. See
+     * [ChapterNumberMigration] for mapping and limits.
+     */
+    private fun migrateToSourceNumbers(novelId: String, detail: Novel) {
+        if (!ChapterNumberMigration.needsMigration(novelId)) return
+        if (!detail.chapterListComplete) return
+        val migrated = GuestStorage.loadSourceNumberMigrated()
+        if (novelId in migrated) return
+        val mapping = ChapterNumberMigration.mappingFor(
+            detail.chaptersList
+        )
+        if (mapping.isNotEmpty()) {
+            DownloadManager.migrateNovelDownloads(novelId, mapping)
+        }
+        val updated = ChapterNumberMigration.migrateProgress(
+            savedProgress[novelId], detail
+        )
+        if (updated != null) {
+            savedProgress[novelId] = updated
+            GuestStorage.saveReadingProgress(savedProgress)
+            SupabaseSync.pushReadingProgress(
+                "novel", novelId,
+                updated.currentChapter, updated.totalChapters,
+                clientUpdatedAtMs = updated.updatedAtMs
+            )
+        }
+        GuestStorage.saveSourceNumberMigrated(migrated + novelId)
+    }
     private val favoriteGenres = FavoriteGenreTracker(
         repoScope = repoScope,
         novelsProvider = { novels },
@@ -515,7 +549,8 @@ object NovelRepository {
         val lastNumber = target.chaptersList.lastOrNull()?.number
             ?: target.chapters
         val total = maxOf(target.chapters, lastNumber).coerceAtLeast(1)
-        val clamped = chapterNumber.coerceIn(1, total)
+        // Chapter 0 is a real prolog/ilustrasi slot.
+        val clamped = chapterNumber.coerceIn(0, total)
         val newProgress = ReadingProgress(
             currentChapter = clamped,
             // Sparse numbers: total is the last number, not the

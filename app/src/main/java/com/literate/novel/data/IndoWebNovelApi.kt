@@ -16,18 +16,22 @@ internal object IndoWebNovelApi : NovelProvider {
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
+        // Search paginates as /page/N/?s=query (verified live
+        // 23 Dec 2026); search used to stop at page 1.
         val url = if (query.isBlank()) {
             if (p == 1) "$BASE/" else "$BASE/page/$p/"
         } else {
-            if (p > 1) return NovelPage(emptyList(), false)
-            "$BASE/?s=${encodeQuery(query)}"
+            if (p == 1) "$BASE/?s=${encodeQuery(query)}"
+            else "$BASE/page/$p/?s=${encodeQuery(query)}"
         }
         val html = providerGet(
             "iw_cat_${p}_${query.hashCode()}", url, hosts,
             htmlValidator("flexbox", "/series/")
         ) ?: return NovelPage(emptyList(), false)
         val novels = parseCatalog(html)
-        return NovelPage(novels, query.isBlank() && novels.isNotEmpty())
+        val hasNext = novels.isNotEmpty() &&
+            html.contains("/page/${p + 1}/")
+        return NovelPage(novels, hasNext)
     }
 
     override suspend fun fetchDetail(slug: String): Novel? {
@@ -58,9 +62,21 @@ internal object IndoWebNovelApi : NovelProvider {
             if (title.isBlank()) return@mapNotNull null
             val cover = Regex("""<img src="([^"]+)"""")
                 .find(m.groupValues[3])?.groupValues?.get(1).orEmpty()
+            // Card side lists the latest chapter; its source
+            // number is the catalog chapter count. No genre or
+            // status on the card: status stays Unknown instead
+            // of a fake Ongoing (audit 23 Dec 2026).
+            val after = html.substring(
+                m.range.last,
+                (m.range.last + 1500).coerceAtMost(html.length)
+            )
+            val latest = Regex(
+                """-(?:chapter|chaoter|chpater|chatper)-(\d+)-"""
+            ).find(after)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             providerNovel(
                 this, slug, title,
                 coverUrl = absoluteUrl(BASE, cover),
+                chapters = latest,
                 language = LANG,
                 // Card carries an adult/18+ label on some titles
                 // (verified live 23 Dec 2026); gate those.
@@ -107,28 +123,46 @@ internal object IndoWebNovelApi : NovelProvider {
             .distinctBy { it.second }
             .toList()
             .reversed()
-        // Title numbers repeat (fractions, per-volume restarts);
-        // reader numbers are sequential, URLs are the identity.
+        // Source chapter numbers as progress keys (Shadow
+        // Slave titles run to 3068); duplicates/extras are
+        // offset by assignSourceNumbers, never renumbered
+        // positionally (owner decision 23 Dec 2026).
+        val numbered = assignSourceNumbers(
+            chapterLinks.map { it.first },
+            chapterLinks.map { it.second }
+        )
         val chapters = chapterLinks.mapIndexed { index, (chapterTitle, url) ->
             ChapterItem(
-                number = index + 1,
-                title = chapterTitle.ifBlank { "Chapter ${index + 1}" },
+                number = numbered.numbers[index],
+                title = chapterTitle.ifBlank {
+                    "Chapter ${numbered.numbers[index]}"
+                },
                 externalUrl = url
             )
         }
+        val statusText = Regex(
+            """class="status[^"]*">\s*([^<]+)""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.get(1)?.trim().orEmpty()
         return providerNovel(
             this, slug, title,
             coverUrl = absoluteUrl(BASE, cover),
-            status = if (html.contains("Completed", ignoreCase = true) &&
-                Regex("""class="status[^"]*">\s*Completed""", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(html)
-            ) "Completed" else "Ongoing",
+            status = when {
+                statusText.equals("Completed", true) ||
+                    statusText.equals("Tamat", true) -> "Completed"
+                statusText.equals("Ongoing", true) -> "Ongoing"
+                else -> STATUS_UNKNOWN
+            },
             chapters = chapters.size,
-            genres = genres,
+            genres = normalizeGenres(genres),
             author = author,
             language = LANG,
             synopsis = synopsis,
-            chaptersList = chapters
+            chaptersList = chapters,
+            // Detail genre carries Mature/Smut even when the
+            // catalog card had no adult label (audit 23 Dec).
+            isAdult = hasAdultGenre(genres),
+            volumeEncodedChapters = numbered.volumeEncoded
         )
     }
 

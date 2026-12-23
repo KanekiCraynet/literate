@@ -1252,6 +1252,66 @@ object DownloadManager {
         // backoff (ENQUEUED again) and block its cancel affordance.
     }
 
+    /**
+     * Rename downloaded chapter files from old positional
+     * numbers to source numbers (23 Dec 2026 migration).
+     * Identity sidecars move with the body. A target that
+     * already exists is never overwritten and the old file is
+     * kept: user data is not deleted to force a mapping.
+     * Returns the old numbers actually renamed.
+     */
+    fun migrateNovelDownloads(
+        novelId: String,
+        mapping: Map<Int, Int>
+    ): Set<Int> = synchronized(novelDownloadLock) {
+        val root = downloadsRoot ?: return@synchronized emptySet()
+        val dir = File(root, "novels/${safeKey(baseNovelId(novelId))}")
+        if (!dir.isDirectory) return@synchronized emptySet()
+        val renamed = HashSet<Int>()
+        // Two-phase via temp names: mappings can chain
+        // (old 29 -> new 57 while old 57 -> new 85).
+        val staged = ArrayList<Pair<Int, Int>>()
+        for ((old, new) in mapping) {
+            if (old == new) continue
+            val body = File(dir, "ch_$old.txt")
+            if (!body.exists()) continue
+            if (File(dir, "ch_$new.txt").exists() &&
+                mapping.values.count { it == new } == 1 &&
+                new !in mapping.keys
+            ) continue
+            val tmpBody = File(dir, "ch_mig_$old.txt")
+            val tmpSide = File(dir, "ch_mig_$old.url")
+            if (tmpBody.exists()) continue
+            if (body.renameTo(tmpBody)) {
+                File(dir, "ch_$old.url").renameTo(tmpSide)
+                staged.add(old to new)
+            }
+        }
+        for ((old, new) in staged) {
+            val tmpBody = File(dir, "ch_mig_$old.txt")
+            val tmpSide = File(dir, "ch_mig_$old.url")
+            val target = File(dir, "ch_$new.txt")
+            if (!target.exists() && tmpBody.renameTo(target)) {
+                tmpSide.renameTo(File(dir, "ch_$new.url"))
+                renamed.add(old)
+                invalidateHashValidity(novelId, old)
+                invalidateHashValidity(novelId, new)
+            } else {
+                // Target appeared meanwhile: restore the old
+                // slot rather than losing the copy.
+                tmpBody.renameTo(File(dir, "ch_$old.txt"))
+                tmpSide.renameTo(File(dir, "ch_$old.url"))
+            }
+        }
+        if (renamed.isNotEmpty()) {
+            val key = safeKey(baseNovelId(novelId))
+            val cur = downloadedNovelChapters[key].orEmpty()
+            downloadedNovelChapters[key] =
+                (cur - renamed) + renamed.mapNotNull { mapping[it] }
+        }
+        renamed
+    }
+
     fun deleteNovelChapterDownload(novelId: String, chapterNumber: Int) {
         val root = downloadsRoot ?: return
         // Same lock as the download writer publishing body and

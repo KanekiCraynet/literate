@@ -71,7 +71,11 @@ object LiterateCache {
         "keiyoushi_webtoons_eps_",
         "keiyoushi_wc_chapters_",
         "sakura_chapters_",
-        "nf_chapters_"
+        "nf_chapters_",
+        // Syosetsu/RanahNovel chapter lists were on the 24h
+        // catalog TTL, not the 6h detail TTL (audit 23 Dec).
+        "syo_ch_",
+        "rn_chapters_"
     )
 
     internal fun apiTtlMsFor(cacheKey: String): Long =
