@@ -117,7 +117,10 @@ internal object KaoriTranslationApi : NovelProvider {
         if (markers.any { Regex("""(?<![a-z])""" + Regex.escape(it) + """(?![a-z])""").containsMatchIn(t) }) return false
         val labelCore = label.lowercase()
             .substringBefore(":").trim()
-        return labelCore.isNotBlank() && t.contains(labelCore)
+            .takeIf { it.length >= 4 } ?: label.lowercase().trim()
+        return labelCore.isNotBlank() &&
+            Regex("(?<![a-z])" + Regex.escape(labelCore) + "(?![a-z])")
+                .containsMatchIn(t)
     }
 
     internal data class FeedEntry(

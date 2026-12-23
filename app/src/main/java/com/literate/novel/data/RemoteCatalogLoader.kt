@@ -107,7 +107,8 @@ internal class RemoteCatalogLoader(
                 // An all-adult page while locked must not end
                 // pagination: later pages may hold open titles.
                 currentRemotePage = nextPage
-                hasMoreRemote = providerPages.any { it.hasNext }
+                hasMoreRemote = providerPages.any { it.hasNext } ||
+                    (!isSearch && pages.second.isNotEmpty())
                 if (reset && !isSearch && !hasMoreRemote) {
                     remoteError = true
                 }
