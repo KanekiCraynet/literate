@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,7 +129,7 @@ fun JelajahScreen(
                     statusOptions.forEach { st ->
                         val selected = selectedStatus == st
                         Surface(
-                            modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                             color = if (selected) MintPrimary else CardDark,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -139,19 +138,19 @@ fun JelajahScreen(
                                 color = if (selected) Color.Black else TextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 13.dp, vertical = 7.dp)
                             )
                         }
                     }
 
                     val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
                     Surface(
-                        modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button; this.selected = showFilters }.clickable { viewModel.onFiltersToggle() },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = showFilters }.clickable { viewModel.onFiltersToggle() },
                         color = if (hasActiveFilter || showFilters) MintSecondary.copy(alpha = 0.2f) else CardDark,
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -206,7 +205,7 @@ fun JelajahScreen(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
-                                            .minimumInteractiveComponentSize()
+                                            .heightIn(min = 48.dp)
                                             .semantics(mergeDescendants = true) { role = Role.Button }
                                             .clickable { viewModel.onFiltersReset() }
                                             .wrapContentHeight(Alignment.CenterVertically)
@@ -221,7 +220,7 @@ fun JelajahScreen(
                                 statusOptions.forEach { st ->
                                     val selected = selectedStatus == st
                                     Surface(
-                                        modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -230,7 +229,7 @@ fun JelajahScreen(
                                             color = if (selected) Color.Black else TextPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
                                 }
@@ -253,7 +252,7 @@ fun JelajahScreen(
                                 genreOptions.forEach { g ->
                                     val selected = selectedGenre == g
                                     Surface(
-                                        modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -262,7 +261,7 @@ fun JelajahScreen(
                                             color = if (selected) Color.Black else TextPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
                                 }

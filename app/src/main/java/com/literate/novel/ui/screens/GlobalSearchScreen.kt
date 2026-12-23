@@ -12,7 +12,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,7 +124,7 @@ fun GlobalSearchScreen(
                 val selected = scopeFilter == tab
                 Surface(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
                         .semantics(mergeDescendants = true) {
                             role = Role.Tab
                             this.selected = scopeFilter == tab
@@ -139,7 +138,7 @@ fun GlobalSearchScreen(
                         color = if (selected) Color.Black else TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
             }

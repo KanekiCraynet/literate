@@ -84,7 +84,8 @@ class A11yTouchTargetTest {
             .performClick()
         assertEquals(1, backs)
         composeRule.onNodeWithText(
-            "Bagaimana cara menyimpan novel ke koleksi pribadi?"
+            "Bagaimana cara menyimpan novel ke koleksi pribadi?",
+            substring = true
         ).assertHeightIsAtLeast(48.dp)
     }
 

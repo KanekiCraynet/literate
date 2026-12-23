@@ -11,7 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -150,7 +149,7 @@ fun BerandaScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 48.dp)
                                     .semantics(mergeDescendants = true) { role = Role.Button }
                                     .clickable {
                                         val ch = spotlightNovel.readingProgress?.currentChapter ?: 1
@@ -164,12 +163,12 @@ fun BerandaScreen(
                                     color = Color.Black,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 16.dp, vertical = 7.dp)
                                 )
                             }
                             Surface(
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 48.dp)
                                     .semantics(mergeDescendants = true) { role = Role.Button }
                                     .clickable { onNovelClick(spotlightNovel.id) },
                                 color = ButtonDarkBg,
@@ -180,7 +179,7 @@ fun BerandaScreen(
                                     color = TextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
                                 )
                             }
                         }
@@ -202,7 +201,7 @@ fun BerandaScreen(
                 quickGenres.forEach { genre ->
                     Surface(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 48.dp)
                             .semantics(mergeDescendants = true) { role = Role.Button }
                             .clickable { onGenreClick(genre) },
                         color = CardDark,
@@ -213,7 +212,7 @@ fun BerandaScreen(
                             color = TextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
