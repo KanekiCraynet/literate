@@ -79,7 +79,7 @@ internal fun AppDrawerContent(
                 }
                 Text(
                     text = "v${BuildConfig.VERSION_NAME}",
-                    color = TextMuted,
+                    color = TextSecondary,
                     fontSize = 11.sp
                 )
             }
@@ -151,7 +151,7 @@ internal fun AppDrawerContent(
                         if (!isGuestMode) {
                             Text(
                                 text = "UID: ${NovelRepository.userProfile.uid}",
-                                color = TextMuted,
+                                color = TextSecondary,
                                 fontSize = 12.sp
                             )
                         }
@@ -163,7 +163,7 @@ internal fun AppDrawerContent(
 
             Text(
                 text = "PENGATURAN AKUN",
-                color = TextMuted,
+                color = TextSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.8.sp,
