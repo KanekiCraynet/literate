@@ -373,9 +373,13 @@ internal fun sourceVolumeChapter(
         ).find(slug)?.groupValues?.get(1)?.toIntOrNull()
         ?: Regex("""^\s*(\d+)\b""").find(title)
             ?.groupValues?.get(1)?.toIntOrNull()
-        ?: Regex("""\b(\d+)\s*$""")
-            .find(title.replace("🔐", "").replace("🔒", "").trim())
-            ?.groupValues?.get(1)?.toIntOrNull()
+        // Trailing number ("TRPM 407") only without a volume:
+        // "Prolog Volume 1" is a special, not chapter 1.
+        ?: if (volume == null) {
+            Regex("""\b(\d+)\s*$""")
+                .find(title.replace("🔐", "").replace("🔒", "").trim())
+                ?.groupValues?.get(1)?.toIntOrNull()
+        } else null
     return volume to chapter
 }
 
