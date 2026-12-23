@@ -948,6 +948,29 @@ object DownloadManager {
         }
     }
 
+    data class RecoveryMeta(
+        val identity: String?,
+        val hashValid: Boolean,
+        val fingerprint: String?
+    )
+
+    /** Identity, hash validity and fingerprint for every slot,
+     * read under one lock as a consistent snapshot. */
+    fun recoverySnapshot(
+        novelId: String,
+        chapters: Set<Int>
+    ): Map<Int, RecoveryMeta> = synchronized(novelDownloadLock) {
+        chapters.associateWith { number ->
+            RecoveryMeta(
+                identity = downloadedChapterIdentity(novelId, number),
+                hashValid = downloadedChapterHashValid(novelId, number),
+                fingerprint = downloadedChapterFingerprint(
+                    novelId, number
+                )
+            )
+        }
+    }
+
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
         activeDownloads[novelWorkKey(novelId, chapterNumber)] == true
 

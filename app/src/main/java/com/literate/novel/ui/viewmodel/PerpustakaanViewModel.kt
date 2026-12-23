@@ -198,6 +198,8 @@ class PerpustakaanViewModel(
             NovelRepository.novels,
             NovelRepository.remoteNovels,
             NovelRepository.legacyOfflineVersion,
+            com.literate.novel.data.DownloadManager
+                .downloadedNovelChapters.toMap(),
             ComicRepository.comicBookshelves,
             SupabaseSync.collectionOrderVersion,
             // Logout/login/unlock must reload even when no

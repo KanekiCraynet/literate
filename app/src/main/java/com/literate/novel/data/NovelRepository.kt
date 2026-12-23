@@ -636,25 +636,23 @@ object NovelRepository {
             }
             .mapNotNull { (id, chapters) ->
                 val base = knownNovels.getValue(id)
+                val snapshot = DownloadManager
+                    .recoverySnapshot(id, chapters)
                 // Copies the catalog row at that number cannot
                 // serve: unidentified legacy, or identity-bound
                 // but displaced to another visible number.
                 val displaced = chapters.filter { number ->
-                    val identity = DownloadManager
-                        .downloadedChapterIdentity(id, number)
-                    identity == null || base.chaptersList
+                    val meta = snapshot[number]
+                    meta?.identity == null || base.chaptersList
                         .firstOrNull { it.number == number }
-                        ?.externalUrl != identity ||
-                        !DownloadManager.downloadedChapterHashValid(
-                            id, number
-                        )
+                        ?.externalUrl != meta.identity ||
+                        meta.hashValid != true
                 }.toSet()
                 val syntheticId = "legacy_offline__$id"
                 // Removal is per dismissed copy, not per novel:
                 // a later displaced download must reappear.
                 val visibleDisplaced = displaced.filter { number ->
-                    val fingerprint = DownloadManager
-                        .downloadedChapterFingerprint(id, number)
+                    val fingerprint = snapshot[number]?.fingerprint
                     "$syntheticId#$number#${fingerprint ?: "legacy"}" !in
                         removedLegacyOffline
                 }.toSet()
@@ -670,8 +668,8 @@ object NovelRepository {
                             ChapterItem(
                                 number = number,
                                 title = "Chapter $number",
-                                offlineFingerprint = DownloadManager
-                                    .downloadedChapterFingerprint(id, number)
+                                offlineFingerprint =
+                                    snapshot[number]?.fingerprint
                             )
                         },
                         readingProgress = savedProgress[syntheticId],
