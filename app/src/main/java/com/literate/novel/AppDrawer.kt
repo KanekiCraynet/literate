@@ -240,7 +240,7 @@ internal fun AppDrawerContent(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Cover & katalog tersimpan otomatis di memori HP agar loading instan.",
-                        color = TextMuted,
+                        color = TextSecondary,
                         fontSize = 10.sp,
                         lineHeight = 14.sp
                     )
@@ -294,13 +294,13 @@ private fun SidebarNavItem(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (isSelected) MintPrimary else TextSecondary,
+                tint = if (isSelected) TextPrimary else TextSecondary,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = label,
-                color = if (isSelected) MintPrimary else TextPrimary,
+                color = TextPrimary,
                 fontSize = 13.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
             )
