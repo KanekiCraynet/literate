@@ -50,8 +50,13 @@ internal object ChapterNumberMigration {
                 (index + 1) to chapter.number
             }.toMap()
         }
+        // Duplicate-offset keys (100335) sort by their source
+        // number so old positional slots keep their order.
         val merged = (detail.chaptersList + detail.lockedChapters)
-            .sortedBy { it.number }
+            .sortedBy {
+                if (it.number >= 100000) it.number - 100000
+                else it.number
+            }
         val out = HashMap<Int, Int>()
         var lastReadable: Int? = null
         for ((index, chapter) in merged.withIndex()) {

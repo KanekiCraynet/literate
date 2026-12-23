@@ -1289,7 +1289,26 @@ object DownloadManager {
             ) continue
             val tmpBody = stagedBody
             val tmpSide = File(dir, "ch_mig_$old.url")
-            if (tmpBody.exists()) continue
+            if (tmpBody.exists()) {
+                // Both slots exist (re-download after staging):
+                // identical copies drop the staged duplicate,
+                // differing copies migrate the staged one and
+                // keep the old slot file untouched.
+                val same = runCatching {
+                    LiterateCache.sha256Hex(
+                        body.readText(Charsets.UTF_8)
+                    ) == LiterateCache.sha256Hex(
+                        tmpBody.readText(Charsets.UTF_8)
+                    )
+                }.getOrDefault(false)
+                if (same) {
+                    tmpBody.delete()
+                    tmpSide.delete()
+                } else {
+                    staged.add(old to new)
+                    continue
+                }
+            }
             if (body.renameTo(tmpBody)) {
                 File(dir, "ch_$old.url").renameTo(tmpSide)
                 staged.add(old to new)
