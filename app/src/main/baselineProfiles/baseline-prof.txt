@@ -1,0 +1,16 @@
+# Hand-authored seed profile for the startup path. NOT generated
+# on a device: no Macrobenchmark/BaselineProfileRule run produced
+# this. It lists only app classes verified in this repo so ART
+# AOT-compiles the entry path at install (via ProfileInstaller);
+# replace with a generated profile when a device run is available.
+HSPLcom/literate/novel/LiterateApplication;->attachBaseContext(Landroid/content/Context;)V
+HSPLcom/literate/novel/LiterateApplication;->onCreate()V
+HSPLcom/literate/novel/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/literate/novel/MainActivity;->onResume()V
+Lcom/literate/novel/LiterateApplication;
+Lcom/literate/novel/MainActivity;
+Lcom/literate/novel/data/NovelRepository;
+Lcom/literate/novel/data/GuestStorage;
+Lcom/literate/novel/data/ComicRepository;
+Lcom/literate/novel/ui/theme/ThemeKt;
+Lcom/literate/novel/ui/theme/ColorKt;

@@ -341,6 +341,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.profileinstaller)
     ksp(libs.androidx.room.compiler)
 
     val composeBom = platform(libs.androidx.compose.bom)
@@ -362,6 +363,12 @@ dependencies {
     testImplementation(libs.androidx.test.core.ktx)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.androidx.work.testing)
+    // Compose UI tests run on the JVM under Robolectric (no
+    // emulator in CI/InstaBox); ui-test-manifest supplies the
+    // ComponentActivity the compose test rule launches.
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 // Coverage gate (ratchet): floor over unit-tested logic, set below the

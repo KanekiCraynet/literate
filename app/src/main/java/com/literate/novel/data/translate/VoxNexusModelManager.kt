@@ -74,12 +74,19 @@ object VoxNexusModelManager {
 
     fun init(context: Context) {
         if (modelFile != null) return
-        val dir = File(context.applicationContext.filesDir, "models").apply { mkdirs() }
+        val dir = File(context.applicationContext.filesDir, "models")
         modelFile = File(dir, MODEL_FILE_NAME)
         partialFile = File(dir, "$MODEL_FILE_NAME.part")
         markerFile = File(dir, "$MODEL_FILE_NAME.verified")
-        importTempFile()?.delete() // stale import temp from a killed process
-        refresh()
+        // Startup: directory creation, stale-temp deletion and the
+        // installed-state probe (file stats + marker read) are
+        // disk work the first frame does not need; state lands in
+        // the StateFlow when the probe finishes.
+        scope.launch {
+            dir.mkdirs()
+            importTempFile()?.delete() // stale import temp from a killed process
+            refresh()
+        }
     }
 
     fun installedModel(): File? = modelFile?.takeIf {

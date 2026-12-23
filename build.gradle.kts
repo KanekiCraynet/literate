@@ -34,6 +34,7 @@ buildscript {
             "com.google.guava:guava:33.7.2-jre",
             "com.google.protobuf:protobuf-java:3.25.5",
             "com.google.protobuf:protobuf-java-util:3.25.5",
+            "com.google.protobuf:protobuf-kotlin:3.25.5",
             "commons-io:commons-io:2.14.0",
             "org.apache.commons:commons-compress:1.26.0",
             // Commons Compress 1.26.0 newly depends on Commons Lang3
@@ -46,10 +47,13 @@ buildscript {
     }
 }
 
+// Plugin versions live only in gradle/libs.versions.toml; the
+// root build used to hardcode copies that could drift from the
+// catalog the modules resolve against.
 plugins {
-    id("com.android.application") version "8.13.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.4.21" apply false
-    id("org.jetbrains.kotlin.jvm") version "2.4.21" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
-    id("com.google.devtools.ksp") version "2.3.10" apply false
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.ksp) apply false
 }

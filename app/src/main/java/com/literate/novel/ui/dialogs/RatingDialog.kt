@@ -10,6 +10,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,6 +90,11 @@ fun RatingDialog(
                                 tint = if (filled) GoldStar else Color(0xFF3F3F4E),
                                 modifier = Modifier
                                     .size(34.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        selected = selectedRating == i.toFloat()
+                                    }
                                     .clickable { selectedRating = i.toFloat() }
                             )
                         }

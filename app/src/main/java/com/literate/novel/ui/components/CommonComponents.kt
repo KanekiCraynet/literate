@@ -20,7 +20,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -774,10 +777,7 @@ fun LiterateTopBar(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(
-            onClick = onMenuClick,
-            modifier = Modifier.size(36.dp)
-        ) {
+        IconButton(onClick = onMenuClick) {
             Icon(
                 imageVector = Icons.Default.Menu,
                 contentDescription = "Menu",
@@ -804,10 +804,7 @@ fun LiterateTopBar(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        IconButton(
-            onClick = onSearchClick,
-            modifier = Modifier.size(36.dp)
-        ) {
+        IconButton(onClick = onSearchClick) {
             Icon(
                 imageVector = Icons.Default.Search,
                 contentDescription = "Search",
@@ -826,6 +823,11 @@ fun LiterateTopBar(
             Surface(
                 modifier = Modifier
                     .size(34.dp)
+                    .minimumInteractiveComponentSize()
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = "Profil"
+                    }
                     .clickable(onClick = onProfileClick),
                 color = Color(userAvatarColor),
                 shape = CircleShape
@@ -864,7 +866,10 @@ fun LiterateTopBar(
             Spacer(modifier = Modifier.width(4.dp))
 
             Surface(
-                modifier = Modifier.clickable(onClick = onSignUpClick),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { role = Role.Button }
+                    .clickable(onClick = onSignUpClick),
                 color = MintPrimary,
                 shape = RoundedCornerShape(6.dp)
             ) {
@@ -973,6 +978,11 @@ private fun BottomNavItem(
     val isSelected = selectionFraction >= 0.5f
     Column(
         modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                selected = isSelected
+            }
             .clickable(onClick = onClick)
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1019,7 +1029,10 @@ fun SectionHeader(
                 color = MintSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(onClick = onTrailingClick)
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .semantics(mergeDescendants = true) { role = Role.Button }
+                    .clickable(onClick = onTrailingClick)
             )
         }
     }

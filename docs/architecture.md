@@ -42,28 +42,30 @@ and OAuth `state` are completed after sign-in (see
 
 | File | Role |
 | --- | --- |
-| `NovelRepository.kt` (~2,150 lines) | Novel catalogue, bookshelf logic, reading progress, genre normalisation. The largest file in the repo. |
+| `NovelRepository.kt` (~1,000 lines) | Novel catalogue, bookshelf logic, reading progress, genre normalisation. The largest file in the repo. |
 | `ComicRepository.kt` | Comic catalogue, chapters, progress, cloud sync |
-| `SupabaseSync.kt` (~1,750 lines) | Supabase Auth (email/password, OTP, Google Sign-In), REST and Storage synchronisation by short-interval polling |
+| `SupabaseSync.kt` (~1,600 lines) | Supabase Auth (email/password, OTP, Google Sign-In), REST and Storage synchronisation by short-interval polling |
 | `CryptoVault.kt` | Android Keystore AES-256-GCM + PBKDF2 encryption vault for tokens |
-| `GuestStorage.kt` | Encrypted SharedPreferences persistence for guest mode |
+| `GuestStorage.kt` | SharedPreferences persistence for guest mode (secrets via `CryptoVault`), Room dual-write for shelves/progress |
 | `LiterateCache.kt` | Adaptive RAM + disk cache |
 | `DownloadManager.kt` | Offline novel/comic chapter storage |
 | `AppUpdater.kt` | Checks GitHub Releases over HTTPS with a host allowlist, follows at most 6 redirects, verifies the APK signature before install |
 | `AutoTranslator.kt` | On-device ML Kit translation with a cloud fallback |
 | `NovelModel.kt` | Domain models |
-| `LocalNovelChapters.kt` | Local chapter storage helpers |
 | `SearchAliasHelper.kt` | Search alias/normalisation helpers |
 | `ProfileMusicPlayer.kt` | Profile background music playback |
 | `*Api.kt` | Source clients — see below |
 
 ### Catalogue sources — `data/*Api.kt`
 
-Novel sources: `SakuraNovelApi`, `NovelFireApi`, `SyosetsuApi`,
-`AkashicRecordsApi`, `ZeroKaitoApi`, `UminekoApi`, `ScribdApi`,
-`FlipHtml5Api`. Comic sources: `KeiyoushiComicApi`, `KomikIndoApi`, `BacaKomikApi`,
+Novel sources: `SyosetsuApi`, `KakuyomuApi`, `IndoWebNovelApi`,
+`RanahNovelApi`, `KaoriTranslationApi`, `RueNovelApi`,
+`EnglishNovelProviders` (NovelVibes, LightNovelsAI,
+LightNovelsTranslations), `ScribdApi`, `FlipHtml5Api`. Comic
+sources: `KeiyoushiComicApi`, `KomikIndoApi`, `BacaKomikApi`,
 `MangaDexApi`, `MangaPillApi`, `WebtoonsIdApi`, `WeebCentralApi`,
-`WurmzApi`, `ShinigamiApi`, `MangaSusukuApi`, `NHentaiApi`. Media/lyrics: `YouTubeMusicApi`,
+`WurmzApi`, `ShinigamiApi`, `MangaSusukuApi`, `KiryuuApi`,
+`IkiruApi`, `NHentaiApi`. Media/lyrics: `MusicCatalogApi`,
 `LyricsApi`. Each client scrapes its source over HTTPS and returns
 catalogue/chapter data to the repositories. There is no shared
 allowlist for the URLs these clients fetch — see `SECURITY.md`.
@@ -180,12 +182,13 @@ copy its shape, not the singleton access in unmigrated screens.
 
 Migration order (strangler, one screen per PR, no visible behaviour
 change): Notifikasi (done, pilot) → Privasi (done) → Perpustakaan (done) → Detail (done) →
-Reader (done). Komik catalog followed (done; the comic detail
-composable in the same file still reads singletons directly and
-migrates separately). The remaining screens still read singletons
-directly and migrate only when touched, following the same pattern. The singleton behind a
-migrated screen is replaced only after the screen no longer
-reads it directly.
+Reader (done) → Komik catalog (done) → ComicReader, Profil and
+EditProfil (done). The remaining screens (Beranda, Jelajah,
+GlobalSearch, InformasiAkun, Bantuan and the comic detail
+composable in `KomikScreen.kt`) still read singletons directly
+and migrate only when touched, following the same pattern. The
+singleton behind a migrated screen is replaced only after the
+screen no longer reads it directly.
 
 ## Data flow
 
@@ -232,11 +235,15 @@ flowchart TD
 ## Build configuration
 
 - `build.gradle.kts` (root) and `app/build.gradle.kts` — Gradle Kotlin
-  DSL. No version catalog (`gradle/libs.versions.toml` does not exist);
-  versions are declared inline in `app/build.gradle.kts`.
+  DSL. All dependency and plugin versions live in the version
+  catalog (`gradle/libs.versions.toml`); the root build applies
+  plugins by catalog alias so no version is declared twice.
+  Buildscript CVE forces are duplicated in the root and app
+  builds on purpose (separate classpaths) and must stay in sync.
 - AGP 8.13.2, Gradle 9.5.0, Kotlin 2.4.21, bytecode target 17
-  (`sourceCompatibility`/`jvmTarget` 17) on JDK 21, `compileSdk`/
-  `targetSdk` 36, `minSdk` 24, `applicationId` `com.literate.novel`.
+  (`sourceCompatibility`/`jvmTarget` 17) on JDK 21, `compileSdk`
+  37 (required by OkHttp 5.5.1 AAR metadata), `targetSdk` 36,
+  `minSdk` 24, `applicationId` `com.literate.novel`.
   The bytecode target is 17, not 21: Kotlin 2.4 compiles
   type-checking `when` to a `SwitchBootstraps.typeSwitch`
   invokedynamic at JVM target 21+ (KT-78079), which D8 cannot desugar
@@ -245,6 +252,26 @@ flowchart TD
   and are signed with `literate-release.jks` (see `docs/ci-cd.md`).
 - `gradle.properties`: `android.useAndroidX=true`,
   `android.nonTransitiveRClass=true`, `kotlin.code.style=official`.
+
+## Startup
+
+Synchronous main-thread work before the first frame is kept to
+what the first frame renders from: `GuestStorage.init` +
+`NovelRepository.initGuestData` (preference snapshot: theme,
+profile, shelves) and context-only inits (`LiterateCache`,
+`DownloadManager`, `AgeGate`, `ResilientHttp`) that queue their
+disk work on background scopes. Notification alarm re-arming and
+the realtime sync loop start after the first frame is posted
+(`window.decorView.post` in `MainActivity`); the VoxNexus model
+probe (file stats + marker read) runs on its IO scope.
+
+`androidx.profileinstaller` ships with a hand-authored seed
+baseline profile (`app/src/main/baselineProfiles/baseline-prof.txt`
++ `startup-prof.txt`, entry-path classes only). It is **not**
+device-generated: no Macrobenchmark run produced it, so it
+covers only the classes listed. Replace it with a generated
+profile when a device run is available; until then do not claim
+measured startup improvement from it.
 
 ## Incremental rewrite
 
@@ -279,14 +306,19 @@ WorkManager sync, then navigation and OkHttp/Coil.
 
 - **Singleton state, migrating.** The migration sequence
   (Notifikasi, Privasi, Perpustakaan, Detail, Reader, Komik
-  catalog) is done, but the remaining screens still read singleton
-  objects directly; only migrated screens (see "UI state pattern")
-  have ViewModels. Do not copy singleton access into new code.
-- **Thin tests.** Unit tests cover the updater policy/asset selection
-  and migrated ViewModels only; repositories and sync are untested.
-- **God objects.** `NovelRepository` (~2,150 lines) and `SupabaseSync`
-  (~1,750 lines) are the two largest files; split them before adding
-  more responsibilities to either.
+  catalog, ComicReader, Profil, EditProfil) is done, but the
+  remaining screens still read singleton objects directly; only
+  migrated screens (see "UI state pattern") have ViewModels. Do
+  not copy singleton access into new code.
+- **Tests.** 500+ JVM unit tests (JUnit + Robolectric) cover the
+  data layer, migrated ViewModels and critical Compose UI
+  (bottom bar, section actions, theme); there are no
+  instrumented (`androidTest`) tests, so on-device behaviour
+  (real rendering, baseline-profile generation) is unverified
+  by CI.
+- **God objects.** `SupabaseSync` (~1,600 lines) and
+  `NovelRepository` (~1,000 lines) are the two largest files;
+  split them before adding more responsibilities to either.
 - **No Gradle lockfile.** Resolved dependency versions are not pinned;
   the dependency graph is submitted to GitHub on every push to `main`
   (see `docs/ci-cd.md`) so Dependabot still sees the real graph.

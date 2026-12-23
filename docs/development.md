@@ -7,7 +7,7 @@ How to build, test and lint LITERATE locally. CI runs the same commands
 
 - **JDK 21** (Temurin). CI uses Temurin 21 — use the same major
   locally so behaviour matches.
-- **Android SDK** with API level 36. Set `ANDROID_HOME` (or
+- **Android SDK** with API level 37 (`compileSdk` 37, `targetSdk` 36). Set `ANDROID_HOME` (or
   `ANDROID_SDK_ROOT`), or let Android Studio manage it.
 - **Android Studio** (Ladybug or newer) is the easiest way to work on
   the app; the command line below works without it.
@@ -60,11 +60,12 @@ has been rotated by the owner and is no longer valid (confirmed
 ./gradlew :app:testDebugUnitTest
 ```
 
-The repository has 445+ unit tests under `app/src/test` (52 test
-files, JUnit + Robolectric), a JaCoCo coverage gate (LINE 19% /
-BRANCH 14% floor), and Jazzer fuzz targets for the SafeHttps parser
-(`docs/fuzzing.md`). There are no `androidTest` instrumented tests
-yet. Contributions that add tests for the code they touch are
+The repository has 500+ unit tests under `app/src/test` (60 test
+files, JUnit + Robolectric, including Compose UI tests for the
+bottom bar, section actions and theme), a JaCoCo coverage gate
+(LINE 19% / BRANCH 14% floor), and Jazzer fuzz targets for the
+SafeHttps parser (`docs/fuzzing.md`). There are no `androidTest`
+instrumented tests yet. Contributions that add tests for the code they touch are
 particularly welcome — put them under
 `app/src/test/java/com/literate/novel/`.
 

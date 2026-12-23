@@ -93,18 +93,31 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
+        // Synchronous startup, kept minimal: the inits below only
+        // store the application context and queue their disk work
+        // on background scopes, except GuestStorage/NovelRepository,
+        // whose preference snapshot the first frame renders from
+        // (theme, profile, shelves). See docs/architecture.md,
+        // "Startup".
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
         com.literate.novel.data.AgeGate.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
         applyAppTheme(NovelRepository.appSettings.appTheme)
-        com.literate.novel.notifications.LiterateNotificationScheduler.syncSchedule(
-            applicationContext,
-            NovelRepository.notificationSettings
-        )
-        SupabaseSync.startRealtimeCollectionSync()
         handleOAuthIntent(intent)
+        // Notification alarm re-arming (channel creation, prefs,
+        // AlarmManager IPC) and the realtime sync loop do not
+        // affect the first frame; run them after it is posted
+        // instead of on the onCreate critical path.
+        window.decorView.post {
+            com.literate.novel.notifications.LiterateNotificationScheduler
+                .syncSchedule(
+                    applicationContext,
+                    NovelRepository.notificationSettings
+                )
+            SupabaseSync.startRealtimeCollectionSync()
+        }
         setContent {
             // Runtime permission must go through the Activity Result API;
             // requestPermissions() in onCreate never showed the dialog.
