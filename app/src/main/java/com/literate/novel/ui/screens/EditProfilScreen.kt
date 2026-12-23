@@ -366,7 +366,6 @@ fun EditProfilScreen(
                     },
                     isPlaceholder = !data.isGoogleLinked,
                     onClick = { viewModel.onGoogleRowClicked(onShowMessage) }
-                    }
                 )
             }
             Spacer(modifier = Modifier.height(18.dp))
