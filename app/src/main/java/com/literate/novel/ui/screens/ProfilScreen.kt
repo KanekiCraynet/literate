@@ -299,7 +299,7 @@ fun ProfilScreen(
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = displayBio,
-                            color = Color(0xFFD4D4D8),
+                            color = TextSecondary,
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             textAlign = TextAlign.Start

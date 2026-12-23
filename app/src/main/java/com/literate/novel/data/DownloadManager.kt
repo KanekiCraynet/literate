@@ -663,6 +663,15 @@ object DownloadManager {
                     // forever. Same-URL replacement keeps binding.
                     return@withContext false
                 }
+                // Drop the old provenance marker before the new
+                // body lands: a crash or marker-write failure
+                // then leaves provenance unknown (honest), never
+                // a stale label over a different body.
+                val engineFile =
+                    File(dir, "ch_${chapter.number}.engine")
+                if (engineFile.exists() && !engineFile.delete()) {
+                    return@withContext false
+                }
                 // Atomic staging+rename: a crash/full disk mid-write
                 // must not leave a truncated chapter that the scan
                 // later counts as downloaded, nor destroy the good
@@ -688,10 +697,7 @@ object DownloadManager {
                 }
                 // Provenance marker beside the body, so a later
                 // open knows whether this is a VoxNexus
-                // translation or the saved original. Unknown
-                // provenance never reaches here (refused above).
-                val engineFile =
-                    File(dir, "ch_${chapter.number}.engine")
+                // translation or the saved original.
                 val engineValue = when (loaded.provenance) {
                     ChapterProvenance.VOX -> "vox"
                     ChapterProvenance.ORIGINAL -> "original"

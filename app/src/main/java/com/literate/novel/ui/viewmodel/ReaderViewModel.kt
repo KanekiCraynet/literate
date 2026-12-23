@@ -493,7 +493,8 @@ class ReaderViewModel(
                             chapterText = text,
                             chapterParagraphs = paragraphs,
                             isLoadingContent = false,
-                            loadError = false
+                            loadError = false,
+                            translationNotice = null
                         )
                     } else {
                         it.copy(chapterParagraphs = paragraphs)
@@ -521,7 +522,10 @@ class ReaderViewModel(
                 isLoadingContent = true,
                 loadFinished = false,
                 loadError = false,
-                chapterText = null
+                chapterText = null,
+                // Previous chapter's banner must not ride over
+                // this chapter's partial text.
+                translationNotice = null
             )
         }
         loadJob = viewModelScope.launch {

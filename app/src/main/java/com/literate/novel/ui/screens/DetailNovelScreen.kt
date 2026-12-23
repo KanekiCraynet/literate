@@ -374,7 +374,7 @@ fun DetailNovelScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = notice,
-                        color = Color(0xFFA1A1AA),
+                        color = TextSecondary,
                         fontSize = 11.sp,
                         lineHeight = 15.sp
                     )
