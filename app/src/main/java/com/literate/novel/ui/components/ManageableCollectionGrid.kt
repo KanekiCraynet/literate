@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +33,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,11 +72,11 @@ fun ManageCollectionToolbar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .semantics(mergeDescendants = true) {
-                    role = Role.Checkbox
-                    selected = allSelected
-                }
-                .clickable(onClick = onToggleSelectAll)
+                .toggleable(
+                    value = allSelected,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggleSelectAll() }
+                )
         ) {
             Box(
                 modifier = Modifier
@@ -398,12 +398,16 @@ fun ManageableCollectionGrid(
                                             .align(Alignment.TopEnd)
                                             .size(48.dp)
                                             .semantics(mergeDescendants = true) {
-                                                role = Role.Checkbox
-                                                selected = isSelected
                                                 contentDescription =
                                                     "Pilih ${itemObj.title}"
                                             }
-                                            .clickable { onToggleSelect(itemKey) },
+                                            .toggleable(
+                                                value = isSelected,
+                                                role = Role.Checkbox,
+                                                onValueChange = {
+                                                    onToggleSelect(itemKey)
+                                                }
+                                            ),
                                         contentAlignment = Alignment.TopEnd
                                     ) {
                                         Box(

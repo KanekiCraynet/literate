@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -500,7 +501,14 @@ fun ProfileMusicTrimmerSheet(
                 Surface(
                     modifier = Modifier
                         .size(48.dp)
-                        .semantics(mergeDescendants = true) { role = Role.Button }
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            stateDescription = when {
+                                isLoading -> "Memuat"
+                                isPlaying -> "Sedang diputar"
+                                else -> "Jeda"
+                            }
+                        }
                         .clickable {
                             ProfileMusicPlayer.togglePlay30s(track, startSeconds, onShowMessage)
                         },

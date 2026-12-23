@@ -124,6 +124,7 @@ class JelajahViewModel(
     val uiState: StateFlow<JelajahUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
+    private var loadGeneration = 0
     private var lastInitialGenre: String? = null
 
     init {
@@ -213,6 +214,7 @@ class JelajahViewModel(
     // Cancelling the previous job matches effect relaunch.
     private fun scheduleLoad() {
         loadJob?.cancel()
+        val generation = ++loadGeneration
         _uiState.update { it.copy(visibleLimit = CatalogWindow.PAGE_SIZE) }
         val state = _uiState.value
         val q = state.searchQuery.trim()
@@ -227,7 +229,11 @@ class JelajahViewModel(
             try {
                 loadRemoteNovels(q, state.selectedGenre, state.selectedStatus, true)
             } finally {
-                _uiState.update { it.copy(isActionLoading = false) }
+                // A cancelled load unwinding late must not clear
+                // its successor's loading flag.
+                if (generation == loadGeneration) {
+                    _uiState.update { it.copy(isActionLoading = false) }
+                }
             }
         }
     }

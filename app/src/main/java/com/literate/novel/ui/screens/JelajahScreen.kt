@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,7 +130,7 @@ fun JelajahScreen(
                     statusOptions.forEach { st ->
                         val selected = selectedStatus == st
                         Surface(
-                            modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                             color = if (selected) MintPrimary else CardDark,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -145,7 +146,7 @@ fun JelajahScreen(
 
                     val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
                     Surface(
-                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = showFilters }.clickable { viewModel.onFiltersToggle() },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; stateDescription = if (showFilters) "Terbuka" else "Tertutup" }.clickable { viewModel.onFiltersToggle() },
                         color = if (hasActiveFilter || showFilters) MintSecondary.copy(alpha = 0.2f) else CardDark,
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -220,7 +221,7 @@ fun JelajahScreen(
                                 statusOptions.forEach { st ->
                                     val selected = selectedStatus == st
                                     Surface(
-                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -252,7 +253,7 @@ fun JelajahScreen(
                                 genreOptions.forEach { g ->
                                     val selected = selectedGenre == g
                                     Surface(
-                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -345,6 +346,7 @@ fun JelajahScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp)
+                            .heightIn(min = 48.dp)
                             .semantics(mergeDescendants = true) { role = Role.Button }
                             .clickable { viewModel.onLoadMoreClick() },
                         color = CardDark,

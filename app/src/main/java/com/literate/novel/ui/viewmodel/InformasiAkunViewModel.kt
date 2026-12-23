@@ -73,6 +73,8 @@ class InformasiAkunViewModel(
     )
     val uiState: StateFlow<InformasiAkunUiState> = _uiState.asStateFlow()
 
+    private var cacheGeneration = 0
+
     init {
         viewModelScope.launch {
             appSettingsChanges.collect { settings ->
@@ -96,9 +98,14 @@ class InformasiAkunViewModel(
                 cacheSizeText = "Menghitung..."
             )
         }
+        val generation = ++cacheGeneration
         viewModelScope.launch {
             val size = formattedCacheSize()
-            _uiState.update { it.copy(cacheSizeText = size) }
+            // A clear (or newer refresh) that landed meanwhile
+            // wins over this pre-clear measurement.
+            if (generation == cacheGeneration) {
+                _uiState.update { it.copy(cacheSizeText = size) }
+            }
         }
     }
 
@@ -159,6 +166,7 @@ class InformasiAkunViewModel(
     }
 
     fun onClearCacheClick(onCleared: () -> Unit) {
+        cacheGeneration++
         viewModelScope.launch {
             clearCache()
             _uiState.update { it.copy(cacheSizeText = "0 B") }

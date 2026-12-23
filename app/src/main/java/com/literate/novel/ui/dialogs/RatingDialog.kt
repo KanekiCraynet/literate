@@ -255,7 +255,8 @@ private fun AspectRatingRow(
                 val filled = rating >= step
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .weight(1f)
+                        .height(48.dp)
                         .semantics(mergeDescendants = true) {
                             role = Role.RadioButton
                             selected = rating == step.toFloat()
