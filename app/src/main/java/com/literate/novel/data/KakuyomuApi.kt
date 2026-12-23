@@ -4,10 +4,13 @@ import org.json.JSONObject
 
 /**
  * Kakuyomu (kakuyomu.jp), Japanese Next.js SSR verified live
- * 22 Dec 2026. Catalog/search/detail parse the Apollo state in
- * __NEXT_DATA__ (CSS classes are hashed); episodes are legacy HTML
- * with div.widget-episodeBody. Work ids exceed Long range, so ids
- * stay strings end to end.
+ * 22-23 Dec 2026. Search/detail parse the Apollo state in
+ * __NEXT_DATA__ (CSS classes are hashed); the genre recent_works
+ * page is legacy SSR without __NEXT_DATA__ (catalog always empty,
+ * audit 23 Dec 2026), so the catalog rides the empty-query search
+ * page, which carries the same Apollo works. Episodes are legacy
+ * HTML with div.widget-episodeBody plus extra attributes. Work
+ * ids exceed Long range, so ids stay strings end to end.
  */
 internal object KakuyomuApi : NovelProvider {
     override val prefix = "kk_"
@@ -17,13 +20,15 @@ internal object KakuyomuApi : NovelProvider {
     private const val BASE = "https://kakuyomu.jp"
     private const val LANG = "Japanese (Kakuyomu, Auto-ID)"
 
+    // Live markup carries extra attributes after the class
+    // (js-episode-body, data-viewer-*): allow anything around it.
+    private val EPISODE_BODY = Regex(
+        """<div[^>]*class="[^"]*widget-episodeBody[^"]*"[^>]*>"""
+    )
+
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
-        val url = if (query.isBlank()) {
-            "$BASE/genres/fantasy/recent_works?page=$p"
-        } else {
-            "$BASE/search?q=${encodeQuery(query)}&page=$p"
-        }
+        val url = "$BASE/search?q=${encodeQuery(query)}&page=$p"
         val html = providerGet(
             "kk_cat_${p}_${query.hashCode()}", url, hosts,
             htmlValidator("__NEXT_DATA__")
@@ -44,10 +49,15 @@ internal object KakuyomuApi : NovelProvider {
     override suspend fun fetchContent(url: String): String? {
         // robots.txt disallows the /read suffix; plain episode URL only.
         if (url.endsWith("/read")) return null
+        // Validator matches the parser anchor exactly: a page
+        // whose episode body the regex cannot scope must not
+        // enter the cache as a valid-but-unparseable chapter.
         val html = providerGet(
-            "kk_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            htmlValidator("widget-episodeBody")
-        ) ?: return null
+            "kk_content_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { raw ->
+            ProviderPayload.isHtml(raw) &&
+                EPISODE_BODY.containsMatchIn(raw)
+        } ?: return null
         return parseContent(html)
     }
 
@@ -94,7 +104,8 @@ internal object KakuyomuApi : NovelProvider {
             language = LANG,
             synopsis = work.optString("introduction").trim()
                 .ifBlank { work.optString("catchphrase").trim() },
-            chaptersList = chaptersList
+            chaptersList = chaptersList,
+            isAdult = work.optBoolean("isSexual", false)
         )
     }
 
@@ -130,11 +141,8 @@ internal object KakuyomuApi : NovelProvider {
     }
 
     internal fun parseContent(html: String): String? {
-        val body = scopedHtml(
-            html,
-            Regex("""<div class="widget-episodeBody[^"]*">"""),
-            "</div>"
-        ) ?: return null
+        val body = scopedHtml(html, EPISODE_BODY, "</div>")
+            ?: return null
         val paragraphs = Regex("""<p[^>]*>([\s\S]*?)</p>""", RegexOption.IGNORE_CASE)
             .findAll(body)
             .map { htmlText(it.groupValues[1]) }

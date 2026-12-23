@@ -77,6 +77,22 @@ class ProviderPayloadTest {
         assertFalse(ProviderPayload.isHtml("""{"data":[]}"""))
         assertFalse(ProviderPayload.isHtml("<html>pendek</html>"))
         assertFalse(ProviderPayload.isHtml(""))
+        // Benign Cloudflare JSD/precursor script on a genuine
+        // page (IndoWebNovel/RanahNovel/LightNovelsAI live
+        // 23 Dec 2026) must not reject the page; a real
+        // challenge-platform path still does.
+        val genuine = "<!DOCTYPE html><html><head><title>Chapter 1</title>" +
+            "<script>var u='/cdn-cgi/challenge-platform/scripts/jsd/" +
+            "main.js?ray=abc';</script></head><body>" +
+            "<div class=\"entry-content\">" + "isi ".repeat(80) +
+            "</div></body></html>"
+        assertTrue(ProviderPayload.isHtml(genuine, "entry-content"))
+        val precursor = genuine.replace("scripts/jsd/", "scripts/precursor/")
+        assertTrue(ProviderPayload.isHtml(precursor, "entry-content"))
+        val realChallenge = genuine.replace(
+            "scripts/jsd/main.js?ray=abc", "h/b/orchestrate/chl_page/v1"
+        )
+        assertFalse(ProviderPayload.isHtml(realChallenge, "entry-content"))
     }
 
     @Test

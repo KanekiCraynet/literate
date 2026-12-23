@@ -28,9 +28,19 @@ internal object ProviderPayload {
     // appear in chapter dialogue, so they match anywhere.
     private val ERROR_STRUCTURE_MARKERS = listOf(
         "cf-challenge",
-        "challenge-platform",
         "__cf_chl",
         "ddos-guard"
+    )
+
+    // Cloudflare injects its JSD/precursor bot-management script
+    // (/cdn-cgi/challenge-platform/scripts/jsd|precursor/main.js)
+    // into genuine pages for datacenter-ish IPs (verified live
+    // 23 Dec 2026 on IndoWebNovel, RanahNovel, LightNovelsAI from
+    // InstaBox). That script alone is not an interstitial; a real
+    // challenge page references challenge-platform paths outside
+    // scripts/jsd and scripts/precursor.
+    private val BENIGN_CHALLENGE_SCRIPT = Regex(
+        """/cdn-cgi/challenge-platform/scripts/(jsd|precursor)/[^"'\s]*"""
     )
 
     // Prose phrases match only in the document head/title: a valid
@@ -61,6 +71,10 @@ internal object ProviderPayload {
     fun isErrorPage(raw: String): Boolean {
         val lower = raw.lowercase()
         if (ERROR_STRUCTURE_MARKERS.any { lower.contains(it) }) return true
+        if (lower.contains("challenge-platform") &&
+            BENIGN_CHALLENGE_SCRIPT.replace(lower, "")
+                .contains("challenge-platform")
+        ) return true
         val headEnd = lower.indexOf("</head>")
         val head = if (headEnd >= 0) lower.substring(0, headEnd)
             else lower.take(8192)

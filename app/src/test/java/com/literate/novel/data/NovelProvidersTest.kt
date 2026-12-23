@@ -388,4 +388,176 @@ class NovelProvidersTest {
         assertEquals(1, catalog.size)
         assertEquals("lnt_green_witch", catalog[0].id)
     }
+
+    // --- 23 Dec 2026 audit regressions (live-verified fixtures) ---
+
+    @Test
+    fun `kakuyomu chapter with extra attributes and sexual flag`() {
+        val content = KakuyomuApi.parseContent(
+            """<div class="widget-episodeBody js-episode-body" """ +
+                """data-viewer-history-path="/works/1/episodes/2/history">""" +
+                """<p>本文の段落です。十分な長さがあります。物語はここから""" +
+                """始まります。主人公は静かに目を開けました。</p></div>"""
+        )
+        assertTrue(content!!.contains("本文"))
+        val html = """<script id="__NEXT_DATA__" type="application/json">""" +
+            """{"props":{"pageProps":{"__APOLLO_STATE__":{""" +
+            """"Work:123":{"id":"123","title":"Judul","isSexual":true,""" +
+            """"publicEpisodeCount":1}}}}}""" + "</script>"
+        assertTrue(KakuyomuApi.parseWorks(html)[0].isAdult)
+    }
+
+    @Test
+    fun `kaori single quote body and landing entry`() {
+        val content = KaoriTranslationApi.parseContent(
+            """<div class='post-body entry-content tx-85' data-id='1'>""" +
+                """<p>Isi terjemahan Kaori yang cukup panjang untuk dibaca.</p></div>"""
+        )
+        assertTrue(content!!.contains("Kaori"))
+        assertTrue(
+            KaoriTranslationApi.isLandingEntry(
+                "Mushoku Tensei: Redundancy [LN] Bahasa Indonesia",
+                "Mushoku Tensei: Redudancy"
+            )
+        )
+        assertFalse(
+            KaoriTranslationApi.isLandingEntry(
+                "Mushoku Tensei: Redundancy Jilid 1 Bab 1",
+                "Mushoku Tensei: Redudancy"
+            )
+        )
+        assertFalse(
+            KaoriTranslationApi.isLandingEntry(
+                "Mushoku Tensei: Redundancy Jilid 1 Ilustrasi",
+                "Mushoku Tensei: Redudancy"
+            )
+        )
+    }
+
+    @Test
+    fun `indowebnovel typo slugs kept and adult card gated`() {
+        val detail = IndoWebNovelApi.parseDetail(
+            "shadow-slave",
+            """
+            <div class="series-titlex"><h2>Shadow Slave</h2></div>
+            <ul class="series-chapterlists">
+              <li><a href="https://indowebnovel.id/shadow-slave-chapter-277-x/">
+                <span>Shadow Slave Chapter 277</span></a></li>
+              <li><a href="https://indowebnovel.id/shadow-slave-chatper-276-y/">
+                <span>Shadow Slave Chatper 276</span></a></li>
+            </ul>
+            """.trimIndent()
+        )
+        assertEquals(2, detail!!.chaptersList.size)
+        assertTrue(
+            detail.chaptersList[0].externalUrl!!.contains("chatper-276")
+        )
+        val catalog = IndoWebNovelApi.parseCatalog(
+            """<a href="https://indowebnovel.id/series/adult-x/" """ +
+                """title="Adult X"><div><img src="https://i.example/c.jpg">""" +
+                """<span>adult 18+</span></div></a>"""
+        )
+        assertTrue(catalog[0].isAdult)
+    }
+
+    @Test
+    fun `ranahnovel status badge belongs to own card`() {
+        // Previous card Completed badge ~2,600 chars before this
+        // heading; own badge Ongoing 173 chars before.
+        val filler = "x".repeat(2400)
+        val catalog = RanahNovelApi.parseCatalog(
+            """<span class="tag status-completed">Completed</span>""" +
+                filler +
+                """<span class="tag status-ongoing">OnGoing</span>""" +
+                " ".repeat(140) +
+                """<h2><a href="/novel/own-card">Own Card</a></h2>"""
+        )
+        assertEquals("Ongoing", catalog[0].status)
+        val detail = RanahNovelApi.parseDetail(
+            "own-card",
+            """
+            <div class="novel-title-block"><h1>Own Card</h1></div>
+            <div>Status Completed Asal Chinese Total 3 chapter</div>
+            <a href="/genre/Mature">Mature</a>
+            <a href="/genre/Lihat-genre">Lihat genre →</a>
+            <a href="#chapter-list">Daftar Chapter (3)</a>
+            """.trimIndent()
+        )
+        assertEquals("Completed", detail!!.status)
+        assertTrue(detail.isAdult)
+        assertEquals(listOf("Mature"), detail.genres)
+        val (titles, locked) = RanahNovelApi.parseChapterRange(
+            """{"chapters":[
+              {"num":1,"title":"Bab 1","published":true,"premium_locked":false},
+              {"num":2,"title":"Bab 2","published":true,"premium_locked":true},
+              {"num":3,"title":"Bab 3","published":false,"premium_locked":false}
+            ]}"""
+        )
+        assertEquals(mapOf(1 to "Bab 1"), titles)
+        assertEquals(setOf(2, 3), locked)
+    }
+
+    @Test
+    fun `ruenovel complete shelf landing and count one excluded`() {
+        val categories = RueNovelApi.parseCategories(
+            """[
+              {"id":180,"name":"Complete","slug":"complete","count":3},
+              {"id":212,"name":"Rendatsu","slug":"rendatsu","count":2},
+              {"id":213,"name":"Landing Only","slug":"landing-only","count":1}
+            ]"""
+        )
+        assertEquals(1, categories.size)
+        assertEquals(212, categories[0].optInt("id"))
+        assertTrue(
+            RueNovelApi.isLandingTitle(
+                "Rendatsu no Kyoushitsu Bahasa Indonesia Light Novel"
+            )
+        )
+        assertFalse(
+            RueNovelApi.isLandingTitle(
+                "Rendatsu no Kyoushitsu Chapter 1 Volume 1"
+            )
+        )
+    }
+
+    @Test
+    fun `novelvibes premium excerpt leaves visible list`() {
+        val posts = NovelVibesApi.parsePosts(
+            """[
+              {"slug":"a-1","title":{"rendered":"TRPM 01"},
+               "link":"https://novelvibes.com/a-1/","featured_media":0,
+               "excerpt":{"rendered":"<p>Story begins here.</p>"}},
+              {"slug":"a-699","title":{"rendered":"TRPM 699"},
+               "link":"https://novelvibes.com/a-699/","featured_media":0,
+               "excerpt":{"rendered":"<p>Premium Content Login to buy access to this content.</p>"}}
+            ]"""
+        )
+        val visible = NovelVibesApi.visiblePostsWithNumbers(posts)
+        assertEquals(1, visible.size)
+        assertEquals(1, visible[0].first)
+    }
+
+    @Test
+    fun `lnt thumbnail anchor does not shadow title anchor`() {
+        val catalog = LightNovelsTranslationsApi.parseCatalog(
+            """<a href="https://lightnovelstranslations.com/novel/faceless-dropout/">""" +
+                """<img src="https://cdn.example/banner-placeholder.jpg" """ +
+                """alt="Cover unavailable"></a>""" +
+                """<a href="https://lightnovelstranslations.com/novel/faceless-dropout/">""" +
+                """Faceless Dropout</a>"""
+        )
+        assertEquals(1, catalog.size)
+        assertEquals("Faceless Dropout", catalog[0].title)
+        assertFalse(catalog[0].coverUrl.contains("placeholder"))
+    }
+
+    @Test
+    fun `age gate and known id rules`() {
+        assertTrue(AgeGate.isAdultItem("lnai_82"))
+        assertTrue(AgeGate.isAdultItem("nh_1"))
+        assertFalse(AgeGate.isAdultItem("nv_600"))
+        assertFalse(NovelProviders.isKnownNovelId("ng_my-bini"))
+        assertTrue(NovelProviders.isKnownNovelId("lnai_82"))
+        assertTrue(NovelProviders.isKnownNovelId("syo_n2710db"))
+    }
 }

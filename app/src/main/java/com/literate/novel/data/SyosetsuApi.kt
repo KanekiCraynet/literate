@@ -91,11 +91,13 @@ object SyosetsuApi {
                 val novelType = obj.optInt("noveltype", 1)
                 val status = if (novelType == 2 || endFlag == 0) "Completed" else "Ongoing"
                 val keyword = obj.optString("keyword", "")
-                val genres = keyword.split(Regex("""[\s　]+"""))
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .take(4)
-                    .ifEmpty { listOf("Light Novel", "Fantasy") }
+                val genres = (listOf("Light Novel") +
+                    keyword.split(Regex("""[\s　]+"""))
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .take(3)).distinct()
+                val releaseYear = obj.optString("general_firstup", "")
+                    .take(4).toIntOrNull() ?: 0
 
                 list.add(
                     Novel(
@@ -109,10 +111,14 @@ object SyosetsuApi {
                         genres = genres,
                         author = writer,
                         originalLanguage = "Japanese (Auto-ID)",
-                        releaseYear = 2024,
+                        releaseYear = releaseYear,
                         synopsis = story.ifBlank {
                             "Web/Light Novel Jepang dari Syosetsu ($totalCh chapter, otomatis diterjemahkan ke Bahasa Indonesia saat dibaca)."
-                        }
+                        },
+                        // isr15 is the strongest rating signal
+                        // the API exposes (R18 lives on a sister
+                        // site); gate it per title.
+                        isAdult = obj.optInt("isr15", 0) == 1
                     )
                 )
             }

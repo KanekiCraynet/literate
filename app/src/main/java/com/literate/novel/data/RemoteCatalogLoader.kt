@@ -95,19 +95,32 @@ internal class RemoteCatalogLoader(
             }
             if (myRequestId != activeRequestId) return
             val providerPages = pages.first.filterNotNull()
-            val mergedRemote = providerPages.flatMap { it.novels } + pages.second
+            // Age gate: per-title adult signals and whole-gated
+            // providers (LightNovelsAI) never enter the catalog
+            // while locked (23 Dec 2026 audit).
+            val mergedRemote = (providerPages.flatMap { it.novels } +
+                pages.second).filter {
+                AgeGate.isAdult() || (!it.isAdult &&
+                    !AgeGate.isAdultItem(it.id))
+            }
             if (mergedRemote.isEmpty()) {
                 hasMoreRemote = false
                 if (reset && !isSearch) remoteError = true
                 return
             }
+            // Dedupe per title AND source: the same title from
+            // two providers is two entries, never a silent swap
+            // to whichever reports more chapters.
+            fun dedupeKey(n: Novel) =
+                SearchAliasHelper.normalize(n.title) + "|" +
+                    n.originalLanguage.lowercase()
             val existingByNorm = remoteNovels
-                .associateBy { SearchAliasHelper.normalize(it.title) }
+                .associateBy { dedupeKey(it) }
                 .toMutableMap()
             val existingLocalTitles = novels
-                .map { SearchAliasHelper.normalize(it.title) }.toSet()
+                .map { dedupeKey(it) }.toSet()
             for (n in mergedRemote) {
-                val normKey = SearchAliasHelper.normalize(n.title)
+                val normKey = dedupeKey(n)
                 val matchGenre = genre == "Semua" ||
                     n.genres.any { it.equals(genre, ignoreCase = true) }
                 val matchStatus = status == "Semua" ||

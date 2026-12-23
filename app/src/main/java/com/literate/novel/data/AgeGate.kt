@@ -8,7 +8,8 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * 18+ gate for adult sources (nhentai, MangaSusuku). Default hidden:
+ * 18+ gate for adult sources (nhentai, MangaSusuku,
+ * LightNovelsAI, per-title adult novel signals). Default hidden:
  * no birth date on file means not an adult. The date is stored locally
  * for guests and mirrored to the profile row when signed in; the
  * server locks it after first set.
@@ -49,7 +50,10 @@ object AgeGate {
     }
 
     fun isAdultItem(itemId: String): Boolean =
-        itemId.startsWith("nh_") || itemId.startsWith("ms_")
+        itemId.startsWith("nh_") || itemId.startsWith("ms_") ||
+            // LightNovelsAI gated whole (owner decision 23 Dec
+            // 2026): mature-heavy catalog, no per-title signal.
+            itemId.startsWith("lnai_")
 
     /**
      * Delete adult caches (catalog rows + image/API cache) so a

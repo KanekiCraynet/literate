@@ -50,6 +50,15 @@ internal object NovelProviders {
 
     fun byHost(url: String): NovelProvider? =
         all.firstOrNull { isAllowedHost(url, it.hosts) }
+
+    /** Ids that may materialize as library/catalog entries.
+     * Removed-provider ids (ng_, nf_, ...) stay stored as
+     * progress/shelf data but never render as readable novels
+     * (23 Dec 2026: an ng_ entry resurfaced with a wrong cover
+     * and a dead read button). */
+    fun isKnownNovelId(id: String): Boolean =
+        id.startsWith("syo_") || id.startsWith("scribd_") ||
+            id.startsWith("legacy_offline__") || byId(id) != null
 }
 
 internal fun encodeSlug(slug: String): String =
@@ -261,7 +270,8 @@ internal fun providerNovel(
     synopsis: String = "",
     chaptersList: List<ChapterItem> = emptyList(),
     rating: Double = 0.0,
-    releaseYear: Int = 0
+    releaseYear: Int = 0,
+    isAdult: Boolean = false
 ): Novel = Novel(
     id = provider.novelId(slug),
     title = title,
@@ -277,7 +287,8 @@ internal fun providerNovel(
     synopsis = synopsis.ifBlank {
         "Novel dari ${provider.displayName}, dibaca langsung dari sumbernya."
     },
-    chaptersList = chaptersList
+    chaptersList = chaptersList,
+    isAdult = isAdult
 )
 
 /** Chapter number from a title like "Chapter 12", "Bab 3", "Vol 2 Chapter 5". */

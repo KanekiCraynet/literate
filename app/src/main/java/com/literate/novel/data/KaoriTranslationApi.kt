@@ -9,7 +9,10 @@ import java.net.URLEncoder
  * catalog/search group recent feed entries by label, detail reads
  * the label summary feed in 50-post chunks (full-content feed is
  * heavy; summary verified live 22 Dec 2026),
- * chapter body comes from the post page .post-body.
+ * chapter body comes from the post page .post-body (single-quoted
+ * class live, audit 23 Dec 2026). The summary feed caps at 24
+ * entries whatever max-results asks, so paging advances by the
+ * actual entry count, never by the requested chunk.
  */
 internal object KaoriTranslationApi : NovelProvider {
     override val prefix = "kt_"
@@ -17,7 +20,7 @@ internal object KaoriTranslationApi : NovelProvider {
     override val hosts = setOf("kaoritranslation.blogspot.com")
     private const val BASE = "https://kaoritranslation.blogspot.com"
     private const val LANG = "Bahasa Indonesia (Kaori Translation)"
-    private const val CHUNK = 50
+    private const val CHUNK = 24
 
     override suspend fun fetchCatalog(page: Int, query: String): NovelPage {
         val p = page.coerceAtLeast(1)
@@ -42,7 +45,7 @@ internal object KaoriTranslationApi : NovelProvider {
         val entries = ArrayList<FeedEntry>()
         var total = Int.MAX_VALUE
         var start = 1
-        while (entries.size < total && start <= 1000) {
+        while (entries.size < total && start <= 5000) {
             val url = "$BASE/feeds/posts/summary/-/$encoded" +
                 "?alt=json&max-results=$CHUNK&start-index=$start"
             val raw = providerGet(
@@ -55,10 +58,16 @@ internal object KaoriTranslationApi : NovelProvider {
             total = parsed.first
             if (parsed.second.isEmpty()) break
             entries.addAll(parsed.second)
-            start += CHUNK
+            // Advance by what the feed actually returned (24 cap),
+            // not the requested chunk: jumping 50 skipped posts
+            // 25-50 of every series (audit 23 Dec 2026).
+            start += parsed.second.size
         }
         if (entries.isEmpty()) return null
+        // Never publish a partial list renumbered as complete.
+        if (entries.size < total) return null
         val ordered = entries.reversed()
+            .filterNot { isLandingEntry(it.title, slug) }
         val chapters = ordered.mapIndexed { index, entry ->
             ChapterItem(
                 number = index + 1,
@@ -76,11 +85,36 @@ internal object KaoriTranslationApi : NovelProvider {
     }
 
     override suspend fun fetchContent(url: String): String? {
+        // Validator matches the parser anchor (either quote
+        // style): an unparseable page must not cache as valid.
         val html = providerGet(
-            "kt_content_${LiterateCache.sha256Hex(url)}", url, hosts,
-            htmlValidator("post-body")
-        ) ?: return null
+            "kt_content_${LiterateCache.sha256Hex(url)}", url, hosts
+        ) { raw ->
+            ProviderPayload.isHtml(raw) &&
+                POST_BODY.containsMatchIn(raw)
+        } ?: return null
         return parseContent(html)
+    }
+
+    // Live Blogger markup single-quotes the class attribute.
+    private val POST_BODY = Regex(
+        """<div class=['"]post-body[^'"]*['"][^>]*>"""
+    )
+
+    /** Series landing post ("<Title> [LN] Bahasa Indonesia"):
+     * carries the label but no chapter marker; it is not a
+     * chapter and must not shift numbering. */
+    internal fun isLandingEntry(title: String, label: String): Boolean {
+        val t = title.lowercase()
+        val markers = listOf(
+            "chapter", "bab", "volume", "vol.", "short story",
+            "prolog", "epilog", "ilustrasi", "illustration",
+            "interlude", "side story", "extra"
+        )
+        if (markers.any { t.contains(it) }) return false
+        val labelCore = label.lowercase()
+            .substringBefore(":").trim()
+        return labelCore.isNotBlank() && t.contains(labelCore)
     }
 
     internal data class FeedEntry(
@@ -147,11 +181,8 @@ internal object KaoriTranslationApi : NovelProvider {
     }
 
     internal fun parseContent(html: String): String? {
-        val body = scopedHtml(
-            html,
-            Regex("""<div class="post-body[^"]*"[^>]*>"""),
-            "</div>"
-        ) ?: return null
+        val body = scopedHtml(html, POST_BODY, "</div>")
+            ?: return null
         return htmlParagraphs(body).takeIf { it.length > 40 }
     }
 }
