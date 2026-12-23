@@ -245,25 +245,31 @@ private fun AspectRatingRow(
     rating: Float,
     onRatingChange: (Float) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    // Label above the stars so each star keeps a 48dp target:
+    // side-by-side, five 48dp targets plus the label overflowed
+    // the dialog, which is how the old 16dp unlabeled stars arose.
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(text = label, color = TextSecondary, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (step in 1..5) {
                 val filled = rating >= step
-                Icon(
-                    imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
-                    contentDescription = null,
-                    tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                Box(
                     modifier = Modifier
-                        .size(16.dp)
-                        .clickable { onRatingChange(step.toFloat()) }
-                )
+                        .size(48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.RadioButton
+                            selected = rating == step.toFloat()
+                        }
+                        .clickable { onRatingChange(step.toFloat()) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
+                        contentDescription = "$step Bintang untuk $label",
+                        tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

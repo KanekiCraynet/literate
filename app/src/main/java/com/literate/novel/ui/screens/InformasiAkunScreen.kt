@@ -18,18 +18,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.data.AppUpdater
-import com.literate.novel.data.GuestStorage
-import com.literate.novel.data.LiterateCache
-import com.literate.novel.data.NovelRepository
+import com.literate.novel.ui.viewmodel.InformasiAkunViewModel
 import com.literate.novel.ui.components.AppUpdateCard
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.components.VoxNexusModelCard
 import com.literate.novel.ui.theme.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
@@ -38,21 +40,18 @@ fun InformasiAkunScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val appSettings = NovelRepository.appSettings
-    var readerPrefs by remember { mutableStateOf(GuestStorage.loadReaderPrefs()) }
-
-    var isSaved by remember { mutableStateOf(false) }
-
-    var showFontDialog by remember { mutableStateOf(false) }
-    var showTextSizeDialog by remember { mutableStateOf(false) }
-    var cacheSizeText by remember { mutableStateOf("Menghitung...") }
+    val viewModel: InformasiAkunViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val appSettings = uiState.appSettings
+    val readerPrefs = uiState.readerPrefs
+    val isSaved = uiState.isSaved
+    val showFontDialog = uiState.showFontDialog
+    val showTextSizeDialog = uiState.showTextSizeDialog
+    val cacheSizeText = uiState.cacheSizeText
 
     LaunchedEffect(Unit) {
+        viewModel.onRefresh()
         AppUpdater.checkForUpdate(context)
-        cacheSizeText = withContext(Dispatchers.IO) {
-            LiterateCache.getFormattedCacheSize()
-        }
     }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
@@ -78,30 +77,15 @@ fun InformasiAkunScreen(
                 destFile.outputStream().use { output -> input.copyTo(output) }
             }
             Typeface.createFromFile(destFile)
-            NovelRepository.updateAppSettings(
-                appSettings.copy(
-                    customFontName = fileName,
-                    customFontPath = destFile.absolutePath,
-                    readerFontStyle = "CUSTOM"
-                )
-            )
+            viewModel.onCustomFontInstalled(fileName, destFile.absolutePath)
             onShowMessage("Font \"$fileName\" berhasil dipasang!")
         } catch (_: Exception) {
             onShowMessage("Gagal memuat file font. Pastikan file .ttf/.otf valid.")
         }
     }
 
-    val fontLabel = when (appSettings.readerFontStyle) {
-        "CUSTOM" -> appSettings.customFontName.ifBlank { "Kustom" }
-        "SERIF" -> "Serif"
-        "MONO" -> "Monospace"
-        else -> "Sans-Serif"
-    }
-    val spacingLabel = when (readerPrefs.lineHeightMultiplier) {
-        1.4f -> "Rapat"
-        2.0f -> "Lega"
-        else -> "Normal"
-    }
+    val fontLabel = uiState.fontLabel
+    val spacingLabel = uiState.spacingLabel
 
     LazyColumn(
         modifier = Modifier
@@ -118,8 +102,11 @@ fun InformasiAkunScreen(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(onClick = onBackClick)
                     .padding(vertical = 4.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
             )
             Spacer(modifier = Modifier.height(6.dp))
         }
@@ -147,13 +134,13 @@ fun InformasiAkunScreen(
             SettingActionCard(
                 title = "Font Pembaca",
                 subtitle = fontLabel,
-                onClick = { showFontDialog = true }
+                onClick = { viewModel.onFontDialogShown() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             SettingActionCard(
                 title = "Ukuran & Spasi Teks",
                 subtitle = "${readerPrefs.fontSizeSp}sp · $spacingLabel",
-                onClick = { showTextSizeDialog = true }
+                onClick = { viewModel.onTextSizeDialogShown() }
             )
             Spacer(modifier = Modifier.height(6.dp))
             SettingToggleCard(
@@ -161,8 +148,7 @@ fun InformasiAkunScreen(
                 subtitle = "Sembunyikan bilah sistem secara otomatis saat membaca.",
                 checked = appSettings.fullscreenReader,
                 onCheckedChange = { enabled ->
-                    NovelRepository.updateAppSettings(appSettings.copy(fullscreenReader = enabled))
-                    isSaved = false
+                    viewModel.onAppSettingsChange { it.copy(fullscreenReader = enabled) }
                 }
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -171,8 +157,7 @@ fun InformasiAkunScreen(
                 subtitle = "Cegah layar mati otomatis ketika sedang membaca novel.",
                 checked = appSettings.keepScreenOn,
                 onCheckedChange = { enabled ->
-                    NovelRepository.updateAppSettings(appSettings.copy(keepScreenOn = enabled))
-                    isSaved = false
+                    viewModel.onAppSettingsChange { it.copy(keepScreenOn = enabled) }
                 }
             )
             Spacer(modifier = Modifier.height(18.dp))
@@ -187,8 +172,7 @@ fun InformasiAkunScreen(
                 subtitle = "Terjemahkan bab berbahasa asing ke Bahasa Indonesia secara otomatis.",
                 checked = appSettings.autoTranslateId,
                 onCheckedChange = { enabled ->
-                    NovelRepository.updateAppSettings(appSettings.copy(autoTranslateId = enabled))
-                    isSaved = false
+                    viewModel.onAppSettingsChange { it.copy(autoTranslateId = enabled) }
                 }
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -207,8 +191,7 @@ fun InformasiAkunScreen(
                 subtitle = "Siapkan bab selanjutnya di latar belakang agar bebas jeda.",
                 checked = appSettings.autoPreloadNext,
                 onCheckedChange = { enabled ->
-                    NovelRepository.updateAppSettings(appSettings.copy(autoPreloadNext = enabled))
-                    isSaved = false
+                    viewModel.onAppSettingsChange { it.copy(autoPreloadNext = enabled) }
                 }
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -217,8 +200,7 @@ fun InformasiAkunScreen(
                 subtitle = "Lanjutkan membaca bab selanjutnya secara mulus saat menggulir ke bawah.",
                 checked = appSettings.autoNextChapterScroll,
                 onCheckedChange = { enabled ->
-                    NovelRepository.updateAppSettings(appSettings.copy(autoNextChapterScroll = enabled))
-                    isSaved = false
+                    viewModel.onAppSettingsChange { it.copy(autoNextChapterScroll = enabled) }
                 }
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -230,9 +212,7 @@ fun InformasiAkunScreen(
                 title = "Bersihkan Cache Offline",
                 subtitle = "Ukuran saat ini: $cacheSizeText",
                 onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { LiterateCache.clearAll() }
-                        cacheSizeText = "0 B"
+                    viewModel.onClearCacheClick {
                         onShowMessage("Cache berhasil dibersihkan!")
                     }
                 }
@@ -241,14 +221,12 @@ fun InformasiAkunScreen(
 
             Button(
                 onClick = {
-                    NovelRepository.updateAppSettings(appSettings)
-                    GuestStorage.saveReaderPrefs(readerPrefs)
-                    isSaved = true
+                    viewModel.onSaveClick()
                     onShowMessage("Pengaturan berhasil disimpan!")
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .height(48.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
                     contentColor = Color.Black
@@ -275,7 +253,7 @@ fun InformasiAkunScreen(
             }
         }
         AlertDialog(
-            onDismissRequest = { showFontDialog = false },
+            onDismissRequest = { viewModel.onFontDialogDismissed() },
             containerColor = CardDark,
             title = { Text("Pilih Font Pembaca", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
@@ -285,13 +263,13 @@ fun InformasiAkunScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    NovelRepository.updateAppSettings(appSettings.copy(readerFontStyle = key))
-                                    val updated = readerPrefs.copy(useSerifFont = key == "SERIF")
-                                    readerPrefs = updated
-                                    GuestStorage.saveReaderPrefs(updated)
-                                    showFontDialog = false
-                                },
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.RadioButton
+                                    selected = appSettings.readerFontStyle == key
+                                }
+                                .clickable { viewModel.onFontStyleSelected(key) },
+                            contentAlignment = Alignment.CenterStart,
                             color = if (selected) MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -316,14 +294,14 @@ fun InformasiAkunScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showFontDialog = false }) { Text("Tutup", color = CyanAccent) }
+                TextButton(onClick = { viewModel.onFontDialogDismissed() }) { Text("Tutup", color = CyanAccent) }
             }
         )
     }
 
     if (showTextSizeDialog) {
         AlertDialog(
-            onDismissRequest = { showTextSizeDialog = false },
+            onDismissRequest = { viewModel.onTextSizeDialogDismissed() },
             containerColor = CardDark,
             title = { Text("Ukuran & Spasi Teks", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
@@ -338,13 +316,13 @@ fun InformasiAkunScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
-                            modifier = Modifier.weight(1f).clickable {
-                                if (readerPrefs.fontSizeSp > 13) {
-                                    val updated = readerPrefs.copy(fontSizeSp = readerPrefs.fontSizeSp - 1)
-                                    readerPrefs = updated
-                                    GuestStorage.saveReaderPrefs(updated)
+                            modifier = Modifier.weight(1f)
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Perkecil ukuran huruf"
                                 }
-                            },
+                                .clickable { viewModel.onFontSizeStep(-1) },
                             color = InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -353,13 +331,13 @@ fun InformasiAkunScreen(
                             }
                         }
                         Surface(
-                            modifier = Modifier.weight(1f).clickable {
-                                if (readerPrefs.fontSizeSp < 24) {
-                                    val updated = readerPrefs.copy(fontSizeSp = readerPrefs.fontSizeSp + 1)
-                                    readerPrefs = updated
-                                    GuestStorage.saveReaderPrefs(updated)
+                            modifier = Modifier.weight(1f)
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Perbesar ukuran huruf"
                                 }
-                            },
+                                .clickable { viewModel.onFontSizeStep(1) },
                             color = InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -373,11 +351,13 @@ fun InformasiAkunScreen(
                         listOf(1.4f to "Rapat", 1.7f to "Normal", 2.0f to "Lega").forEach { (mult, label) ->
                             val selected = readerPrefs.lineHeightMultiplier == mult
                             Surface(
-                                modifier = Modifier.weight(1f).clickable {
-                                    val updated = readerPrefs.copy(lineHeightMultiplier = mult)
-                                    readerPrefs = updated
-                                    GuestStorage.saveReaderPrefs(updated)
-                                },
+                                modifier = Modifier.weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        selected = readerPrefs.lineHeightMultiplier == mult
+                                    }
+                                    .clickable { viewModel.onLineHeightSelected(mult) },
                                 color = if (selected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
                             ) {
@@ -395,7 +375,7 @@ fun InformasiAkunScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showTextSizeDialog = false }) { Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold) }
+                TextButton(onClick = { viewModel.onTextSizeDialogDismissed() }) { Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold) }
             }
         )
     }
@@ -449,6 +429,8 @@ private fun SettingActionCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clickable(onClick = onClick),
         color = CardDark,
         shape = RoundedCornerShape(10.dp),

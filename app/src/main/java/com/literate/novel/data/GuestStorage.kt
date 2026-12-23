@@ -151,6 +151,7 @@ object GuestStorage {
     // god object (review 23 Dec 2026); delegation keeps every
     // existing call site and prefs key identical.
     private val settingsStore = GuestSettingsStore { prefs }
+    private val sessionStore = GuestSessionStore { prefs }
     private var appFilesDir: java.io.File? = null
 
     fun init(context: Context) {
@@ -1426,138 +1427,54 @@ object GuestStorage {
      * non-blank value fails to encrypt, so a partial session is never left
      * behind. Blank inputs encrypt to "" by design and are not failures.
      */
-    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String): Boolean {
-        val p = prefs ?: return false
-        val encAccess = CryptoVault.encryptLocal(accessToken)
-        val encRefresh = CryptoVault.encryptLocal(refreshToken)
-        val encUserId = CryptoVault.encryptLocal(userId)
-        if ((accessToken.isNotBlank() && encAccess.isBlank()) ||
-            (refreshToken.isNotBlank() && encRefresh.isBlank()) ||
-            (userId.isNotBlank() && encUserId.isBlank())
-        ) {
-            return false
-        }
-        // commit(), not apply(): a rotated refresh token whose
-        // async write is lost to process death or an app update
-        // leaves the old token stored, and replaying it reads as
-        // a revoked session on next launch.
-        return p.edit()
-            .putString("sb_access_token", encAccess)
-            .putString("sb_refresh_token", encRefresh)
-            .putString("sb_user_id", encUserId)
-            .commit()
-    }
+    // Session/account persistence lives in GuestSessionStore
+    // (extracted from this god object); delegation keeps every
+    // existing call site and prefs key identical.
+    fun saveSupabaseSession(accessToken: String, refreshToken: String, userId: String): Boolean =
+        sessionStore.saveSupabaseSession(accessToken, refreshToken, userId)
 
-    fun loadSupabaseAccessToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_access_token", "") ?: "")
-    fun loadSupabaseRefreshToken(): String = CryptoVault.decryptLocal(prefs?.getString("sb_refresh_token", "") ?: "")
-    fun loadSupabaseUserId(): String = CryptoVault.decryptLocal(prefs?.getString("sb_user_id", "") ?: "")
+    fun loadSupabaseAccessToken(): String = sessionStore.loadSupabaseAccessToken()
 
-    fun saveActiveDeviceSessionId(sessionId: String) {
-        // commit() for the same reason as saveSupabaseSession:
-        // losing this id across an update must not read as a
-        // foreign session.
-        prefs?.edit()?.putString("sb_active_device_session_id", sessionId)?.commit()
-    }
+    fun loadSupabaseRefreshToken(): String = sessionStore.loadSupabaseRefreshToken()
 
-    fun loadActiveDeviceSessionId(): String =
-        prefs?.getString("sb_active_device_session_id", "") ?: ""
+    fun loadSupabaseUserId(): String = sessionStore.loadSupabaseUserId()
 
-    fun savePendingPkceVerifier(verifier: String) {
-        prefs?.edit()?.putString("sb_pkce_verifier", CryptoVault.encryptLocal(verifier))?.apply()
-    }
+    fun saveActiveDeviceSessionId(sessionId: String) =
+        sessionStore.saveActiveDeviceSessionId(sessionId)
 
-    fun loadPendingPkceVerifier(): String = CryptoVault.decryptLocal(prefs?.getString("sb_pkce_verifier", "") ?: "")
+    fun loadActiveDeviceSessionId(): String = sessionStore.loadActiveDeviceSessionId()
 
-    fun clearPendingPkceVerifier() {
-        prefs?.edit()?.remove("sb_pkce_verifier")?.apply()
-    }
+    fun savePendingPkceVerifier(verifier: String) =
+        sessionStore.savePendingPkceVerifier(verifier)
 
-    fun savePendingOAuthState(state: String) {
-        prefs?.edit()
-            ?.putString("sb_oauth_state", CryptoVault.encryptLocal(state))
-            ?.putLong("sb_oauth_state_ts", System.currentTimeMillis())
-            ?.apply()
-    }
+    fun loadPendingPkceVerifier(): String = sessionStore.loadPendingPkceVerifier()
 
-    fun loadPendingOAuthState(): String = CryptoVault.decryptLocal(prefs?.getString("sb_oauth_state", "") ?: "")
+    fun clearPendingPkceVerifier() = sessionStore.clearPendingPkceVerifier()
 
-    /** Epoch millis when the pending OAuth state was saved; 0 if none was recorded. */
-    fun loadPendingOAuthStateTimestamp(): Long = prefs?.getLong("sb_oauth_state_ts", 0L) ?: 0L
+    fun savePendingOAuthState(state: String) = sessionStore.savePendingOAuthState(state)
 
-    fun clearPendingOAuthState() {
-        prefs?.edit()?.remove("sb_oauth_state")?.remove("sb_oauth_state_ts")?.apply()
-    }
+    fun loadPendingOAuthState(): String = sessionStore.loadPendingOAuthState()
 
-    private const val EMAIL_SEND_COOLDOWN_MS = 3_600_000L
+    fun loadPendingOAuthStateTimestamp(): Long =
+        sessionStore.loadPendingOAuthStateTimestamp()
 
-    fun getEmailCooldownRemainingMs(purpose: String, email: String): Long {
-        val p = prefs ?: return 0L
-        val clean = email.trim().lowercase()
-        if (clean.isBlank()) return 0L
-        val lastSent = p.getLong("email_cd_${purpose}_$clean", 0L)
-        if (lastSent <= 0L) return 0L
-        val elapsed = System.currentTimeMillis() - lastSent
-        return (EMAIL_SEND_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
-    }
+    fun clearPendingOAuthState() = sessionStore.clearPendingOAuthState()
 
-    fun recordEmailSentTimestamp(purpose: String, email: String) {
-        val p = prefs ?: return
-        val clean = email.trim().lowercase()
-        if (clean.isBlank()) return
-        p.edit().putLong("email_cd_${purpose}_$clean", System.currentTimeMillis()).apply()
-    }
+    fun getEmailCooldownRemainingMs(purpose: String, email: String): Long =
+        sessionStore.getEmailCooldownRemainingMs(purpose, email)
 
-    fun saveCloudKey(keyBytes: ByteArray) {
-        val p = prefs ?: return
-        val b64 = android.util.Base64.encodeToString(keyBytes, android.util.Base64.NO_WRAP)
-        p.edit().putString("sb_cloud_key", CryptoVault.encryptLocal(b64)).apply()
-    }
+    fun recordEmailSentTimestamp(purpose: String, email: String) =
+        sessionStore.recordEmailSentTimestamp(purpose, email)
 
-    /**
-     * Stores the random PBKDF2 salt (see CryptoVault.generateCloudSalt) that
-     * belongs to the wrapped cloud key, next to sb_cloud_key. The salt is not
-     * secret, but it is stored encrypted like the key itself. Returns null
-     * when no salt was stored (e.g. data wrapped before random salts).
-     */
-    fun saveCloudKeySalt(salt: ByteArray) {
-        val p = prefs ?: return
-        val b64 = android.util.Base64.encodeToString(salt, android.util.Base64.NO_WRAP)
-        p.edit().putString("sb_cloud_key_salt", CryptoVault.encryptLocal(b64)).apply()
-    }
+    fun saveCloudKey(keyBytes: ByteArray) = sessionStore.saveCloudKey(keyBytes)
 
-    fun loadCloudKeySalt(): ByteArray? {
-        val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key_salt", "") ?: "")
-        if (raw.isBlank()) return null
-        return try {
-            android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
-        } catch (e: Exception) {
-            AppLog.swallowed("GuestStorage", e)
-            null
-        }
-    }
+    fun saveCloudKeySalt(salt: ByteArray) = sessionStore.saveCloudKeySalt(salt)
 
-    fun loadCloudKey(): ByteArray? {
-        val raw = CryptoVault.decryptLocal(prefs?.getString("sb_cloud_key", "") ?: "")
-        if (raw.isBlank()) return null
-        return try {
-            android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
-        } catch (e: Exception) {
-            AppLog.swallowed("GuestStorage", e)
-            null
-        }
-    }
+    fun loadCloudKeySalt(): ByteArray? = sessionStore.loadCloudKeySalt()
 
-    fun clearSupabaseSession() {
-        val p = prefs ?: return
-        p.edit()
-            .remove("sb_access_token")
-            .remove("sb_refresh_token")
-            .remove("sb_user_id")
-            .remove("sb_cloud_key")
-            .remove("sb_cloud_key_salt")
-            .remove("sb_active_device_session_id")
-            .apply()
-    }
+    fun loadCloudKey(): ByteArray? = sessionStore.loadCloudKey()
+
+    fun clearSupabaseSession() = sessionStore.clearSupabaseSession()
 
     fun clearAccountLocalData() {
         capDropNotice = null
@@ -1628,59 +1545,16 @@ object GuestStorage {
         mirrorBookshelves("comic", emptyMap(), gens.third)
     }
 
-    fun allocateNextLocalUid(): Long {
-        val p = prefs ?: return 80000001L
-        val next = p.getLong("local_next_uid", 80000001L)
-        p.edit().putLong("local_next_uid", next + 1L).apply()
-        return next
-    }
+    fun allocateNextLocalUid(): Long = sessionStore.allocateNextLocalUid()
 
-    fun registerLocalAccount(username: String, email: String) {
-        val p = prefs ?: return
-        val cleanHandle = "@" + username.trim().removePrefix("@").lowercase()
-        if (cleanHandle.length <= 1) return
-        val mapJson = try {
-            JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
-        } catch (e: Exception) {
-            AppLog.swallowed("GuestStorage", e)
-            JSONObject()
-        }
-        mapJson.put(cleanHandle, email.trim())
-        p.edit().putString("local_username_email_map", mapJson.toString()).apply()
-    }
+    fun registerLocalAccount(username: String, email: String) =
+        sessionStore.registerLocalAccount(username, email)
 
-    fun replaceLocalUsername(oldUsername: String, newUsername: String, email: String) {
-        val p = prefs ?: return
-        val oldHandle = "@" + oldUsername.trim().removePrefix("@").lowercase()
-        val newHandle = "@" + newUsername.trim().removePrefix("@").lowercase()
-        val mapJson = try {
-            JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
-        } catch (e: Exception) {
-            AppLog.swallowed("GuestStorage", e)
-            JSONObject()
-        }
-        if (oldHandle != newHandle && oldHandle.length > 1) {
-            mapJson.remove(oldHandle)
-        }
-        if (newHandle.length > 1) {
-            mapJson.put(newHandle, email.trim())
-        }
-        p.edit().putString("local_username_email_map", mapJson.toString()).apply()
-    }
+    fun replaceLocalUsername(oldUsername: String, newUsername: String, email: String) =
+        sessionStore.replaceLocalUsername(oldUsername, newUsername, email)
 
-    fun isLocalUsernameTaken(username: String, currentUsername: String): Boolean {
-        val p = prefs ?: return false
-        val target = "@" + username.trim().removePrefix("@").lowercase()
-        val current = "@" + currentUsername.trim().removePrefix("@").lowercase()
-        if (target == current) return false
-        return try {
-            val mapJson = JSONObject(p.getString("local_username_email_map", "{}") ?: "{}")
-            mapJson.has(target)
-        } catch (e: Exception) {
-            AppLog.swallowed("GuestStorage", e)
-            false
-        }
-    }
+    fun isLocalUsernameTaken(username: String, currentUsername: String): Boolean =
+        sessionStore.isLocalUsernameTaken(username, currentUsername)
 
 }
 

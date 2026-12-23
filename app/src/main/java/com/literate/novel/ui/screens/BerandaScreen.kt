@@ -22,10 +22,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.Novel
 import com.literate.novel.data.displayChapterNumber
-import com.literate.novel.data.NovelRepository
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.literate.novel.ui.viewmodel.BerandaViewModel
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
@@ -37,21 +41,12 @@ fun BerandaScreen(
     onGenreClick: (String) -> Unit = {},
     onExploreAllClick: () -> Unit = {}
 ) {
-    val allNovels = NovelRepository.novels
-    val featuredNovels = remember(allNovels) { allNovels.take(12) }
-    val readingNovels = remember(allNovels) {
-        allNovels.filter { it.bookshelf == BookshelfType.CURRENTLY_READING }
-    }
-    val spotlightNovel = remember(allNovels) {
-        allNovels.firstOrNull { it.id == "lotm" } ?: allNovels.firstOrNull()
-    }
-    val remoteNovels = NovelRepository.remoteNovels
-    val catalogNovels = remember(allNovels, remoteNovels) {
-        (allNovels + remoteNovels)
-            .distinctBy { it.id }
-            .filter { it.readingProgress != null || it.bookshelf != null }
-            .take(12)
-    }
+    val viewModel: BerandaViewModel = viewModel()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val featuredNovels = uiState.featuredNovels
+    val readingNovels = uiState.readingNovels
+    val spotlightNovel = uiState.spotlightNovel
+    val catalogNovels = uiState.catalogNovels
 
     val quickGenres = listOf(
         "Fantasy", "Action", "Isekai", "Romance", "Mystery",
@@ -153,10 +148,14 @@ fun BerandaScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
-                                modifier = Modifier.clickable {
-                                    val ch = spotlightNovel.readingProgress?.currentChapter ?: 1
-                                    onReadChapter(spotlightNovel.id, ch)
-                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) { role = Role.Button }
+                                    .clickable {
+                                        val ch = spotlightNovel.readingProgress?.currentChapter ?: 1
+                                        onReadChapter(spotlightNovel.id, ch)
+                                    },
+                                contentAlignment = Alignment.Center,
                                 color = MintPrimary,
                                 shape = RoundedCornerShape(6.dp)
                             ) {
@@ -169,7 +168,11 @@ fun BerandaScreen(
                                 )
                             }
                             Surface(
-                                modifier = Modifier.clickable { onNovelClick(spotlightNovel.id) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) { role = Role.Button }
+                                    .clickable { onNovelClick(spotlightNovel.id) },
+                                contentAlignment = Alignment.Center,
                                 color = ButtonDarkBg,
                                 shape = RoundedCornerShape(6.dp)
                             ) {
@@ -199,7 +202,11 @@ fun BerandaScreen(
             ) {
                 quickGenres.forEach { genre ->
                     Surface(
-                        modifier = Modifier.clickable { onGenreClick(genre) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics(mergeDescendants = true) { role = Role.Button }
+                            .clickable { onGenreClick(genre) },
+                        contentAlignment = Alignment.Center,
                         color = CardDark,
                         shape = RoundedCornerShape(6.dp)
                     ) {
@@ -233,6 +240,7 @@ fun BerandaScreen(
                         Surface(
                             modifier = Modifier
                                 .width(255.dp)
+                                .semantics(mergeDescendants = true) { role = Role.Button }
                                 .clickable {
                                     onReadChapter(novel.id, prog?.currentChapter ?: 1)
                                 },
@@ -365,7 +373,9 @@ private fun CleanBookPosterItem(
     onClick: () -> Unit
 ) {
     Column(
-        modifier = modifier.clickable(onClick = onClick)
+        modifier = modifier
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clickable(onClick = onClick)
     ) {
         Surface(
             modifier = Modifier
