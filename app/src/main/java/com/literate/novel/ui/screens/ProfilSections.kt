@@ -474,7 +474,7 @@ internal fun MiniAudioSpectrum(
         }
         drawPath(
             path = path,
-            color = Color.White.copy(alpha = 0.92f),
+            color = TextPrimary.copy(alpha = 0.92f),
             style = Stroke(
                 width = 1.4.dp.toPx(),
                 cap = StrokeCap.Round,
