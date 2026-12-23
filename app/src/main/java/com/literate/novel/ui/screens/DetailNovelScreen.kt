@@ -370,6 +370,15 @@ fun DetailNovelScreen(
                         )
                     }
                 )
+                uiState.synopsisNotice?.let { notice ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = notice,
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
                 if (uiState.isSynopsisOverflowing || uiState.isSynopsisExpanded) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(

@@ -34,7 +34,7 @@ TEST = ROOT / "app/src/test"
 # ReaderSettingsController). The check is exact, not a ceiling:
 # converting a remaining object must lower this budget in the
 # same PR, so a freed slot cannot be reused later.
-SINGLETON_BUDGET = 54
+SINGLETON_BUDGET = 53
 
 
 

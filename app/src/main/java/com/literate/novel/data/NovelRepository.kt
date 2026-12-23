@@ -223,7 +223,8 @@ object NovelRepository {
         novelId: String,
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
-    ): String? = chapterLoader.loadChapterContent(novelId, chapter, onPartial)
+    ): LoadedChapter =
+        chapterLoader.loadChapterContent(novelId, chapter, onPartial)
 
     var isLoggedIn by mutableStateOf(false)
     var avatarColor by mutableStateOf(0xFF1F1E2E)
@@ -239,7 +240,7 @@ object NovelRepository {
             name = "Tamu (Guest)",
             username = "@guest",
             email = "",
-            bio = "No bio yet",
+            bio = "",
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
@@ -320,7 +321,12 @@ object NovelRepository {
             name = name.ifBlank { userProfile.name },
             username = username.ifBlank { userProfile.username },
             email = cleanDisplayEmail.ifBlank { userProfile.email },
-            bio = bio.ifBlank { userProfile.bio },
+            // Cloud "null"/blank must not overwrite a real
+            // local bio, and a stored literal "null" sanitizes
+            // to empty instead of surviving as the fallback.
+            bio = cleanBio(bio).ifBlank {
+                cleanBio(userProfile.bio)
+            },
             favoriteGenres = if (favoriteGenres.isNotEmpty()) {
                 favoriteGenres.map { normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct()
             } else userProfile.favoriteGenres,
@@ -509,7 +515,7 @@ object NovelRepository {
             name = "Tamu (Guest)",
             username = "@guest",
             email = "",
-            bio = "No bio yet",
+            bio = "",
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
@@ -950,7 +956,7 @@ object NovelRepository {
             name = name,
             username = username,
             email = email,
-            bio = bio,
+            bio = cleanBio(bio),
             usernameUpdatedAtMs = if (usernameChanged) System.currentTimeMillis() else userProfile.usernameUpdatedAtMs
         )
         persistProfile()

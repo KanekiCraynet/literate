@@ -1,6 +1,8 @@
 package com.literate.novel.ui.viewmodel
 
 import com.literate.novel.data.AppSettings
+import com.literate.novel.data.AutoTranslator
+import com.literate.novel.data.LoadedChapter
 import com.literate.novel.data.ChapterItem
 import com.literate.novel.data.Novel
 import com.literate.novel.data.ReaderPrefs
@@ -85,6 +87,7 @@ class ReaderViewModelTest {
             { chapter, _ ->
                 "Isi chapter ${chapter.number}\n\nParagraf dua"
             }
+        var notice: String? = null
         val progress = mutableListOf<Triple<String, Int, Boolean>>()
         val preloads = mutableListOf<Int>()
         val downloads = mutableListOf<Int>()
@@ -135,7 +138,10 @@ class ReaderViewModelTest {
             },
             loadChapterContent = { id, chapter, onPartial ->
                 fake.contentCalls += id to chapter
-                fake.contentHandler(chapter, onPartial)
+                LoadedChapter(
+                    fake.contentHandler(chapter, onPartial),
+                    notice = fake.notice
+                )
             },
             updateReadingProgress = { id, chapter, finished ->
                 fake.progress += Triple(id, chapter, finished)
@@ -147,7 +153,10 @@ class ReaderViewModelTest {
             },
             translateTitle = { text, cacheKey ->
                 fake.translateCalls += text to cacheKey
-                fake.translateHandler(text, cacheKey)
+                val out = fake.translateHandler(text, cacheKey)
+                AutoTranslator.Translated(
+                    out, complete = out.isNotBlank()
+                )
             },
             loadReaderPrefs = { fake.prefs },
             saveReaderPrefs = { fake.savedPrefs += it },
@@ -565,6 +574,11 @@ class ReaderViewModelTest {
             "第一章 始まり",
             vm2.uiState.value.translatedChapterTitle
         )
+        // Raw title is labelled, not silently presented as a
+        // translation (VoxNexus-only, 24 Dec 2026).
+        assertTrue(
+            vm2.uiState.value.titleTranslationNotice != null
+        )
 
         val fake3 = Fake()
         fake3.exactNovel = novel(
@@ -826,6 +840,30 @@ class ReaderViewModelTest {
         assertEquals("Isi chapter 1", vm.uiState.value.chapterText)
         assertFalse(vm.uiState.value.isLoadingContent)
         assertTrue(vm.uiState.value.loadFinished)
+    }
+
+    @Test
+    fun translationNoticeDoesNotRideIntoNextVisitOrChapter() {
+        val fake = Fake()
+        fake.exactNovel = novel()
+        fake.notice = "Model VoxNexus belum terpasang"
+        val vm = entered(fake)
+        assertEquals(
+            "Model VoxNexus belum terpasang",
+            vm.uiState.value.translationNotice
+        )
+        // Leaving drops the banner with the chapter text.
+        vm.onLeave()
+        assertEquals(null, vm.uiState.value.translationNotice)
+        // Re-entry while the load is still gated: no stale
+        // banner over the loading chapter.
+        val gate = CompletableDeferred<String?>()
+        fake.contentHandler = { _, _ -> gate.await() }
+        fake.notice = null
+        vm.onEntry()
+        assertEquals(null, vm.uiState.value.translationNotice)
+        gate.complete("Isi chapter 1")
+        assertEquals(null, vm.uiState.value.translationNotice)
     }
 
     @Test

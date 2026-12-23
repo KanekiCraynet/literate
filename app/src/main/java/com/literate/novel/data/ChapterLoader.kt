@@ -10,6 +10,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
+/** Where a loaded chapter's text came from, for honest labelling
+ * and download provenance. VoxNexus is the only translator. */
+enum class ChapterProvenance { VOX, ORIGINAL, UNKNOWN }
+
+/**
+ * Loaded chapter text plus its translation honesty: [notice] is
+ * shown in the reader when the text is not a VoxNexus
+ * translation the user asked for, and [translationFailed] tells
+ * downloads not to store the text as a finished translation.
+ */
+data class LoadedChapter(
+    val text: String?,
+    val notice: String? = null,
+    val provenance: ChapterProvenance =
+        ChapterProvenance.ORIGINAL,
+    val translationFailed: Boolean = false,
+)
+
 /**
  * Chapter list and content loading extracted verbatim from
  * [NovelRepository]: provider dispatch by id and by exact
@@ -52,7 +70,7 @@ internal class ChapterLoader(
             java.util.Collections.synchronizedList(
                 mutableListOf<(String) -> Unit>()
             )
-        lateinit var deferred: Deferred<String?>
+        lateinit var deferred: Deferred<LoadedChapter>
     }
     private val inflightContentJobs =
         ConcurrentHashMap<String, InflightContent>()
@@ -256,13 +274,13 @@ internal class ChapterLoader(
         novelId: String,
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
-    ): String? {
+    ): LoadedChapter {
         // Locked gate never serves adult chapter bodies, even
         // from a stale library entry.
         if (!AgeGate.isAdult() &&
             (AgeGate.isAdultItem(novelId) ||
                 getNovelById(novelId)?.isAdult == true)
-        ) return null
+        ) return LoadedChapter(null)
         val autoTranslate = appSettings.autoTranslateId
         // Source URL in the key: same ordinal can name a
         // different source chapter after a catalog shift, and a
@@ -308,50 +326,180 @@ internal class ChapterLoader(
         }
     }
 
+    /** True when this chapter's source text is not Indonesian. */
+    private fun needsTranslation(
+        novelId: String,
+        chapter: ChapterItem
+    ): Boolean {
+        val extUrl = chapter.externalUrl.orEmpty()
+        if (extUrl.startsWith("scribd://888585392/")) return true
+        // Kaori [ENG] series: provider is Indonesian overall,
+        // the per-title language carries the English signal.
+        val novelLanguage = getNovelById(novelId)
+            ?.originalLanguage.orEmpty()
+        if (novelLanguage.startsWith("English")) return true
+        if (extUrl.isBlank()) return false
+        return isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS) ||
+            NovelProviders.byHost(extUrl)?.needsTranslation == true
+    }
+
     private suspend fun loadChapterContentInternal(
         novelId: String,
         chapter: ChapterItem,
         autoTranslate: Boolean,
         onPartial: ((String) -> Unit)? = null
-    ): String? = withContext(Dispatchers.IO) {
-        // Provider fetch + HTML parse + translation never run on the
-        // caller's thread: ReaderViewModel calls from the main
-        // thread, and parsing a large chapter page there froze the
-        // reader (ANR, 22 Dec 2026). onPartial is dispatched to Main
-        // by AutoTranslator itself.
-        // Downloaded text wins even for removed providers: what the
-        // user already saved stays readable offline.
-        DownloadManager.getDownloadedNovelChapterText(
-            novelId, chapter.number, chapter.externalUrl
-        )
-            ?.let { return@withContext it }
-        chapter.content?.takeIf { it.isNotBlank() }?.let { return@withContext it }
+    ): LoadedChapter = withContext(Dispatchers.IO) {
+        // Provider fetch + HTML parse + translation never run on
+        // the caller's thread: ReaderViewModel calls from the
+        // main thread, and parsing a large chapter page there
+        // froze the reader (ANR, 22 Dec 2026). onPartial is
+        // dispatched to Main by AutoTranslator itself.
+        val needs = needsTranslation(novelId, chapter)
+        // Downloaded text wins even for removed providers: what
+        // the user already saved stays readable offline. Its
+        // provenance marker decides the honesty label: downloads
+        // from before VoxNexus-only may hold a fallback-engine
+        // translation, and nothing may claim otherwise.
+        val downloaded = DownloadManager
+            .getDownloadedNovelChapterText(
+                novelId, chapter.number, chapter.externalUrl
+            )
+        if (downloaded != null) {
+            val engine = DownloadManager
+                .getDownloadedChapterEngine(novelId, chapter.number)
+            when {
+                !needs || !autoTranslate ->
+                    return@withContext LoadedChapter(
+                        downloaded,
+                        // A missing marker stays UNKNOWN:
+                        // relabelling a legacy copy ORIGINAL
+                        // would let a re-download persist that
+                        // false provenance forever.
+                        provenance = when (engine) {
+                            "vox" -> ChapterProvenance.VOX
+                            "original" ->
+                                ChapterProvenance.ORIGINAL
+                            else -> ChapterProvenance.UNKNOWN
+                        },
+                    )
+                engine == "vox" -> return@withContext LoadedChapter(
+                    downloaded,
+                    provenance = ChapterProvenance.VOX,
+                )
+                engine == "original" -> {
+                    // Saved untranslated (auto-translate was off):
+                    // translate it now instead of serving the
+                    // original as if that were the setting.
+                    val out = AutoTranslator
+                        .translateEnToIdResult(
+                            downloaded,
+                            cacheKey =
+                                "${novelId}_ch${chapter.number}",
+                            onPartial = onPartial,
+                        )
+                    return@withContext LoadedChapter(
+                        out.text,
+                        notice = out.notice,
+                        provenance = if (out.complete) {
+                            ChapterProvenance.VOX
+                        } else {
+                            ChapterProvenance.ORIGINAL
+                        },
+                        translationFailed = !out.complete,
+                    )
+                }
+                else -> {
+                    // Legacy download, provenance unrecorded. With
+                    // the model present, fetch the source fresh
+                    // and translate it for real; only when that
+                    // is impossible serve the old copy, labelled.
+                    // No model, no fresh attempt: serving the
+                    // saved copy must not wait on a doomed fetch.
+                    val unavailable = com.literate.novel.data
+                        .translate.VoxNexusTranslator.availability()
+                    val fresh = if (unavailable == null) {
+                        fetchAndTranslate(
+                            novelId, chapter, autoTranslate,
+                            onPartial
+                        )
+                    } else {
+                        LoadedChapter(
+                            null,
+                            notice = AutoTranslator.Translated(
+                                "", complete = false,
+                                status = unavailable,
+                            ).notice,
+                        )
+                    }
+                    if (fresh.text != null &&
+                        fresh.provenance == ChapterProvenance.VOX
+                    ) {
+                        return@withContext fresh
+                    }
+                    return@withContext LoadedChapter(
+                        downloaded,
+                        notice = "Chapter unduhan lama " +
+                            "ditampilkan apa adanya; asal " +
+                            "terjemahannya tidak tercatat " +
+                            "(bukan jaminan VoxNexus). " +
+                            (fresh.notice ?: ""),
+                        provenance = ChapterProvenance.UNKNOWN,
+                        translationFailed = true,
+                    )
+                }
+            }
+        }
+        chapter.content?.takeIf { it.isNotBlank() }?.let {
+            return@withContext LoadedChapter(it)
+        }
+        fetchAndTranslate(novelId, chapter, autoTranslate, onPartial)
+    }
+
+    private suspend fun fetchAndTranslate(
+        novelId: String,
+        chapter: ChapterItem,
+        autoTranslate: Boolean,
+        onPartial: ((String) -> Unit)? = null
+    ): LoadedChapter {
         val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
-            ?: return@withContext null
+            ?: return LoadedChapter(null)
         if (extUrl.startsWith("scribd://")) {
             val body = withTimeoutOrNull(20000L) {
                 ScribdApi.fetchChapterContent(extUrl)
             }
-            if (!body.isNullOrBlank()) {
-                if (extUrl.startsWith("scribd://888585392/") &&
-                    autoTranslate
-                ) {
-                    return@withContext AutoTranslator.translateEnToId(
-                        body,
-                        cacheKey = "tr_scribd_v2_${novelId}_ch_${chapter.number}"
-                    )
-                }
-                return@withContext body
+            if (body.isNullOrBlank()) return LoadedChapter(null)
+            if (extUrl.startsWith("scribd://888585392/") &&
+                autoTranslate
+            ) {
+                val out = AutoTranslator.translateEnToIdResult(
+                    body,
+                    cacheKey =
+                        "tr_scribd_v2_${novelId}_ch_${chapter.number}",
+                    onPartial = onPartial,
+                )
+                return LoadedChapter(
+                    out.text,
+                    notice = out.notice,
+                    provenance = if (out.complete) {
+                        ChapterProvenance.VOX
+                    } else {
+                        ChapterProvenance.ORIGINAL
+                    },
+                    translationFailed = !out.complete,
+                )
             }
-            return@withContext null
+            return LoadedChapter(body)
         }
         // Route by exact allowlisted host, never by substring:
-        // "evil.com/?x=kakuyomu.jp" must not dispatch as Kakuyomu.
-        // Unknown hosts (including every removed provider) are not
-        // fetched at all.
+        // "evil.com/?x=kakuyomu.jp" must not dispatch as
+        // Kakuyomu. Unknown hosts (including every removed
+        // provider) are not fetched at all.
         val provider = NovelProviders.byHost(extUrl)
-        val isSyosetsu = isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS)
-        if (provider == null && !isSyosetsu) return@withContext null
+        val isSyosetsu =
+            isAllowedHost(extUrl, SyosetsuApi.ALLOWED_HOSTS)
+        if (provider == null && !isSyosetsu) {
+            return LoadedChapter(null)
+        }
         val raw = withTimeoutOrNull(30000L) {
             runCatching {
                 if (isSyosetsu) {
@@ -361,19 +509,25 @@ internal class ChapterLoader(
                 }
             }.getOrNull()
         }
-        if (raw.isNullOrBlank()) return@withContext null
-        // Kaori [ENG] series: provider is Indonesian overall,
-        // the per-title language carries the English signal.
-        val novelLanguage = getNovelById(novelId)
-            ?.originalLanguage.orEmpty()
-        val needsTranslation = isSyosetsu ||
-            provider?.needsTranslation == true ||
-            novelLanguage.startsWith("English")
-        if (!needsTranslation || !autoTranslate) return@withContext raw
-        return@withContext AutoTranslator.translateEnToId(
+        if (raw.isNullOrBlank()) return LoadedChapter(null)
+        if (!needsTranslation(novelId, chapter) || !autoTranslate) {
+            return LoadedChapter(raw)
+        }
+        val out = AutoTranslator.translateEnToIdResult(
             raw,
             cacheKey = "${novelId}_ch${chapter.number}",
-            onPartial = onPartial
+            onPartial = onPartial,
+        )
+        return LoadedChapter(
+            out.text,
+            notice = out.notice,
+            provenance = if (out.complete) {
+                ChapterProvenance.VOX
+            } else {
+                ChapterProvenance.ORIGINAL
+            },
+            translationFailed = !out.complete,
         )
     }
+
 }

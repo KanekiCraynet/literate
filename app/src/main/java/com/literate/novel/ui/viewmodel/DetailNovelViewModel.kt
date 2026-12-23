@@ -168,6 +168,9 @@ data class DetailMessage(val id: Long, val text: String)
 data class DetailNovelUiState(
     val data: DetailNovelData? = null,
     val displaySynopsis: String = "",
+    // Set when the synopsis on screen is the untranslated
+    // original because VoxNexus is unavailable/failed.
+    val synopsisNotice: String? = null,
     val isSynopsisExpanded: Boolean = false,
     val isSynopsisOverflowing: Boolean = false,
     val showAllChaptersDialog: Boolean = false,
@@ -228,16 +231,26 @@ class DetailNovelViewModel(
         { id, chapterNumber ->
             DownloadManager.cancelNovelDownload(id, chapterNumber)
         },
-    private val cachedSynopsisTranslation: (String) -> String? =
-        { id ->
+    // Only the VoxNexus cache key: the legacy tr_id_v5_syn_
+    // entries may hold removed fallback-engine translations
+    // and are never read again. The key is bound to the exact
+    // synopsis text, matching AutoTranslator's write key.
+    private val cachedSynopsisTranslation: (Novel) -> String? =
+        { novel ->
             LiterateCache.getValidatedApiResponse(
-                "tr_id_v5_syn_$id", allowExpired = true
+                "tr_id_v7_vox_syn_${novel.id}_" +
+                    LiterateCache.sha256Hex(
+                        novel.synopsis.trim()
+                    ),
+                allowExpired = true
             ) { com.literate.novel.data.ProviderPayload.isText(it) }
         },
     private val translateSynopsis:
-        suspend (String, String) -> String =
+        suspend (String, String) -> AutoTranslator.Translated =
         { text, cacheKey ->
-            AutoTranslator.translateEnToId(text, cacheKey = cacheKey)
+            AutoTranslator.translateEnToIdResult(
+                text, cacheKey = cacheKey
+            )
         },
     private val detailChanges: (String) -> Flow<Unit> = { id ->
         snapshotFlow {
@@ -260,7 +273,7 @@ class DetailNovelViewModel(
                 displaySynopsis = initial?.let {
                     initialDisplaySynopsis(
                         it.novel,
-                        cachedSynopsisTranslation(it.novel.id)
+                        cachedSynopsisTranslation(it.novel)
                     )
                 } ?: ""
             )
@@ -523,8 +536,9 @@ class DetailNovelViewModel(
             _uiState.update {
                 it.copy(
                     displaySynopsis = initialDisplaySynopsis(
-                        novel, cachedSynopsisTranslation(novel.id)
+                        novel, cachedSynopsisTranslation(novel)
                     ),
+                    synopsisNotice = null,
                     isSynopsisOverflowing = false
                 )
             }
@@ -540,8 +554,8 @@ class DetailNovelViewModel(
         val generation = ++synopsisGeneration
         val raw = novel.synopsis.trim()
         synopsisJob = viewModelScope.launch {
-            val translated = try {
-                translateSynopsis(raw, "syn_${novel.id}").trim()
+            val result = try {
+                translateSynopsis(raw, "syn_${novel.id}")
             } catch (e: CancellationException) {
                 if (generation == synopsisGeneration &&
                     synopsisTranslatingKey == key
@@ -565,7 +579,9 @@ class DetailNovelViewModel(
             // multi-paragraph synopsis returns the raw chunks
             // rejoined, which differs from the raw text only in
             // whitespace (CRLF, blank-line runs, inner spacing).
-            val failed = translated.isNullOrBlank() ||
+            val translated = result?.text?.trim()
+            val failed = result?.complete != true ||
+                translated.isNullOrBlank() ||
                 normalizeWhitespace(translated) ==
                 normalizeWhitespace(raw)
             if (failed) {
@@ -588,6 +604,27 @@ class DetailNovelViewModel(
                         }
                     } else {
                         translated
+                    },
+                    // Notice only when the raw synopsis is
+                    // actually what shows (loading text about
+                    // to fall back, or raw already shown by a
+                    // previous failure being retried): a kept
+                    // cached translation must not be labelled
+                    // as the original.
+                    synopsisNotice = if (
+                        failed && (
+                            state.displaySynopsis ==
+                                "Memuat sinopsis..." ||
+                                normalizeWhitespace(
+                                    state.displaySynopsis
+                                ) == normalizeWhitespace(raw)
+                            )
+                    ) {
+                        result?.notice
+                            ?: "Terjemahan VoxNexus gagal — " +
+                                "sinopsis asli ditampilkan."
+                    } else {
+                        null
                     }
                 )
             }

@@ -33,10 +33,6 @@ class LiterateCachePolicyTest {
         )
         assertEquals(
             LiterateCache.DETAIL_API_TTL_MS,
-            LiterateCache.apiTtlMsFor("mangadex_feed_789")
-        )
-        assertEquals(
-            LiterateCache.DETAIL_API_TTL_MS,
             LiterateCache.apiTtlMsFor("nf_chapters_42")
         )
     }

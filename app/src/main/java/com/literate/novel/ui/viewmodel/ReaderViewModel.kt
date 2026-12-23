@@ -88,7 +88,10 @@ data class ReaderData(
 /** One auto-appended chapter in the continuous scroll stream. */
 data class AppendedChapter(
     val chapter: ChapterItem,
-    val paragraphs: List<String>
+    val paragraphs: List<String>,
+    // Shown above the appended chapter when its text is not a
+    // VoxNexus translation (model missing/failed/legacy copy).
+    val translationNotice: String? = null
 )
 
 data class ReaderUiState(
@@ -115,6 +118,11 @@ data class ReaderUiState(
     val useSerifFont: Boolean = false,
     val customFontFamily: FontFamily? = null,
     val translatedChapterTitle: String = "",
+    // Honest translation status for the visible chapter (and
+    // its title): non-null means the text on screen is the
+    // original, not a VoxNexus translation, and says why.
+    val translationNotice: String? = null,
+    val titleTranslationNotice: String? = null,
     val wordRules: List<WordReplaceRule> = emptyList(),
     val showSettingsDialog: Boolean = false,
     val showChapterListDialog: Boolean = false,
@@ -165,7 +173,8 @@ class ReaderViewModel(
             NovelRepository.loadChaptersIfNeeded(id, nextPage)
         },
     private val loadChapterContent:
-        suspend (String, ChapterItem, ((String) -> Unit)?) -> String? =
+        suspend (String, ChapterItem, ((String) -> Unit)?) ->
+            com.literate.novel.data.LoadedChapter =
         { id, chapter, onPartial ->
             NovelRepository.loadChapterContent(id, chapter, onPartial)
         },
@@ -185,9 +194,12 @@ class ReaderViewModel(
         { id, chapterNumber ->
             DownloadManager.cancelNovelDownload(id, chapterNumber)
         },
-    private val translateTitle: suspend (String, String) -> String =
+    private val translateTitle:
+        suspend (String, String) -> AutoTranslator.Translated =
         { text, cacheKey ->
-            AutoTranslator.translateEnToId(text, cacheKey = cacheKey)
+            AutoTranslator.translateEnToIdResult(
+                text, cacheKey = cacheKey
+            )
         },
     private val loadReaderPrefs: () -> ReaderPrefs =
         { GuestStorage.loadReaderPrefs() },
@@ -340,6 +352,7 @@ class ReaderViewModel(
                 chapterText = null,
                 chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
+                translationNotice = null,
                 isAppendingNext = false,
                 isLoadingContent = true,
                 loadFinished = false,
@@ -405,6 +418,7 @@ class ReaderViewModel(
                 chapterText = null,
                 chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
+                translationNotice = null,
                 isAppendingNext = false,
                 // Revisit first frame (before onEntry runs)
                 // must read as loading, not as an error with
@@ -481,7 +495,8 @@ class ReaderViewModel(
                             chapterText = text,
                             chapterParagraphs = paragraphs,
                             isLoadingContent = false,
-                            loadError = false
+                            loadError = false,
+                            translationNotice = null
                         )
                     } else {
                         it.copy(chapterParagraphs = paragraphs)
@@ -509,7 +524,10 @@ class ReaderViewModel(
                 isLoadingContent = true,
                 loadFinished = false,
                 loadError = false,
-                chapterText = null
+                chapterText = null,
+                // Previous chapter's banner must not ride over
+                // this chapter's partial text.
+                translationNotice = null
             )
         }
         loadJob = viewModelScope.launch {
@@ -578,8 +596,9 @@ class ReaderViewModel(
                     }
                 }
                 if (generation != loadGeneration) return@launch
-                if (!loaded.isNullOrBlank()) {
-                    if (loaded.isNotBlank()) {
+                val loadedText = loaded.text
+                if (!loadedText.isNullOrBlank()) {
+                    if (loadedText.isNotBlank()) {
                         paragraphsChapter = chapterNumber
                     }
                     // Split off Main, then publish text, paragraphs
@@ -590,13 +609,14 @@ class ReaderViewModel(
                     // sequence drops any pending partial publish.
                     ++paragraphSeq
                     val paragraphs = withContext(splitDispatcher) {
-                        splitParagraphs(loaded)
+                        splitParagraphs(loadedText)
                     }
                     if (generation != loadGeneration) return@launch
                     _uiState.update {
                         it.copy(
-                            chapterText = loaded,
+                            chapterText = loadedText,
                             chapterParagraphs = paragraphs,
+                            translationNotice = loaded.notice,
                             loadFinished = true,
                             loadError = false
                         )
@@ -643,6 +663,7 @@ class ReaderViewModel(
                         it.copy(
                             chapterText = null,
                             chapterParagraphs = emptyList(),
+                            translationNotice = null,
                             loadFinished = true,
                             loadError = true
                         )
@@ -662,6 +683,7 @@ class ReaderViewModel(
                         it.copy(
                             chapterText = null,
                             chapterParagraphs = emptyList(),
+                            translationNotice = null,
                             loadFinished = true,
                             loadError = true
                         )
@@ -708,6 +730,7 @@ class ReaderViewModel(
                 chapterText = null,
                 chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
+                translationNotice = null,
                 isLoadingContent = true,
                 loadFinished = false,
                 loadError = false
@@ -852,8 +875,9 @@ class ReaderViewModel(
         _uiState.update { it.copy(isAppendingNext = true) }
         appendJob = viewModelScope.launch {
             try {
-                val nextText =
+                val nextLoaded =
                     loadChapterContent(novelId, nextCh, null)
+                val nextText = nextLoaded.text
                 if (generation != appendGeneration || !isActive) {
                     return@launch
                 }
@@ -876,7 +900,8 @@ class ReaderViewModel(
                                     appendedChapters =
                                         current.appendedChapters +
                                             AppendedChapter(
-                                                nextCh, nextParas
+                                                nextCh, nextParas,
+                                                nextLoaded.notice
                                             )
                                 )
                             }
@@ -898,10 +923,12 @@ class ReaderViewModel(
     }
 
     /**
-     * Chapter title translation, as before: only foreign-script
-     * titles are translated, a blank or failed result keeps the
-     * raw title. Keyed by novel, chapter, and raw title so a
-     * catalogue reload that renames the chapter re-translates.
+     * Chapter title translation: only foreign-script titles are
+     * translated (VoxNexus only). A failed result keeps the raw
+     * title and says so via titleTranslationNotice instead of
+     * silently presenting it as translated. Keyed by novel,
+     * chapter, and raw title so a catalogue reload that renames
+     * the chapter re-translates.
      */
     private fun refreshTitle() {
         val state = _uiState.value
@@ -915,26 +942,45 @@ class ReaderViewModel(
         val generation = ++titleGeneration
         titleJob?.cancel()
         titleJob = null
-        _uiState.update { it.copy(translatedChapterTitle = rawTitle) }
+        _uiState.update {
+            it.copy(
+                translatedChapterTitle = rawTitle,
+                titleTranslationNotice = null
+            )
+        }
         if (!rawTitle.contains(foreignScript)) return
         val chapterNumber = state.currentChapterNumber
         titleJob = viewModelScope.launch {
-            val translated = try {
+            val result = try {
                 translateTitle(
                     rawTitle, "title_${novelId}_$chapterNumber"
-                ).trim()
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppLog.swallowed("ReaderViewModel", e)
-                ""
+                null
             }
             if (generation != titleGeneration || !isActive) {
                 return@launch
             }
-            if (translated.isNotBlank()) {
+            val translated = result?.text?.trim().orEmpty()
+            if (result != null && result.complete &&
+                translated.isNotBlank()
+            ) {
                 _uiState.update {
-                    it.copy(translatedChapterTitle = translated)
+                    it.copy(
+                        translatedChapterTitle = translated,
+                        titleTranslationNotice = null
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        titleTranslationNotice = result?.notice
+                            ?: "Terjemahan judul VoxNexus gagal " +
+                                "— judul asli ditampilkan."
+                    )
                 }
             }
         }

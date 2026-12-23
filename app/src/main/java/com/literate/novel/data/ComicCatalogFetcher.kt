@@ -75,11 +75,10 @@ internal class ComicCatalogFetcher(
                 val ki = async { KomikIndoApi.fetchCatalog(null, page = 1) }
                 val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(null, page = 1) }.orEmpty() }
                 val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(null, page = 1) }.orEmpty() }
-                val md = async { withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", ComicType.MANGA, page = 1) }.orEmpty() }
-                listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), md.await(), ky.await(), ik.await())
+                listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await(), ik.await())
             }
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
-            interleaveSources(listOf(results[0], results[3], results[5], results[6], results[2], results[1], results[4]))
+            interleaveSources(listOf(results[0], results[3], results[4], results[5], results[2], results[1]))
         } else {
             val subPage = rules.catalogSubPage(currentPage)
             if ((typeFilter == ComicType.MANGA || typeFilter == null) &&
@@ -107,12 +106,7 @@ internal class ComicCatalogFetcher(
                 val km = pagesToFetch.map { p ->
                     async { BacaKomikApi.fetchCatalog(typeFilter, page = p) }
                 }
-                val md = async {
-                    if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                        withTimeoutOrNull(2200L) { MangaDexApi.searchComics("", typeFilter, page = subPage) }.orEmpty()
-                    } else emptyList()
-                }
-                listOf(sg.await(), ki.await(), ky.await(), ik.await(), km.awaitAll().flatten(), md.await())
+                listOf(sg.await(), ki.await(), ky.await(), ik.await(), km.awaitAll().flatten())
             }
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
             interleaveSources(results)

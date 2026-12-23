@@ -5,7 +5,6 @@ import com.literate.novel.data.KeiyoushiComicApi
 import com.literate.novel.data.IkiruApi
 import com.literate.novel.data.KiryuuApi
 import com.literate.novel.data.KomikIndoApi
-import com.literate.novel.data.MangaDexApi
 import com.literate.novel.data.MangaPillApi
 import com.literate.novel.data.MangaSusukuApi
 import com.literate.novel.data.NHentaiApi
@@ -66,13 +65,6 @@ object ComicSourceRegistry {
             allowedHosts = KeiyoushiComicApi.ALLOWED_HOSTS, priority = 40,
             detail = KeiyoushiComicApi::fetchKomikuDetail,
             chapterPages = KeiyoushiComicApi::fetchKomikuChapterPages
-        ),
-        ComicSourceAdapter(
-            id = "mangadex", displayName = "MangaDex", idPrefix = "md_",
-            chapterPathPrefix = "md_ch_", allowedHosts = MangaDexApi.ALLOWED_HOSTS,
-            priority = 26,
-            detail = MangaDexApi::fetchComicDetail,
-            chapterPages = MangaDexApi::fetchChapterPages
         ),
         ComicSourceAdapter(
             id = "webtoons-id", displayName = "Webtoons ID", idPrefix = "wt_",

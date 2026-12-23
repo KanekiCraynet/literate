@@ -10,7 +10,7 @@ class ComicSourceRegistryTest {
     fun `every comic id prefix resolves to its source`() {
         val expected = mapOf(
             "sg_1" to "shinigami", "ki_1" to "komikindo", "bk_1" to "bacakomik",
-            "ky_1" to "kiryuu", "ik_1" to "ikiru", "wz_1" to "wurmz", "km_1" to "komiku", "md_1" to "mangadex",
+            "ky_1" to "kiryuu", "ik_1" to "ikiru", "wz_1" to "wurmz", "km_1" to "komiku",
             "wt_1" to "webtoons-id", "wc_1" to "weebcentral", "mp_1" to "mangapill",
             "ms_1" to "mangasusuku", "nh_1" to "nhentai"
         )
@@ -33,7 +33,6 @@ class ComicSourceRegistryTest {
     @Test
     fun `chapter paths route by prefix then exact host`() {
         assertEquals("shinigami", ComicSourceRegistry.forChapterPath("sg_ch_1")?.id)
-        assertEquals("mangadex", ComicSourceRegistry.forChapterPath("md_ch_1")?.id)
         assertEquals("mangasusuku", ComicSourceRegistry.forChapterPath("ms_ch_1")?.id)
         assertEquals("nhentai", ComicSourceRegistry.forChapterPath("nh_ch_1")?.id)
         assertEquals(
@@ -57,6 +56,22 @@ class ComicSourceRegistryTest {
     }
 
     @Test
+    fun `removed provider ids resolve to nothing, no crash`() {
+        // Provider removed 24 Dec 2026: legacy md_ collection /
+        // progress ids must not resolve to any provider (detail
+        // passes through, chapter fetch refuses, downloads of
+        // already-saved chapters stay readable offline).
+        assertNull(ComicSourceRegistry.forComicId("md_123"))
+        assertNull(ComicSourceRegistry.forChapterPath("md_ch_123"))
+        assertEquals(12, ComicSourceRegistry.priorityFor("md_123"))
+        assertTrue(
+            ComicSourceRegistry.sources.none {
+                it.idPrefix == "md_" || it.chapterPathPrefix == "md_ch_"
+            }
+        )
+    }
+
+    @Test
     fun `search priorities are preserved`() {
         assertEquals(50, ComicSourceRegistry.priorityFor("sg_1"))
         assertEquals(48, ComicSourceRegistry.priorityFor("ki_1"))
@@ -64,13 +79,12 @@ class ComicSourceRegistryTest {
         assertEquals(42, ComicSourceRegistry.priorityFor("ik_1"))
         assertEquals(44, ComicSourceRegistry.priorityFor("wz_1"))
         assertEquals(40, ComicSourceRegistry.priorityFor("km_1"))
-        assertEquals(26, ComicSourceRegistry.priorityFor("md_1"))
         assertEquals(20, ComicSourceRegistry.priorityFor("wt_1"))
         assertEquals(18, ComicSourceRegistry.priorityFor("wc_1"))
         assertEquals(16, ComicSourceRegistry.priorityFor("ms_1"))
         assertEquals(14, ComicSourceRegistry.priorityFor("nh_1"))
         assertEquals(12, ComicSourceRegistry.priorityFor("bk_1"))
         assertEquals(12, ComicSourceRegistry.priorityFor("unknown_1"))
-        assertTrue(ComicSourceRegistry.sources.size >= 13)
+        assertEquals(12, ComicSourceRegistry.sources.size)
     }
 }

@@ -37,7 +37,6 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(2500L) { KomikIndoApi.searchComics("Umineko", typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(2500L) { BacaKomikApi.searchComics("Umineko", typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(2000L) { WurmzApi.searchComics("Umineko", typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(2000L) { MangaDexApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() }
                 )
                 typeFilter == ComicType.WEBTOON -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
@@ -51,14 +50,12 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1600L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
                 )
@@ -70,7 +67,6 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1800L) { BacaKomikApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { MangaDexApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
                     async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
                 )

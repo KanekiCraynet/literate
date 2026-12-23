@@ -66,7 +66,7 @@ object SyosetsuApi {
     private suspend fun translateNovelTitles(novels: List<Novel>, cachePrefix: String): List<Novel> {
         if (novels.isEmpty()) return novels
         val joined = novels.joinToString("\n\n") { it.title }
-        val result = kotlinx.coroutines.withTimeoutOrNull(4500L) {
+        val result = kotlinx.coroutines.withTimeoutOrNull(20000L) {
             AutoTranslator.translateEnToIdResult(joined, cacheKey = "nt_$cachePrefix")
         } ?: return novels
         if (!result.complete) return novels
@@ -239,7 +239,7 @@ object SyosetsuApi {
             }
             val hasMore = html.contains("?p=${page + 1}")
             val cachedTitles = LiterateCache.getValidatedApiResponse(
-                "syo_cht_v3_${cleanCode}_p$page", allowExpired = true
+                "syo_cht_v4_${cleanCode}_p$page", allowExpired = true
             ) { it.split("\n").count { line -> line.isNotBlank() } == out.size }
             val finalOut = if (!cachedTitles.isNullOrBlank()) {
                 val lines = cachedTitles.split("\n").map { it.trim() }
@@ -257,7 +257,7 @@ object SyosetsuApi {
     ): List<ChapterItem>? = withContext(Dispatchers.IO) {
         if (chapters.isEmpty()) return@withContext null
         val cleanCode = ncode.trim().lowercase()
-        val cacheKey = "syo_cht_v3_${cleanCode}_p$page"
+        val cacheKey = "syo_cht_v4_${cleanCode}_p$page"
         // A cached title list with the wrong line count is poison
         // from an older partial write: evict it and retranslate.
         val cached = LiterateCache.getValidatedApiResponse(cacheKey, allowExpired = true) {
@@ -269,9 +269,9 @@ object SyosetsuApi {
         var complete = true
         for ((cIdx, chunk) in chunks.withIndex()) {
             val joined = chunk.joinToString("\n\n") { it.title }
-            val result = kotlinx.coroutines.withTimeoutOrNull(8000L) {
+            val result = kotlinx.coroutines.withTimeoutOrNull(60000L) {
                 AutoTranslator.translateEnToIdResult(
-                    joined, cacheKey = "syo_cht_v3_${cleanCode}_p${page}_$cIdx"
+                    joined, cacheKey = "syo_cht_v4_${cleanCode}_p${page}_$cIdx"
                 )
             }
             val tr = result?.text

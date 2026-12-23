@@ -169,7 +169,7 @@ fun InformasiAkunScreen(
 
             SettingToggleCard(
                 title = "Terjemahan Otomatis",
-                subtitle = "Terjemahkan bab berbahasa asing ke Bahasa Indonesia secara otomatis.",
+                subtitle = "Terjemahkan bab berbahasa asing ke Bahasa Indonesia dengan model VoxNexus di perangkat. Tanpa model terpasang, teks asli ditampilkan.",
                 checked = appSettings.autoTranslateId,
                 onCheckedChange = { enabled ->
                     viewModel.onAppSettingsChange { it.copy(autoTranslateId = enabled) }

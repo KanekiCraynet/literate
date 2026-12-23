@@ -57,20 +57,12 @@ object ImageCache {
                 var found = fetchAniListCover(cleanTitle)
                     .ifBlank { fetchMangaUpdatesCover(cleanTitle) }
                     .ifBlank { fetchKitsuCover(cleanTitle) }
-                    .ifBlank { fetchMangaDexCover(cleanTitle) }
                     .ifBlank { fetchGoogleBooksCover(cleanTitle) }
 
-                val needsEnTranslation = cleanTitle.any { it.code > 127 } ||
-                    Regex("""\b(yang|dan|adalah|menjadi|di|ke|dari|untuk|dengan|aku|saya|istriku|dewa|dunia)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanTitle)
-                if (found.isBlank() && needsEnTranslation) {
-                    val enTitle = translateTitleToEn(cleanTitle)
-                    if (enTitle.isNotBlank() && !enTitle.equals(cleanTitle, ignoreCase = true)) {
-                        found = fetchAniListCover(enTitle)
-                            .ifBlank { fetchMangaUpdatesCover(enTitle) }
-                            .ifBlank { fetchKitsuCover(enTitle) }
-                            .ifBlank { fetchGoogleBooksCover(enTitle) }
-                    }
-                }
+                // No title translation fallback: VoxNexus is
+                // the only translation engine and it targets
+                // Indonesian, so cover lookup uses the title
+                // as-is (24 Dec 2026).
 
                 if (found.isBlank()) {
                     found = fetchBingImageCover(cleanTitle)
@@ -188,44 +180,6 @@ object ImageCache {
         }
     }
 
-    private fun fetchMangaDexCover(title: String): String {
-        val encoded = URLEncoder.encode(title, "UTF-8")
-        val url = "https://api.mangadex.org/manga?title=$encoded&limit=1&includes[]=cover_art"
-        // Fixed host; routed through the safe connection so redirects are
-        // re-validated per hop instead of followed blindly.
-        val conn = SafeHttps.openSafeHttpsConnection(url) { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 5000
-            c.readTimeout = 5000
-            c.setRequestProperty("Accept", "application/json")
-            c.setRequestProperty("User-Agent", "LiterateReader/1.0")
-        } ?: return ""
-        return try {
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.use { it.readCappedText() }
-                val data = JSONObject(text).optJSONArray("data")?.optJSONObject(0) ?: return ""
-                val mangaId = data.optString("id", "")
-                val rels = data.optJSONArray("relationships") ?: return ""
-                var fileName = ""
-                for (i in 0 until rels.length()) {
-                    val r = rels.optJSONObject(i) ?: continue
-                    if (r.optString("type") == "cover_art") {
-                        fileName = r.optJSONObject("attributes")?.optString("fileName", "") ?: ""
-                        if (fileName.isNotBlank()) break
-                    }
-                }
-                if (mangaId.isNotBlank() && fileName.isNotBlank()) {
-                    "https://uploads.mangadex.org/covers/$mangaId/$fileName.512.jpg"
-                } else ""
-            } else ""
-        } catch (e: Exception) {
-            AppLog.swallowed("CommonComponents", e)
-            ""
-        } finally {
-            conn.disconnect()
-        }
-    }
-
     private fun fetchKitsuCover(title: String): String {
         val encoded = URLEncoder.encode(title, "UTF-8")
         // Fixed host; routed through the safe connection so redirects are
@@ -328,34 +282,6 @@ object ImageCache {
                     if (candidate.startsWith("http")) return candidate
                 }
                 ""
-            } else ""
-        } catch (e: Exception) {
-            AppLog.swallowed("CommonComponents", e)
-            ""
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    private fun translateTitleToEn(title: String): String {
-        val encoded = URLEncoder.encode(title, "UTF-8")
-        // Fixed host; routed through the safe connection so redirects are
-        // re-validated per hop instead of followed blindly.
-        val conn = SafeHttps.openSafeHttpsConnection("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=$encoded") { c ->
-            c.requestMethod = "GET"
-            c.connectTimeout = 3500
-            c.readTimeout = 3500
-            c.setRequestProperty("User-Agent", "Mozilla/5.0")
-        } ?: return ""
-        return try {
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.use { it.readCappedText() }
-                val outer = org.json.JSONArray(text).optJSONArray(0) ?: return ""
-                val sb = StringBuilder()
-                for (i in 0 until outer.length()) {
-                    sb.append(outer.optJSONArray(i)?.optString(0).orEmpty())
-                }
-                sb.toString().trim()
             } else ""
         } catch (e: Exception) {
             AppLog.swallowed("CommonComponents", e)

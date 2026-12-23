@@ -15,8 +15,9 @@ import java.io.File
  * Process-wide VoxNexus engine owner. The model loads once, paragraphs
  * translate serially (one native context), partials stream to the
  * reader, and coroutine cancellation reaches native generation.
- * Returns null when unavailable so AutoTranslator can fall back to
- * ML Kit / online engines; cancellation always propagates.
+ * Returns null when unavailable or failed; AutoTranslator (the
+ * only caller path) reports that honestly, there is no fallback
+ * engine. Cancellation always propagates.
  */
 object VoxNexusTranslator {
     private val mutex = Mutex()
@@ -25,6 +26,26 @@ object VoxNexusTranslator {
 
     fun isAvailable(): Boolean =
         Build.VERSION.SDK_INT >= 28 && VoxNexusModelManager.installedModel() != null
+
+    /**
+     * Null when VoxNexus can run; otherwise why not, for the
+     * user-facing status. Awaits the startup model probe first
+     * so a just-launched app never reports a false missing model.
+     */
+    suspend fun availability():
+        com.literate.novel.data.AutoTranslator.Status? {
+        if (Build.VERSION.SDK_INT < 28) {
+            return com.literate.novel.data.AutoTranslator
+                .Status.UNSUPPORTED
+        }
+        VoxNexusModelManager.awaitProbe()
+        return if (VoxNexusModelManager.installedModel() != null) {
+            null
+        } else {
+            com.literate.novel.data.AutoTranslator
+                .Status.MODEL_MISSING
+        }
+    }
 
     suspend fun translate(
         text: String,

@@ -67,7 +67,6 @@ object LiterateCache {
     // refresh is trying to freshen, so they share its TTL.
     private val CHAPTER_LIST_KEY_PREFIXES = listOf(
         "shinigami_ch_",
-        "mangadex_feed_",
         "kiryuu_chapters_",
         "keiyoushi_webtoons_eps_",
         "keiyoushi_wc_chapters_",

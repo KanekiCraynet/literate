@@ -365,7 +365,6 @@ class ProviderPayloadTest {
         // Chapter-list keys without "_detail_" share the TTL.
         for (key in listOf(
             "shinigami_ch_abc_1_",
-            "mangadex_feed_v2_abc_0",
             "kiryuu_chapters_slug",
             "keiyoushi_webtoons_eps_123",
             "keiyoushi_wc_chapters_abc",

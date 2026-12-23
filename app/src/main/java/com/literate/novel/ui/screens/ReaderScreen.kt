@@ -155,6 +155,10 @@ fun ReaderScreen(
     val loadFinished = uiState.loadFinished
     val loadError = uiState.loadError
     val appendedChapters = uiState.appendedChapters
+    // Content notice wins; a title-only failure still labels
+    // the raw title instead of passing it off as translated.
+    val translationNotice = uiState.translationNotice
+        ?: uiState.titleTranslationNotice
     val isAppendingNext = uiState.isAppendingNext
     val wordRules = uiState.wordRules
 
@@ -689,6 +693,22 @@ fun ReaderScreen(
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 HorizontalDivider(color = themeMode.border, thickness = 1.dp)
+                                if (translationNotice != null) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        color = themeMode.surface,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = translationNotice,
+                                            color = themeMode.muted,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
                         }
@@ -701,7 +721,7 @@ fun ReaderScreen(
                             ReaderParagraphItem(paragraph = paragraph, bodyTextStyle = bodyTextStyle)
                         }
 
-                        appendedChapters.forEach { (nextCh, nextParas) ->
+                        appendedChapters.forEach { (nextCh, nextParas, nextNotice) ->
                             item(key = "br_${nextCh.number}") {
                                 Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
                                     HorizontalDivider(color = themeMode.border, thickness = 1.dp)
@@ -724,6 +744,22 @@ fun ReaderScreen(
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     HorizontalDivider(color = themeMode.border, thickness = 1.dp)
+                                    if (nextNotice != null) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Surface(
+                                            color = themeMode.surface,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = nextNotice,
+                                                color = themeMode.muted,
+                                                fontSize = 12.sp,
+                                                lineHeight = 17.sp,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             itemsIndexed(
