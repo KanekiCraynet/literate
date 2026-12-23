@@ -50,6 +50,7 @@ import com.literate.novel.ui.viewmodel.EditProfileField
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -530,8 +531,10 @@ fun EditProfilScreen(
                                     )
                                     .minimumInteractiveComponentSize()
                                     .semantics(mergeDescendants = true) {
-                                        role = Role.Button
-                                        contentDescription = "Warna avatar"
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                        contentDescription =
+                                            "Warna avatar #${colorHex.toString(16).uppercase()}"
                                     }
                                     .clickable {
                                         viewModel.onAvatarColorSelected(
@@ -627,8 +630,10 @@ fun EditProfilScreen(
                                             )
                                             .minimumInteractiveComponentSize()
                                             .semantics(mergeDescendants = true) {
-                                                role = Role.Button
-                                                contentDescription = "Warna banner"
+                                                role = Role.RadioButton
+                                                selected = isSelected
+                                                contentDescription =
+                                                    "Warna banner #${colorHex.toString(16).uppercase()}"
                                             }
                                             .clickable {
                                                 viewModel.onBannerColorSelected(
@@ -813,12 +818,20 @@ private fun EditProfileRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .semantics(mergeDescendants = true) { role = Role.Button }
-                .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            // Only the label/value column is the edit button:
+            // trailing content (the username copy button) stays
+            // a separate accessible control.
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) { role = Role.Button }
+                    .clickable(onClick = onClick)
+                    .wrapContentHeight(Alignment.CenterVertically)
+            ) {
                 Text(
                     text = label,
                     color = TextSecondary,

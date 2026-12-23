@@ -21,12 +21,15 @@ import androidx.compose.runtime.SideEffect
 internal fun literateColorScheme(themeName: String): ColorScheme =
     if (themeName.equals("LIGHT", ignoreCase = true)) {
         lightColorScheme(
+            // Dark on-colours: BgDark is near-white in LIGHT and
+            // MintPrimary teal on light grey is ~3:1, both below
+            // 4.5:1 for normal text on Material buttons.
             primary = MintPrimary,
-            onPrimary = BgDark,
+            onPrimary = TextPrimary,
             primaryContainer = MintDark,
-            onPrimaryContainer = MintPrimary,
+            onPrimaryContainer = TextPrimary,
             secondary = MintSecondary,
-            onSecondary = BgDark,
+            onSecondary = TextPrimary,
             background = BgDark,
             onBackground = TextPrimary,
             surface = SurfaceDark,

@@ -125,6 +125,7 @@ class EditProfilViewModel(
     private var collectJob: Job? = null
     private var usernameCheckJob: Job? = null
     private var submitJob: Job? = null
+    private var fieldSubmitGeneration = 0
 
     fun onEntry() {
         if (collectJob?.isActive == true) return
@@ -183,6 +184,12 @@ class EditProfilViewModel(
     }
 
     fun onFieldDismissed() {
+        // Dismissing cancels an in-flight username/email submit:
+        // its success path must not apply an edit the user
+        // cancelled. The generation guard also drops a
+        // completion that ignores cancellation.
+        fieldSubmitGeneration++
+        submitJob?.cancel()
         usernameCheckJob?.cancel()
         _uiState.update {
             it.copy(
@@ -197,6 +204,10 @@ class EditProfilViewModel(
     fun onFieldValueChange(value: String) {
         val state = _uiState.value
         val field = state.editingField ?: return
+        // Editing after submitting abandons the in-flight
+        // submit for the old value.
+        fieldSubmitGeneration++
+        submitJob?.cancel()
         val next = if (field == EditProfileField.USERNAME) {
             value.replace(" ", "").lowercase()
         } else value
@@ -272,8 +283,10 @@ class EditProfilViewModel(
                     return
                 }
                 _uiState.update { it.copy(isCheckingUsername = true) }
+                val generation = ++fieldSubmitGeneration
                 submitJob = viewModelScope.launch {
                     val result = checkUsernameAvailable(clean)
+                    if (generation != fieldSubmitGeneration) return@launch
                     _uiState.update { it.copy(isCheckingUsername = false) }
                     if (result.getOrNull() != true) {
                         setFieldError(
@@ -317,8 +330,10 @@ class EditProfilViewModel(
                 _uiState.update {
                     it.copy(isSubmittingEmail = true, fieldError = null)
                 }
+                val generation = ++fieldSubmitGeneration
                 submitJob = viewModelScope.launch {
                     val result = requestEmailChange(cleanNewEmail)
+                    if (generation != fieldSubmitGeneration) return@launch
                     _uiState.update { it.copy(isSubmittingEmail = false) }
                     result.onSuccess { message ->
                         onFieldDismissed()

@@ -109,7 +109,29 @@ fun ComicReaderScreen(
             modifier = Modifier.fillMaxSize().background(BgDark),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = MintPrimary, strokeWidth = 2.5.dp)
+            if (uiState.loadError) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Gagal memuat halaman komik",
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = { viewModel.onRetry() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MintPrimary,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Coba Lagi", fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                CircularProgressIndicator(color = MintPrimary, strokeWidth = 2.5.dp)
+            }
         }
         return
     }

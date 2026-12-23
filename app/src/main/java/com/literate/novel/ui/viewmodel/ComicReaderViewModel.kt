@@ -115,8 +115,10 @@ class ComicReaderViewModel(
     private val initialChapterNumber: Int,
     private val initialChapterIsPosition: Boolean = false,
     private val readerChanges: Flow<ComicReaderData> = snapshotFlow {
+        // No catalogue fallback: an unknown/not-yet-loaded id
+        // stays in the loading/error state instead of showing
+        // and saving progress against an unrelated comic.
         val comic = ComicRepository.getComicById(comicId)
-            ?: ComicRepository.comics.firstOrNull()
         ComicReaderData(
             comic = comic,
             appSettings = NovelRepository.appSettings,

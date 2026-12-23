@@ -83,9 +83,14 @@ object VoxNexusModelManager {
         // disk work the first frame does not need; state lands in
         // the StateFlow when the probe finishes.
         scope.launch {
-            dir.mkdirs()
-            importTempFile()?.delete() // stale import temp from a killed process
-            refresh()
+            // Same mutex as download/import: an import started
+            // before the probe finishes must not have its
+            // .import.part deleted or its busy state overwritten.
+            operationMutex.withLock {
+                dir.mkdirs()
+                importTempFile()?.delete() // stale import temp from a killed process
+                refresh()
+            }
         }
     }
 

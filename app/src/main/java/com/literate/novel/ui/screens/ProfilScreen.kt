@@ -325,8 +325,11 @@ fun ProfilScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // No clickable on the surface itself:
+                            // the play/pause button inside must
+                            // stay a separate accessible control
+                            // from the picker action on the label.
                             Surface(
-                                modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onMusicPickerShown() },
                                 shape = RoundedCornerShape(50),
                                 color = CardDark,
                                 border = androidx.compose.foundation.BorderStroke(
@@ -341,10 +344,7 @@ fun ProfilScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .minimumInteractiveComponentSize()
+                                            .size(48.dp)
                                             .semantics(mergeDescendants = true) {
                                                 role = Role.Button
                                                 contentDescription =
@@ -358,6 +358,13 @@ fun ProfilScreen(
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                         when {
                                             isLoadingThis -> CircularProgressIndicator(
                                                 color = Color.Black,
@@ -371,20 +378,34 @@ fun ProfilScreen(
                                             )
                                             else -> Icon(
                                                 imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Putar musik profil",
+                                                contentDescription = null,
                                                 tint = Color.Black,
                                                 modifier = Modifier.size(12.dp)
                                             )
                                         }
+                                        }
                                     }
                                     Text(
+                                        modifier = Modifier
+                                            .widthIn(max = 95.dp)
+                                            .heightIn(min = 48.dp)
+                                            .wrapContentHeight(
+                                                Alignment.CenterVertically
+                                            )
+                                            .semantics(mergeDescendants = true) {
+                                                role = Role.Button
+                                                contentDescription =
+                                                    "Ganti musik profil"
+                                            }
+                                            .clickable {
+                                                viewModel.onMusicPickerShown()
+                                            },
                                         text = "${profileMusic.title} · ${profileMusic.artist}",
                                         color = TextPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 95.dp)
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
