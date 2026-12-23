@@ -698,9 +698,15 @@ object DownloadManager {
                     ChapterProvenance.UNKNOWN -> null
                 }
                 if (engineValue != null) {
-                    LiterateCache.writeTextAtomically(
-                        engineFile, engineValue
-                    )
+                    if (!LiterateCache.writeTextAtomically(
+                            engineFile, engineValue
+                        )
+                    ) {
+                        // Stale/missing marker would mislabel
+                        // the new body; retry republishes it,
+                        // same as the identity sidecar.
+                        identityFailed = true
+                    }
                 } else {
                     engineFile.delete()
                 }

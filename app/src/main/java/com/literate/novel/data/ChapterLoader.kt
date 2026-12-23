@@ -371,10 +371,15 @@ internal class ChapterLoader(
                 !needs || !autoTranslate ->
                     return@withContext LoadedChapter(
                         downloaded,
-                        provenance = if (engine == "vox") {
-                            ChapterProvenance.VOX
-                        } else {
-                            ChapterProvenance.ORIGINAL
+                        // A missing marker stays UNKNOWN:
+                        // relabelling a legacy copy ORIGINAL
+                        // would let a re-download persist that
+                        // false provenance forever.
+                        provenance = when (engine) {
+                            "vox" -> ChapterProvenance.VOX
+                            "original" ->
+                                ChapterProvenance.ORIGINAL
+                            else -> ChapterProvenance.UNKNOWN
                         },
                     )
                 engine == "vox" -> return@withContext LoadedChapter(

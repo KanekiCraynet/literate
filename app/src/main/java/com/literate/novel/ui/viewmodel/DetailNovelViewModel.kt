@@ -538,6 +538,7 @@ class DetailNovelViewModel(
                     displaySynopsis = initialDisplaySynopsis(
                         novel, cachedSynopsisTranslation(novel)
                     ),
+                    synopsisNotice = null,
                     isSynopsisOverflowing = false
                 )
             }
@@ -604,7 +605,15 @@ class DetailNovelViewModel(
                     } else {
                         translated
                     },
-                    synopsisNotice = if (failed) {
+                    // Notice only when the raw synopsis is
+                    // actually what shows: a kept cached
+                    // translation must not be labelled as the
+                    // original.
+                    synopsisNotice = if (
+                        failed &&
+                        state.displaySynopsis ==
+                            "Memuat sinopsis..."
+                    ) {
                         result?.notice
                             ?: "Terjemahan VoxNexus gagal — " +
                                 "sinopsis asli ditampilkan."
