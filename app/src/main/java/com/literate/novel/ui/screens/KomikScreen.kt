@@ -30,13 +30,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.CatalogWindow
 import com.literate.novel.data.ComicItem
-import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.ComicType
 import com.literate.novel.data.DownloadManager
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
+import com.literate.novel.ui.viewmodel.DetailKomikViewModel
 import com.literate.novel.ui.viewmodel.KomikViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -433,6 +433,7 @@ fun ComicDetailScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBackClick)
+    val viewModel: DetailKomikViewModel = viewModel()
 
     // Read before the not-found early return: an adult detail
     // opened while locked returns null from getComicById, and
@@ -440,14 +441,14 @@ fun ComicDetailScreen(
     // unlock, so it stays not-found after the gate opens.
     val gateVersion = com.literate.novel.data.AgeGate.gateVersion
     LaunchedEffect(comicId, gateVersion) {
-        ComicRepository.loadDetailIfNeeded(comicId)
+        viewModel.loadDetailIfNeeded(comicId)
     }
 
     val scope = rememberCoroutineScope()
     // Never fall back to another comic: an unknown id (empty catalog,
     // stale deep link) shows a not-found state instead of crashing on
     // comics.first() or rendering the wrong title.
-    val comic = ComicRepository.getComicById(comicId)
+    val comic = viewModel.getComicById(comicId)
     if (comic == null) {
         Column(
             modifier = Modifier
@@ -465,7 +466,7 @@ fun ComicDetailScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = ComicRepository.detailError(comicId)
+                text = viewModel.detailError(comicId)
                     ?: "Katalog belum termuat atau komik sudah tidak tersedia.",
                 color = TextMuted,
                 fontSize = 13.sp
@@ -473,12 +474,7 @@ fun ComicDetailScreen(
             Spacer(modifier = Modifier.height(16.dp))
             Button(onClick = {
                 scope.launch {
-                    ComicRepository.loadCatalog(
-                        typeFilter = null,
-                        query = "",
-                        forceRefresh = true
-                    )
-                    ComicRepository.loadDetailIfNeeded(comicId)
+                    viewModel.retryLoad(comicId)
                 }
             }) {
                 Text("Coba Lagi")
@@ -491,7 +487,7 @@ fun ComicDetailScreen(
         return
     }
     val savedProgress = remember(comicId, comic.chapters.size) {
-        com.literate.novel.data.GuestStorage.loadComicScrollPosition(comicId)
+        viewModel.loadComicScrollPosition(comicId)
     }
     val resumeChapter = savedProgress?.chapterNumber
         ?.takeIf { num -> comic.chapters.any { it.number == num } }
@@ -499,7 +495,7 @@ fun ComicDetailScreen(
         ?: 1
 
 
-    val isLoading = ComicRepository.isLoadingDetail(comicId)
+    val isLoading = viewModel.isLoadingDetail(comicId)
     var chapterQuery by remember(comicId) { mutableStateOf("") }
     var chapterLimit by remember(comicId) { mutableStateOf(20) }
     val displayedChapters = remember(comic.chapters, chapterQuery, chapterLimit) {
@@ -606,7 +602,7 @@ fun ComicDetailScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = comic.genres.map { com.literate.novel.data.NovelRepository.normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                            text = comic.genres.map { viewModel.normalizeGenreLabel(it) }.filter { it.isNotBlank() }.distinct().joinToString(" · "),
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -616,7 +612,7 @@ fun ComicDetailScreen(
         }
 
         item {
-            val currentShelf = ComicRepository.getComicBookshelf(comic.id)
+            val currentShelf = viewModel.getComicBookshelf(comic.id)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -789,14 +785,14 @@ fun ComicDetailScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = ComicRepository.detailError(comicId)
+                        text = viewModel.detailError(comicId)
                             ?: "Chapter belum tersedia dari sumber.",
                         color = TextMuted,
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(onClick = {
-                        scope.launch { ComicRepository.loadDetailIfNeeded(comicId) }
+                        scope.launch { viewModel.loadDetailIfNeeded(comicId) }
                     }) {
                         Text("Coba Lagi")
                     }

@@ -7,9 +7,6 @@ import com.literate.novel.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -18,11 +15,6 @@ import com.literate.novel.core.AppLog
 object SupabaseSync {
     /** Auth identities (linked Google etc.) are refreshed at most this often. */
     private const val IDENTITY_REFRESH_MS = 5 * 60 * 1000L
-    /** Progress pushes coalesce per item for this long before sending. */
-    private const val PROGRESS_PUSH_DEBOUNCE_MS = 700L
-    /** Polling pauses this long around a progress write (anti-poll). */
-    private const val PROGRESS_PUSH_PAUSE_MS = 2_000L
-
     var needsUsernameSetup by mutableStateOf(false)
         private set
     var isSyncingAuthProfile by mutableStateOf(false)
@@ -307,6 +299,41 @@ object SupabaseSync {
         recordException = { op, e, key, generation ->
             recordSyncException(op, e, key, generation)
         }
+    )
+
+    private val cloudWrites = CloudWriteSync(
+        baseUrl = baseUrl,
+        scope = scope,
+        failedWrites = failedWrites,
+        pendingProgress = pendingProgress,
+        convergenceRepushGuard = convergenceRepushGuard,
+        progressPushJobs = progressPushJobs,
+        hasSession = { hasSession },
+        isConfigured = { isConfigured },
+        currentUserId = { currentUserId() },
+        currentAccessToken = { currentAccessToken() },
+        requestJson = { method, url, bearer, prefer, body ->
+            requestJson(method, url, bearer, prefer, body)
+        },
+        recordSyncResult = { op, code, body, key, generation ->
+            recordSyncResult(op, code, body, key, generation)
+        },
+        recordSyncHttpError = { op, code, body, key, generation ->
+            recordSyncHttpError(op, code, body, key, generation)
+        },
+        recordSyncException = { op, e, key, generation ->
+            recordSyncException(op, e, key, generation)
+        },
+        recordSyncSuccess = { op, generation ->
+            recordSyncSuccess(op, generation)
+        },
+        syncPauseUntil = { syncPauseUntilMs },
+        setSyncPauseUntil = { syncPauseUntilMs = it },
+        clearCollectionsSnapshot = { lastCollectionsSnapshot = "" },
+        clearProgressSnapshot = { lastProgressSnapshot = "" },
+        resetPollDelay = { pollDelayMs = SyncBackoff.INITIAL_MS },
+        bumpCollectionOrderVersion = { collectionOrderVersion++ },
+        bumpProgressDeleteEpoch = { progressDeleteEpoch++ }
     )
 
     private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -746,6 +773,8 @@ object SupabaseSync {
         }
     }
 
+    // Cloud write path, extracted to CloudWriteSync; delegation
+    // keeps every existing call site identical.
     fun pushCollectionItem(
         itemType: String,
         itemId: String,
@@ -753,222 +782,18 @@ object SupabaseSync {
         coverUrl: String,
         bookshelf: BookshelfType?,
         sortOrder: Int = 0
-    ) {
-        if (!hasSession) return
-        // Device-local recovery entry: never disclose to cloud,
-        // including dismissal deletes.
-        if (itemId.startsWith("legacy_offline__")) return
-        if (bookshelf == null) {
-            // Separate resends per delete: if the collection delete
-            // lands but the progress delete fails, retry must resend
-            // only the progress delete. One combined resend under the
-            // progress key would delete a shelf the user restored in
-            // the meantime (restoring replaces only the collection key).
-            deleteCollectionCloud(itemType, itemId)
-            deleteReadingProgress(itemType, itemId)
-            return
-        }
-        val key = "collection:$itemType:$itemId"
-        val generation = failedWrites.register(key) {
-            pushCollectionItem(itemType, itemId, title, coverUrl, bookshelf, sortOrder)
-        }
-        syncPauseUntilMs = System.currentTimeMillis() + 2000L
-        scope.launch {
-            try {
-                syncPauseUntilMs = System.currentTimeMillis() + 2000L
-                val payload = JSONObject().apply {
-                    put("user_id", currentUserId())
-                    put("item_type", itemType)
-                    put("item_id", itemId)
-                    put("title", title)
-                    put("cover_url", coverUrl)
-                    put("bookshelf", bookshelf.name)
-                    put("sort_order", sortOrder)
-                }
-                val (code, body) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/collections?on_conflict=user_id,item_type,item_id",
-                    bearer = currentAccessToken(),
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
-                )
-                recordSyncResult(
-                    "Sinkron koleksi", code, body,
-                    key = key, generation = generation
-                )
-                lastCollectionsSnapshot = ""
-                pollDelayMs = SyncBackoff.INITIAL_MS
-            } catch (e: Exception) {
-                recordSyncException(
-                    "Sinkron koleksi", e, key = key, generation = generation
-                )
-            }
-        }
-    }
+    ) = cloudWrites.pushCollectionItem(
+        itemType, itemId, title, coverUrl, bookshelf, sortOrder
+    )
 
-    /** Collection-row delete only; its resend never touches progress. */
-    private fun deleteCollectionCloud(itemType: String, itemId: String) {
-        if (!hasSession) return
-        val key = "collection:$itemType:$itemId"
-        val generation = failedWrites.register(key) {
-            deleteCollectionCloud(itemType, itemId)
-        }
-        syncPauseUntilMs = System.currentTimeMillis() + 2000L
-        scope.launch {
-            try {
-                syncPauseUntilMs = System.currentTimeMillis() + 2000L
-                val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
-                val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
-                val (code, body) = requestJson(
-                    method = "DELETE",
-                    url = "$baseUrl/rest/v1/collections?user_id=eq.${currentUserId()}&item_type=eq.$encType&item_id=eq.$encId",
-                    bearer = currentAccessToken()
-                )
-                recordSyncResult(
-                    "Hapus koleksi cloud", code, body,
-                    key = key, generation = generation
-                )
-                lastCollectionsSnapshot = ""
-                pollDelayMs = SyncBackoff.INITIAL_MS
-            } catch (e: Exception) {
-                recordSyncException(
-                    "Hapus koleksi cloud", e, key = key, generation = generation
-                )
-            }
-        }
-    }
+    fun pushCollectionOrder(orderedKeys: List<String>) =
+        cloudWrites.pushCollectionOrder(orderedKeys)
 
-    @Volatile
-    private var lastLocalOrderEditMs = 0L
+    fun notifyCollectionChanged() =
+        cloudWrites.notifyCollectionChanged()
 
-    fun pushCollectionOrder(orderedKeys: List<String>) {
-        lastLocalOrderEditMs = System.currentTimeMillis()
-        if (!hasSession || !isConfigured) return
-        val generation = failedWrites.register("Sinkron urutan koleksi") {
-            pushCollectionOrder(orderedKeys)
-        }
-        syncPauseUntilMs = System.currentTimeMillis() + 8000L
-        scope.launch {
-            try {
-                syncPauseUntilMs = System.currentTimeMillis() + 8000L
-                val uid = currentUserId()
-                val token = currentAccessToken()
-                if (uid.isBlank() || token.isBlank()) return@launch
-                coroutineScope {
-                    orderedKeys.filterNot {
-                        it.drop(2).startsWith("legacy_offline__")
-                    }.mapIndexedNotNull { idx, key ->
-                        val itemType = when {
-                            key.startsWith("c_") -> "comic"
-                            key.startsWith("n_") -> "novel"
-                            else -> return@mapIndexedNotNull null
-                        }
-                        val itemId = key.drop(2)
-                        if (itemId.isBlank() ||
-                            itemId.startsWith("legacy_offline__")
-                        ) return@mapIndexedNotNull null
-                        async {
-                            val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
-                            val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
-                            val body = JSONObject().apply { put("sort_order", idx) }.toString()
-                            requestJson(
-                                method = "PATCH",
-                                url = "$baseUrl/rest/v1/collections?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                                bearer = token,
-                                body = body
-                            )
-                        }
-                    }.awaitAll().firstOrNull { it.first !in 200..299 }?.let { (code, body) ->
-                        recordSyncHttpError(
-                            "Sinkron urutan koleksi", code, body,
-                            generation = generation
-                        )
-                    } ?: recordSyncSuccess("Sinkron urutan koleksi", generation)
-                }
-                lastCollectionsSnapshot = ""
-                pollDelayMs = SyncBackoff.INITIAL_MS
-            } catch (e: Exception) {
-                recordSyncException("Sinkron urutan koleksi", e, generation = generation)
-            } finally {
-                syncPauseUntilMs = System.currentTimeMillis() + 2000L
-            }
-        }
-    }
-
-    fun notifyCollectionChanged() {
-        collectionOrderVersion++
-    }
-
-    /**
-     * Anti-poll pause after a progress write: collections already
-     * paused polling for 2s, progress did not, so a poll could pull
-     * the pre-push cloud row and overwrite the chapter just read.
-     * Never shorten an existing pause (retrySync sets a longer one).
-     */
-    private fun pausePollingForProgressWrite(extraMs: Long = 0L) {
-        syncPauseUntilMs = maxOf(
-            syncPauseUntilMs,
-            System.currentTimeMillis() + PROGRESS_PUSH_PAUSE_MS + extraMs
-        )
-    }
-
-    fun deleteReadingProgress(itemType: String, itemId: String) {
-        if (itemId.startsWith("legacy_offline__")) return
-        collectionOrderVersion++
-        val key = "progress:$itemType:$itemId"
-        // A debounced push for this item must not resurrect the row
-        // after the delete lands.
-        synchronized(progressPushJobs) { progressPushJobs.remove(key)?.cancel() }
-        if (!hasSession) return
-        val generation = failedWrites.register(key) {
-            deleteReadingProgress(itemType, itemId)
-        }
-        pendingProgress.mark(key, generation, deleted = true)
-        pausePollingForProgressWrite()
-        val uid = currentUserId()
-        scope.launch {
-            var deleted = false
-            try {
-                val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
-                val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
-                val (code, body) = requestJson(
-                    method = "DELETE",
-                    url = "$baseUrl/rest/v1/reading_progress?user_id=eq.$uid&item_type=eq.$encType&item_id=eq.$encId",
-                    bearer = currentAccessToken()
-                )
-                deleted = recordSyncResult(
-                    "Hapus progres cloud", code, body,
-                    key = key, generation = generation
-                )
-            } catch (e: Exception) {
-                recordSyncException(
-                    "Hapus progres cloud", e, key = key,
-                    generation = generation
-                )
-            } finally {
-                // On failure the cloud row still exists and the
-                // delete stays in failedWrites for retry: keep the
-                // marker so pulls do not resurrect the progress
-                // meanwhile. A newer local write (push) or the
-                // retry's own marker replaces it.
-                if (deleted) {
-                    progressDeleteEpoch++
-                    if (pendingProgress.clearIfCurrent(key, generation)) {
-                        lastProgressSnapshot = ""
-                    }
-                } else if (!failedWrites.isCurrent(key, generation)) {
-                    // Dismissed while running: no retry stands, so
-                    // the marker must not block pulls forever.
-                    if (pendingProgress.clearIfCurrent(key, generation)) {
-                        lastProgressSnapshot = ""
-                    }
-                } else {
-                    pendingProgress.markDeleteFailed(key, generation)
-                }
-                pausePollingForProgressWrite()
-            }
-        }
-    }
+    fun deleteReadingProgress(itemType: String, itemId: String) =
+        cloudWrites.deleteReadingProgress(itemType, itemId)
 
     fun pushReadingProgress(
         itemType: String,
@@ -979,115 +804,19 @@ object SupabaseSync {
         scrollOffset: Int = 0,
         clientUpdatedAtMs: Long = System.currentTimeMillis(),
         isConvergenceRepush: Boolean = false
-    ) {
-        if (!hasSession) return
-        if (itemId.startsWith("legacy_offline__")) return
-        val key = "progress:$itemType:$itemId"
-        if (isConvergenceRepush && !convergenceRepushGuard.shouldAttempt(
-                key, clientUpdatedAtMs, System.currentTimeMillis()
-            )
-        ) return
-        val generation = failedWrites.register(key) {
-            pushReadingProgress(
-                itemType, itemId, currentChapter, totalChapters,
-                scrollItemIndex, scrollOffset, clientUpdatedAtMs
-            )
-        }
-        pendingProgress.mark(key, generation, deleted = false)
-        pausePollingForProgressWrite(PROGRESS_PUSH_DEBOUNCE_MS)
-        // Debounce per item: flipping chapters quickly used to fire
-        // one upsert per chapter, racing each other and the poll
-        // loop. Only the latest value is sent; the pending marker
-        // above protects it from pulls until it lands. A resend
-        // keeps the original client stamp, so a retry cannot pose
-        // as newer than a write from another device.
-        val job = scope.launch {
-            kotlinx.coroutines.delay(PROGRESS_PUSH_DEBOUNCE_MS)
-            try {
-                val uid = currentUserId()
-                val token = currentAccessToken()
-                val payload = JSONObject().apply {
-                    put("user_id", uid)
-                    put("item_type", itemType)
-                    put("item_id", itemId)
-                    put("current_chapter", currentChapter)
-                    put("total_chapters", totalChapters)
-                    put("scroll_item_index", scrollItemIndex)
-                    put("scroll_offset", scrollOffset)
-                    put("last_read_at", formatCloudTimestampMs(clientUpdatedAtMs))
-                }
-                val (code, body) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/reading_progress?on_conflict=user_id,item_type,item_id",
-                    bearer = token,
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
-                )
-                recordSyncResult(
-                    "Sinkron progres baca", code, body,
-                    key = key, generation = generation
-                )
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                recordSyncException(
-                    "Sinkron progres baca", e, key = key,
-                    generation = generation
-                )
-            } finally {
-                // A cancelled (superseded) job must not clear the
-                // newer write's marker or extend the pause for it;
-                // clearIfCurrent scopes both to this generation.
-                if (pendingProgress.clearIfCurrent(key, generation)) {
-                    // A poll during the pending window may have
-                    // cached a cloud snapshot it was not allowed
-                    // to apply; without invalidation the unchanged
-                    // snapshot would skip the merge forever and a
-                    // newer cloud row would stay hidden.
-                    lastProgressSnapshot = ""
-                    pausePollingForProgressWrite()
-                }
-                synchronized(progressPushJobs) {
-                    if (progressPushJobs[key]?.isActive != true) {
-                        progressPushJobs.remove(key)
-                    }
-                }
-            }
-        }
-        synchronized(progressPushJobs) {
-            progressPushJobs.put(key, job)?.cancel()
-        }
-    }
+    ) = cloudWrites.pushReadingProgress(
+        itemType, itemId, currentChapter, totalChapters,
+        scrollItemIndex, scrollOffset, clientUpdatedAtMs,
+        isConvergenceRepush
+    )
 
     fun pushSettings(
         appSettings: AppSettings,
         notificationSettings: NotificationSettings,
         privacySettings: PrivacySettings
-    ) {
-        if (!hasSession) return
-        val generation = failedWrites.register("Sinkron pengaturan") {
-            pushSettings(appSettings, notificationSettings, privacySettings)
-        }
-        scope.launch {
-            try {
-                val uid = currentUserId()
-                val token = currentAccessToken()
-                val payload = SyncPayloads.settings(
-                    uid, appSettings, notificationSettings, privacySettings
-                )
-                val (code, body) = requestJson(
-                    method = "POST",
-                    url = "$baseUrl/rest/v1/user_settings?on_conflict=user_id",
-                    bearer = token,
-                    prefer = "resolution=merge-duplicates",
-                    body = payload.toString()
-                )
-                recordSyncResult("Sinkron pengaturan", code, body, generation = generation)
-            } catch (e: Exception) {
-                recordSyncException("Sinkron pengaturan", e, generation = generation)
-            }
-        }
-    }
+    ) = cloudWrites.pushSettings(
+        appSettings, notificationSettings, privacySettings
+    )
 
     private suspend fun pullFromCloud(): Boolean {
         val uid = currentUserId()
@@ -1356,7 +1085,7 @@ object SupabaseSync {
             lastCollectionsSnapshot = snapshot
 
             val now = System.currentTimeMillis()
-            val skipOrderOverwrite = !forceApply && (now - lastLocalOrderEditMs < 15_000L || now < syncPauseUntilMs)
+            val skipOrderOverwrite = !forceApply && (now - cloudWrites.lastLocalOrderEditMs < 15_000L || now < syncPauseUntilMs)
             if (!skipOrderOverwrite) {
                 val localOrder = GuestStorage.loadCollectionOrder()
                 val mergedOrder = if (localOrder.isNotEmpty() && orderedKeys.size < localOrder.size) {

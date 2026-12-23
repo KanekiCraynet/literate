@@ -154,7 +154,8 @@ data class PerpustakaanUiState(
     val selectedFilterIndex: Int = 0,
     val isManagingSaved: Boolean = false,
     val selectedSavedKeys: Set<String> = emptySet(),
-    val isDraggingSaved: Boolean = false
+    val isDraggingSaved: Boolean = false,
+    val capDropNotice: String? = null
 )
 
 class PerpustakaanViewModel(
@@ -182,6 +183,10 @@ class PerpustakaanViewModel(
     },
     private val refreshCollections: () -> Unit =
         { SupabaseSync.refreshCollectionsNow() },
+    private val loadCapDropNotice: () -> String? =
+        { GuestStorage.capDropNotice },
+    private val dismissCapDropNotice: () -> Unit =
+        { GuestStorage.dismissCapDropNotice() },
     private val removeNovelFromSaved: (Novel) -> Unit =
         { NovelRepository.updateBookshelf(it.id, null, it.chaptersList) },
     private val removeComicFromSaved: (ComicItem) -> Unit =
@@ -201,6 +206,7 @@ class PerpustakaanViewModel(
             com.literate.novel.data.DownloadManager
                 .downloadedNovelChapters.toMap(),
             ComicRepository.comicBookshelves,
+            GuestStorage.capDropNotice,
             SupabaseSync.collectionOrderVersion,
             // Logout/login/unlock must reload even when no
             // collection changed (adult covers after lock).
@@ -210,7 +216,10 @@ class PerpustakaanViewModel(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        PerpustakaanUiState(data = loadLibrary())
+        PerpustakaanUiState(
+            data = loadLibrary(),
+            capDropNotice = loadCapDropNotice()
+        )
     )
     val uiState: StateFlow<PerpustakaanUiState> = _uiState.asStateFlow()
 
@@ -253,6 +262,11 @@ class PerpustakaanViewModel(
                 }
             }
         }
+    }
+
+    fun onDismissCapDropNotice() {
+        dismissCapDropNotice()
+        _uiState.update { it.copy(capDropNotice = null) }
     }
 
     fun onFilterSelected(index: Int) =
@@ -364,6 +378,7 @@ class PerpustakaanViewModel(
             }
             state.copy(
                 data = data,
+                capDropNotice = loadCapDropNotice(),
                 // Prune ghost selections: an item removed by cloud
                 // sync must not stay selected or counted.
                 // Intersect with the loaded keys, not data's: mid-drag

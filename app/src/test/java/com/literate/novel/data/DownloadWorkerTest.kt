@@ -229,10 +229,10 @@ class DownloadWorkerTest {
         // RUNNING must not erase the running download.
         val reduction = DownloadManager.reduceWorkSnapshots(
             listOf(
-                DownloadManager.WorkSnapshot(
+                DownloadWorkScheduler.WorkSnapshot(
                     key, old, WorkInfo.State.CANCELLED
                 ),
-                DownloadManager.WorkSnapshot(
+                DownloadWorkScheduler.WorkSnapshot(
                     key, fresh, WorkInfo.State.RUNNING,
                     done = 3, total = 10
                 )
@@ -246,7 +246,7 @@ class DownloadWorkerTest {
         // Stale RUNNING after cancel must not resurrect.
         val cancelling = DownloadManager.reduceWorkSnapshots(
             listOf(
-                DownloadManager.WorkSnapshot(
+                DownloadWorkScheduler.WorkSnapshot(
                     key, fresh, WorkInfo.State.RUNNING,
                     done = 3, total = 10
                 )
@@ -259,7 +259,7 @@ class DownloadWorkerTest {
         // All terminal: failure surfaces once with its message.
         val failed = DownloadManager.reduceWorkSnapshots(
             listOf(
-                DownloadManager.WorkSnapshot(
+                DownloadWorkScheduler.WorkSnapshot(
                     key, old, WorkInfo.State.FAILED,
                     error = "Download gagal"
                 )

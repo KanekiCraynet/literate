@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.MusicCatalogApi
-import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.ProfileMusicPlayer
 import com.literate.novel.data.ProfileMusicTrack
 import com.literate.novel.ui.theme.*
@@ -57,6 +56,7 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileMusicPickerSheet(
+    savedTracks: List<ProfileMusicTrack>,
     onDismiss: () -> Unit,
     onSelectTrack: (ProfileMusicTrack) -> Unit,
     onShowMessage: (String) -> Unit = {}
@@ -66,8 +66,6 @@ fun ProfileMusicPickerSheet(
     var selectedTab by remember { mutableIntStateOf(0) }
     var tracks by remember { mutableStateOf<List<ProfileMusicTrack>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-
-    val savedTracks = NovelRepository.savedMusicTracks
 
     LaunchedEffect(selectedTab, searchQuery) {
         if (searchQuery.isNotBlank()) {

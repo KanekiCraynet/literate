@@ -35,8 +35,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.literate.novel.data.AuthOutcome
-import com.literate.novel.data.NovelRepository
-import com.literate.novel.data.SupabaseSync
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.literate.novel.ui.viewmodel.AuthViewModel
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -48,6 +48,7 @@ fun AuthDialog(
     onDismiss: () -> Unit,
     onSuccess: (message: String) -> Unit = {}
 ) {
+    val viewModel: AuthViewModel = viewModel()
     var signUpMode by remember(isSignUp) { mutableStateOf(isSignUp) }
     var forgotPasswordMode by remember { mutableStateOf(false) }
     var firstName by remember { mutableStateOf("") }
@@ -77,7 +78,7 @@ fun AuthDialog(
                 return@rememberLauncherForActivityResult
             }
             scope.launch {
-                val authRes = SupabaseSync.signInWithGoogleIdToken(idToken, null)
+                val authRes = viewModel.signInWithGoogleIdToken(idToken, null)
                 isSubmitting = false
                 authRes.onSuccess { needsUser ->
                     onDismiss()
@@ -135,7 +136,7 @@ fun AuthDialog(
         isCheckingUsername = true
         isUsernameAvailable = null
         delay(350)
-        val res = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = false)
+        val res = viewModel.checkUsernameAvailable(clean, excludeSelf = false)
         isCheckingUsername = false
         isUsernameAvailable = res.getOrNull()
     }
@@ -377,7 +378,7 @@ fun AuthDialog(
                     if (errorMsg!!.contains("Login Google", ignoreCase = true)) {
                         TextButton(
                             onClick = {
-                                val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                                val oauthUri = android.net.Uri.parse(viewModel.buildOAuthUrl("google"))
                                 try {
                                     val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
                                         .setShowTitle(true)
@@ -410,10 +411,10 @@ fun AuthDialog(
                                 errorMsg = "Masukkan alamat email yang valid."
                                 return@Button
                             }
-                            if (SupabaseSync.isConfigured) {
+                            if (viewModel.isConfigured) {
                                 isSubmitting = true
                                 scope.launch {
-                                    val res = SupabaseSync.sendPasswordReset(email)
+                                    val res = viewModel.sendPasswordReset(email)
                                     isSubmitting = false
                                     res.onSuccess { msg ->
                                         infoMsg = msg
@@ -452,24 +453,24 @@ fun AuthDialog(
                             return@Button
                         }
                         val cleanUser = username.trim().removePrefix("@").lowercase()
-                        if (SupabaseSync.isConfigured) {
+                        if (viewModel.isConfigured) {
                             isSubmitting = true
                             scope.launch {
                                 val res = if (signUpMode) {
                                     val fullName = listOf(firstName.trim(), lastName.trim())
                                         .filter { it.isNotBlank() }
                                         .joinToString(" ")
-                                    SupabaseSync.signUp(fullName, cleanUser, email, password)
+                                    viewModel.signUp(fullName, cleanUser, email, password)
                                 } else {
-                                    SupabaseSync.signIn(email, password)
+                                    viewModel.signIn(email, password)
                                 }
                                 isSubmitting = false
                                 res.onSuccess { outcome ->
                                     when (outcome) {
                                         is AuthOutcome.Success -> {
                                             if (signUpMode) {
-                                                if (SupabaseSync.hasSession) {
-                                                    NovelRepository.signUp(cleanUser, email, listOf(firstName.trim(), lastName.trim()).filter { it.isNotBlank() }.joinToString(" "))
+                                                if (viewModel.hasSession) {
+                                                    viewModel.signUpLocal(cleanUser, email, listOf(firstName.trim(), lastName.trim()).filter { it.isNotBlank() }.joinToString(" "))
                                                     onSuccess(outcome.message)
                                                     onDismiss()
                                                 } else {
@@ -478,7 +479,7 @@ fun AuthDialog(
                                                     signUpMode = false
                                                 }
                                             } else {
-                                                NovelRepository.signIn(email)
+                                                viewModel.signInLocal(email)
                                                 onSuccess(outcome.message)
                                                 onDismiss()
                                             }
@@ -490,17 +491,17 @@ fun AuthDialog(
                             }
                         } else {
                             if (signUpMode) {
-                                if (com.literate.novel.data.GuestStorage.isLocalUsernameTaken(cleanUser, "")) {
+                                if (viewModel.isLocalUsernameTaken(cleanUser)) {
                                     errorMsg = "Username sudah dipakai, pilih username lain."
                                     return@Button
                                 }
                                 val fullName = listOf(firstName.trim(), lastName.trim())
                                     .filter { it.isNotBlank() }
                                     .joinToString(" ")
-                                NovelRepository.signUp(cleanUser, email, fullName)
+                                viewModel.signUpLocal(cleanUser, email, fullName)
                                 onSuccess("Akun berhasil dibuat.")
                             } else {
-                                NovelRepository.signIn(email)
+                                viewModel.signInLocal(email)
                                 onSuccess("Berhasil masuk.")
                             }
                             onDismiss()
@@ -558,7 +559,7 @@ fun AuthDialog(
 
                 OutlinedButton(
                     onClick = {
-                        if (!SupabaseSync.isConfigured) {
+                        if (!viewModel.isConfigured) {
                             errorMsg = "Hubungkan SUPABASE_URL & aktifkan Google OAuth di Supabase untuk login Google."
                         } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
                             isSubmitting = true
@@ -579,7 +580,7 @@ fun AuthDialog(
                                 errorMsg = e.message ?: "Gagal membuka Google Sign-In."
                             }
                         } else {
-                            val oauthUri = android.net.Uri.parse(SupabaseSync.buildOAuthUrl("google"))
+                            val oauthUri = android.net.Uri.parse(viewModel.buildOAuthUrl("google"))
                             try {
                                 val customTabs = androidx.browser.customtabs.CustomTabsIntent.Builder()
                                     .setShowTitle(true)
@@ -674,7 +675,10 @@ fun UsernameCheckTrailingIcon(
 fun PostLoginUsernameDialog(
     onSuccess: (String) -> Unit
 ) {
-    var displayName by remember { mutableStateOf(NovelRepository.userProfile.name) }
+    val viewModel: AuthViewModel = viewModel()
+    var displayName by remember {
+        mutableStateOf(viewModel.currentProfileName())
+    }
     var usernameInput by remember { mutableStateOf("") }
     var isChecking by remember { mutableStateOf(false) }
     var isAvailable by remember { mutableStateOf<Boolean?>(null) }
@@ -692,7 +696,7 @@ fun PostLoginUsernameDialog(
         isChecking = true
         isAvailable = null
         delay(350)
-        val res = SupabaseSync.checkUsernameAvailable(clean, excludeSelf = true)
+        val res = viewModel.checkUsernameAvailable(clean, excludeSelf = true)
         isChecking = false
         isAvailable = res.getOrNull()
         if (isAvailable == false) {
@@ -745,7 +749,7 @@ fun PostLoginUsernameDialog(
                 onClick = {
                     isSubmitting = true
                     scope.launch {
-                        val res = SupabaseSync.completeUsernameSetup(usernameInput, displayName)
+                        val res = viewModel.completeUsernameSetup(usernameInput, displayName)
                         isSubmitting = false
                         res.onSuccess {
                             onSuccess("Username berhasil dibuat!")
