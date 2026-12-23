@@ -604,8 +604,7 @@ fun ProfilScreen(
                                 checkmarkColor = BgDark,
                                 uncheckedColor = TextMuted,
                                 disabledCheckedColor = MintPrimary,
-                                disabledUncheckedColor = TextMuted,
-                                disabledCheckmarkColor = BgDark
+                                disabledUncheckedColor = TextMuted
                             )
                         )
                         Text(
