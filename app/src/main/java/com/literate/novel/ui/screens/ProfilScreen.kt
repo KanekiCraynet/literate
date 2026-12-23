@@ -66,6 +66,7 @@ import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.ProfilViewModel
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -591,7 +592,22 @@ fun ProfilScreen(
                     ) {
                         // Decorative: the row is the one
                         // toggleable control carrying the label.
-                        Checkbox(checked = confirmedAdult, onCheckedChange = null)
+                        // A null callback makes Material3 use
+                        // disabled colors, so map those back to
+                        // the active palette.
+                        Checkbox(
+                            checked = confirmedAdult,
+                            onCheckedChange = null,
+                            modifier = Modifier.clearAndSetSemantics {},
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MintPrimary,
+                                checkmarkColor = BgDark,
+                                uncheckedColor = TextMuted,
+                                disabledCheckedColor = MintPrimary,
+                                disabledUncheckedColor = TextMuted,
+                                disabledCheckmarkColor = BgDark
+                            )
+                        )
                         Text(
                             text = "Saya menyatakan sudah berusia 18 tahun atau lebih",
                             color = Color.White,
