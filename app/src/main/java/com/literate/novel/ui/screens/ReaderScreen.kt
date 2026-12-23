@@ -269,6 +269,16 @@ fun ReaderScreen(
             // and the retry must still be allowed.
             scrollRestored = true
             viewModel.onScrollRestored()
+        } else if (loadFinished && paragraphs.isNotEmpty() &&
+            !scrollRestored
+        ) {
+            // No prefs position to restore (none, zero, or another
+            // chapter): close the restore phase anyway. Otherwise
+            // the saveable flag stays false while the user scrolls,
+            // and after process death an intermediate prefs save
+            // would overwrite the exact bundle position.
+            scrollRestored = true
+            viewModel.onScrollRestored()
         }
     }
 
