@@ -187,9 +187,14 @@ EditProfil (done) → Beranda, Jelajah, GlobalSearch,
 InformasiAkun, Bantuan (done) → comic detail and the auth
 dialogs (done, seam-only ViewModels: form/detail state stays
 where it was, the ViewModel fronts the singleton calls). No
-screen, dialog, or component reads a repository singleton
-directly any more (`ui_direct_singleton_refs` is 0 and
-`scripts/architecture_metrics.py --check` enforces it in CI).
+screen, dialog, or component reads the four repository
+singletons the metric counts (`ComicRepository`,
+`NovelRepository`, `GuestStorage`, `SupabaseSync`) directly
+any more (`ui_direct_singleton_refs` is 0 and
+`scripts/architecture_metrics.py --check` enforces that
+boundary in CI). Other data singletons (`DownloadManager`,
+`AppUpdater`, `ProfileMusicPlayer`, …) are still called
+directly from the UI and are outside this metric.
 The singleton behind a migrated screen is replaced only after
 the screen no longer reads it directly.
 
@@ -328,7 +333,8 @@ WorkManager sync, then navigation and OkHttp/Coil.
 
 - **Singleton state, migrating.** Every screen now has a
   ViewModel (including comic detail and the auth dialogs), and
-  no UI file reads a repository singleton directly, but the
+  no UI file reads the four counted repository singletons
+  directly, but the
   ViewModels still reach the legacy singleton repositories
   through their default seams. Do not copy singleton access into
   new code; replace the seams when the repositories themselves

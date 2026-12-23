@@ -157,8 +157,8 @@ def main() -> int:
     if args.check and metrics["ui_direct_singleton_refs"] != 0:
         print(
             "architecture check failed: UI screens/dialogs/components "
-            "read repository singletons directly; go through a "
-            "ViewModel seam"
+            "read ComicRepository/NovelRepository/GuestStorage/"
+            "SupabaseSync directly; go through a ViewModel seam"
         )
         return 1
     if args.check and metrics["data_to_ui_refs"] != 0:

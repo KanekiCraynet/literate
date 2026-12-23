@@ -38,8 +38,10 @@ authoritative detail.
   WorkManager download queue out of `DownloadManager` into
   `DownloadWorkScheduler`; the comic detail screen and auth
   dialogs now reach the repositories through ViewModel seams,
-  so no UI file reads a repository singleton directly (enforced
-  by the architecture metrics check in CI).
+  so no UI file reads the four counted repository singletons
+  (`ComicRepository`, `NovelRepository`, `GuestStorage`,
+  `SupabaseSync`) directly (enforced by the architecture
+  metrics check in CI).
 
 ## [1.3.27] - 2026-12-23
 
