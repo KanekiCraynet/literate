@@ -862,7 +862,7 @@ object DownloadManager {
         bound: Boolean
     ): Boolean = comicStore.stagePageFrom(stagingFile, previousFile, bound)
 
-    internal inline fun forEachPageUntilPermanent(
+    internal fun forEachPageUntilPermanent(
         pageUrls: List<String>,
         block: (idx: Int, imgUrl: String) -> Boolean
     ) = comicStore.forEachPageUntilPermanent(pageUrls, block)

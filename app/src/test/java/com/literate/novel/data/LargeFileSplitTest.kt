@@ -40,6 +40,14 @@ class LargeFileSplitTest {
         context.getSharedPreferences(
             "split_test_prefs", Context.MODE_PRIVATE
         ).edit().clear().commit()
+        // isComicChapterDownloaded reads the global AgeGate, so
+        // establish a locked gate instead of inheriting whatever
+        // a previous test in this fork persisted.
+        context.getSharedPreferences(
+            "literate_age_gate", Context.MODE_PRIVATE
+        ).edit().clear().commit()
+        AgeGate.init(context)
+        assertFalse(AgeGate.isAdult())
     }
 
     private fun comicStore(

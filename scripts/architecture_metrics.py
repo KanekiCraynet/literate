@@ -18,18 +18,21 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / "app/src/main/java/com/literate/novel"
 TEST = ROOT / "app/src/test"
 
-# Singleton budget (ratchet, 23 Dec 2026): 46 top-level `object`
-# declarations. Remaining categories, honestly: ~17 provider APIs
-# (BacaKomikApi, KiryuuApi, ...; stateless HTTP facades), the
-# legacy repositories/storage the ViewModels still reach through
-# default seams (ComicRepository, NovelRepository, GuestStorage,
-# SupabaseSync, DownloadManager), and infra/util singletons
-# (ResilientHttp, LiterateCache, AgeGate, AppLog, ...). New code
-# must be a plain class owned by its caller (see
+# Singleton budget (ratchet, 23 Dec 2026): 64 top-level `object`
+# declarations (46 plain + 18 `internal object`; the count below
+# covers both, plus `private object`, so no visibility variant
+# bypasses it). Remaining categories, honestly: provider APIs
+# (BacaKomikApi, KiryuuApi, RueNovelApi, ...; stateless HTTP
+# facades), the legacy repositories/storage the ViewModels still
+# reach through default seams (ComicRepository, NovelRepository,
+# GuestStorage, SupabaseSync, DownloadManager), and infra/util
+# singletons (ResilientHttp, LiterateCache, AgeGate, AppLog,
+# ...). New code must be a plain class owned by its caller (see
 # ComicDownloadStore, GuestShelfProgressStore,
-# ReaderSettingsController); converting a remaining object lowers
-# this budget in the same PR, never raises it.
-SINGLETON_BUDGET = 46
+# ReaderSettingsController). The check is exact, not a ceiling:
+# converting a remaining object must lower this budget in the
+# same PR, so a freed slot cannot be reused later.
+SINGLETON_BUDGET = 64
 
 
 
@@ -121,7 +124,7 @@ def main() -> int:
         "kotlin_files": len(files),
         "kotlin_lines": sum(line_counts.values()),
         "singleton_objects": sum(
-            len(re.findall(r"(?m)^object ", text)) for text in code.values()
+            len(re.findall(r"(?m)^(?:internal |private )?object ", text)) for text in code.values()
         ),
         "provider_api_files": len(list((MAIN / "data").glob("*Api.kt"))),
         "comic_sources_registered": comic_sources,
@@ -177,12 +180,13 @@ def main() -> int:
             "SupabaseSync directly; go through a ViewModel seam"
         )
         return 1
-    if args.check and metrics["singleton_objects"] > SINGLETON_BUDGET:
+    if args.check and metrics["singleton_objects"] != SINGLETON_BUDGET:
         print(
             "architecture check failed: singleton_objects "
-            f"{metrics['singleton_objects']} exceeds budget "
+            f"{metrics['singleton_objects']} != budget "
             f"{SINGLETON_BUDGET}; new collaborators must be plain "
-            "classes, not objects"
+            "classes, not objects, and converting an object must "
+            "lower SINGLETON_BUDGET in the same PR"
         )
         return 1
     if args.check and metrics["data_to_ui_refs"] != 0:

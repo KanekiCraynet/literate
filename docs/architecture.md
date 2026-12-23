@@ -384,13 +384,14 @@ WorkManager sync, then navigation and OkHttp/Coil.
   still large and were not split in this pass. Delegation keeps
   every existing call site, prefs key, JSON shape, work key,
   and the adult age-gate lock identical.
-- **Singleton budget.** 46 top-level `object` declarations
-  remain: roughly 17 stateless provider APIs, the legacy
+- **Singleton budget.** 64 top-level `object` declarations
+  remain (46 plain + 18 `internal object`): stateless
+  provider APIs, the legacy
   repositories/storage ViewModels still reach through default
   seams, and infra/util singletons (`ResilientHttp`,
   `LiterateCache`, `AgeGate`, ...). They were not rewritten in
   this pass; instead `scripts/architecture_metrics.py --check`
-  enforces a ratchet budget of 46 in CI, so a new collaborator
+  enforces an exact ratchet budget of 64 in CI, so a new collaborator
   must be a plain class and converting a remaining object
   lowers the budget in the same PR. The baseline
   profile is still a hand-written seed (see Startup above),

@@ -49,7 +49,8 @@ authoritative detail.
   out of `GuestStorage` into `GuestShelfProgressStore` (all plain
   classes, delegation keeps call sites identical). The
   architecture metrics check now also enforces a singleton
-  budget (46) so new collaborators cannot be new singletons.
+  budget (64, counting `internal object` too) so new
+  collaborators cannot be new singletons.
   Coverage gate ratcheted to 25% line / 19% branch (measured
   30.19% / 23.99%, 551 tests).
 
