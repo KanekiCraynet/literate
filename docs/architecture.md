@@ -298,14 +298,20 @@ from a physical device:
    Profile Generator template, or manually: `com.android.test`
    plugin + `androidx.baselineprofile` plugin +
    `androidx.benchmark:benchmark-macro-junit4`, with
-   `targetProjectPath = ":app"`), and include it in
-   `settings.gradle.kts`.
+   `targetProjectPath = ":app"`), include it in
+   `settings.gradle.kts`, apply the `androidx.baselineprofile`
+   plugin to `:app` as well, and add
+   `baselineProfile(project(":baselineprofile"))` to `:app`
+   dependencies — that app-side plugin is what registers the
+   generation tasks on `:app`.
 2. Write the generator with `BaselineProfileRule.collect`:
    a startup journey (cold-start `MainActivity`, first frame,
    one Beranda scroll) with `includeInStartupProfile = true`,
    kept separate from any non-startup critical journey.
 3. Attach the device and run
-   `./gradlew :app:generateBaselineProfile`. With
+   `./gradlew :app:generateBaselineProfile` (or the
+   variant task, e.g. `:app:generateReleaseBaselineProfile`,
+   when `mergeIntoMain` is false). With
    `saveInSrc` the plugin writes the generated
    `baseline-prof.txt`/`startup-prof.txt` under
    `app/src/<variant>/generated/baselineProfiles/`; commit that
@@ -367,23 +373,23 @@ WorkManager sync, then navigation and OkHttp/Coil.
   (real rendering, baseline-profile generation) is unverified
   by CI.
 - **God objects.** After the 23 Dec 2026 extractions
-  `GuestStorage` is 1,115 lines (was 1,566; profile/music,
+  `GuestStorage` is 1,114 lines (was 1,566; profile/music,
   reviews/comments, and comic-library persistence moved to
   `GuestProfileStore`, `GuestSocialStore`, and
   `GuestComicLibraryStore`, on top of the earlier settings and
-  session stores), `DownloadManager` 1,190 (was 1,302;
+  session stores), `DownloadManager` 1,189 (was 1,302;
   staging/swap recovery and page validation in
-  `DownloadChapterFiles`), `ReaderViewModel` 1,155 (was 1,251;
+  `DownloadChapterFiles`), `ReaderViewModel` 1,154 (was 1,251;
   pure helpers in `ReaderTextHelpers`), `ComicRepository`
-  1,105 (was 1,203; chapter identity rules in
-  `ComicChapterResolver`), and `CommonComponents` 627 (was
+  1,104 (was 1,203; chapter identity rules in
+  `ComicChapterResolver`), and `CommonComponents` 626 (was
   1,107; `ImageCache` in its own file). Delegation keeps every
   existing call site, prefs key, and JSON shape identical.
   Still large and **not** split in that pass: `SupabaseSync`
-  (1,311; remaining code is session/identity orchestration
+  (1,310; remaining code is session/identity orchestration
   wired into sync state, so extracting it needs a designed
-  seam, not a file move), `ReaderScreen` (1,308; one giant
-  composable) and `ProfilScreen` (1,226). Split those before
+  seam, not a file move), `ReaderScreen` (1,307; one giant
+  composable) and `ProfilScreen` (1,225). Split those before
   adding responsibilities to any of them. The baseline
   profile is still a hand-written seed (see Startup above),
   so no startup improvement is claimed.
