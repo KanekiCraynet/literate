@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -176,19 +178,52 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Saves an enum by name for rememberSaveable. An unknown name
+ * (state saved by an older build whose enum entries changed)
+ * restores to the first entry instead of crashing.
+ */
+internal fun <T : Enum<T>> enumSaver(entries: List<T>): Saver<T, String> = Saver(
+    save = { it.name },
+    restore = { name -> entries.firstOrNull { it.name == name } ?: entries.first() }
+)
+
 @Composable
 fun LiterateApp(
     pendingOAuthUri: android.net.Uri? = null,
     onConsumeOAuthUri: () -> Unit = {}
 ) {
-    var currentTab by remember { mutableStateOf(NavigationTab.BERANDA) }
-    var currentSubScreen by remember { mutableStateOf(AppSubScreen.NONE) }
-    var detailNovelId by remember { mutableStateOf<String?>(null) }
-    var detailComicId by remember { mutableStateOf<String?>(null) }
-    var selectedJelajahGenre by remember { mutableStateOf("Semua") }
-    var readingTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var comicReadingTarget by remember {
-        mutableStateOf<Triple<String, Int, Boolean>?>(null)
+    // Navigation state is saveable so process death (the system
+    // killing the app in the background) restores the tab, open
+    // detail, and reader instead of dropping the user back at
+    // Beranda. Reader targets are decomposed into saveable
+    // primitives because Pair/Triple are not Bundle-saveable.
+    var currentTab by rememberSaveable(stateSaver = enumSaver(NavigationTab.entries)) {
+        mutableStateOf(NavigationTab.BERANDA)
+    }
+    var currentSubScreen by rememberSaveable(stateSaver = enumSaver(AppSubScreen.entries)) {
+        mutableStateOf(AppSubScreen.NONE)
+    }
+    var detailNovelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailComicId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedJelajahGenre by rememberSaveable { mutableStateOf("Semua") }
+    var readingNovelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var readingChapter by rememberSaveable { mutableIntStateOf(1) }
+    var comicReadingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var comicReadingChapter by rememberSaveable { mutableIntStateOf(1) }
+    var comicReadingIsPosition by rememberSaveable { mutableStateOf(false) }
+    val readingTarget: Pair<String, Int>? =
+        readingNovelId?.let { it to readingChapter }
+    val comicReadingTarget: Triple<String, Int, Boolean>? =
+        comicReadingId?.let { Triple(it, comicReadingChapter, comicReadingIsPosition) }
+    fun openReader(novelId: String, chapter: Int) {
+        readingNovelId = novelId
+        readingChapter = chapter
+    }
+    fun openComicReader(comicId: String, chapter: Int, isPosition: Boolean) {
+        comicReadingId = comicId
+        comicReadingChapter = chapter
+        comicReadingIsPosition = isPosition
     }
 
     val tabs = remember { NavigationTab.entries }
@@ -200,12 +235,20 @@ fun LiterateApp(
         AppUpdater.checkForUpdate(context)
     }
 
+    var ratingNovelTarget by remember { mutableStateOf<Novel?>(null) }
+    var showAuthDialog by remember { mutableStateOf(false) }
+    var isSignUpDialog by remember { mutableStateOf(false) }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var showSidebarLogoutDialog by remember { mutableStateOf(false) }
+    var cacheSizeLabel by remember { mutableStateOf("0 B") }
+
     val activeReading = readingTarget
     if (activeReading != null) {
         ReaderScreen(
             novelId = activeReading.first,
             initialChapterNumber = activeReading.second,
-            onBackClick = { readingTarget = null }
+            onBackClick = { readingNovelId = null }
         )
         return
     }
@@ -216,18 +259,10 @@ fun LiterateApp(
             comicId = activeComicReading.first,
             initialChapterNumber = activeComicReading.second,
             initialChapterIsPosition = activeComicReading.third,
-            onBackClick = { comicReadingTarget = null }
+            onBackClick = { comicReadingId = null }
         )
         return
     }
-
-    var ratingNovelTarget by remember { mutableStateOf<Novel?>(null) }
-    var showAuthDialog by remember { mutableStateOf(false) }
-    var isSignUpDialog by remember { mutableStateOf(false) }
-
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    var showSidebarLogoutDialog by remember { mutableStateOf(false) }
-    var cacheSizeLabel by remember { mutableStateOf("0 B") }
 
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -615,7 +650,7 @@ fun LiterateApp(
                                 onNovelClick = { id -> detailNovelId = id },
                                 onReadChapter = { id, chapterNum ->
                                     detailNovelId = id
-                                    readingTarget = id to chapterNum
+                                    openReader(id, chapterNum)
                                 },
                                 onGenreClick = { genre ->
                                     selectedJelajahGenre = genre
@@ -643,7 +678,7 @@ fun LiterateApp(
                                 isActiveTab = tabs[pagerState.currentPage] == NavigationTab.PERPUSTAKAAN,
                                 onNovelClick = { id -> detailNovelId = id },
                                 onReadChapter = { id, chapterNum ->
-                                    readingTarget = id to chapterNum
+                                    openReader(id, chapterNum)
                                 },
                                 onReviewClick = { novel -> ratingNovelTarget = novel },
                                 onBookmarkClick = { novel ->
@@ -664,7 +699,7 @@ fun LiterateApp(
                                 onManageSavedClick = { showMessage("Daftar bacaan tersimpan") },
                                 onComicClick = { cid -> detailComicId = cid },
                                 onReadComicChapter = { cid, chNum, isPosition ->
-                                    comicReadingTarget = Triple(cid, chNum, isPosition)
+                                    openComicReader(cid, chNum, isPosition)
                                 }
                             )
                         }
@@ -861,7 +896,7 @@ fun LiterateApp(
                                             globalSearchQuery = ""
                                             globalSearchScope = "Semua"
                                         }
-                                        readingTarget = id to chapterNum
+                                        openReader(id, chapterNum)
                                     },
                                     onRateNowClick = { novel -> ratingNovelTarget = novel },
                                     onBookmarkClick = { novel ->
@@ -894,7 +929,7 @@ fun LiterateApp(
                                             globalSearchQuery = ""
                                             globalSearchScope = "Semua"
                                         }
-                                        comicReadingTarget = Triple(cid, chNum, false)
+                                        openComicReader(cid, chNum, false)
                                     },
                                     onBookmarkClick = { comic ->
                                         when (ComicRepository.getComicBookshelf(comic.id)) {

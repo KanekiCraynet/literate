@@ -2,7 +2,6 @@ package com.literate.novel.data
 
 import com.literate.novel.core.network.ResilientHttp
 import com.literate.novel.data.source.ComicSourceRegistry
-import com.literate.novel.ui.components.imageRefererFor
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
