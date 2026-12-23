@@ -44,8 +44,9 @@ internal object KaoriTranslationApi : NovelProvider {
         val encoded = URLEncoder.encode(slug, "UTF-8").replace("+", "%20")
         val entries = ArrayList<FeedEntry>()
         var total = Int.MAX_VALUE
+        var fetchedRaw = 0
         var start = 1
-        while (entries.size < total && start <= 5000) {
+        while (fetchedRaw < total && start <= 5000) {
             val url = "$BASE/feeds/posts/summary/-/$encoded" +
                 "?alt=json&max-results=$CHUNK&start-index=$start"
             val raw = providerGet(
@@ -54,18 +55,20 @@ internal object KaoriTranslationApi : NovelProvider {
                 // A failed later page must not publish the newest
                 // chunk renumbered from 1 as the complete list.
                 ?: return null
-            val parsed = parseFeed(raw)
+            val parsed = parseFeedPage(raw)
             total = parsed.first
-            if (parsed.second.isEmpty()) break
+            if (parsed.third == 0) break
             entries.addAll(parsed.second)
-            // Advance by what the feed actually returned (24 cap),
-            // not the requested chunk: jumping 50 skipped posts
-            // 25-50 of every series (audit 23 Dec 2026).
-            start += parsed.second.size
+            fetchedRaw += parsed.third
+            // Advance by raw feed positions returned (24 cap),
+            // not requested chunk or post-filter count: jumping
+            // 50 skipped posts 25-50, and dropped blank entries
+            // would repeat the next entry (audit + CodeAnt).
+            start += parsed.third
         }
         if (entries.isEmpty()) return null
         // Never publish a partial list renumbered as complete.
-        if (entries.size < total) return null
+        if (fetchedRaw < total) return null
         val ordered = entries.reversed()
             .filterNot { isLandingEntry(it.title, slug) }
         val chapters = ordered.mapIndexed { index, entry ->
@@ -111,7 +114,7 @@ internal object KaoriTranslationApi : NovelProvider {
             "prolog", "epilog", "ilustrasi", "illustration",
             "interlude", "side story", "extra"
         )
-        if (markers.any { t.contains(it) }) return false
+        if (markers.any { Regex("""(?<![a-z])""" + Regex.escape(it) + """(?![a-z])""").containsMatchIn(t) }) return false
         val labelCore = label.lowercase()
             .substringBefore(":").trim()
         return labelCore.isNotBlank() && t.contains(labelCore)
@@ -124,12 +127,18 @@ internal object KaoriTranslationApi : NovelProvider {
         val thumbnail: String?
     )
 
-    internal fun parseFeed(raw: String): Pair<Int, List<FeedEntry>> {
+    internal fun parseFeed(raw: String): Pair<Int, List<FeedEntry>> =
+        parseFeedPage(raw).let { it.first to it.second }
+
+    /** Total, kept entries, raw entry count before filtering. */
+    internal fun parseFeedPage(
+        raw: String
+    ): Triple<Int, List<FeedEntry>, Int> {
         val feed = runCatching { JSONObject(raw).optJSONObject("feed") }
-            .getOrNull() ?: return 0 to emptyList()
+            .getOrNull() ?: return Triple(0, emptyList(), 0)
         val total = feed.optJSONObject("openSearch\$totalResults")
             ?.optString("\$t")?.toIntOrNull() ?: 0
-        val arr = feed.optJSONArray("entry") ?: return total to emptyList()
+        val arr = feed.optJSONArray("entry") ?: return Triple(total, emptyList(), 0)
         val entries = ArrayList<FeedEntry>()
         for (i in 0 until arr.length()) {
             val e = arr.optJSONObject(i) ?: continue
@@ -159,7 +168,7 @@ internal object KaoriTranslationApi : NovelProvider {
                 ?.replace(Regex("""/s\d+(-c)?/"""), "/s400/")
             entries.add(FeedEntry(title, link, labels, thumb))
         }
-        return total to entries
+        return Triple(total, entries, arr.length())
     }
 
     internal fun parseFeedNovels(raw: String): List<Novel> {

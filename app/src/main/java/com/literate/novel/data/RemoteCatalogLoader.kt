@@ -104,8 +104,13 @@ internal class RemoteCatalogLoader(
                     !AgeGate.isAdultItem(it.id))
             }
             if (mergedRemote.isEmpty()) {
-                hasMoreRemote = false
-                if (reset && !isSearch) remoteError = true
+                // An all-adult page while locked must not end
+                // pagination: later pages may hold open titles.
+                currentRemotePage = nextPage
+                hasMoreRemote = providerPages.any { it.hasNext }
+                if (reset && !isSearch && !hasMoreRemote) {
+                    remoteError = true
+                }
                 return
             }
             // Dedupe per title AND source: the same title from

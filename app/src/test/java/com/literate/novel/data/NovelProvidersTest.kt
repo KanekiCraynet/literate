@@ -426,6 +426,11 @@ class NovelProvidersTest {
                 "Mushoku Tensei: Redudancy"
             )
         )
+        assertTrue(
+            KaoriTranslationApi.isLandingEntry(
+                "Baby Driver [LN] Bahasa Indonesia", "Baby Driver"
+            )
+        )
         assertFalse(
             KaoriTranslationApi.isLandingEntry(
                 "Mushoku Tensei: Redundancy Jilid 1 Ilustrasi",

@@ -141,11 +141,12 @@ internal object RanahNovelApi : NovelProvider {
             ?: Regex("""Sudah (\d+) chapter""")
                 .find(html)?.groupValues?.get(1)?.toIntOrNull()
             ?: 0
-        val genres = Regex("""href="/genre/[^"]+">([^<]+)</a>""")
+        val allGenres = Regex("""href="/genre/[^"]+">([^<]+)</a>""")
             .findAll(html).map { htmlText(it.groupValues[1]) }
             .filter {
                 it.isNotBlank() && !it.startsWith("Lihat genre")
-            }.distinct().take(4).toList()
+            }.distinct().toList()
+        val genres = allGenres.take(4)
         // Detail carries "Status OnGoing/Completed" text; the
         // catalog badge alone used to flip Completed back to
         // Ongoing here (audit 23 Dec 2026).
@@ -178,7 +179,7 @@ internal object RanahNovelApi : NovelProvider {
             language = LANG,
             synopsis = synopsis,
             chaptersList = chapters,
-            isAdult = genres.any {
+            isAdult = allGenres.any {
                 it.equals("Mature", true) ||
                     it.equals("Smut", true) ||
                     it.equals("Adult", true)
