@@ -432,16 +432,30 @@ object DownloadManager {
     fun getDownloadedChapterEngine(
         novelId: String,
         chapterNumber: Int
-    ): String? {
-        val root = downloadsRoot ?: return null
-        val file = File(
-            root,
-            "novels/${safeKey(baseNovelId(novelId))}" +
-                "/ch_$chapterNumber.engine"
+    ): String? = synchronized(novelDownloadLock) {
+        val root = downloadsRoot ?: return@synchronized null
+        val dir = File(
+            root, "novels/${safeKey(baseNovelId(novelId))}"
         )
-        return try {
-            file.readText(Charsets.UTF_8).trim()
-                .takeIf { it == "vox" || it == "original" }
+        try {
+            // Marker is hash-bound to the body it labels
+            // ("vox\n<sha256>"): a stale marker left over a
+            // replaced body, or a plain unbound marker, reads
+            // as unknown provenance, never as a translation.
+            val lines = File(dir, "ch_$chapterNumber.engine")
+                .readText(Charsets.UTF_8).lines()
+                .map { it.trim() }
+            val engine = lines.firstOrNull()
+                ?.takeIf { it == "vox" || it == "original" }
+                ?: return@synchronized null
+            val boundHash = lines.getOrNull(1)
+                ?.takeIf { it.isNotBlank() }
+                ?: return@synchronized null
+            val body = File(dir, "ch_$chapterNumber.txt")
+                .readText(Charsets.UTF_8)
+            engine.takeIf {
+                LiterateCache.sha256Hex(body) == boundHash
+            }
         } catch (e: Exception) {
             null
         }
@@ -705,7 +719,9 @@ object DownloadManager {
                 }
                 if (engineValue != null) {
                     if (!LiterateCache.writeTextAtomically(
-                            engineFile, engineValue
+                            engineFile,
+                            engineValue + "\n" +
+                                LiterateCache.sha256Hex(content)
                         )
                     ) {
                         // Stale/missing marker would mislabel
@@ -713,8 +729,10 @@ object DownloadManager {
                         // same as the identity sidecar.
                         identityFailed = true
                     }
-                } else {
-                    engineFile.delete()
+                } else if (engineFile.exists() &&
+                    !engineFile.delete()
+                ) {
+                    identityFailed = true
                 }
                 true
                 }

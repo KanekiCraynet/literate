@@ -162,4 +162,42 @@ class ExternalReviewFixTest {
             field.set(DownloadManager, previous)
         }
     }
+
+    @Test
+    fun `engine marker only labels the body it is hash bound to`() {
+        val root = tmp.newFolder("downloads-engine")
+        val field = DownloadManager.javaClass
+            .getDeclaredField("downloadsRoot")
+            .apply { isAccessible = true }
+        val previous = field.get(DownloadManager)
+        field.set(DownloadManager, root)
+        try {
+            val dir = File(root, "novels/nv_engine").apply { mkdirs() }
+            val body = File(dir, "ch_1.txt")
+            val marker = File(dir, "ch_1.engine")
+            body.writeText("terjemahan")
+            marker.writeText(
+                "vox\n" + LiterateCache.sha256Hex("terjemahan")
+            )
+            assertEquals(
+                "vox",
+                DownloadManager.getDownloadedChapterEngine("nv_engine", 1)
+            )
+            // Body replaced under the old marker: stale label
+            // must read as unknown, not VoxNexus.
+            body.writeText("original baru")
+            assertEquals(
+                null,
+                DownloadManager.getDownloadedChapterEngine("nv_engine", 1)
+            )
+            // Plain unbound marker is not proof either.
+            marker.writeText("vox")
+            assertEquals(
+                null,
+                DownloadManager.getDownloadedChapterEngine("nv_engine", 1)
+            )
+        } finally {
+            field.set(DownloadManager, previous)
+        }
+    }
 }

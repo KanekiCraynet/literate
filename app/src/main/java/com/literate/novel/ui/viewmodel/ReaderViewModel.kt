@@ -352,6 +352,7 @@ class ReaderViewModel(
                 chapterText = null,
                 chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
+                translationNotice = null,
                 isAppendingNext = false,
                 isLoadingContent = true,
                 loadFinished = false,
@@ -417,6 +418,7 @@ class ReaderViewModel(
                 chapterText = null,
                 chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
+                translationNotice = null,
                 isAppendingNext = false,
                 // Revisit first frame (before onEntry runs)
                 // must read as loading, not as an error with
@@ -728,6 +730,7 @@ class ReaderViewModel(
                 chapterText = null,
                 chapterParagraphs = emptyList(),
                 appendedChapters = emptyList(),
+                translationNotice = null,
                 isLoadingContent = true,
                 loadFinished = false,
                 loadError = false
