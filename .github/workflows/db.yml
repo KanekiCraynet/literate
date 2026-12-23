@@ -100,13 +100,23 @@ jobs:
       # restore into a fresh one, and assert the schema survived.
       - name: Backup dump restores into a fresh database
         run: |
-          pg_dump --format=custom --no-owner \
-            -f /tmp/literate-backup.dump
+          # Dump/restore with the pinned server image: the runner's
+          # pg_dump (16) refuses a 17 server, and production backup
+          # uses this same image, so this proves that exact path.
+          PG_IMAGE="postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57"
+          docker run --rm --network host -e PGPASSWORD \
+            -v /tmp:/tmp "$PG_IMAGE" \
+            pg_dump -h localhost -U postgres -d literate_test \
+              --format=custom --no-owner \
+              -f /tmp/literate-backup.dump
           test -s /tmp/literate-backup.dump
           psql -v ON_ERROR_STOP=1 -d postgres \
             -c "create database literate_restore"
-          pg_restore --no-owner --exit-on-error \
-            -d literate_restore /tmp/literate-backup.dump
+          docker run --rm --network host -e PGPASSWORD \
+            -v /tmp:/tmp "$PG_IMAGE" \
+            pg_restore -h localhost -U postgres \
+              --no-owner --exit-on-error \
+              -d literate_restore /tmp/literate-backup.dump
           restored="$(psql -tA -d literate_restore -c \
             'select count(*) from public.schema_migrations')"
           files="$(ls supabase/migrations/*.sql | wc -l)"
