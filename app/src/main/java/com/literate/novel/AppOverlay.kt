@@ -90,7 +90,6 @@ internal fun GlobalSearchOverlay(
 @Composable
 internal fun AppOverlayContent(
     activeOverlayKey: String,
-    detailComicId: String?,
     showMessage: (String) -> Unit,
     onCloseSubScreen: () -> Unit,
     onNovelClick: (String) -> Unit,
@@ -181,10 +180,10 @@ internal fun AppOverlayContent(
                     )
                 }
             }
-            viewKey.startsWith("comic_") && detailComicId != null -> {
+            viewKey.startsWith("comic_") -> {
                 Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
                     ComicDetailScreen(
-                        comicId = detailComicId!!,
+                        comicId = viewKey.removePrefix("comic_"),
                         onBackClick = onCloseComic,
                         onReadChapter = onReadComicChapter,
                         onBookmarkClick = onBookmarkComic,

@@ -591,7 +591,6 @@ fun LiterateApp(
 
                 AppOverlayContent(
                     activeOverlayKey = activeOverlayKey,
-                    detailComicId = detailComicId,
                     showMessage = showMessage,
                     onCloseSubScreen = { currentSubScreen = AppSubScreen.NONE },
                     onNovelClick = { id -> detailNovelId = id },
