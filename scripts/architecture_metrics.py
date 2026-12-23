@@ -20,7 +20,7 @@ TEST = ROOT / "app/src/test"
 
 # Singleton budget (ratchet, 23 Dec 2026): 64 top-level `object`
 # declarations (46 plain + 18 `internal object`; the count below
-# covers both, plus `private object`, so no visibility variant
+# covers both, plus `public`/`private object`, so no variant
 # bypasses it). Remaining categories, honestly: provider APIs
 # (BacaKomikApi, KiryuuApi, RueNovelApi, ...; stateless HTTP
 # facades), the legacy repositories/storage the ViewModels still
@@ -124,7 +124,7 @@ def main() -> int:
         "kotlin_files": len(files),
         "kotlin_lines": sum(line_counts.values()),
         "singleton_objects": sum(
-            len(re.findall(r"(?m)^(?:internal |private )?object ", text)) for text in code.values()
+            len(re.findall(r"(?m)^(?:public |internal |private )?object ", text)) for text in code.values()
         ),
         "provider_api_files": len(list((MAIN / "data").glob("*Api.kt"))),
         "comic_sources_registered": comic_sources,
