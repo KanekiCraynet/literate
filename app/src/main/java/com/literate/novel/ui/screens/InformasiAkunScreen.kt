@@ -266,10 +266,9 @@ fun InformasiAkunScreen(
                                 .heightIn(min = 48.dp)
                                 .semantics(mergeDescendants = true) {
                                     role = Role.RadioButton
-                                    selected = appSettings.readerFontStyle == key
+                                    this.selected = appSettings.readerFontStyle == key
                                 }
                                 .clickable { viewModel.onFontStyleSelected(key) },
-                            contentAlignment = Alignment.CenterStart,
                             color = if (selected) MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -355,7 +354,7 @@ fun InformasiAkunScreen(
                                     .heightIn(min = 48.dp)
                                     .semantics(mergeDescendants = true) {
                                         role = Role.RadioButton
-                                        selected = readerPrefs.lineHeightMultiplier == mult
+                                        this.selected = readerPrefs.lineHeightMultiplier == mult
                                     }
                                     .clickable { viewModel.onLineHeightSelected(mult) },
                                 color = if (selected) MintPrimary else InputBg,
