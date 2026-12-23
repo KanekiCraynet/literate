@@ -77,6 +77,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Local crash reports, shared by the signed-in profile and the guest
+ * prompt: crashes happen signed out too. Shown only when a report
+ * exists. Nothing is sent anywhere from here unless the user taps
+ * copy or share; reports live in private storage until deleted.
+ */
+@Composable
 internal fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -111,7 +118,7 @@ internal fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
                 ) {
                     Text(
                         text = dateFormat.format(Date(report.lastModified())),
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)
@@ -140,7 +147,7 @@ internal fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
         ) {
             Text(
                 text = "Hapus semua laporan",
-                color = Color(0xFFFF8A80),
+                color = MaterialTheme.colorScheme.error,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -205,7 +212,7 @@ internal fun CrashReportSection(onShowMessage: (String) -> Unit = {}) {
                         if (deleted) "Laporan crash dihapus"
                         else "Laporan gagal dihapus"
                     )
-                }) { Text("Hapus", color = Color(0xFFFF8A80)) }
+                }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
             }
         )
     }
@@ -242,7 +249,7 @@ internal fun DownloadFolderSection() {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = error,
-                color = Color(0xFFFF8A80),
+                color = MaterialTheme.colorScheme.error,
                 fontSize = 12.sp
             )
         }
@@ -250,7 +257,7 @@ internal fun DownloadFolderSection() {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = error,
-                color = Color(0xFFFF8A80),
+                color = MaterialTheme.colorScheme.error,
                 fontSize = 12.sp
             )
         }

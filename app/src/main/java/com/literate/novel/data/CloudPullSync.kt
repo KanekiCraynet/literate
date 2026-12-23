@@ -10,7 +10,13 @@ internal class CloudPullSync(
     private val baseUrl: String,
     private val currentUserId: () -> String,
     private val currentAccessToken: () -> String,
-    private val requestJson: (String, String, String?, String?, String?) -> Pair<Int, String>,
+    private val requestJson: (
+        method: String,
+        url: String,
+        bearer: String?,
+        prefer: String?,
+        body: String?
+    ) -> Pair<Int, String>,
     private val recordSyncSuccess: (String) -> Unit,
     private val recordSyncHttpError: (String, Int, String) -> Unit,
     private val recordSyncException: (String, Exception) -> Unit,

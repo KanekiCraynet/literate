@@ -792,10 +792,3 @@ fun ProfilScreen(
 }
 
 
-/**
- * Local crash reports, shared by the signed-in profile and the guest
- * prompt: crashes happen signed out too. Shown only when a report
- * exists. Nothing is sent anywhere from here unless the user taps
- * copy or share; reports live in private storage until deleted.
- */
-@Composable
