@@ -94,17 +94,17 @@ if (uiState.showSettingsDialog) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ReaderThemeMode.entries.forEach { mode ->
-                            val selected = mode == themeMode
+                            val isSelected = mode == themeMode
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
+                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = isSelected }
                                     .clickable { viewModel.onThemeSelected(mode.name) },
                                 color = mode.bg,
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) MintPrimary else CardBorder
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) MintPrimary else CardBorder
                                 )
                             ) {
                                 Box(
@@ -178,13 +178,13 @@ if (uiState.showSettingsDialog) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(false to "Sans-Serif", true to "Serif").forEach { (isSerif, label) ->
-                            val selected = useSerifFont == isSerif
+                            val isSelected = useSerifFont == isSerif
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
+                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = isSelected }
                                     .clickable { viewModel.onSerifFontSelected(isSerif) },
-                                color = if (selected) MintPrimary else InputBg,
+                                color = if (isSelected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Box(
@@ -193,7 +193,7 @@ if (uiState.showSettingsDialog) {
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (selected) Color.Black else TextPrimary,
+                                        color = if (isSelected) Color.Black else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = if (isSerif) FontFamily.Serif else FontFamily.SansSerif
@@ -212,13 +212,13 @@ if (uiState.showSettingsDialog) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(1.5f to "Rapat", 1.7f to "Normal", 2.0f to "Lega").forEach { (mult, label) ->
-                            val selected = lineHeightMultiplier == mult
+                            val isSelected = lineHeightMultiplier == mult
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
+                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = isSelected }
                                     .clickable { viewModel.onLineHeightSelected(mult) },
-                                color = if (selected) MintPrimary else InputBg,
+                                color = if (isSelected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Box(
@@ -227,7 +227,7 @@ if (uiState.showSettingsDialog) {
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (selected) Color.Black else TextPrimary,
+                                        color = if (isSelected) Color.Black else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
