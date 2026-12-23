@@ -779,7 +779,8 @@ object ComicRepository {
                         adultJob.await()
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        AppLog.swallowed("ComicRepository", e)
                         emptyList()
                     }
                     if (adultItems.isEmpty()) return@launch

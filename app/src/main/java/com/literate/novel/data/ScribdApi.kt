@@ -143,7 +143,8 @@ object ScribdApi {
         if (arrStart < 0 || arrEnd <= arrStart) return null
         val html = try {
             JSONArray(jsonp.substring(arrStart, arrEnd + 1)).optString(0, "")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ScribdApi", e)
             return null
         }
         if (html.isBlank()) return null
@@ -307,7 +308,8 @@ object ScribdApi {
             } finally {
                 bmp.recycle()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ScribdApi", e)
             false
         }
     }

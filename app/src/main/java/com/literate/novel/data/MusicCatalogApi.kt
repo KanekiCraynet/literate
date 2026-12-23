@@ -135,7 +135,8 @@ object MusicCatalogApi {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("MusicCatalogApi", e)
         }
         return out
     }
@@ -144,7 +145,8 @@ object MusicCatalogApi {
         val body = httpGet("$DEEZER_TRACK_URL/$trackId") ?: return null
         return try {
             JSONObject(body).optString("preview", "").trim().takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("MusicCatalogApi", e)
             null
         }
     }
@@ -187,7 +189,8 @@ object MusicCatalogApi {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("MusicCatalogApi", e)
         }
         return out
     }

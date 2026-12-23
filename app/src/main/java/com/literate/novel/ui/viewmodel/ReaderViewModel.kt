@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.literate.novel.data.AppLog
 
 /**
  * Last screen in the singleton-to-ViewModel migration, following
@@ -715,8 +716,8 @@ class ReaderViewModel(
                         val job = viewModelScope.launch {
                             try {
                                 preloadChapter(novelId, nextCh)
-                            } catch (_: Exception) {
-                                // Cache warm-up only, as before.
+                            } catch (e: Exception) {
+                                AppLog.swallowed("ReaderViewModel", e)
                             }
                         }
                         backgroundJobs += job
@@ -981,15 +982,13 @@ class ReaderViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // A failed append leaves the stream as-is and
-                // the near-end trigger may retry, instead of
-                // killing the stream effect as before.
+            } catch (e: Exception) {
+                AppLog.swallowed("ReaderViewModel", e)
             } finally {
                 if (generation == appendGeneration) {
-                    _uiState.update {
-                        it.copy(isAppendingNext = false)
-                    }
+                _uiState.update {
+                it.copy(isAppendingNext = false)
+            }
                 }
             }
         }
@@ -1023,7 +1022,8 @@ class ReaderViewModel(
                 ).trim()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("ReaderViewModel", e)
                 ""
             }
             if (generation != titleGeneration || !isActive) {

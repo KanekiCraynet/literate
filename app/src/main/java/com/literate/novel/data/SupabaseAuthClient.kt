@@ -433,7 +433,10 @@ internal class SupabaseAuthClient(
                     IllegalStateException(parseErrorMessage(body) ?: "Kode verifikasi salah atau kedaluwarsa")
                 )
             }
-            val json = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+            val json = try { JSONObject(body) } catch (e: Exception) {
+                AppLog.swallowed("SupabaseAuthClient", e)
+                JSONObject()
+            }
             val newAccess = json.optString("access_token", "")
             val newRefresh = json.optString("refresh_token", "")
             val newUid = json.optJSONObject("user")?.optString("id", "")?.ifBlank { currentUserId() } ?: currentUserId()

@@ -202,7 +202,8 @@ object SearchAliasHelper {
             null
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SearchAliasHelper", e)
             null
         } finally {
             conn.disconnect()
@@ -244,7 +245,8 @@ object SearchAliasHelper {
             } else null
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SearchAliasHelper", e)
             null
         } finally {
             conn.disconnect()
@@ -266,7 +268,8 @@ object SearchAliasHelper {
                 if (romaji.isNotBlank() && romaji != "null") out.add(romaji)
                 if (english.isNotBlank() && english != "null") out.add(english)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SearchAliasHelper", e)
         }
         return out.toList()
     }

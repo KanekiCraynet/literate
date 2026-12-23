@@ -87,6 +87,19 @@ class RoomSchemaExportTest {
     }
 
     @Test
+    fun `literate database schema v1 is exported and pinned`() {
+        // v1 was never exported when it shipped (review 23 Dec
+        // 2026: schema v1 absent), so the migration test below had
+        // to hardcode its starting point. This file was regenerated
+        // by KSP from the exact v1 entity set (reading_progress
+        // only); the hash is Room's own identity hash for it.
+        val db = schema("com.literate.novel.data.db.LiterateDatabase", 1)
+        assertEquals(1, db.getInt("version"))
+        assertEquals("ebab37f36ab506a28cd1941889a53dec", db.getString("identityHash"))
+        assertEquals(setOf("reading_progress"), tableNames(db))
+    }
+
+    @Test
     fun `catalog cache database schema v1 is exported and pinned`() {
         val db = schema("com.literate.novel.data.db.CatalogCacheDatabase", 1)
         assertEquals(1, db.getInt("version"))
@@ -102,26 +115,19 @@ class RoomSchemaExportTest {
     @Test
     fun `migration 1 to 2 creates bookshelves exactly as exported schema`() {
         val exported = schema("com.literate.novel.data.db.LiterateDatabase", 2)
+        val exportedV1 = schema("com.literate.novel.data.db.LiterateDatabase", 1)
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         context.deleteDatabase("migration-test.db")
-        // A v1 database, frozen fixture: reading_progress exactly as
-        // v1 created it, hardcoded so the starting point cannot drift
-        // with the target schema (building it from the v2 export
-        // would pre-create any column a future migration must add).
+        // A v1 database built from the exported v1 schema, so the
+        // starting point is the real v1 DDL and cannot drift with
+        // the target schema (building it from the v2 export would
+        // pre-create any column a future migration must add).
         val helper = FrameworkSQLiteOpenHelperFactory().create(
             SupportSQLiteOpenHelper.Configuration.builder(context)
                 .name("migration-test.db")
                 .callback(object : SupportSQLiteOpenHelper.Callback(1) {
                     override fun onCreate(db: SupportSQLiteDatabase) {
-                        db.execSQL(
-                            "CREATE TABLE IF NOT EXISTS `reading_progress` " +
-                                "(`itemId` TEXT NOT NULL, `itemType` TEXT NOT NULL, " +
-                                "`currentChapter` INTEGER NOT NULL, " +
-                                "`totalChapters` INTEGER NOT NULL, " +
-                                "`lastReadText` TEXT NOT NULL, " +
-                                "`updatedAtMs` INTEGER NOT NULL, " +
-                                "PRIMARY KEY(`itemId`))"
-                        )
+                        db.execSQL(createSql(exportedV1, "reading_progress"))
                     }
 
                     override fun onUpgrade(

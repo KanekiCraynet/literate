@@ -128,7 +128,8 @@ object SyosetsuApi {
                     )
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SyosetsuApi", e)
         }
         return list
     }

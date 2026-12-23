@@ -31,10 +31,24 @@ data class ReadingProgressEntity(
 
 @Dao
 interface ReadingProgressDao {
-    @Query("SELECT * FROM reading_progress")
+    // Explicit columns, newest first, bounded: an unbounded
+    // full-table select loads every row into memory on each emit
+    // (review 23 Dec 2026). 5000 is far above the local caps
+    // (500 progress / 1000 meta) so real libraries never truncate;
+    // if a corrupt or synced table ever exceeds it, the newest
+    // rows are the ones that survive.
+    @Query(
+        "SELECT itemId, itemType, currentChapter, totalChapters, " +
+            "lastReadText, updatedAtMs FROM reading_progress " +
+            "ORDER BY updatedAtMs DESC LIMIT 5000"
+    )
     fun observeAll(): Flow<List<ReadingProgressEntity>>
 
-    @Query("SELECT * FROM reading_progress")
+    @Query(
+        "SELECT itemId, itemType, currentChapter, totalChapters, " +
+            "lastReadText, updatedAtMs FROM reading_progress " +
+            "ORDER BY updatedAtMs DESC LIMIT 5000"
+    )
     suspend fun getAll(): List<ReadingProgressEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -70,10 +84,18 @@ data class BookshelfEntity(
 
 @Dao
 interface BookshelfDao {
-    @Query("SELECT * FROM bookshelves WHERE itemType = :itemType")
+    @Query(
+        "SELECT itemId, itemType, shelf, updatedAtMs FROM bookshelves " +
+            "WHERE itemType = :itemType " +
+            "ORDER BY updatedAtMs DESC LIMIT 5000"
+    )
     fun observeByType(itemType: String): Flow<List<BookshelfEntity>>
 
-    @Query("SELECT * FROM bookshelves WHERE itemType = :itemType")
+    @Query(
+        "SELECT itemId, itemType, shelf, updatedAtMs FROM bookshelves " +
+            "WHERE itemType = :itemType " +
+            "ORDER BY updatedAtMs DESC LIMIT 5000"
+    )
     suspend fun getByType(itemType: String): List<BookshelfEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

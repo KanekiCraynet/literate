@@ -41,6 +41,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.literate.novel.core.network.SafeHttps
+import com.literate.novel.data.InFlightDedupe
 import com.literate.novel.data.LiterateCache
 import com.literate.novel.data.readCappedText
 import com.literate.novel.data.sanitizeUrlForLog
@@ -52,6 +53,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.math.abs
+import com.literate.novel.data.AppLog
 
 @Composable
 fun SystemBarsFullscreenEffect(isFullscreen: Boolean) {
@@ -107,6 +109,7 @@ fun SystemBarIconContrastEffect(lightBars: Boolean) {
 object ImageCache {
     private val resolveSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 8) }
     val imageDownloadSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 10) }
+    private val coverDedupe = InFlightDedupe<String>()
     private val missingCoverKeys = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
     fun getRam(key: String): Bitmap? = LiterateCache.getBitmapFromRam(key)
@@ -131,39 +134,44 @@ object ImageCache {
         LiterateCache.getCachedCoverUrl(cleanKey)?.let { return it }
         if (missingCoverKeys.contains(cleanKey)) return ""
 
-        return resolveSemaphore.withPermit {
-            LiterateCache.getCachedCoverUrl(cleanKey)?.let { return@withPermit it }
-            if (missingCoverKeys.contains(cleanKey)) return@withPermit ""
+        // Concurrent rows for the same title share one resolution
+        // instead of each walking the provider chain (review
+        // 23 Dec 2026: no in-flight dedupe on the cover resolver).
+        return coverDedupe.run(cleanKey) {
+            resolveSemaphore.withPermit {
+                LiterateCache.getCachedCoverUrl(cleanKey)?.let { return@withPermit it }
+                if (missingCoverKeys.contains(cleanKey)) return@withPermit ""
 
-            var found = fetchAniListCover(cleanTitle)
-                .ifBlank { fetchMangaUpdatesCover(cleanTitle) }
-                .ifBlank { fetchKitsuCover(cleanTitle) }
-                .ifBlank { fetchMangaDexCover(cleanTitle) }
-                .ifBlank { fetchGoogleBooksCover(cleanTitle) }
+                var found = fetchAniListCover(cleanTitle)
+                    .ifBlank { fetchMangaUpdatesCover(cleanTitle) }
+                    .ifBlank { fetchKitsuCover(cleanTitle) }
+                    .ifBlank { fetchMangaDexCover(cleanTitle) }
+                    .ifBlank { fetchGoogleBooksCover(cleanTitle) }
 
-            val needsEnTranslation = cleanTitle.any { it.code > 127 } ||
-                Regex("""\b(yang|dan|adalah|menjadi|di|ke|dari|untuk|dengan|aku|saya|istriku|dewa|dunia)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanTitle)
-            if (found.isBlank() && needsEnTranslation) {
-                val enTitle = translateTitleToEn(cleanTitle)
-                if (enTitle.isNotBlank() && !enTitle.equals(cleanTitle, ignoreCase = true)) {
-                    found = fetchAniListCover(enTitle)
-                        .ifBlank { fetchMangaUpdatesCover(enTitle) }
-                        .ifBlank { fetchKitsuCover(enTitle) }
-                        .ifBlank { fetchGoogleBooksCover(enTitle) }
+                val needsEnTranslation = cleanTitle.any { it.code > 127 } ||
+                    Regex("""\b(yang|dan|adalah|menjadi|di|ke|dari|untuk|dengan|aku|saya|istriku|dewa|dunia)\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanTitle)
+                if (found.isBlank() && needsEnTranslation) {
+                    val enTitle = translateTitleToEn(cleanTitle)
+                    if (enTitle.isNotBlank() && !enTitle.equals(cleanTitle, ignoreCase = true)) {
+                        found = fetchAniListCover(enTitle)
+                            .ifBlank { fetchMangaUpdatesCover(enTitle) }
+                            .ifBlank { fetchKitsuCover(enTitle) }
+                            .ifBlank { fetchGoogleBooksCover(enTitle) }
+                    }
                 }
-            }
 
-            if (found.isBlank()) {
-                found = fetchBingImageCover(cleanTitle)
-            }
+                if (found.isBlank()) {
+                    found = fetchBingImageCover(cleanTitle)
+                }
 
-            if (found.isNotBlank()) {
-                LiterateCache.putCachedCoverUrl(cleanKey, found)
-            } else {
-                if (missingCoverKeys.size > 1000) missingCoverKeys.clear()
-                missingCoverKeys.add(cleanKey)
+                if (found.isNotBlank()) {
+                    LiterateCache.putCachedCoverUrl(cleanKey, found)
+                } else {
+                    if (missingCoverKeys.size > 1000) missingCoverKeys.clear()
+                    missingCoverKeys.add(cleanKey)
+                }
+                found
             }
-            found
         }
     }
 
@@ -206,7 +214,8 @@ object ImageCache {
                 }
                 ""
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -259,7 +268,8 @@ object ImageCache {
                     ?.optString("large", "")
                     ?.takeIf { it.startsWith("http") } ?: ""
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -296,7 +306,8 @@ object ImageCache {
                     "https://uploads.mangadex.org/covers/$mangaId/$fileName.512.jpg"
                 } else ""
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -335,7 +346,8 @@ object ImageCache {
                 }
                 ""
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -368,7 +380,8 @@ object ImageCache {
                 }
                 ""
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -404,7 +417,8 @@ object ImageCache {
                 }
                 ""
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -431,7 +445,8 @@ object ImageCache {
                 }
                 sb.toString().trim()
             } else ""
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("CommonComponents", e)
             ""
         } finally {
             conn.disconnect()
@@ -667,7 +682,8 @@ fun NetworkImage(
                         ImageCache.put(cacheKey, it)
                         if (targetCacheKey != cacheKey) ImageCache.putRamOnly(targetCacheKey, it)
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    AppLog.swallowed("CommonComponents", e)
                     null
                 }
             }

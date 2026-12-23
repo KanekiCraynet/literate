@@ -163,8 +163,8 @@ object AppUpdater {
                     info.versionName
                 )
                 lastCheckMs = System.currentTimeMillis()
-            } catch (_: Exception) {
-
+            } catch (e: Exception) {
+                AppLog.swallowed("AppUpdater", e)
             } finally {
                 withContext(Dispatchers.Main) { isChecking = false }
             }
@@ -333,7 +333,8 @@ object AppUpdater {
                 archiveInfo.signatures?.map { it.toCharsString() }?.toSet() ?: emptySet()
             }
             installedSigs.isNotEmpty() && installedSigs == archiveSigs
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("AppUpdater", e)
             false
         }
     }

@@ -229,7 +229,8 @@ object SupabaseSync {
                         bearer = token
                     )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("SupabaseSync", e)
             } finally {
                 isClaimingSession = false
             }
@@ -515,7 +516,8 @@ object SupabaseSync {
                     NovelRepository.updateUserProfile(cur.name, cur.username, "", cur.bio)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SupabaseSync", e)
         } finally {
             identityCheckRunning.set(false)
         }
@@ -637,7 +639,8 @@ object SupabaseSync {
                     body = metaPayload.toString()
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SupabaseSync", e)
         }
         withContext(Dispatchers.Main) {
             NovelRepository.updateUserProfile(finalName, "@$clean", email, NovelRepository.userProfile.bio)
@@ -660,7 +663,8 @@ object SupabaseSync {
                     bearer = token,
                     body = "{}"
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("SupabaseSync", e)
             }
         }
     }
@@ -1067,35 +1071,9 @@ object SupabaseSync {
             try {
                 val uid = currentUserId()
                 val token = currentAccessToken()
-                val payload = JSONObject().apply {
-                    put("user_id", uid)
-                    put("app_settings_json", JSONObject().apply {
-                        put("appTheme", appSettings.appTheme)
-                        put("customFontName", appSettings.customFontName)
-                        put("customFontPath", appSettings.customFontPath)
-                        put("readerFontStyle", appSettings.readerFontStyle)
-                        put("fullscreenReader", appSettings.fullscreenReader)
-                        put("keepScreenOn", appSettings.keepScreenOn)
-                        put("autoTranslateId", appSettings.autoTranslateId)
-                        put("autoPreloadNext", appSettings.autoPreloadNext)
-                        put("autoNextChapterScroll", appSettings.autoNextChapterScroll)
-                    })
-                    put("notification_settings_json", JSONObject().apply {
-                        put("appNotification", notificationSettings.appNotification)
-                        put("emailNotification", notificationSettings.emailNotification)
-                        put("newChapter", notificationSettings.newChapter)
-                        put("novelRecommendation", notificationSettings.novelRecommendation)
-                        put("readingReminder", notificationSettings.readingReminder)
-                        put("appUpdate", notificationSettings.appUpdate)
-                        put("quietTimeEnabled", notificationSettings.quietTimeEnabled)
-                        put("quietTimeRange", notificationSettings.quietTimeRange)
-                    })
-                    put("privacy_settings_json", JSONObject().apply {
-                        put("profileVisibility", privacySettings.profileVisibility)
-                        put("showLibrary", privacySettings.showLibrary)
-                        put("showReadingProgress", privacySettings.showReadingProgress)
-                    })
-                }
+                val payload = SyncPayloads.settings(
+                    uid, appSettings, notificationSettings, privacySettings
+                )
                 val (code, body) = requestJson(
                     method = "POST",
                     url = "$baseUrl/rest/v1/user_settings?on_conflict=user_id",
@@ -1544,42 +1522,13 @@ object SupabaseSync {
             if (uid.isBlank() || token.isBlank()) {
                 return Result.failure(IllegalStateException("Sesi login tidak ditemukan."))
             }
-            val payload = JSONObject().apply {
-                put("user_id", uid)
-                put("name", profile.name)
-                put("username", profile.username)
-                if (profile.email.contains("+literate@", ignoreCase = true)) {
-                    put("email", profile.email)
-                }
-                put("bio", profile.bio)
-                put("avatar_color", NovelRepository.avatarColor)
-                put("banner_color", NovelRepository.bannerColor)
-                put("favorite_genres", JSONArray(profile.favoriteGenres))
-                val music = NovelRepository.profileMusic
-                if (music != null) {
-                    put("profile_music_json", JSONObject().apply {
-                        put("videoId", music.videoId)
-                        put("title", music.title)
-                        put("artist", music.artist)
-                        put("thumbnailUrl", music.thumbnailUrl)
-                        put("durationText", music.durationText)
-                        put("durationSeconds", music.durationSeconds)
-                        put("startSeconds", music.startSeconds)
-                        put("provider", music.provider)
-                        put("trackId", music.trackId)
-                        put("previewUrl", music.previewUrl)
-                        put("lyricOffsetMs", music.lyricOffsetMs)
-                    })
-                } else {
-                    put("profile_music_json", JSONObject.NULL)
-                }
-                if (profile.usernameUpdatedAtMs > 0L) {
-                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                        timeZone = java.util.TimeZone.getTimeZone("UTC")
-                    }
-                    put("username_updated_at", sdf.format(java.util.Date(profile.usernameUpdatedAtMs)))
-                }
-            }
+            val payload = SyncPayloads.profile(
+                profile = profile,
+                uid = uid,
+                avatarColor = NovelRepository.avatarColor,
+                bannerColor = NovelRepository.bannerColor,
+                music = NovelRepository.profileMusic
+            )
             val (patchCode, patchBody) = requestJson(
                 method = "PATCH",
                 url = "$baseUrl/rest/v1/profiles?user_id=eq.$uid",
@@ -1588,7 +1537,10 @@ object SupabaseSync {
                 body = payload.toString()
             )
             val updatedRows = if (patchCode in 200..299) {
-                try { JSONArray(patchBody).length() } catch (_: Exception) { 0 }
+                try { JSONArray(patchBody).length() } catch (e: Exception) {
+                    AppLog.swallowed("SupabaseSync", e)
+                    0
+                }
             } else -1
 
             val (code, body) = if (patchCode in 200..299 && updatedRows > 0) {

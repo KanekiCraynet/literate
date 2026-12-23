@@ -43,6 +43,7 @@ import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.literate.novel.data.AppLog
 
 @Composable
 fun ImageCropDialog(
@@ -68,7 +69,8 @@ fun ImageCropDialog(
             context.contentResolver.openInputStream(imageUri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOpts)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ImageCropDialog", e)
             null
         }
     }
@@ -160,7 +162,8 @@ fun ImageCropDialog(
                             }
                             if (cropped !== sourceBitmap) cropped.recycle()
                             outFile.absolutePath
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            AppLog.swallowed("ImageCropDialog", e)
                             null
                         }
 

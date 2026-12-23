@@ -128,7 +128,8 @@ object MangaDexApi {
                 )
             }
             out
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("MangaDexApi", e)
             emptyList()
         }
     }
@@ -221,7 +222,8 @@ object MangaDexApi {
                 }
             }
             pages
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("MangaDexApi", e)
             emptyList()
         }
     }

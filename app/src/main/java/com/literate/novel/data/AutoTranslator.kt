@@ -448,7 +448,8 @@ object AutoTranslator {
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("AutoTranslator", e)
             null
         } finally {
             conn.disconnect()
@@ -630,7 +631,8 @@ object AutoTranslator {
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("AutoTranslator", e)
             null
         } finally {
             conn.disconnect()
@@ -659,7 +661,8 @@ object AutoTranslator {
             } else null
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("AutoTranslator", e)
             null
         } finally {
             conn.disconnect()

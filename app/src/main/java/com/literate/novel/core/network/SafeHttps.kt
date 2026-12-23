@@ -3,6 +3,7 @@ package com.literate.novel.core.network
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
+import com.literate.novel.data.AppLog
 
 /**
  * Shared HTTPS boundary for providers, sync, downloads, and image loading.
@@ -131,7 +132,8 @@ object SafeHttps {
             if (isIpLiteral) return true
             val addresses = InetAddress.getAllByName(bare)
             addresses.isNotEmpty() && addresses.all { isPublicAddress(it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SafeHttps", e)
             false
         }
     }
@@ -149,7 +151,10 @@ object SafeHttps {
      * address. Applied to the start URL and every redirect hop.
      */
     internal fun isPublicHttpsUrl(url: String): Boolean {
-        val u = try { java.net.URL(url) } catch (_: Exception) { return false }
+        val u = try { java.net.URL(url) } catch (e: Exception) {
+            AppLog.swallowed("SafeHttps", e)
+            return false
+        }
         if (!u.protocol.equals("https", ignoreCase = true)) return false
         if (!u.userInfo.isNullOrBlank()) return false
         val host = u.host?.lowercase()?.removeSuffix(".")
@@ -161,7 +166,8 @@ object SafeHttps {
         if (bare.contains(':')) {
             // IPv6 literal (zone ids are link-local by definition).
             if (bare.contains('%')) return false
-            val addr = try { InetAddress.getByName(bare) } catch (_: Exception) {
+            val addr = try { InetAddress.getByName(bare) } catch (e: Exception) {
+                AppLog.swallowed("SafeHttps", e)
                 return false
             }
             return isPublicAddress(addr)
@@ -208,7 +214,8 @@ object SafeHttps {
                 ?.takeIf { it.isNotBlank() } ?: return null
             val port = if (u.port == -1) u.defaultPort else u.port
             "${u.protocol.lowercase()}://$host:$port"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SafeHttps", e)
             null
         }
     }
@@ -268,7 +275,8 @@ object SafeHttps {
             if (!isSafeExternalHttpsUrl(current)) return null
             val conn = try {
                 connectionFactory(current)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("SafeHttps", e)
                 return null
             }
             conn.instanceFollowRedirects = false
@@ -330,7 +338,8 @@ object SafeHttps {
             if (location == null) return null
             val next = try {
                 URL(URL(current), location).toString()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("SafeHttps", e)
                 return null
             }
             // 307/308 promise the same method and body; the body cannot
@@ -355,7 +364,8 @@ object SafeHttps {
         val host = try {
             URL(rawUrl).host?.lowercase()?.removeSuffix(".")
                 ?.takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("SafeHttps", e)
             null
         } ?: return false
         return allowedHosts.any { rawAllowed ->

@@ -77,7 +77,8 @@ object LyricsApi {
             val trackBody = httpGet("https://api.deezer.com/track/$id") ?: return null
             val bpm = JSONObject(trackBody).optDouble("bpm", 0.0).toFloat()
             if (bpm > 0f) bpm else null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LyricsApi", e)
             null
         }
     }
@@ -119,7 +120,8 @@ object LyricsApi {
             val url = "https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist"
             val body = httpGet(url) ?: return null
             parseLyricsJson(JSONObject(body), durationSeconds)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LyricsApi", e)
             null
         }
     }
@@ -136,7 +138,8 @@ object LyricsApi {
                 if (!lines.isNullOrEmpty()) return lines
             }
             null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LyricsApi", e)
             null
         }
     }

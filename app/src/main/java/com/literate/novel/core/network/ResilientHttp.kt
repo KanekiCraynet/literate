@@ -25,6 +25,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
+import com.literate.novel.data.AppLog
 
 enum class FetchFailure { DNS, PRIVATE_DNS, CAPTIVE_PORTAL, TLS, TIMEOUT, HTTP, BLOCK_PAGE, NETWORK, EMPTY, TOO_LARGE }
 
@@ -107,7 +108,8 @@ object ResilientHttp {
                     NetworkCapabilities.NET_CAPABILITY_VALIDATED
                 ) == true
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ResilientHttp", e)
             NetworkEnvironment()
         }
     }
@@ -161,7 +163,10 @@ object ResilientHttp {
         java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     internal fun recordFailure(failure: FetchFailure, url: String, httpCode: Int = 0) {
-        val host = try { java.net.URL(url).host.orEmpty() } catch (_: Exception) { "" }
+        val host = try { java.net.URL(url).host.orEmpty() } catch (e: Exception) {
+            AppLog.swallowed("ResilientHttp", e)
+            ""
+        }
         lastFailure = LastFailure(failure, host, System.currentTimeMillis(), httpCode)
     }
 
@@ -188,7 +193,10 @@ object ResilientHttp {
 
     internal fun failureFor(url: String, e: IOException): FetchFailure {
         if (e is UnknownHostException) {
-            val host = try { java.net.URL(url).host.orEmpty() } catch (_: Exception) { "" }
+            val host = try { java.net.URL(url).host.orEmpty() } catch (e: Exception) {
+                AppLog.swallowed("ResilientHttp", e)
+                ""
+            }
             val blockedAt = privateDnsBlockedHosts[host]
             if (blockedAt != null && System.currentTimeMillis() - blockedAt < 30_000) {
                 return FetchFailure.PRIVATE_DNS
@@ -310,7 +318,8 @@ object ResilientHttp {
         )
         val systemResult = try {
             withDeadline(systemDeadline, systemExecutor) { system(hostname) }
-        } catch (_: UnknownHostException) {
+        } catch (e: UnknownHostException) {
+            AppLog.swallowed("ResilientHttp", e)
             emptyList()
         }
         val public = systemResult.filter { isPublicAddress(it) }
@@ -335,11 +344,12 @@ object ResilientHttp {
                 System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(sliceMs)
             val dohResult = try {
                 withDeadline(dohDeadline, dohExecutor) { dohLookup(hostname) }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("ResilientHttp", e)
                 emptyList()
-            }.filter { isPublicAddress(it) }
-            if (dohResult.isNotEmpty()) return dohResult
-        }
+                }.filter { isPublicAddress(it) }
+                if (dohResult.isNotEmpty()) return dohResult
+            }
         throw UnknownHostException(hostname)
     }
 
@@ -371,7 +381,10 @@ object ResilientHttp {
      *  resolved here: system DNS may be the blocked part, and resolving
      *  up front would fail before the DoH fallback in [fallbackDns]. */
     internal fun isAllowedUrl(url: String, allowedHosts: Set<String>): Boolean {
-        val u = try { java.net.URL(url) } catch (_: Exception) { return false }
+        val u = try { java.net.URL(url) } catch (e: Exception) {
+            AppLog.swallowed("ResilientHttp", e)
+            return false
+        }
         if (!u.protocol.equals("https", ignoreCase = true)) return false
         val host = u.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
         val allowed = allowedHosts.any { a ->
@@ -382,7 +395,10 @@ object ResilientHttp {
         val bare = host.removePrefix("[").removeSuffix("]")
         val isIpLiteral = bare.all { it.isDigit() || it == '.' } || bare.contains(':')
         if (isIpLiteral) {
-            val addr = try { InetAddress.getByName(bare) } catch (_: Exception) { return false }
+            val addr = try { InetAddress.getByName(bare) } catch (e: Exception) {
+                AppLog.swallowed("ResilientHttp", e)
+                return false
+            }
             return isPublicAddress(addr)
         }
         return true

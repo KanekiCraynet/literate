@@ -185,7 +185,8 @@ object LiterateCache {
                 (maxHeap / 5L).toInt().coerceIn(32 * 1024 * 1024, 96 * 1024 * 1024)
             }
             ramImages.resize(targetRamBytes)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
         }
 
         val base = File(appCtx.cacheDir, "literate_cache")
@@ -203,7 +204,8 @@ object LiterateCache {
                 appCtx.assets.list("covers")?.forEach { name ->
                     bundledCoverNames.add(name)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("LiterateCache", e)
             } finally {
                 assetsScanned = true
             }
@@ -218,7 +220,8 @@ object LiterateCache {
             val safeFiles = ctx.filesDir.canonicalPath + File.separator
             val safeCache = ctx.cacheDir.canonicalPath + File.separator
             canon.startsWith(safeFiles) || canon.startsWith(safeCache)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
             false
         }
     }
@@ -231,7 +234,8 @@ object LiterateCache {
         return try {
             ctx.assets.open(assetPath).close()
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
             false
         }
     }
@@ -249,7 +253,8 @@ object LiterateCache {
                     ramImages.put(key, it)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
             null
         }
     }
@@ -258,7 +263,8 @@ object LiterateCache {
         val ctx = appContext ?: return null
         return try {
             ctx.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
             null
         }
     }
@@ -294,7 +300,8 @@ object LiterateCache {
         } finally {
             if (tmp.exists()) tmp.delete()
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        AppLog.swallowed("LiterateCache", e)
         false
     }
 
@@ -340,7 +347,8 @@ object LiterateCache {
                 runCatching { file.delete() }
                 null
             } else decoded.also { ramImages.put(key, it) }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
             null
         }
     }
@@ -377,7 +385,8 @@ object LiterateCache {
                         trimImageDiskCacheIfNeeded(dir)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("LiterateCache", e)
             }
         }
     }
@@ -421,7 +430,8 @@ object LiterateCache {
                     coverUrlMap[k] = v
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
         }
     }
 
@@ -434,7 +444,8 @@ object LiterateCache {
                 json.put(k, v)
             }
             writeTextAtomically(file, json.toString())
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
         }
     }
 
@@ -462,7 +473,8 @@ object LiterateCache {
         }
         return try {
             file.readText(Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
             null
         }
     }
@@ -587,7 +599,8 @@ object LiterateCache {
             imagesDir?.listFiles()?.forEach { it.delete() }
             apiDir?.listFiles()?.forEach { it.delete() }
             coverMapFile?.delete()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("LiterateCache", e)
         }
     }
 }

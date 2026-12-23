@@ -159,7 +159,8 @@ object WebtoonsIdApi {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                AppLog.swallowed("WebtoonsIdApi", e)
             }
         }
 

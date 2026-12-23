@@ -375,7 +375,8 @@ class ChapterDownloadWorker(
             true
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ChapterDownloadWorker", e)
             false
         }
 

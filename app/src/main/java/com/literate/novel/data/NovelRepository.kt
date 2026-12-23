@@ -277,7 +277,8 @@ object NovelRepository {
             if (file.exists() && LiterateCache.isSafeLocalMediaFile(file)) {
                 androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.createFromFile(file))
             } else null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("NovelRepository", e)
             null
         }
     }

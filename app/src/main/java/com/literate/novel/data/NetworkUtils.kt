@@ -66,7 +66,8 @@ fun InputStream.readCappedText(
 fun hostOf(rawUrl: String): String? {
     return try {
         URL(rawUrl).host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        AppLog.swallowed("NetworkUtils", e)
         null
     }
 }

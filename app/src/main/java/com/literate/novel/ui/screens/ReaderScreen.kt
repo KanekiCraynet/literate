@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -169,8 +170,15 @@ fun ReaderScreen(
     val useSerifFont = uiState.useSerifFont
 
     // Scroll state is platform state and stays in the composable,
-    // reset per chapter as before.
-    val listState = remember(novelId, currentChapterNumber) {
+    // reset per chapter as before. rememberSaveable + the
+    // LazyListState saver survive process death: the exact index
+    // and offset come back from saved instance state even when the
+    // debounced SharedPreferences scroll save (apply(), async)
+    // never reached disk before the kill (review 23 Dec 2026).
+    val listState = rememberSaveable(
+        novelId, currentChapterNumber,
+        saver = LazyListState.Saver
+    ) {
         LazyListState()
     }
 

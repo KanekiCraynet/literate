@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.literate.novel.data.AppLog
 
 /**
  * Profile tab in the singleton-to-ViewModel migration (see
@@ -261,8 +262,8 @@ class ProfilViewModel(
                                 prefetchMusicCatalog()
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
-                                // Prefetch is best-effort cache warming.
+                            } catch (e: Exception) {
+                                AppLog.swallowed("ProfilViewModel", e)
                             }
                         }
                     }
@@ -328,9 +329,8 @@ class ProfilViewModel(
                 _uiState.update { it.copy(lyrics = lyrics, trackBpm = bpm) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Lyrics are decoration; failure leaves the
-                // empty state the screen already renders.
+            } catch (e: Exception) {
+                AppLog.swallowed("ProfilViewModel", e)
             }
         }
     }

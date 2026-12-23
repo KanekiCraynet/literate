@@ -40,6 +40,7 @@ import com.literate.novel.data.SupabaseSync
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.literate.novel.data.AppLog
 
 @Composable
 fun AuthDialog(
@@ -106,7 +107,8 @@ fun AuthDialog(
                                 .digest(it.toByteArray())
                                 .joinToString(":") { b -> "%02X".format(b) }
                         } ?: "unknown"
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        AppLog.swallowed("AuthDialogs", e)
                         "unknown"
                     }
                     "Login Google gagal (Code 10). Pkg: ${context.packageName} | SHA-1 APK: $runtimeSha1"

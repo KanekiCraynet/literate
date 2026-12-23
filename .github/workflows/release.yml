@@ -103,7 +103,7 @@ concurrency:
 jobs:
   build:
     name: Build signed APK + AAB
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Environment gate: required reviewer (repo owner) must approve before
     # this job starts, and only main / vX.Y.Z tag refs may deploy to it.
@@ -246,12 +246,14 @@ jobs:
         # the JDK 21 fix, so that bug was latent — the first release
         # with the new CI would have failed.
 
-      # Caches the Gradle distribution, dependency cache and build cache
-      # across runs; a cache miss only costs time, never correctness.
+      # No Gradle cache restore/save in the signed release job: a
+      # poisoned cache entry must not be able to influence the
+      # artifact that gets signed and attested. CI keeps the cache;
+      # release pays the cold-build cost.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
-          cache-provider: basic
+          cache-disabled: true
 
       - name: Restore release keystore
         env:
@@ -378,7 +380,7 @@ jobs:
           sbom-path: sbom.spdx.json
 
       # The keystore must not linger on the runner after the build,
-      # even though ubuntu-latest runners are ephemeral.
+      # even though GitHub-hosted runners are ephemeral.
       - name: Remove release keystore
         if: always()
         run: rm -f app/literate-release.jks
@@ -389,7 +391,7 @@ jobs:
     # Dry-run: a dispatch with publish=false skips publishing entirely.
     # A pushed tag always publishes (inputs.publish is unset there).
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.literate.novel.data.AppLog
 
 /**
  * Edit-profile screen in the singleton-to-ViewModel migration
@@ -139,9 +140,8 @@ class EditProfilViewModel(
                 refreshAuthIdentities()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Identity refresh failure leaves the last known
-                // link state on screen, as pre-ViewModel.
+            } catch (e: Exception) {
+                AppLog.swallowed("EditProfilViewModel", e)
             }
         }
     }

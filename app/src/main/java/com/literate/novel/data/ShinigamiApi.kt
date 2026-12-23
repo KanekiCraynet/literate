@@ -106,7 +106,8 @@ object ShinigamiApi {
                 )
             }
             out
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("ShinigamiApi", e)
             emptyList()
         }
     }
@@ -125,7 +126,8 @@ object ShinigamiApi {
             val cover = d.optString("cover_portrait_url").trim()
                 .ifBlank { d.optString("cover_image_url").trim() }
             title to cover
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("ShinigamiApi", e)
             null
         }
     }
@@ -241,7 +243,8 @@ object ShinigamiApi {
                 }
             }
             pages
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            AppLog.swallowed("ShinigamiApi", e)
             emptyList()
         }
     }

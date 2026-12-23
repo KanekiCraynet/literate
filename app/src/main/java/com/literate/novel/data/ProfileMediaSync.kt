@@ -142,7 +142,10 @@ internal class ProfileMediaSync(
         ) ?: return 0 to ""
         val code = conn.responseCode
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (_: Exception) { "" }
+        val resp = try { stream?.use { it.readCappedText() } ?: "" } catch (e: Exception) {
+            AppLog.swallowed("ProfileMediaSync", e)
+            ""
+        }
         conn.disconnect()
         return code to resp
     }
@@ -180,7 +183,8 @@ internal class ProfileMediaSync(
             if (bmp !== raw) bmp.recycle()
             raw.recycle()
             baos.toByteArray()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ProfileMediaSync", e)
             null
         }
     }
@@ -233,7 +237,8 @@ internal class ProfileMediaSync(
                 conn.disconnect()
                 ""
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ProfileMediaSync", e)
             ""
         }
     }

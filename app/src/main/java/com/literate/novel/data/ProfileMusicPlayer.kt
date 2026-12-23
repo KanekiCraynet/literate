@@ -211,11 +211,13 @@ object ProfileMusicPlayer {
         pendingAudioSeekMs = 0
         try {
             mediaPlayer?.stop()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ProfileMusicPlayer", e)
         }
         try {
             mediaPlayer?.release()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("ProfileMusicPlayer", e)
         }
         mediaPlayer = null
         isPlaying = false

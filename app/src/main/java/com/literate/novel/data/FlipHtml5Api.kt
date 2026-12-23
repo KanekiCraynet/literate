@@ -44,7 +44,8 @@ object FlipHtml5Api {
         return try {
             val arr = JSONArray(raw.substring(eqIdx, endIdx + 1))
             List(arr.length()) { i -> arr.optString(i, "") }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            AppLog.swallowed("FlipHtml5Api", e)
             emptyList()
         }
     }
