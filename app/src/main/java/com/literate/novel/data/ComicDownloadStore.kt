@@ -21,7 +21,7 @@ import java.io.File
  * identical. Shared state (downloaded/active maps, exporter, work
  * queue) is passed in, never duplicated.
  */
-class ComicDownloadStore(
+internal class ComicDownloadStore(
     private val downloadsRootProvider: () -> File?,
     private val downloadedComicChapters: SnapshotStateMap<String, Set<String>>,
     private val activeDownloads: SnapshotStateMap<String, Boolean>,
@@ -219,7 +219,7 @@ class ComicDownloadStore(
                 // chapter never gets a manifest (downloaded
                 // marker), and validated pages survive the attempt
                 // so a retry fetches only what is missing.
-                val staging = File(parent, stagingDirName(chId))
+                val staging = File(parent, DownloadChapterFiles.stagingDirName(chId))
                 try {
                     val sourceJson = JSONArray(pageUrls).toString()
                     val stagingBound = runCatching {
