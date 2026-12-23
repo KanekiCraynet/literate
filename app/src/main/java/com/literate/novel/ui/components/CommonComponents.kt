@@ -1030,9 +1030,11 @@ fun SectionHeader(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 48.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
                     .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(onClick = onTrailingClick)
+                    .padding(horizontal = 4.dp)
             )
         }
     }
