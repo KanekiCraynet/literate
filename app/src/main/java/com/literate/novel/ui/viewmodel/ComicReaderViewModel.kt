@@ -236,6 +236,9 @@ class ComicReaderViewModel(
         _uiState.update { it.copy(showChapterListDialog = false) }
 
     fun onChapterSelected(number: Int) {
+        // Explicit selection wins over a resume position left
+        // set by a failed positional entry load.
+        resumePosition = 0
         _uiState.update {
             it.copy(currentChapterNumber = number, showChapterListDialog = false)
         }

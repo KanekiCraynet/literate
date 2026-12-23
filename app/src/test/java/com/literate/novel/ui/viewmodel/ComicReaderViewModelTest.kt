@@ -124,6 +124,24 @@ class ComicReaderViewModelTest {
     }
 
     @Test
+    fun `selection after failed resume load opens selected chapter`() {
+        var pages = emptyList<String>()
+        val vm = viewModel(
+            initialChapter = 2,
+            isPosition = true,
+            pages = { pages }
+        )
+        vm.onEntry()
+        assertTrue(vm.uiState.value.loadError)
+        pages = listOf("u1")
+        vm.onChapterSelected(53)
+        assertEquals(53, vm.uiState.value.currentChapterNumber)
+        assertEquals(
+            53, vm.uiState.value.streamEntries.first().chapterNumber
+        )
+    }
+
+    @Test
     fun `chapter selection reloads and closes the dialog`() {
         val vm = viewModel()
         vm.onEntry()
