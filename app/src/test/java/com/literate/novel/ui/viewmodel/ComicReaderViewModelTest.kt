@@ -119,6 +119,8 @@ class ComicReaderViewModelTest {
         assertEquals(
             51, vm.uiState.value.streamEntries.first().chapterNumber
         )
+        // State holds the resolved identity, not position 2.
+        assertEquals(51, vm.uiState.value.currentChapterNumber)
     }
 
     @Test

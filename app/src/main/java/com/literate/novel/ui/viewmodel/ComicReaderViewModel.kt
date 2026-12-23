@@ -375,12 +375,10 @@ class ComicReaderViewModel(
                 }
                 val chList = latest?.chapters.orEmpty()
                 val target = if (resumePosition > 0) {
-                    // Consume only on a real resolve: a failed
-                    // chapter load must retry positionally, not
-                    // identity-first.
-                    resolveResume(chList, resumePosition).also {
-                        if (it != null) resumePosition = 0
-                    }
+                    // Consume only after a successful fetch
+                    // below: a failed load must retry
+                    // positionally, not identity-first.
+                    resolveResume(chList, resumePosition)
                 } else {
                     resolveChapter(chList, _uiState.value.currentChapterNumber)
                 }
@@ -395,8 +393,14 @@ class ComicReaderViewModel(
                 val pages = fetchPages(title, target)
                 if (!active || gen != generation) return@launch
                 if (pages.isNotEmpty()) {
+                    resumePosition = 0
                     _uiState.update {
                         it.copy(
+                            // State holds the resolved identity,
+                            // not the entry position, so saved
+                            // scroll matching and retry target
+                            // the chapter actually shown.
+                            currentChapterNumber = target.number,
                             streamEntries = pages.mapIndexed { idx, url ->
                                 ComicStreamEntry.Page(target.number, target.title, url, idx)
                             },

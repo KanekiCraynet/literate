@@ -329,6 +329,11 @@ fun ComicReaderScreen(
                                 .minimumInteractiveComponentSize()
                                 .semantics(mergeDescendants = true) {
                                     role = Role.Button
+                                    contentDescription = when {
+                                        isDlNow -> "Mengunduh chapter, ketuk untuk membatalkan"
+                                        isDl -> "Chapter tersimpan offline"
+                                        else -> "Unduh chapter"
+                                    }
                                 }
                                 .clickable { viewModel.onDownloadToggle(dlTarget) },
                             color = Color(0xFF000000),
