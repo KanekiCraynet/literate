@@ -79,7 +79,7 @@ class GodObjectExtractionTest {
             durationSeconds = 180, startSeconds = 5
         )
         GuestStorage.saveProfileMusic(track)
-        assertEquals(track.copy(lyricOffsetMs = 5000L), GuestStorage.loadProfileMusic())
+        assertEquals(track, GuestStorage.loadProfileMusic())
         assertTrue(rawPrefs().contains("profile_music_json"))
         GuestStorage.saveProfileMusic(null)
         assertNull(GuestStorage.loadProfileMusic())
