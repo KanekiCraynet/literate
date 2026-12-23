@@ -365,10 +365,13 @@ dependencies {
     testImplementation(libs.androidx.work.testing)
     // Compose UI tests run on the JVM under Robolectric (no
     // emulator in CI/InstaBox); ui-test-manifest supplies the
-    // ComponentActivity the compose test rule launches.
+    // ComponentActivity the compose test rule launches. It must
+    // be debugImplementation, not testImplementation: only the
+    // debug manifest merge puts the activity where Robolectric
+    // resolves it. Release builds never see it.
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
-    testImplementation(libs.androidx.compose.ui.test.manifest)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 // Coverage gate (ratchet): floor over unit-tested logic, set below the
