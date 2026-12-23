@@ -16,6 +16,10 @@ object NovelRepository {
         private set
 
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
+    private val removedLegacyOffline = mutableSetOf<String>()
+    /** Observable bump so library reloads after dismissal. */
+    var legacyOfflineVersion by mutableStateOf(0)
+        private set
     private val savedProgress = mutableMapOf<String, ReadingProgress>()
     private val savedReviewsByNovel = mutableMapOf<String, MutableList<ReviewItem>>()
     val commentsByNovel = mutableStateMapOf<String, List<CommentItem>>()
@@ -43,6 +47,7 @@ object NovelRepository {
 
         savedBookshelves.clear()
         savedBookshelves.putAll(GuestStorage.loadBookshelves())
+        removedLegacyOffline.addAll(GuestStorage.loadRemovedLegacyOffline())
 
         savedProgress.clear()
         savedProgress.putAll(GuestStorage.loadReadingProgress())
@@ -298,14 +303,26 @@ object NovelRepository {
         items: List<Triple<String, String, String>>,
         shelves: Map<String, BookshelfType>
     ) {
+        // Device-local recovery shelves survive cloud refresh:
+        // they are never uploaded, so cloud has no copy.
+        val localLegacyShelves = savedBookshelves.filterKeys {
+            it.startsWith("legacy_offline__")
+        }
         savedBookshelves.clear()
-        savedBookshelves.putAll(shelves)
+        savedBookshelves.putAll(shelves.filterKeys {
+            !it.startsWith("legacy_offline__")
+        })
+        savedBookshelves.putAll(localLegacyShelves)
         GuestStorage.saveBookshelves(savedBookshelves)
 
         val existingIds = novels.map { it.id }.toSet()
         val extraNovels = items.mapNotNull { (id, title, coverUrl) ->
             val shelf = shelves[id]
-            if (id in existingIds || shelf == null) null
+            // Device-local recovery entries never materialize
+            // from cloud on another device.
+            if (id.startsWith("legacy_offline__") ||
+                id in existingIds || shelf == null
+            ) null
             else Novel(
                 id = id,
                 title = title.ifBlank { id },
@@ -323,10 +340,10 @@ object NovelRepository {
             )
         }
         novels = (novels + extraNovels).map { n ->
-            n.copy(bookshelf = shelves[n.id])
+            n.copy(bookshelf = savedBookshelves[n.id])
         }
         remoteNovels = remoteNovels.map { n ->
-            n.copy(bookshelf = shelves[n.id])
+            n.copy(bookshelf = savedBookshelves[n.id])
         }
         refreshFavoriteGenres()
     }
@@ -361,7 +378,9 @@ object NovelRepository {
 
         val existingIds = novels.map { it.id }.toSet()
         val missingFromLocal = mergedProgress.entries.mapNotNull { (id, prog) ->
-            if (id in existingIds) return@mapNotNull null
+            if (id.startsWith("legacy_offline__") ||
+                id in existingIds
+            ) return@mapNotNull null
             val fromRemote = remoteNovels.find { it.id == id }
             if (fromRemote != null) {
                 fromRemote.copy(readingProgress = prog, bookshelf = savedBookshelves[id] ?: fromRemote.bookshelf)
@@ -488,16 +507,24 @@ object NovelRepository {
 
     fun updateReadingProgress(novelId: String, chapterNumber: Int, isChapterFinished: Boolean = false) {
         val target = getNovelById(novelId) ?: return
-        val clamped = chapterNumber.coerceIn(1, target.chapters.coerceAtLeast(1))
+        // Chapter numbers can be sparse (locked source chapters
+        // filtered out): clamp to the last visible number, not
+        // the visible count.
+        val lastNumber = target.chaptersList.lastOrNull()?.number
+            ?: target.chapters
+        val total = maxOf(target.chapters, lastNumber).coerceAtLeast(1)
+        val clamped = chapterNumber.coerceIn(1, total)
         val newProgress = ReadingProgress(
             currentChapter = clamped,
-            totalChapters = target.chapters,
+            // Sparse numbers: total is the last number, not the
+            // visible count, or progress reads 3 / 2 (150%).
+            totalChapters = total,
             lastReadText = "Terakhir dibaca baru saja",
             updatedAtMs = System.currentTimeMillis()
         )
         val isCompleted = target.status.equals("Completed", ignoreCase = true) ||
             target.status.equals("Tamat", ignoreCase = true)
-        val isLastChapter = clamped >= target.chapters && !hasMoreChapters(novelId)
+        val isLastChapter = clamped >= lastNumber && !hasMoreChapters(novelId)
         val newShelf: BookshelfType? = when {
             isLastChapter && isChapterFinished && (target.bookshelf != null || isCompleted) -> BookshelfType.READ
             target.bookshelf == BookshelfType.READ && isLastChapter -> BookshelfType.READ
@@ -517,13 +544,15 @@ object NovelRepository {
         }
         if (novels.any { it.id == novelId }) {
             novels = novels.map(updater)
-        } else {
+        } else if (!novelId.startsWith("legacy_offline__")) {
+            // Synthesized offline cards stay derived, never
+            // promoted into the ordinary novel list.
             val updated = updater(target)
             novels = novels + updated
             remoteNovels = remoteNovels.map(updater)
         }
         SupabaseSync.pushReadingProgress(
-            "novel", novelId, clamped, target.chapters,
+            "novel", novelId, clamped, total,
             clientUpdatedAtMs = newProgress.updatedAtMs
         )
         if (newShelf != null && target.bookshelf != newShelf) {
@@ -583,8 +612,31 @@ object NovelRepository {
     }
 
     fun getNovelById(id: String): Novel? =
-        novels.find { it.id == id } ?: remoteNovels.find { it.id == id }
-            ?: offlineDownloadNovels().find { it.id == id }
+        // Synthetic aliases are derived from current downloads;
+        // a stored/promoted copy goes stale as chapters change.
+        if (id.startsWith("legacy_offline__")) {
+            offlineDownloadNovels().find { it.id == id }
+        } else {
+            novels.find { it.id == id }
+                ?: remoteNovels.find { it.id == id }
+                ?: offlineDownloadNovels().find { it.id == id }
+        }
+
+    /** A downloaded copy needs the legacy_offline entry only when
+     * it has no identity, its body fails the bound hash, or the
+     * catalog row at its number points at a different source. */
+    internal fun isDisplacedDownload(
+        meta: DownloadManager.RecoveryMeta?,
+        row: ChapterItem?,
+        catalogComplete: Boolean = false
+    ): Boolean =
+        meta?.identity == null || meta.hashValid != true ||
+            (row != null && row.externalUrl != meta.identity) ||
+            // Loaded, complete catalog with a gap at this number:
+            // the chapter was locked/removed, copy needs recovery.
+            // Detail not loaded yet (catalogComplete false) is not
+            // displacement.
+            (row == null && catalogComplete)
 
     /**
      * Offline-only entries for downloaded chapters whose provider
@@ -593,8 +645,64 @@ object NovelRepository {
      * providers. Chapter bodies resolve from disk first.
      */
     fun offlineDownloadNovels(): List<Novel> {
-        val known = (novels + remoteNovels).map { it.id }.toSet()
-        return DownloadManager.downloadedNovelChapters.entries
+        val knownNovels = (novels + remoteNovels).associateBy { it.id }
+        val known = knownNovels.keys
+        val legacy = DownloadManager.downloadedNovelChapters.entries
+            .filter { (id, _) ->
+                id in known && DownloadManager.isEnglishNovelId(id)
+            }
+            .mapNotNull { (id, chapters) ->
+                val base = knownNovels.getValue(id)
+                val snapshot = DownloadManager
+                    .recoverySnapshot(id, chapters)
+                // Copies the catalog row at that number cannot
+                // serve: unidentified legacy, or identity-bound
+                // but displaced to another visible number. No row
+                // at that number (detail not loaded yet) is not
+                // displacement.
+                val displaced = chapters.filter { number ->
+                    isDisplacedDownload(
+                        snapshot[number],
+                        base.chaptersList
+                            .firstOrNull { it.number == number },
+                        catalogComplete = base.chaptersList
+                            .isNotEmpty() && !hasMoreChapters(id)
+                    )
+                }.toSet()
+                val syntheticId = "legacy_offline__$id"
+                // Removal is per dismissed copy, not per novel:
+                // a later displaced download must reappear.
+                val visibleDisplaced = displaced.filter { number ->
+                    val fingerprint = snapshot[number]?.fingerprint
+                    "$syntheticId#$number#${fingerprint ?: "legacy"}" !in
+                        removedLegacyOffline
+                }.toSet()
+                if (visibleDisplaced.isEmpty()) null else {
+                    base.copy(
+                        id = syntheticId,
+                        title = base.title + " (offline lama)",
+                        status = "Offline",
+                        chapters = visibleDisplaced.size,
+                        // Offline contract: no URL, so a disk
+                        // miss can never become a provider fetch.
+                        chaptersList = visibleDisplaced.sorted().map { number ->
+                            ChapterItem(
+                                number = number,
+                                title = "Chapter $number",
+                                offlineFingerprint =
+                                    snapshot[number]?.fingerprint
+                            )
+                        },
+                        readingProgress = savedProgress[syntheticId],
+                        // Selectable on first upgrade; explicit
+                        // removal is tracked separately so the
+                        // card does not reappear after reload.
+                        bookshelf = savedBookshelves[syntheticId]
+                            ?: BookshelfType.WANT_TO_READ
+                    )
+                }
+            }
+        return legacy + DownloadManager.downloadedNovelChapters.entries
             .filter { (id, chapters) -> id !in known && chapters.isNotEmpty() }
             .map { (id, chapters) ->
                 Novel(
@@ -614,8 +722,13 @@ object NovelRepository {
                     releaseYear = 0,
                     synopsis = "Chapter terdownload dari provider lama, " +
                         "tersedia offline.",
+                    // No URL: offline contract reads the saved
+                    // body even if its binding went stale.
                     chaptersList = chapters.sorted().map { number ->
-                        ChapterItem(number = number, title = "Chapter $number")
+                        ChapterItem(
+                            number = number,
+                            title = "Chapter $number"
+                        )
                     },
                     readingProgress = savedProgress[id],
                     bookshelf = savedBookshelves[id]
@@ -635,7 +748,32 @@ object NovelRepository {
         SupabaseSync.deleteReadingProgress("novel", novelId)
     }
 
-    fun updateBookshelf(novelId: String, shelf: BookshelfType?) {
+    fun updateBookshelf(
+        novelId: String,
+        shelf: BookshelfType?,
+        dismissedChapters: List<ChapterItem>? = null
+    ) {
+        // Capture before tombstoning so cloud collection deletion
+        // still resolves the entry.
+        val captured = getNovelById(novelId)
+        if (novelId.startsWith("legacy_offline__")) {
+            if (shelf == null) {
+                // Dismiss exactly the copies on the selected card
+                // snapshot, never copies displaced afterwards.
+                (dismissedChapters ?: captured?.chaptersList)
+                    ?.forEach { chapter ->
+                        removedLegacyOffline +=
+                            "$novelId#${chapter.number}#" +
+                            (chapter.offlineFingerprint ?: "legacy")
+                    }
+            } else {
+                removedLegacyOffline.removeAll {
+                    it.startsWith("$novelId#")
+                }
+            }
+            GuestStorage.saveRemovedLegacyOffline(removedLegacyOffline)
+            legacyOfflineVersion++
+        }
         if (shelf != null) {
             savedBookshelves[novelId] = shelf
         } else {
@@ -660,7 +798,7 @@ object NovelRepository {
                     )
                 } else it
             }
-        } else {
+        } else if (!novelId.startsWith("legacy_offline__")) {
             val remote = remoteNovels.find { it.id == novelId }
             if (remote != null) {
                 val updated = remote.copy(
@@ -671,7 +809,7 @@ object NovelRepository {
                 remoteNovels = remoteNovels.map { if (it.id == novelId) updated else it }
             }
         }
-        getNovelById(novelId)?.let { n ->
+        (captured ?: getNovelById(novelId))?.let { n ->
             SupabaseSync.pushCollectionItem("novel", novelId, n.title, n.coverUrl, shelf)
         }
         refreshFavoriteGenres()

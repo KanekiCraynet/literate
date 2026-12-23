@@ -37,6 +37,20 @@ class VoxNexusTranslatorTest {
     }
 
     @Test
+    fun chunkParagraphsNeverSplitsSurrogatePair() {
+        val text = "あ".repeat(379) + "😀" + "あ"
+        val chunks = VoxNexusTranslator.chunkParagraphs(text, "ja")
+        assertEquals(text, chunks.joinToString(""))
+        assertTrue(chunks.none {
+            it.first().isLowSurrogate() || it.last().isHighSurrogate()
+        })
+        val control = "あ".repeat(378) + "😀" + "あ"
+        val controlChunks = VoxNexusTranslator.chunkParagraphs(control, "ja")
+        assertEquals(control, controlChunks.joinToString(""))
+        assertTrue(controlChunks.any { it.contains("😀") })
+    }
+
+    @Test
     fun modelPinMatchesOfficialFile() {
         assertEquals(362_850_848L, VoxNexusModelManager.MODEL_BYTES)
         assertEquals(

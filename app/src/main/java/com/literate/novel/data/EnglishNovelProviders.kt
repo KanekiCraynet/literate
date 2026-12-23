@@ -125,38 +125,54 @@ internal abstract class WpCategoryNovelProvider(
         val category = fetchCategories()
             .firstOrNull { it.optInt("id") == categoryId } ?: return null
         val baseNovel = categoryToNovel(category) ?: return null
-        val chapters = ArrayList<ChapterItem>()
+        val posts = ArrayList<EnPost>()
         var cover = ""
         var coverTried = false
         var page = 1
-        while (page <= 10) {
+        // Safety cap only (10,000 posts + one past-the-end
+        // confirmation page); a full page beyond that means the
+        // list is unconfirmed, not complete.
+        while (page <= 101) {
             val url = "$base/wp-json/wp/v2/posts?categories=$categoryId" +
                 "&per_page=100&page=$page&orderby=date&order=asc" +
                 "&_fields=id,slug,title,link,featured_media"
-            val raw = providerGet(
+            val result = providerGetResult(
                 "${prefix}detail_${categoryId}_$page", url, hosts,
                 jsonArrayValidator()
-            ) ?: break
+            )
+            val raw = result.body
+            if (raw == null) {
+                // WordPress answers a page past the end with HTTP
+                // 400 (exact multiple of 100 posts): that is the
+                // end of the list. Any other failure must stay
+                // retryable instead of installing a partial list
+                // as complete.
+                if (page > 1 && result.httpCode == 400) break
+                return null
+            }
             val rawCount = runCatching { JSONArray(raw).length() }
                 .getOrDefault(0)
-            val parsed = parsePosts(raw)
             if (rawCount == 0) break
-            for (post in parsed) {
-                if (isLockedEnglishTitle(post.title)) continue
-                chapters.add(
-                    ChapterItem(
-                        number = chapters.size + 1,
-                        title = post.title,
-                        externalUrl = chapterUrl(post.slug, post.link)
-                    )
-                )
-                if (!coverTried && post.featuredMedia > 0) {
-                    coverTried = true
-                    cover = fetchCover(post.featuredMedia)
-                }
-            }
+            posts.addAll(parsePosts(raw))
             if (rawCount < 100) break
             page++
+        }
+        if (page > 101) return null
+        // Numbers are positions in the full post list, locked
+        // chapters included (gaps allowed): progress, resume and
+        // completion key on them, so a chapter unlocking mid-list
+        // must not renumber everything after it.
+        val chapters = visiblePostsWithNumbers(posts).map { (number, post) ->
+            if (!coverTried && post.featuredMedia > 0) {
+                coverTried = true
+                cover = fetchCover(post.featuredMedia)
+            }
+            ChapterItem(
+                number = number,
+                title = post.title,
+                postId = post.id.takeIf { it > 0 },
+                externalUrl = chapterUrl(post.slug, post.link)
+            )
         }
         if (chapters.isEmpty()) return baseNovel
         return baseNovel.copy(
@@ -178,7 +194,19 @@ internal abstract class WpCategoryNovelProvider(
     override suspend fun fetchContent(url: String): String? =
         fetchChapterBody(url)?.let(::parseEnglishContent)
 
+    /** Visible posts with their 1-based position in the full
+     * list (locked posts keep occupying their number). */
+    internal fun visiblePostsWithNumbers(
+        posts: List<EnPost>
+    ): List<Pair<Int, EnPost>> =
+        posts.mapIndexedNotNull { i, post ->
+            if (post.slug.isBlank() || post.title.isBlank() ||
+                isLockedEnglishTitle(post.title)
+            ) null else (i + 1) to post
+        }
+
     internal data class EnPost(
+        val id: Int,
         val slug: String,
         val title: String,
         val link: String,
@@ -190,14 +218,20 @@ internal abstract class WpCategoryNovelProvider(
             ?: return emptyList()
         val out = ArrayList<EnPost>()
         for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
+            // Blank/malformed posts stay as placeholders: dropping
+            // them would renumber every later chapter.
+            val obj = arr.optJSONObject(i)
+            if (obj == null) {
+                out.add(EnPost(0, "", "", "", 0))
+                continue
+            }
             val slug = obj.optString("slug")
             val title = htmlText(
                 obj.optJSONObject("title")?.optString("rendered").orEmpty()
             )
-            if (slug.isBlank() || title.isBlank()) continue
             out.add(
                 EnPost(
+                    obj.optInt("id", 0),
                     slug, title, obj.optString("link"),
                     obj.optInt("featured_media", 0)
                 )
@@ -318,7 +352,7 @@ internal object LightNovelsTranslationsApi : NovelProvider {
 
     internal fun parseCatalog(html: String): List<Novel> {
         val link = Regex(
-            """<a[^>]+href="https://lightnovelstranslations\.com/novel/([a-z0-9][a-z0-9\-]*)/"[^>]*>([\s\S]{0,600}?)</a>""",
+            """<a[^>]+href="https://lightnovelstranslations\.com/novel/([a-z0-9][a-z0-9\-_]*)/"[^>]*>([\s\S]{0,600}?)</a>""",
             RegexOption.IGNORE_CASE
         )
         return link.findAll(html).mapNotNull { m ->
@@ -355,19 +389,20 @@ internal object LightNovelsTranslationsApi : NovelProvider {
             RegexOption.IGNORE_CASE
         ).findAll(html).toList()
         val chapters = if (tocItems.isNotEmpty()) {
-            tocItems.filter { item ->
-                val classes = item.groupValues[1].split(" ")
-                "lock" !in classes
-            }.mapIndexed { index, item ->
-                ChapterItem(
-                    number = index + 1,
+            // Number = position in the full TOC, locked included,
+            // so a VIP chapter unlocking must not renumber the
+            // chapters after it (progress keys on number).
+            tocItems.mapIndexedNotNull { i, item ->
+                if ("lock" in item.groupValues[1].split(" ")) null
+                else ChapterItem(
+                    number = i + 1,
                     title = htmlText(item.groupValues[3])
-                        .ifBlank { "Chapter ${index + 1}" },
+                        .ifBlank { "Chapter ${i + 1}" },
                     externalUrl = item.groupValues[2]
                 )
             }
         } else {
-            Regex(
+            val urls = Regex(
                 """href="(https://lightnovelstranslations\.com/novel/${Regex.escape(slug)}/[^"?#]+)"""",
                 RegexOption.IGNORE_CASE
             ).findAll(html)
@@ -375,13 +410,13 @@ internal object LightNovelsTranslationsApi : NovelProvider {
                 .filter { !it.endsWith("/feed/") }
                 .distinct()
                 .toList()
-                .mapIndexed { index, url ->
-                    ChapterItem(
-                        number = index + 1,
-                        title = "Chapter ${index + 1}",
-                        externalUrl = url
-                    )
-                }
+            urls.mapIndexed { index, url ->
+                ChapterItem(
+                    number = index + 1,
+                    title = "Chapter ${index + 1}",
+                    externalUrl = url
+                )
+            }
         }
         return providerNovel(
             this, slug, title,

@@ -750,6 +750,9 @@ object SupabaseSync {
         sortOrder: Int = 0
     ) {
         if (!hasSession) return
+        // Device-local recovery entry: never disclose to cloud,
+        // including dismissal deletes.
+        if (itemId.startsWith("legacy_offline__")) return
         if (bookshelf == null) {
             // Separate resends per delete: if the collection delete
             // lands but the progress delete fails, retry must resend
@@ -847,14 +850,18 @@ object SupabaseSync {
                 val token = currentAccessToken()
                 if (uid.isBlank() || token.isBlank()) return@launch
                 coroutineScope {
-                    orderedKeys.mapIndexedNotNull { idx, key ->
+                    orderedKeys.filterNot {
+                        it.drop(2).startsWith("legacy_offline__")
+                    }.mapIndexedNotNull { idx, key ->
                         val itemType = when {
                             key.startsWith("c_") -> "comic"
                             key.startsWith("n_") -> "novel"
                             else -> return@mapIndexedNotNull null
                         }
                         val itemId = key.drop(2)
-                        if (itemId.isBlank()) return@mapIndexedNotNull null
+                        if (itemId.isBlank() ||
+                            itemId.startsWith("legacy_offline__")
+                        ) return@mapIndexedNotNull null
                         async {
                             val encType = java.net.URLEncoder.encode(itemType, "UTF-8")
                             val encId = java.net.URLEncoder.encode(itemId, "UTF-8")
@@ -901,6 +908,7 @@ object SupabaseSync {
     }
 
     fun deleteReadingProgress(itemType: String, itemId: String) {
+        if (itemId.startsWith("legacy_offline__")) return
         collectionOrderVersion++
         val key = "progress:$itemType:$itemId"
         // A debounced push for this item must not resurrect the row
@@ -968,6 +976,7 @@ object SupabaseSync {
         isConvergenceRepush: Boolean = false
     ) {
         if (!hasSession) return
+        if (itemId.startsWith("legacy_offline__")) return
         val key = "progress:$itemType:$itemId"
         if (isConvergenceRepush && !convergenceRepushGuard.shouldAttempt(
                 key, clientUpdatedAtMs, System.currentTimeMillis()

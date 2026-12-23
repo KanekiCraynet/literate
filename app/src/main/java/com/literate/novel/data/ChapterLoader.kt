@@ -108,8 +108,15 @@ internal class ChapterLoader(
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
+                            // Same unit as stored progress total:
+                            // sparse last number, not visible count.
                             reconcileOngoingShelfOnChapterUpdate(
-                                novelId, detail.chapters
+                                novelId,
+                                maxOf(
+                                    detail.chapters,
+                                    detail.chaptersList
+                                        .lastOrNull()?.number ?: 0
+                                )
                             )
                             true
                         } else false
@@ -219,8 +226,12 @@ internal class ChapterLoader(
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): String? {
-        val key = "$novelId#${chapter.number}" +
-            "#${appSettings.autoTranslateId}"
+        val autoTranslate = appSettings.autoTranslateId
+        // Source URL in the key: same ordinal can name a
+        // different source chapter after a catalog shift, and a
+        // joiner must never receive another chapter's load.
+        val key = "$novelId#${chapter.number}#$autoTranslate#" +
+            LiterateCache.sha256Hex(chapter.externalUrl.orEmpty())
         val inflight = synchronized(inflightContentLock) {
             inflightContentJobs[key]
                 ?.takeIf { it.deferred.isActive }
@@ -228,7 +239,7 @@ internal class ChapterLoader(
                     inflightContentJobs[key] = created
                     created.deferred = repoScope.async {
                         loadChapterContentInternal(
-                            novelId, chapter
+                            novelId, chapter, autoTranslate
                         ) { partial ->
                             // Fan out to every foreground caller
                             // that joined, not only the creator.
@@ -263,6 +274,7 @@ internal class ChapterLoader(
     private suspend fun loadChapterContentInternal(
         novelId: String,
         chapter: ChapterItem,
+        autoTranslate: Boolean,
         onPartial: ((String) -> Unit)? = null
     ): String? = withContext(Dispatchers.IO) {
         // Provider fetch + HTML parse + translation never run on the
@@ -272,7 +284,9 @@ internal class ChapterLoader(
         // by AutoTranslator itself.
         // Downloaded text wins even for removed providers: what the
         // user already saved stays readable offline.
-        DownloadManager.getDownloadedNovelChapterText(novelId, chapter.number)
+        DownloadManager.getDownloadedNovelChapterText(
+            novelId, chapter.number, chapter.externalUrl
+        )
             ?.let { return@withContext it }
         chapter.content?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
@@ -283,7 +297,7 @@ internal class ChapterLoader(
             }
             if (!body.isNullOrBlank()) {
                 if (extUrl.startsWith("scribd://888585392/") &&
-                    appSettings.autoTranslateId
+                    autoTranslate
                 ) {
                     return@withContext AutoTranslator.translateEnToId(
                         body,
@@ -312,7 +326,7 @@ internal class ChapterLoader(
         }
         if (raw.isNullOrBlank()) return@withContext null
         val needsTranslation = isSyosetsu || provider?.needsTranslation == true
-        if (!needsTranslation || !appSettings.autoTranslateId) return@withContext raw
+        if (!needsTranslation || !autoTranslate) return@withContext raw
         return@withContext AutoTranslator.translateEnToId(
             raw,
             cacheKey = "${novelId}_ch${chapter.number}",

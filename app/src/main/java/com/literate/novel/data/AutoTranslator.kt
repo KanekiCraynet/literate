@@ -228,6 +228,17 @@ object AutoTranslator {
                 cacheIfComplete(out, tag = "vox")
                 return@withContext out
             }
+            // VoxNexus unavailable/failed: a complete fallback cached
+            // under "std" on an earlier call is still valid offline.
+            if (engineTag == "vox" && cacheKey != null) {
+                val stdKey = "tr_id_v7_std_${cacheKey}_" +
+                    LiterateCache.sha256Hex(trimmed)
+                LiterateCache.getValidatedApiResponse(
+                    stdKey, allowExpired = true
+                ) { ProviderPayload.isText(it) }?.let {
+                    return@withContext Translated(it, complete = true)
+                }
+            }
 
             val gtxOut = translateGtxProgressive(trimmed, onPartial)
             if (gtxOut != null && gtxOut.complete) {

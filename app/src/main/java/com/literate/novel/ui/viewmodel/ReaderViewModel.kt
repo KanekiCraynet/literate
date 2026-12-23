@@ -222,8 +222,10 @@ class ReaderViewModel(
     private val novelId: String,
     private val initialChapterNumber: Int,
     private val loadReaderData: (String) -> ReaderData = { id ->
+        // Unknown ID (recovery alias gone or retired provider):
+        // never substitute a catalog novel, its URL rows must not
+        // append under this ID and the wrong novel must not show.
         val novel = NovelRepository.getNovelById(id)
-            ?: NovelRepository.novels.firstOrNull()
         ReaderData(
             novel = novel,
             appSettings = NovelRepository.appSettings,
@@ -233,7 +235,7 @@ class ReaderViewModel(
             downloadedChapters = novel?.chaptersList.orEmpty()
                 .filter {
                     DownloadManager.isNovelChapterDownloaded(
-                        id, it.number
+                        id, it.number, it.externalUrl
                     )
                 }.map { it.number }.toSet(),
             downloadingChapters = novel?.chaptersList.orEmpty()
@@ -542,7 +544,11 @@ class ReaderViewModel(
      * Split [text] into paragraphs off the main thread and publish
      * only if no newer partial/final text superseded it meanwhile.
      */
-    private fun publishParagraphs(text: String, generation: Int) {
+    private fun publishParagraphs(
+        text: String,
+        generation: Int,
+        publishText: Boolean = false
+    ) {
         val seq = ++paragraphSeq
         // Parent stays on Main so backgroundJobs bookkeeping and
         // its completion handler never race Main-thread access;
@@ -555,7 +561,20 @@ class ReaderViewModel(
                 isActive
             ) {
                 _uiState.update {
-                    it.copy(chapterParagraphs = paragraphs)
+                    if (publishText) {
+                        // First partial: text, paragraphs and the
+                        // loading flag land together, so the reader
+                        // never flashes the failed-load screen while
+                        // the split is still running.
+                        it.copy(
+                            chapterText = text,
+                            chapterParagraphs = paragraphs,
+                            isLoadingContent = false,
+                            loadError = false
+                        )
+                    } else {
+                        it.copy(chapterParagraphs = paragraphs)
+                    }
                 }
             }
         }
@@ -642,14 +661,9 @@ class ReaderViewModel(
                         if (partialText.isNotBlank()) {
                             paragraphsChapter = chapterNumber
                         }
-                        _uiState.update {
-                            it.copy(
-                                chapterText = partialText,
-                                isLoadingContent = false,
-                                loadError = false
-                            )
-                        }
-                        publishParagraphs(partialText, generation)
+                        publishParagraphs(
+                            partialText, generation, publishText = true
+                        )
                     }
                 }
                 if (generation != loadGeneration) return@launch
@@ -713,6 +727,7 @@ class ReaderViewModel(
                             ) +
                             " listSize=${latestChapters.size}"
                     )
+                    ++paragraphSeq
                     _uiState.update {
                         it.copy(
                             chapterText = null,
@@ -731,6 +746,7 @@ class ReaderViewModel(
                         "Reader exception novelId=$novelId: " +
                             "${e.javaClass.simpleName}: ${e.message}"
                     )
+                    ++paragraphSeq
                     _uiState.update {
                         it.copy(
                             chapterText = null,
@@ -1045,10 +1061,9 @@ class ReaderViewModel(
         }
         val novel = state.data.novel ?: return
         val chapters = novel.chaptersList
-        val totalCh = novel.chapters.coerceAtLeast(1)
-        val lastChNum = chapters.lastOrNull()?.number ?: totalCh
-        val atFinalChapter = visibleChapterNumber >= totalCh ||
-            visibleChapterNumber >= lastChNum
+        val lastChNum = chapters.lastOrNull()?.number
+            ?: novel.chapters.coerceAtLeast(1)
+        val atFinalChapter = visibleChapterNumber >= lastChNum
         if (atFinalChapter) {
             updateReadingProgress(
                 novelId, visibleChapterNumber, true

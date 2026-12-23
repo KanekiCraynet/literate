@@ -173,6 +173,15 @@ object GuestStorage {
         hydrateRoomReadSource()
     }
 
+    fun loadRemovedLegacyOffline(): Set<String> =
+        prefs?.getStringSet("removed_legacy_offline", emptySet())
+            ?.toSet().orEmpty()
+
+    fun saveRemovedLegacyOffline(ids: Set<String>) {
+        prefs?.edit()?.putStringSet("removed_legacy_offline", ids)
+            ?.commit()
+    }
+
     private var appContext: Context? = null
 
     fun appContextOrNull(): Context? = appContext

@@ -35,6 +35,9 @@ import java.io.File
 
 object DownloadManager {
     private var downloadsRoot: File? = null
+    // Identity+body snapshot lock: reader and writer replacement
+    // sequence must not interleave.
+    private val novelDownloadLock = Any()
 
     /**
      * Why a download body ended. The worker retries only
@@ -718,6 +721,10 @@ object DownloadManager {
                     ?.mapNotNull { f ->
                         Regex("^ch_(\\d+)\\.txt$").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
                     }
+                    // Legacy English files without identity stay
+                    // in the map for the separate offline path;
+                    // catalog identity checks below keep them from
+                    // being bound to a current chapter URL.
                     ?.toSet()
                     .orEmpty()
                 if (nums.isNotEmpty()) foundNovels[nd.name] = nums
@@ -842,18 +849,186 @@ object DownloadManager {
         }
     }
 
-    fun isNovelChapterDownloaded(novelId: String, chapterNumber: Int): Boolean =
-        downloadedNovelChapters[safeKey(novelId)]?.contains(chapterNumber) == true
+    internal fun isEnglishNovelId(novelId: String): Boolean {
+        val base = baseNovelId(novelId)
+        return base.startsWith("nv_") || base.startsWith("lnt_") ||
+            base.startsWith("lnai_")
+    }
+
+    fun isNovelChapterDownloaded(
+        novelId: String,
+        chapterNumber: Int,
+        externalUrl: String? = null
+    ): Boolean = synchronized(novelDownloadLock) {
+        if (downloadedNovelChapters[safeKey(baseNovelId(novelId))]
+                ?.contains(chapterNumber) != true
+        ) return@synchronized false
+        if (!isEnglishNovelId(novelId)) return true
+        val identity = downloadedChapterIdentity(novelId, chapterNumber)
+        if (externalUrl.isNullOrBlank()) {
+            true // offline path, legacy copies included
+        } else {
+            identity == externalUrl &&
+                downloadedChapterHashValid(novelId, chapterNumber)
+        }
+    }
+
+    fun downloadedChapterIdentity(
+        novelId: String,
+        chapterNumber: Int
+    ): String? {
+        val root = downloadsRoot ?: return null
+        val file = File(
+            root,
+            "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.url"
+        )
+        return try {
+            file.readText(Charsets.UTF_8).lineSequence().firstOrNull()
+                ?.trim()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Body still matches the hash bound in its sidecar (or the
+     * sidecar predates hashes). Same validity decision as read. */
+    // Verdict memo per chapter+binding so main-thread status
+    // reloads do not re-read/re-hash bodies. Every in-app write
+    // or delete of the chapter invalidates its entry.
+    private val hashValidityCache = mutableMapOf<String, Boolean>()
+    private val fingerprintCache = mutableMapOf<String, String>()
+
+    private fun invalidateHashValidity(novelId: String, chapterNumber: Int) {
+        synchronized(novelDownloadLock) {
+            val prefix = "${safeKey(baseNovelId(novelId))}#$chapterNumber#"
+            hashValidityCache.keys.removeAll { it.startsWith(prefix) }
+            fingerprintCache.remove(
+                "${safeKey(baseNovelId(novelId))}#$chapterNumber"
+            )
+        }
+    }
+
+    fun downloadedChapterHashValid(
+        novelId: String,
+        chapterNumber: Int
+    ): Boolean = synchronized(novelDownloadLock) {
+        val root = downloadsRoot ?: return@synchronized false
+        val dir = File(root, "novels/${safeKey(baseNovelId(novelId))}")
+        val boundHash = try {
+            File(dir, "ch_$chapterNumber.url").readText(Charsets.UTF_8)
+                .lineSequence().drop(1).firstOrNull()?.trim()
+        } catch (_: Exception) {
+            null
+        }
+        if (boundHash.isNullOrBlank()) return@synchronized true
+        val cacheKey = "${safeKey(baseNovelId(novelId))}" +
+            "#$chapterNumber#$boundHash"
+        hashValidityCache[cacheKey]?.let { return@synchronized it }
+        val body = try {
+            File(dir, "ch_$chapterNumber.txt").readText(Charsets.UTF_8)
+        } catch (_: Exception) {
+            return@synchronized false
+        }
+        val valid = boundHash == LiterateCache.sha256Hex(body)
+        hashValidityCache[cacheKey] = valid
+        valid
+    }
+
+    /** SHA-256 of the saved body, distinguishing URL-free
+     * recovery copies that share a numbered slot over time. */
+    fun downloadedChapterFingerprint(
+        novelId: String,
+        chapterNumber: Int
+    ): String? = synchronized(novelDownloadLock) {
+        val root = downloadsRoot ?: return@synchronized null
+        val cacheKey = "${safeKey(baseNovelId(novelId))}#$chapterNumber"
+        fingerprintCache[cacheKey]?.let { return@synchronized it }
+        try {
+            val body = File(
+                root,
+                "novels/${safeKey(baseNovelId(novelId))}/" +
+                    "ch_$chapterNumber.txt"
+            ).readText(Charsets.UTF_8)
+            LiterateCache.sha256Hex(body).also {
+                fingerprintCache[cacheKey] = it
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    data class RecoveryMeta(
+        val identity: String?,
+        val hashValid: Boolean,
+        val fingerprint: String?
+    )
+
+    /** Identity, hash validity and fingerprint for every slot,
+     * read under one lock as a consistent snapshot. */
+    fun recoverySnapshot(
+        novelId: String,
+        chapters: Set<Int>
+    ): Map<Int, RecoveryMeta> = synchronized(novelDownloadLock) {
+        chapters.associateWith { number ->
+            RecoveryMeta(
+                identity = downloadedChapterIdentity(novelId, number),
+                hashValid = downloadedChapterHashValid(novelId, number),
+                fingerprint = downloadedChapterFingerprint(
+                    novelId, number
+                )
+            )
+        }
+    }
 
     fun isNovelChapterDownloading(novelId: String, chapterNumber: Int): Boolean =
         activeDownloads[novelWorkKey(novelId, chapterNumber)] == true
 
-    fun getDownloadedNovelChapterText(novelId: String, chapterNumber: Int): String? {
-        val root = downloadsRoot ?: return null
-        val file = File(root, "novels/${safeKey(novelId)}/ch_$chapterNumber.txt")
-        if (!file.exists()) return null
-        return try {
-            file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
+    fun getDownloadedNovelChapterText(
+        novelId: String,
+        chapterNumber: Int,
+        externalUrl: String? = null
+    ): String? = synchronized(novelDownloadLock) {
+        if (isEnglishNovelId(novelId) && !externalUrl.isNullOrBlank()) {
+            // Catalog request: only an identity-bound copy for
+            // exactly this source chapter may serve. Legacy
+            // unidentified copies stay readable through the
+            // offline path (no URL), never bound to a catalog URL.
+            if (downloadedChapterIdentity(novelId, chapterNumber) !=
+                externalUrl
+            ) return@synchronized null
+        }
+        val root = downloadsRoot ?: return@synchronized null
+        val file = File(
+            root,
+            "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.txt"
+        )
+        if (!file.exists()) return@synchronized null
+        try {
+            val body = file.readText(Charsets.UTF_8)
+                .takeIf { it.isNotBlank() } ?: return@synchronized null
+            // Rollback guard: sidecar carries the body hash; an
+            // older build replacing the body leaves a stale
+            // binding whose hash no longer matches.
+            val boundHash = File(
+                root,
+                "novels/${safeKey(baseNovelId(novelId))}/ch_$chapterNumber.url"
+            ).let { sidecar ->
+                try {
+                    sidecar.readText(Charsets.UTF_8).lineSequence()
+                        .drop(1).firstOrNull()?.trim()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (isEnglishNovelId(novelId) &&
+                !boundHash.isNullOrBlank() &&
+                boundHash != LiterateCache.sha256Hex(body)
+            ) {
+                // Stale binding: catalog requests reject, offline
+                // path (no URL) may still read the copy.
+                if (!externalUrl.isNullOrBlank()) return@synchronized null
+            }
+            body
         } catch (_: Exception) {
             null
         }
@@ -981,6 +1156,33 @@ object DownloadManager {
                 val root = downloadsRoot ?: return@withContext false
                 val dir = File(root, "novels/$sId").apply { mkdirs() }
                 val out = File(dir, "ch_${chapter.number}.txt")
+                val identity = File(dir, "ch_${chapter.number}.url")
+                var identityFailed = false
+                val written = synchronized(novelDownloadLock) {
+                invalidateHashValidity(novelId, chapter.number)
+                // Replacing text for a different source chapter:
+                // invalidate the old binding first (verified), so
+                // a failed text write can never certify the old
+                // chapter as the new one. Same-URL replacement
+                // keeps its binding and previous valid copy.
+                val previousIdentity = try {
+                    identity.readText(Charsets.UTF_8).lineSequence()
+                        .firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                    null
+                }
+                if (isEnglishNovelId(novelId) && identity.exists() &&
+                    previousIdentity != chapter.externalUrl &&
+                    !identity.delete()
+                ) {
+                    // Binding is for another chapter, or empty/
+                    // unreadable (previousIdentity null): remove
+                    // it (verified) before writing, so new text is
+                    // never certified under the old identity and a
+                    // corrupt sidecar cannot block re-download
+                    // forever. Same-URL replacement keeps binding.
+                    return@withContext false
+                }
                 // Atomic staging+rename: a crash/full disk mid-write
                 // must not leave a truncated chapter that the scan
                 // later counts as downloaded, nor destroy the good
@@ -988,14 +1190,41 @@ object DownloadManager {
                 if (!LiterateCache.writeTextAtomically(out, content)) {
                     return@withContext false
                 }
+                // Publish identity only after the text it binds.
+                // It is an authorization prerequisite only for
+                // English providers; other chapters must not fail
+                // the worker/export over a sidecar they never use.
+                if (!chapter.externalUrl.isNullOrBlank() &&
+                    !LiterateCache.writeTextAtomically(
+                        identity,
+                        chapter.externalUrl + "\n" +
+                            LiterateCache.sha256Hex(content)
+                    ) && isEnglishNovelId(novelId)
+                ) {
+                    // Body is durable: still index/export below so
+                    // it is discoverable offline; worker retry
+                    // republishes identity. Not a success yet.
+                    identityFailed = true
+                }
+                true
+                }
+                if (!written) return@withContext false
                 val outcome =
                     exportToUserFolder("novels/$sId/ch_${chapter.number}.txt", out)
                 if (outcome != ExportOutcome.SKIPPED) {
                     reportExport(if (outcome == ExportOutcome.FAILED) 1 else 0, 1)
                 }
-                true
+                !identityFailed
             }
-            if (savedOk) {
+            // Index even when identity publication failed: the
+            // durable body must be discoverable for recovery.
+            val bodyOnDisk = withContext(Dispatchers.IO) {
+                val root = downloadsRoot
+                root != null && File(
+                    root, "novels/$sId/ch_${chapter.number}.txt"
+                ).exists()
+            }
+            if (savedOk || bodyOnDisk) {
                 withContext(Dispatchers.Main) {
                     val cur = downloadedNovelChapters[sId].orEmpty()
                     downloadedNovelChapters[sId] = cur + chapter.number
@@ -1025,13 +1254,27 @@ object DownloadManager {
 
     fun deleteNovelChapterDownload(novelId: String, chapterNumber: Int) {
         val root = downloadsRoot ?: return
-        val sId = safeKey(novelId)
-        File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
-        val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
-        downloadedNovelChapters[sId] = cur
+        // Same lock as the download writer publishing body and
+        // identity, so a concurrent write cannot interleave.
+        synchronized(novelDownloadLock) {
+            // Same base ID as the readers: a legacy_offline__
+            // alias deletes the underlying copy, not a ghost dir.
+            invalidateHashValidity(novelId, chapterNumber)
+            val sId = safeKey(baseNovelId(novelId))
+            File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
+            File(root, "novels/$sId/ch_$chapterNumber.url").delete()
+            val cur = downloadedNovelChapters[sId].orEmpty() - chapterNumber
+            downloadedNovelChapters[sId] = cur
+        }
     }
 
     private fun safeKey(id: String): String = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+
+    /** Separate offline entry for legacy unidentified English
+     * copies of a still-listed novel: selectable without binding
+     * them to an unverified catalog URL. */
+    internal fun baseNovelId(novelId: String): String =
+        novelId.removePrefix("legacy_offline__")
 
     /**
      * Adult downloads are kept on disk across logout (they are

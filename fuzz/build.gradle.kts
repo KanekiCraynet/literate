@@ -32,6 +32,15 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // Fuzzing must actually execute: JAZZER_FUZZ is a task input and
+    // fuzz runs never reuse an up-to-date/build-cache result.
+    val fuzzing = providers.environmentVariable("JAZZER_FUZZ")
+        .map { it == "1" }.orElse(false)
+    inputs.property("jazzerFuzz", fuzzing)
+    if (fuzzing.get()) {
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    }
     // Regression mode (default) replays the seed corpus and any saved
     // crashing inputs. Fuzzing mode is opt-in via JAZZER_FUZZ=1, run by
     // .github/workflows/fuzz.yml on a weekly schedule.

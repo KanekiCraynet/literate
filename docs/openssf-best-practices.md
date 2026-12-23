@@ -18,7 +18,7 @@ early git history has been rotated and is no longer valid.
 | Contribution, conduct, support | `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md` |
 | Vulnerability reporting | `SECURITY.md`, private vulnerability reporting enabled |
 | Version control, releases | GitHub, signed releases with `SHA256SUMS.txt`, `CHANGELOG.md` |
-| Automated tests | 445+ unit tests in CI on every PR, coverage gate (LINE 19% / BRANCH 14% floor) |
+| Automated tests | 445+ unit tests in CI on PRs targeting `main`, coverage gate (LINE 19% / BRANCH 14% floor) |
 | Static analysis | CodeQL (Java/Kotlin + Actions), Android Lint |
 | Dependency hygiene | Dependabot alerts + updates, Dependency Review, Dependency Submission |
 | Supply chain | Actions pinned to full SHAs (enforced), wrapper validation, Scorecard workflow, binary provenance hashes |

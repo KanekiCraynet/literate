@@ -2,6 +2,7 @@ package com.literate.novel.data.translate
 
 import android.os.Build
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -40,8 +41,22 @@ object VoxNexusTranslator {
                 val completed = ArrayList<String>(chunks.size)
                 var lastPartialAt = 0L
                 val callerJob = currentCoroutineContext()[kotlinx.coroutines.Job]
-                val cancelHandle = callerJob?.invokeOnCompletion { cause ->
-                    if (cause is CancellationException) active.cancel()
+                // onCancelling: plain invokeOnCompletion fires only
+                // after the native block returns, too late to stop it.
+                // Guard: dispose() does not wait for a handler
+                // already running; without this a late handler
+                // could cancel the next request on the same engine.
+                val cancelGuard = Any()
+                var cancelArmed = true
+                @OptIn(InternalCoroutinesApi::class)
+                val cancelHandle = callerJob?.invokeOnCompletion(
+                    onCancelling = true
+                ) { cause ->
+                    if (cause is CancellationException) {
+                        synchronized(cancelGuard) {
+                            if (cancelArmed) active.cancel()
+                        }
+                    }
                 }
                 try {
                     for (chunk in chunks) {
@@ -83,6 +98,7 @@ object VoxNexusTranslator {
                         }
                     }
                 } finally {
+                    synchronized(cancelGuard) { cancelArmed = false }
                     cancelHandle?.dispose()
                 }
                 completed.joinToString("\n\n").takeIf { it.isNotBlank() }
@@ -105,6 +121,14 @@ object VoxNexusTranslator {
 
     /** Coordinated with translate(): never closes under a live chunk. */
     suspend fun closeEngine() = mutex.withLock { closeEngineLocked() }
+
+    /** Close and run [block] (model-file deletion) in the same
+     * critical section translate() enters, so no translation can
+     * reopen the file between close and delete. */
+    suspend fun closeEngineAnd(block: () -> Unit) = mutex.withLock {
+        closeEngineLocked()
+        block()
+    }
 
     private fun closeEngineLocked() {
         engine?.cancel()
@@ -154,9 +178,15 @@ object VoxNexusTranslator {
                 } else {
                     end
                 }
-                clean.substring(start, splitAt).trim()
+                // Never split a surrogate pair across chunks: the
+                // JNI converter would replace each half with U+FFFD.
+                val safeSplitAt = if (splitAt in (start + 1) until clean.length &&
+                    clean[splitAt - 1].isHighSurrogate() &&
+                    clean[splitAt].isLowSurrogate()
+                ) splitAt - 1 else splitAt
+                clean.substring(start, safeSplitAt).trim()
                     .takeIf { it.isNotBlank() }?.let(chunks::add)
-                start = splitAt
+                start = safeSplitAt
             }
         }
         return chunks

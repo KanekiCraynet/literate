@@ -182,8 +182,8 @@ class PerpustakaanViewModel(
     },
     private val refreshCollections: () -> Unit =
         { SupabaseSync.refreshCollectionsNow() },
-    private val removeNovelFromSaved: (String) -> Unit =
-        { NovelRepository.updateBookshelf(it, null) },
+    private val removeNovelFromSaved: (Novel) -> Unit =
+        { NovelRepository.updateBookshelf(it.id, null, it.chaptersList) },
     private val removeComicFromSaved: (ComicItem) -> Unit =
         { ComicRepository.updateComicBookshelf(it, null) },
     private val persistSavedOrder: (List<String>) -> Unit = { keys ->
@@ -197,6 +197,9 @@ class PerpustakaanViewModel(
         listOf(
             NovelRepository.novels,
             NovelRepository.remoteNovels,
+            NovelRepository.legacyOfflineVersion,
+            com.literate.novel.data.DownloadManager
+                .downloadedNovelChapters.toMap(),
             ComicRepository.comicBookshelves,
             SupabaseSync.collectionOrderVersion,
             // Logout/login/unlock must reload even when no
@@ -297,7 +300,7 @@ class PerpustakaanViewModel(
         state.selectedSavedKeys.forEach { key ->
             when (val payload = state.data.savedItemMap[key]?.payload) {
                 is ComicItem -> removeComicFromSaved(payload)
-                is Novel -> removeNovelFromSaved(payload.id)
+                is Novel -> removeNovelFromSaved(payload)
             }
         }
         val updatedOrder = state.data.savedOrderKeys

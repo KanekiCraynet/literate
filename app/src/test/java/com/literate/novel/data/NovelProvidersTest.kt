@@ -378,4 +378,14 @@ class NovelProvidersTest {
         assertTrue(content!!.contains("English story"))
         assertTrue(LightNovelsTranslationsApi.needsTranslation)
     }
+
+    @Test
+    fun `lightnovelstranslations catalog accepts underscore slugs`() {
+        val catalog = LightNovelsTranslationsApi.parseCatalog(
+            """<a href="https://lightnovelstranslations.com/novel/green_witch/">""" +
+                """<img src="https://cdn.example/g.jpg" alt="Green Witch"></a>"""
+        )
+        assertEquals(1, catalog.size)
+        assertEquals("lnt_green_witch", catalog[0].id)
+    }
 }
