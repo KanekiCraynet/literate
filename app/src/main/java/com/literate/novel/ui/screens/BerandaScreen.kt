@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.Novel
+import com.literate.novel.data.displayChapterNumber
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
