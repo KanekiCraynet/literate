@@ -273,32 +273,59 @@ the realtime sync loop start after the first frame is posted
 (`window.decorView.post` in `MainActivity`); the VoxNexus model
 probe (file stats + marker read) runs on its IO scope.
 
-`androidx.profileinstaller` ships with a hand-authored seed
-baseline profile (`app/src/main/baselineProfiles/baseline-prof.txt`
-+ `startup-prof.txt`, entry-path classes only). It is **not**
-device-generated: no Macrobenchmark run produced it, so it
-covers only the classes listed. Replace it with a generated
-profile when a device run is available; until then do not claim
-measured startup improvement from it.
+`androidx.profileinstaller` 1.4.1 ships with a hand-authored
+seed baseline profile
+(`app/src/main/baselineProfiles/baseline-prof.txt` +
+`startup-prof.txt`, entry-path classes only:
+`LiterateApplication`, `MainActivity`, and a few repository /
+theme classes). It is **not** device-generated: no
+Macrobenchmark or `BaselineProfileRule` run produced it, there
+is no `baselineprofile` module in `settings.gradle.kts` (only
+`:app` and `:fuzz`), and no benchmark dependency is declared.
+It covers only the classes listed, so do not claim measured
+startup improvement from it. Replace it with a generated
+profile when a device run is available.
 
-Generating the real profile (needs a physical device, API 28+,
-not an emulator and not InstaBox — neither was available for the
-23 Dec 2026 pass, so this remains **partial/unmeasured**):
+Generating the real profile (remains **partial/unmeasured**;
+no suitable device was available for the 23 Dec 2026 passes,
+and InstaBox/JVM timings never count as startup evidence).
+`BaselineProfileRule` collection is supported on Android 13
+(API 33)+ without root, or on a rooted device/emulator running
+Android 9 (API 28)+; benchmark numbers for a claim must come
+from a physical device:
 
-1. Add a `baselineprofile` Gradle module with the
-   `androidx.baselineprofile` plugin and a `BaselineProfileRule`
-   test that cold-starts `MainActivity` and scrolls Beranda once
-   (the critical startup journey), plus a `Macrobenchmark` test
-   with `CompilationMode.Partial(baselineProfileMode = UseIfAvailable)`
-   vs `CompilationMode.None()` for the before/after number.
-2. Run `./gradlew :app:generateBaselineProfile` with the device
-   attached; the plugin writes the generated
-   `baseline-prof.txt`/`startup-prof.txt` into
-   `app/src/main/baselineProfiles/`, replacing the seed.
-3. Run the macrobenchmark on the same device and record
-   time-to-initial-display median for both compilation modes in
-   the PR. Only that device number counts as measured startup;
-   JVM/InstaBox timings do not.
+1. Add a `:baselineprofile` module (Android Studio Baseline
+   Profile Generator template, or manually: `com.android.test`
+   plugin + `androidx.baselineprofile` plugin +
+   `androidx.benchmark:benchmark-macro-junit4`, with
+   `targetProjectPath = ":app"`), include it in
+   `settings.gradle.kts`, apply the `androidx.baselineprofile`
+   plugin to `:app` as well, and add
+   `baselineProfile(project(":baselineprofile"))` to `:app`
+   dependencies — that app-side plugin is what registers the
+   generation tasks on `:app`.
+2. Write the generator with `BaselineProfileRule.collect`:
+   a startup journey (cold-start `MainActivity`, first frame,
+   one Beranda scroll) with `includeInStartupProfile = true`,
+   kept separate from any non-startup critical journey.
+3. Attach the device and run
+   `./gradlew :app:generateBaselineProfile` (or the
+   variant task, e.g. `:app:generateReleaseBaselineProfile`,
+   when `mergeIntoMain` is false). With
+   `saveInSrc` the plugin writes the generated
+   `baseline-prof.txt`/`startup-prof.txt` under
+   `app/src/<variant>/generated/baselineProfiles/`; commit that
+   generated output and delete the hand-written seed so only
+   one profile source ships.
+4. Measure on the same physical device with a
+   `MacrobenchmarkRule` startup test (`StartupMode.COLD`,
+   `StartupTimingMetric`, at least 10 iterations) comparing
+   `CompilationMode.None()` against
+   `CompilationMode.Partial(baselineProfileMode = Require)`
+   (`UseIfAvailable` would silently pass without a profile).
+   Record device model, API level, build variant, and the
+   median time-to-initial-display for both modes in the PR;
+   only that comparison counts as measured startup.
 
 ## Incremental rewrite
 
@@ -345,15 +372,27 @@ WorkManager sync, then navigation and OkHttp/Coil.
   instrumented (`androidTest`) tests, so on-device behaviour
   (real rendering, baseline-profile generation) is unverified
   by CI.
-- **God objects.** `GuestStorage` (~1,570 lines after the
-  settings and session/account extractions) is now the largest
-  file, ahead of `SupabaseSync` (~1,300 lines after the
-  `CloudWriteSync` extraction) and `DownloadManager` (~1,300
-  lines after the `DownloadWorkScheduler` extraction); split
-  them further before adding more responsibilities to any of
-  them. The baseline profile is still a hand-written seed:
-  generating and measuring it needs a physical device (see
-  above), so no startup improvement is claimed.
+- **God objects.** After the 23 Dec 2026 extractions
+  `GuestStorage` is 1,114 lines (was 1,566; profile/music,
+  reviews/comments, and comic-library persistence moved to
+  `GuestProfileStore`, `GuestSocialStore`, and
+  `GuestComicLibraryStore`, on top of the earlier settings and
+  session stores), `DownloadManager` 1,189 (was 1,302;
+  staging/swap recovery and page validation in
+  `DownloadChapterFiles`), `ReaderViewModel` 1,154 (was 1,251;
+  pure helpers in `ReaderTextHelpers`), `ComicRepository`
+  1,104 (was 1,203; chapter identity rules in
+  `ComicChapterResolver`), and `CommonComponents` 625 (was
+  1,107; `ImageCache` in its own file). Delegation keeps every
+  existing call site, prefs key, and JSON shape identical.
+  Still large and **not** split in that pass: `SupabaseSync`
+  (1,310; remaining code is session/identity orchestration
+  wired into sync state, so extracting it needs a designed
+  seam, not a file move), `ReaderScreen` (1,307; one giant
+  composable) and `ProfilScreen` (1,225). Split those before
+  adding responsibilities to any of them. The baseline
+  profile is still a hand-written seed (see Startup above),
+  so no startup improvement is claimed.
 - **No Gradle lockfile.** Resolved dependency versions are not pinned;
   the dependency graph is submitted to GitHub on every push to `main`
   (see `docs/ci-cd.md`) so Dependabot still sees the real graph.
