@@ -896,11 +896,15 @@ object DownloadManager {
     // reloads do not re-read/re-hash bodies. Every in-app write
     // or delete of the chapter invalidates its entry.
     private val hashValidityCache = mutableMapOf<String, Boolean>()
+    private val fingerprintCache = mutableMapOf<String, String>()
 
     private fun invalidateHashValidity(novelId: String, chapterNumber: Int) {
         synchronized(novelDownloadLock) {
             val prefix = "${safeKey(baseNovelId(novelId))}#$chapterNumber#"
             hashValidityCache.keys.removeAll { it.startsWith(prefix) }
+            fingerprintCache.remove(
+                "${safeKey(baseNovelId(novelId))}#$chapterNumber"
+            )
         }
     }
 
@@ -937,13 +941,17 @@ object DownloadManager {
         chapterNumber: Int
     ): String? = synchronized(novelDownloadLock) {
         val root = downloadsRoot ?: return@synchronized null
+        val cacheKey = "${safeKey(baseNovelId(novelId))}#$chapterNumber"
+        fingerprintCache[cacheKey]?.let { return@synchronized it }
         try {
             val body = File(
                 root,
                 "novels/${safeKey(baseNovelId(novelId))}/" +
                     "ch_$chapterNumber.txt"
             ).readText(Charsets.UTF_8)
-            LiterateCache.sha256Hex(body)
+            LiterateCache.sha256Hex(body).also {
+                fingerprintCache[cacheKey] = it
+            }
         } catch (_: Exception) {
             null
         }
