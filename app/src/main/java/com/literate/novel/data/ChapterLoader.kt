@@ -108,8 +108,15 @@ internal class ChapterLoader(
                             }
                             novels = novels.map(updater)
                             remoteNovels = remoteNovels.map(updater)
+                            // Same unit as stored progress total:
+                            // sparse last number, not visible count.
                             reconcileOngoingShelfOnChapterUpdate(
-                                novelId, detail.chapters
+                                novelId,
+                                maxOf(
+                                    detail.chapters,
+                                    detail.chaptersList
+                                        .lastOrNull()?.number ?: 0
+                                )
                             )
                             true
                         } else false

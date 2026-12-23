@@ -36,7 +36,6 @@ import com.literate.novel.ui.theme.CardBorder
 import com.literate.novel.ui.theme.CardDark
 import com.literate.novel.ui.theme.MintPrimary
 import com.literate.novel.ui.theme.MintSecondary
-import com.literate.novel.ui.theme.TextMuted
 import com.literate.novel.ui.theme.TextPrimary
 import com.literate.novel.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -90,7 +89,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                     else ->
                         "Opsional, 346 MiB sekali unduh. Sesudah terpasang, terjemahan di perangkat diutamakan; fallback online/ML Kit tetap ada bila model gagal."
                 },
-                color = TextMuted,
+                color = TextSecondary,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
             )

@@ -892,6 +892,18 @@ object DownloadManager {
 
     /** Body still matches the hash bound in its sidecar (or the
      * sidecar predates hashes). Same validity decision as read. */
+    // Verdict memo per chapter+binding so main-thread status
+    // reloads do not re-read/re-hash bodies. Every in-app write
+    // or delete of the chapter invalidates its entry.
+    private val hashValidityCache = mutableMapOf<String, Boolean>()
+
+    private fun invalidateHashValidity(novelId: String, chapterNumber: Int) {
+        synchronized(novelDownloadLock) {
+            val prefix = "${safeKey(baseNovelId(novelId))}#$chapterNumber#"
+            hashValidityCache.keys.removeAll { it.startsWith(prefix) }
+        }
+    }
+
     fun downloadedChapterHashValid(
         novelId: String,
         chapterNumber: Int
@@ -905,16 +917,17 @@ object DownloadManager {
             null
         }
         if (boundHash.isNullOrBlank()) return@synchronized true
-        // No verdict cache: mtime/length stamps cannot tell a
-        // same-length body replacement with restored mtimes from
-        // the original, so the body is hashed on every check.
-        // Callers only reach here for downloaded chapters.
+        val cacheKey = "${safeKey(baseNovelId(novelId))}" +
+            "#$chapterNumber#$boundHash"
+        hashValidityCache[cacheKey]?.let { return@synchronized it }
         val body = try {
             File(dir, "ch_$chapterNumber.txt").readText(Charsets.UTF_8)
         } catch (_: Exception) {
             return@synchronized false
         }
-        boundHash == LiterateCache.sha256Hex(body)
+        val valid = boundHash == LiterateCache.sha256Hex(body)
+        hashValidityCache[cacheKey] = valid
+        valid
     }
 
     /** SHA-256 of the saved body, distinguishing URL-free
@@ -1138,6 +1151,7 @@ object DownloadManager {
                 val identity = File(dir, "ch_${chapter.number}.url")
                 var identityFailed = false
                 val written = synchronized(novelDownloadLock) {
+                invalidateHashValidity(novelId, chapter.number)
                 // Replacing text for a different source chapter:
                 // invalidate the old binding first (verified), so
                 // a failed text write can never certify the old
@@ -1234,6 +1248,7 @@ object DownloadManager {
         val root = downloadsRoot ?: return
         // Same base ID as the readers: a legacy_offline__ alias
         // deletes the underlying copy, not a prefixed ghost dir.
+        invalidateHashValidity(novelId, chapterNumber)
         val sId = safeKey(baseNovelId(novelId))
         File(root, "novels/$sId/ch_$chapterNumber.txt").delete()
         File(root, "novels/$sId/ch_$chapterNumber.url").delete()
