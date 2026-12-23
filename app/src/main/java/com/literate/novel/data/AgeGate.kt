@@ -53,7 +53,21 @@ object AgeGate {
         itemId.startsWith("nh_") || itemId.startsWith("ms_") ||
             // LightNovelsAI gated whole (owner decision 23 Dec
             // 2026): mature-heavy catalog, no per-title signal.
-            itemId.startsWith("lnai_")
+            itemId.startsWith("lnai_") ||
+            itemId in adultItemIds()
+
+    /** Per-title adult ids persist so offline/unknown entries
+     * stay gated after the catalog row leaves memory. */
+    fun rememberAdultItems(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val p = prefs() ?: return
+        val merged = adultItemIds() + ids
+        p.edit().putStringSet("adult_item_ids", merged).apply()
+    }
+
+    private fun adultItemIds(): Set<String> =
+        prefs()?.getStringSet("adult_item_ids", emptySet())
+            ?: emptySet()
 
     /**
      * Delete adult caches (catalog rows + image/API cache) so a

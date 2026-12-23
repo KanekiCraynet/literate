@@ -148,7 +148,7 @@ internal abstract class WpCategoryNovelProvider(
                 "&_fields=id,slug,title,link,featured_media" +
                 detailExtraFields
             val result = providerGetResult(
-                "${prefix}detail_${categoryId}_$page", url, hosts,
+                "${prefix}detail_v2_${categoryId}_$page", url, hosts,
                 jsonArrayValidator()
             )
             val raw = result.body

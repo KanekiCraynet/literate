@@ -96,6 +96,11 @@ internal class ChapterLoader(
                         }.getOrNull()
                     }
                     withContext(Dispatchers.Main) {
+                        if (detail != null && detail.isAdult) {
+                            AgeGate.rememberAdultItems(
+                                listOf(novelId)
+                            )
+                        }
                         if (detail != null && !AgeGate.isAdult() &&
                             detail.isAdult
                         ) {

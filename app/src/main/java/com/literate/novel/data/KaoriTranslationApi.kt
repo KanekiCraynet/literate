@@ -119,6 +119,8 @@ internal object KaoriTranslationApi : NovelProvider {
             .substringBefore(":").trim()
             .takeIf { it.length >= 4 } ?: label.lowercase().trim()
         return labelCore.isNotBlank() &&
+            (t.contains("[ln]") ||
+                t.contains("bahasa indonesia")) &&
             Regex("(?<![a-z])" + Regex.escape(labelCore) + "(?![a-z])")
                 .containsMatchIn(t)
     }

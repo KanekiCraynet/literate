@@ -98,6 +98,10 @@ internal class RemoteCatalogLoader(
             // Age gate: per-title adult signals and whole-gated
             // providers (LightNovelsAI) never enter the catalog
             // while locked (23 Dec 2026 audit).
+            AgeGate.rememberAdultItems(
+                (providerPages.flatMap { it.novels } + pages.second)
+                    .filter { it.isAdult }.map { it.id }
+            )
             val mergedRemote = (providerPages.flatMap { it.novels } +
                 pages.second).filter {
                 AgeGate.isAdult() || (!it.isAdult &&
