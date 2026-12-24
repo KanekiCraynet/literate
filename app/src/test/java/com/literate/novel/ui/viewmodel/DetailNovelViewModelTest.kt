@@ -293,7 +293,7 @@ class DetailNovelViewModelTest {
         val loads = mutableListOf<Pair<String, Boolean>>()
         val changes = MutableSharedFlow<Unit>(replay = 1)
         changes.tryEmit(Unit)
-        var stage = data("a").copy(
+        var stage = data("a")!!.copy(
             novel = novel("a", chapters = 0),
             isLoadingChapters = true
         )
@@ -320,7 +320,7 @@ class DetailNovelViewModelTest {
         assertEquals(
             listOf("a" to false, "a" to false), loads
         )
-        stage = data("a").copy(
+        stage = data("a")!!.copy(
             novel = novel("a", chapters = 5),
             isLoadingChapters = false,
             chapterLoadError = null
