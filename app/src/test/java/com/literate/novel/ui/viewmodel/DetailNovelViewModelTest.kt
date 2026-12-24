@@ -286,6 +286,53 @@ class DetailNovelViewModelTest {
     }
 
     @Test
+    fun `chapter list updates in place loading error retry loaded`() {
+        // Realtime on the open page: loading -> error -> retry
+        // -> loaded chapters all land through detailChanges
+        // without leaving/re-entering (24 Dec 2026).
+        val loads = mutableListOf<Pair<String, Boolean>>()
+        val changes = MutableSharedFlow<Unit>(replay = 1)
+        changes.tryEmit(Unit)
+        var stage = data("a")!!.copy(
+            novel = novel("a", chapters = 0),
+            isLoadingChapters = true
+        )
+        val vm = viewModel(
+            load = { stage },
+            chapterLoads = loads,
+            changes = { changes }
+        )
+        vm.onEntry()
+        assertTrue(vm.uiState.value.data!!.isLoadingChapters)
+        assertTrue(
+            vm.uiState.value.data!!.novel.chaptersList.isEmpty()
+        )
+        stage = stage.copy(
+            isLoadingChapters = false,
+            chapterLoadError = "Daftar chapter gagal dimuat."
+        )
+        changes.tryEmit(Unit)
+        assertEquals(
+            "Daftar chapter gagal dimuat.",
+            vm.uiState.value.data!!.chapterLoadError
+        )
+        vm.onRetryChapters()
+        assertEquals(
+            listOf("a" to false, "a" to false), loads
+        )
+        stage = data("a")!!.copy(
+            novel = novel("a", chapters = 5),
+            isLoadingChapters = false,
+            chapterLoadError = null
+        )
+        changes.tryEmit(Unit)
+        val loaded = vm.uiState.value.data!!
+        assertEquals(5, loaded.novel.chaptersList.size)
+        assertNull(loaded.chapterLoadError)
+        assertFalse(loaded.isLoadingChapters)
+    }
+
+    @Test
     fun `load next page uses resolved novel id`() {
         val loads = mutableListOf<Pair<String, Boolean>>()
         val vm = viewModel(chapterLoads = loads)

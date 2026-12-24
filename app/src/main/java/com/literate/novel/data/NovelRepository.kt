@@ -214,6 +214,9 @@ object NovelRepository {
     fun hasMoreChapters(novelId: String): Boolean =
         chapterLoader.hasMoreChapters(novelId)
 
+    fun chapterLoadErrorFor(novelId: String): String? =
+        chapterLoader.chapterLoadErrorFor(novelId)
+
     suspend fun loadChaptersIfNeeded(
         novelId: String,
         loadNextPage: Boolean = false

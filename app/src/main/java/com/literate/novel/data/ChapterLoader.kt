@@ -76,10 +76,16 @@ internal class ChapterLoader(
         ConcurrentHashMap<String, InflightContent>()
     private val inflightContentLock = Any()
     private val loadingChapterNovels = mutableStateMapOf<String, Boolean>()
+    // Visible chapter-list failure per novel, mirroring
+    // ComicRepository.detailErrors: a failed detail load used
+    // to end as a silent empty list with no retry on the page
+    // (IndoWebNovel spinner, 24 Dec 2026).
+    private val chapterLoadErrors = mutableStateMapOf<String, String>()
     private val loadedChapterPages = mutableMapOf<String, Int>()
     private val hasMoreChaptersMap = mutableStateMapOf<String, Boolean>()
 
     fun isLoadingChaptersFor(novelId: String): Boolean = loadingChapterNovels[novelId] == true
+    fun chapterLoadErrorFor(novelId: String): String? = chapterLoadErrors[novelId]
     fun hasMoreChapters(novelId: String): Boolean = hasMoreChaptersMap[novelId] == true
 
     /**
@@ -107,6 +113,8 @@ internal class ChapterLoader(
                 if (activeJob.isActive) return activeJob.await()
             }
             loadingChapterNovels[novelId] = true
+            chapterLoadErrors.remove(novelId)
+            val loadStartedMs = System.currentTimeMillis()
             val deferred = repoScope.async {
                 try {
                     val detail = withTimeoutOrNull(45000L) {
@@ -123,6 +131,7 @@ internal class ChapterLoader(
                         if (detail != null && !AgeGate.isAdult() &&
                             detail.isAdult
                         ) {
+                            chapterLoadErrors.remove(novelId)
                             // Adult signal only visible in detail
                             // (e.g. RanahNovel Mature genre): mark
                             // the entry, install no chapters.
@@ -137,6 +146,7 @@ internal class ChapterLoader(
                         } else if (detail != null &&
                             detail.chaptersList.isNotEmpty()
                         ) {
+                            chapterLoadErrors.remove(novelId)
                             // Source-number migration runs
                             // against the complete detail list
                             // before it installs.
@@ -168,7 +178,19 @@ internal class ChapterLoader(
                                 )
                             )
                             true
-                        } else false
+                        } else {
+                            chapterLoadErrors[novelId] =
+                                com.literate.novel.core.network
+                                    .ResilientHttp
+                                    .recentFailureDescription(
+                                        provider.displayName,
+                                        loadStartedMs
+                                    )
+                                    ?: "Daftar chapter gagal dimuat " +
+                                    "dari ${provider.displayName}. " +
+                                    "Periksa koneksi, lalu coba lagi."
+                            false
+                        }
                     }
                 } finally {
                     withContext(Dispatchers.Main) {
@@ -190,6 +212,8 @@ internal class ChapterLoader(
             if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
             val nextPage = currentPage + 1
             loadingChapterNovels[novelId] = true
+            chapterLoadErrors.remove(novelId)
+            val loadStartedMs = System.currentTimeMillis()
             val deferred = repoScope.async {
                 try {
                     val (chList, hasMore) = withTimeoutOrNull(12000L) {
@@ -197,6 +221,7 @@ internal class ChapterLoader(
                     } ?: (emptyList<ChapterItem>() to false)
                     withContext(Dispatchers.Main) {
                         if (chList.isNotEmpty()) {
+                            chapterLoadErrors.remove(novelId)
                             loadedChapterPages[novelId] = nextPage
                             hasMoreChaptersMap[novelId] = hasMore
                             val updater: (Novel) -> Novel = { n ->
@@ -253,7 +278,24 @@ internal class ChapterLoader(
                                 }
                             }
                             true
-                        } else false
+                        } else {
+                            // Only a first-page failure is a
+                            // visible empty list; a later page
+                            // failing keeps the loaded chapters.
+                            if (currentPage == 0) {
+                                chapterLoadErrors[novelId] =
+                                    com.literate.novel.core.network
+                                        .ResilientHttp
+                                        .recentFailureDescription(
+                                            "Syosetsu", loadStartedMs
+                                        )
+                                        ?: "Daftar chapter gagal " +
+                                        "dimuat dari Syosetsu. " +
+                                        "Periksa koneksi, lalu " +
+                                        "coba lagi."
+                            }
+                            false
+                        }
                     }
                 } finally {
                     withContext(Dispatchers.Main) {

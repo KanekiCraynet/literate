@@ -57,6 +57,7 @@ data class DetailNovelData(
     val relatedNovels: List<Novel> = emptyList(),
     val genreLabel: String = "",
     val isLoadingChapters: Boolean = false,
+    val chapterLoadError: String? = null,
     val hasMoreChapters: Boolean = false,
     val downloadedChapters: Set<Int> = emptySet(),
     val downloadingChapters: Set<Int> = emptySet()
@@ -75,6 +76,7 @@ internal fun buildDetailNovelData(
     catalogue: List<Novel>,
     normalizeGenre: (String) -> String,
     isLoadingChapters: Boolean,
+    chapterLoadError: String? = null,
     hasMoreChapters: Boolean,
     downloadedChapters: Set<Int>,
     downloadingChapters: Set<Int>
@@ -87,6 +89,7 @@ internal fun buildDetailNovelData(
             .filter { it.isNotBlank() }.distinct().take(4)
             .joinToString(" · "),
         isLoadingChapters = isLoadingChapters,
+        chapterLoadError = chapterLoadError,
         hasMoreChapters = hasMoreChapters,
         downloadedChapters = downloadedChapters,
         downloadingChapters = downloadingChapters
@@ -196,6 +199,9 @@ class DetailNovelViewModel(
             isLoadingChapters = resolved?.let {
                 NovelRepository.isLoadingChaptersFor(it.id)
             } == true,
+            chapterLoadError = resolved?.let {
+                NovelRepository.chapterLoadErrorFor(it.id)
+            },
             hasMoreChapters = resolved?.let {
                 NovelRepository.hasMoreChapters(it.id)
             } == true,
@@ -258,6 +264,7 @@ class DetailNovelViewModel(
                 NovelRepository.novels,
                 NovelRepository.remoteNovels,
                 NovelRepository.isLoadingChaptersFor(id),
+                NovelRepository.chapterLoadErrorFor(id),
                 NovelRepository.hasMoreChapters(id),
                 DownloadManager.downloadedNovelChapters.toMap(),
                 DownloadManager.activeDownloads.toMap()
@@ -390,6 +397,17 @@ class DetailNovelViewModel(
 
     fun onDialogChapterLimitIncrease() = _uiState.update {
         it.copy(dialogChapterLimit = it.dialogChapterLimit + 20)
+    }
+
+    /**
+     * Retry a failed chapter-list load in place. The result
+     * lands through [detailChanges] (novels/loading/error
+     * snapshot state), so the open page updates without the
+     * user leaving and re-entering.
+     */
+    fun onRetryChapters() {
+        val id = _uiState.value.data?.novel?.id ?: return
+        viewModelScope.launch { loadChapters(id, false) }
     }
 
     /** Next chapter page from the source, as before. */
