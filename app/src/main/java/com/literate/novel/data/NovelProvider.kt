@@ -83,6 +83,17 @@ internal suspend fun providerGet(
     url: String,
     hosts: Set<String>,
     validate: (String) -> Boolean
+): String? = providerGet(cacheKey, url, hosts, attempts = 3, validate)
+
+/** Bounded-retry variant for one very large page; an overload
+ * so existing positional/trailing-lambda callers keep binding
+ * to the signature above unchanged. */
+internal suspend fun providerGet(
+    cacheKey: String,
+    url: String,
+    hosts: Set<String>,
+    attempts: Int,
+    validate: (String) -> Boolean
 ): String? = withContext(Dispatchers.IO) {
     if (!isAllowedHost(url, hosts)) return@withContext null
     LiterateCache.cachedApiResponse(cacheKey, validate) {
@@ -91,7 +102,8 @@ internal suspend fun providerGet(
             mapOf(
                 "User-Agent" to PROVIDER_UA,
                 "Accept" to "text/html,application/json"
-            )
+            ),
+            attempts = attempts
         ).body
     }
 }

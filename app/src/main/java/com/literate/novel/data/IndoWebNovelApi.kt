@@ -1,5 +1,8 @@
 package com.literate.novel.data
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 /**
  * IndoWebNovel (indowebnovel.id), WordPress ZNovel theme verified
  * live 22 Dec 2026. Catalog/search/detail are HTML (series is not a
@@ -34,14 +37,131 @@ internal object IndoWebNovelApi : NovelProvider {
         return NovelPage(novels, hasNext)
     }
 
+    // One detail page carries the whole chapter list (~1.1 MB
+    // HTML for Cultivation Online, verified 24 Dec 2026), so a
+    // failed attempt is not re-downloaded three times before
+    // the user sees an error: one retry (which is also the
+    // TLS/DoH alternative-IP attempt), then the retry button.
+    internal const val DETAIL_ATTEMPTS = 2
+
+    // Parsed-detail cache key. It carries "_detail_", so
+    // LiterateCache applies the 6h detail TTL and the 7-day
+    // stale-if-error bound, same as the raw HTML entry.
+    internal fun parsedDetailCacheKey(slug: String): String =
+        "iw_detail_parsed_$slug"
+
     override suspend fun fetchDetail(slug: String): Novel? {
         if (!isPathSafeToken(slug)) return null
+        // Parsed cache first: a revisit within the TTL neither
+        // re-requests nor re-parses the ~1.1 MB detail page.
+        LiterateCache.getValidatedApiResponse(
+            parsedDetailCacheKey(slug), allowExpired = false
+        ) { decodeParsedDetail(slug, it) != null }
+            ?.let { return decodeParsedDetail(slug, it) }
         val html = providerGet(
             "iw_detail_$slug", "$BASE/series/$slug/", hosts,
+            DETAIL_ATTEMPTS,
             htmlValidator("series-chapterlists", "series-titlex")
-        ) ?: return null
-        return parseDetail(slug, html)
+        )
+        val parsed = html?.let { parseDetail(slug, it) }
+        if (parsed != null && parsed.chaptersList.isNotEmpty()) {
+            LiterateCache.putValidatedApiResponse(
+                parsedDetailCacheKey(slug),
+                encodeParsedDetail(parsed)
+            ) { decodeParsedDetail(slug, it) != null }
+            return parsed
+        }
+        if (parsed != null) return parsed
+        // Fetch/parse failed: a stale parsed list beats an
+        // empty screen, within the cache stale bound.
+        return LiterateCache.getValidatedApiResponse(
+            parsedDetailCacheKey(slug), allowExpired = true
+        ) { decodeParsedDetail(slug, it) != null }
+            ?.let { decodeParsedDetail(slug, it) }
     }
+
+    /** Compact JSON of the parsed detail; [PARSED_CACHE_VERSION]
+     * in the payload invalidates older shapes on read. */
+    internal fun encodeParsedDetail(novel: Novel): String {
+        val chapters = JSONArray()
+        for (chapter in novel.chaptersList) {
+            chapters.put(
+                JSONObject()
+                    .put("n", chapter.number)
+                    .put("t", chapter.title)
+                    .put("u", chapter.externalUrl.orEmpty())
+            )
+        }
+        return JSONObject()
+            .put("v", PARSED_CACHE_VERSION)
+            .put("id", novel.id)
+            .put("title", novel.title)
+            .put("cover", novel.coverUrl)
+            .put("status", novel.status)
+            .put("chapters", novel.chapters)
+            .put("genres", JSONArray(novel.genres))
+            .put("author", novel.author)
+            .put("synopsis", novel.synopsis)
+            .put("adult", novel.isAdult)
+            .put("volumeEncoded", novel.volumeEncodedChapters)
+            .put("list", chapters)
+            .toString()
+    }
+
+    /** Null on any shape/version/id mismatch, so a poisoned or
+     * outdated entry is evicted by the validated cache read
+     * instead of being served. Chapter numbers are the source
+     * numbers from the parse, kept verbatim as progress keys. */
+    internal fun decodeParsedDetail(
+        slug: String,
+        raw: String
+    ): Novel? = runCatching {
+        val json = JSONObject(raw)
+        if (json.optInt("v") != PARSED_CACHE_VERSION) return null
+        if (json.optString("id") != novelId(slug)) return null
+        val title = json.optString("title").ifBlank { return null }
+        val list = json.optJSONArray("list") ?: return null
+        if (list.length() == 0) return null
+        val chapters = ArrayList<ChapterItem>(list.length())
+        for (i in 0 until list.length()) {
+            val item = list.getJSONObject(i)
+            val url = item.optString("u")
+            if (!isAllowedHost(url, hosts)) return null
+            chapters.add(
+                ChapterItem(
+                    number = item.getInt("n"),
+                    title = item.optString("t")
+                        .ifBlank { "Chapter ${item.getInt("n")}" },
+                    externalUrl = url
+                )
+            )
+        }
+        val genresJson = json.optJSONArray("genres")
+        val genres = if (genresJson == null) {
+            emptyList()
+        } else {
+            (0 until genresJson.length())
+                .map { genresJson.optString(it) }
+                .filter { it.isNotBlank() }
+        }
+        providerNovel(
+            this, slug, title,
+            coverUrl = json.optString("cover"),
+            status = json.optString("status")
+                .ifBlank { STATUS_UNKNOWN },
+            chapters = json.optInt("chapters", chapters.size),
+            genres = genres,
+            author = json.optString("author"),
+            language = LANG,
+            synopsis = json.optString("synopsis"),
+            chaptersList = chapters,
+            isAdult = json.optBoolean("adult"),
+            volumeEncodedChapters =
+                json.optBoolean("volumeEncoded")
+        )
+    }.getOrNull()
+
+    private const val PARSED_CACHE_VERSION = 1
 
     override suspend fun fetchContent(url: String): String? {
         val html = providerGet(

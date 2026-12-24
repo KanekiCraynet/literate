@@ -560,14 +560,19 @@ object ResilientHttp {
         url: String,
         allowedHosts: Set<String>,
         headers: Map<String, String> = emptyMap(),
-        liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null
+        liveCall: java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>? = null,
+        // Callers fetching one very large page (IndoWebNovel
+        // detail, ~1.1 MB) cap this below the default so a
+        // failing source is not re-downloaded three times
+        // before the user sees an error and a retry button.
+        attempts: Int = 3
     ): FetchResult {
         if (currentEnvironment().needsCaptiveSignIn) {
             recordFailure(FetchFailure.CAPTIVE_PORTAL, url)
             return FetchResult(null, failure = FetchFailure.CAPTIVE_PORTAL, finalUrl = url)
         }
         var previousFailure: FetchFailure? = null
-        return withRetry { attempt ->
+        return withRetry(attempts = attempts.coerceAtLeast(1)) { attempt ->
         var current = url
         var hops = 0
         while (true) {

@@ -484,13 +484,54 @@ fun DetailNovelScreen(
 
         if (isLoadingCh && novel.chaptersList.isEmpty()) {
             item {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(24.dp),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     CircularProgressIndicator(color = MintPrimary, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Memuat daftar chapter dari sumber…",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        } else if (novel.chaptersList.isEmpty() &&
+            data.chapterLoadError != null
+        ) {
+            // Failed load: say so and offer an in-place retry
+            // instead of a silent empty list (24 Dec 2026).
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = data.chapterLoadError,
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = { viewModel.onRetryChapters() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MintPrimary,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "Coba Lagi",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         } else if (novel.chaptersList.isEmpty()) {

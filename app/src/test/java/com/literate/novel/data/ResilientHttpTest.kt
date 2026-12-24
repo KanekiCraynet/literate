@@ -53,6 +53,21 @@ class ResilientHttpTest {
     }
 
     @Test
+    fun `bounded attempts stop at the cap`() {
+        // IndoWebNovel detail caps at 2 attempts so one huge
+        // page is not re-downloaded three times on failure.
+        var calls = 0
+        val result = ResilientHttp.withRetry(
+            attempts = 2, sleeper = { }
+        ) {
+            calls++
+            FetchResult(null, failure = FetchFailure.TIMEOUT)
+        }
+        assertFalse(result.ok)
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun `dns failure is not retried blindly`() {
         var calls = 0
         val result = ResilientHttp.withRetry {

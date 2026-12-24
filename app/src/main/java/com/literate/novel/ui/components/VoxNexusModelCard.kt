@@ -40,6 +40,24 @@ import com.literate.novel.ui.theme.TextPrimary
 import com.literate.novel.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 
+// VoxNexus is the only translator (PR #141): no online/ML Kit
+// fallback exists, so the card must say the original text is
+// shown with a notice when the model is absent or fails.
+internal const val VOX_CARD_UNSUPPORTED =
+    "Butuh Android 9 atau lebih baru. Tanpa model VoxNexus, " +
+        "teks asli ditampilkan dengan pemberitahuan."
+internal const val VOX_CARD_INSTALLED =
+    "Terpasang (346 MiB, terverifikasi). Terjemahan VoxNexus " +
+        "berjalan di perangkat; bila gagal, teks asli " +
+        "ditampilkan dengan pemberitahuan."
+internal const val VOX_CARD_NOT_INSTALLED =
+    "Opsional, 346 MiB sekali unduh. Sesudah terpasang, " +
+        "terjemahan berjalan di perangkat; tanpa model atau " +
+        "bila gagal, teks asli ditampilkan dengan " +
+        "pemberitahuan."
+internal const val VOX_CARD_BENCHMARK_FAILED =
+    "Benchmark gagal; periksa model lalu coba lagi."
+
 @Composable
 fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
     val context = LocalContext.current
@@ -75,9 +93,9 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
             Text(
                 text = when {
                     !state.supported ->
-                        "Butuh Android 9 atau lebih baru. Terjemahan online dan ML Kit tetap dipakai."
+                        VOX_CARD_UNSUPPORTED
                     state.installed ->
-                        "Terpasang (346 MiB, terverifikasi). Terjemahan di perangkat diutamakan; bila model gagal, fallback online/ML Kit masih bisa dipakai."
+                        VOX_CARD_INSTALLED
                     state.phase == VoxNexusModelManager.Phase.DOWNLOADING ->
                         "Mengunduh ${formatMiB(state.downloadedBytes)} dari 346 MiB. Bisa dibatalkan dan dilanjutkan."
                     state.phase == VoxNexusModelManager.Phase.IMPORTING ->
@@ -87,7 +105,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                     state.phase == VoxNexusModelManager.Phase.PARTIAL ->
                         "Unduhan berhenti di ${formatMiB(state.downloadedBytes)}. Lanjutkan kapan saja."
                     else ->
-                        "Opsional, 346 MiB sekali unduh. Sesudah terpasang, terjemahan di perangkat diutamakan; fallback online/ML Kit tetap ada bila model gagal."
+                        VOX_CARD_NOT_INSTALLED
                 },
                 color = TextSecondary,
                 fontSize = 11.sp,
@@ -132,7 +150,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                                         try {
                                             val result = VoxNexusTranslator.benchmark()
                                             benchmarkText = if (result == null) {
-                                                "Benchmark gagal; terjemahan cadangan tetap aktif."
+                                                VOX_CARD_BENCHMARK_FAILED
                                             } else {
                                                 "Benchmark: ${result.elapsedMs} ms — ${result.output}"
                                             }
