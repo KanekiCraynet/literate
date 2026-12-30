@@ -104,7 +104,14 @@ internal class ChapterLoader(
         // providers do not load detail/chapters.
         if (!AgeGate.isAdult() &&
             (target.isAdult || AgeGate.isAdultItem(novelId))
-        ) return false
+        ) {
+            // Honest gate state, not a silent empty list that
+            // reads as a provider failure (Mushoku, 30 Dec 2026).
+            chapterLoadErrors[novelId] =
+                "Judul ini berating 18+. Verifikasi tanggal " +
+                "lahir di Profil untuk membuka daftar chapter."
+            return false
+        }
         val provider = NovelProviders.byId(novelId)
         if (provider != null) {
             if (target.chaptersList.isNotEmpty() && !loadNextPage) return true

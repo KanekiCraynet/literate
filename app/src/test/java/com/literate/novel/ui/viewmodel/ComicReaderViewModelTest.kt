@@ -185,15 +185,6 @@ class ComicReaderViewModelTest {
         assertEquals(Triple(50, 3, false), fake.savedProgress.single())
     }
 
-    @Test
-    fun `back press exits fullscreen before leaving`() {
-        val vm = viewModel()
-        vm.onEntry()
-        vm.onFullscreenChange(true)
-        assertTrue(vm.onBackPressed())
-        assertFalse(vm.uiState.value.isFullscreen)
-        assertFalse(vm.onBackPressed())
-    }
 
     @Test
     fun `progress fraction spans the active chapter only`() {
@@ -216,6 +207,35 @@ class ComicReaderViewModelTest {
         assertEquals(
             0f,
             comicProgressFraction(emptyList(), 50, 0, 0, 0, 0),
+            0.001f
+        )
+        // Scrolled halfway through the first tall page: index
+        // unchanged, offset carries the progress (QA 30 Dec).
+        assertEquals(
+            0.5f,
+            comicProgressFraction(entries, 50, 0, 500, 0, 4, 1000),
+            0.001f
+        )
+        // Bottom reached with an earlier row still first visible.
+        assertEquals(
+            1f,
+            comicProgressFraction(
+                entries, 50, 0, 400, 1, 4,
+                firstVisibleItemSize = 1000,
+                lastVisibleItemBottom = 1200,
+                viewportEndOffset = 1280
+            ),
+            0.001f
+        )
+        // Whole chapter fits one screen at open: not yet 100%.
+        assertEquals(
+            0f,
+            comicProgressFraction(
+                entries, 50, 0, 0, 1, 4,
+                firstVisibleItemSize = 600,
+                lastVisibleItemBottom = 1200,
+                viewportEndOffset = 1280
+            ),
             0.001f
         )
     }

@@ -37,7 +37,8 @@ class PerpustakaanViewModelTest {
     private fun novel(
         id: String,
         shelf: BookshelfType? = null,
-        progress: ReadingProgress? = null
+        progress: ReadingProgress? = null,
+        adult: Boolean = false
     ) = Novel(
         id = id,
         title = "Novel $id",
@@ -52,7 +53,8 @@ class PerpustakaanViewModelTest {
         releaseYear = 2026,
         synopsis = "",
         readingProgress = progress,
-        bookshelf = shelf
+        bookshelf = shelf,
+        isAdult = adult
     )
 
     private fun comic(id: String) = ComicItem(
@@ -139,7 +141,13 @@ class PerpustakaanViewModelTest {
     @Test
     fun `locked age gate hides adult progress and saved comics`() {
         fun data(adultUnlocked: Boolean) = buildPerpustakaanData(
-            novels = emptyList(),
+            novels = listOf(
+                novel(
+                    "syo_n9669bk", BookshelfType.WANT_TO_READ,
+                    adult = true
+                ),
+                novel("adult_read", BookshelfType.READ, adult = true)
+            ),
             remoteNovels = emptyList(),
             comicBookshelves = mapOf(
                 "nh_1" to BookshelfType.WANT_TO_READ,
@@ -166,8 +174,10 @@ class PerpustakaanViewModelTest {
             listOf("nh_1", "ms_2", "y"),
             unlocked.comicProgress.map { it.comicId }
         )
-        assertEquals(4, unlocked.collectionCount)
-        assertEquals(3, unlocked.savedCount)
+        assertEquals(6, unlocked.collectionCount)
+        assertEquals(4, unlocked.savedCount)
+        assertNull(locked.finishedNovel)
+        assertEquals("adult_read", unlocked.finishedNovel?.id)
     }
 
     @Test

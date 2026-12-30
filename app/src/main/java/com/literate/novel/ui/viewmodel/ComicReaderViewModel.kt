@@ -85,7 +85,7 @@ data class ComicReaderUiState(
 /**
  * Pure progress fraction for the active chapter, extracted from
  * composition so it is unit-testable: 0 at the chapter start, 1
- * once its last row is visible, linear in between.
+ * once the chapter bottom is reached, linear in between.
  */
 internal fun comicProgressFraction(
     entries: List<ComicStreamEntry>,
@@ -93,7 +93,10 @@ internal fun comicProgressFraction(
     firstVisibleIndex: Int,
     firstVisibleScrollOffset: Int,
     lastVisibleIndex: Int,
-    totalItemsCount: Int
+    totalItemsCount: Int,
+    firstVisibleItemSize: Int = 0,
+    lastVisibleItemBottom: Int = 0,
+    viewportEndOffset: Int = 0
 ): Float {
     if (totalItemsCount <= 0 || entries.isEmpty()) return 0f
     val chStart = entries.indexOfFirst {
@@ -103,12 +106,23 @@ internal fun comicProgressFraction(
         it.chapterNumber == activeChapterNumber
     }.coerceAtLeast(chStart)
     val chSpan = (chEnd - chStart).coerceAtLeast(1)
-    return when {
-        firstVisibleIndex <= chStart && firstVisibleScrollOffset == 0 -> 0f
-        lastVisibleIndex >= chEnd -> 1f
-        else -> ((firstVisibleIndex - chStart).toFloat() / chSpan.toFloat())
+    // Scrolling inside one tall page keeps firstVisibleIndex at
+    // the chapter start; the offset within that page is the
+    // progress (QA 30 Dec 2026: still 0% after scrolling page 1).
+    val withinItem = if (firstVisibleItemSize > 0) {
+        (firstVisibleScrollOffset.toFloat() / firstVisibleItemSize.toFloat())
             .coerceIn(0f, 1f)
-    }
+    } else 0f
+    // Bottom reached: last row visible and fully inside the
+    // viewport after some scroll. Last-row-visible alone would
+    // report 100% at open for a chapter that fits one screen.
+    val atBottom = lastVisibleIndex >= chEnd &&
+        viewportEndOffset > 0 &&
+        lastVisibleItemBottom in 1..viewportEndOffset &&
+        (firstVisibleIndex > chStart || firstVisibleScrollOffset > 0)
+    if (atBottom) return 1f
+    return ((firstVisibleIndex - chStart + withinItem) / chSpan.toFloat())
+        .coerceIn(0f, 1f)
 }
 
 class ComicReaderViewModel(
@@ -213,13 +227,6 @@ class ComicReaderViewModel(
         collectJob?.cancel()
         loadJob?.cancel()
         appendJob?.cancel()
-    }
-
-    /** Returns false when the back press should leave the screen. */
-    fun onBackPressed(): Boolean {
-        if (!_uiState.value.isFullscreen) return false
-        onFullscreenChange(false)
-        return true
     }
 
     fun onToggleFullscreen() =

@@ -156,12 +156,6 @@ fun NetworkImage(
                     }
                     ImageCache.getDisk(cacheKey)?.let { return@withContext it }
 
-                    val targetUrl = if (url.isNotBlank() && !url.startsWith("asset://")) {
-                        url
-                    } else if (!fallbackTitle.isNullOrBlank()) {
-                        ImageCache.resolveCoverUrl(fallbackTitle)
-                    } else ""
-
                     // Every provider image goes through ResilientHttp
                     // (system DNS, DoH fallback when the ISP blocks
                     // it). SafeHttps validation resolved via system
@@ -170,36 +164,58 @@ fun NetworkImage(
                     // No host allowlist: CDNs vary per provider/cover.
                     // isPublicHttpsUrl + private-answer-dropping DNS
                     // + per-redirect revalidation are the SSRF guard.
-                    if (targetUrl.isBlank() ||
-                        !com.literate.novel.core.network.ResilientHttp.isPublicHttpsUrl(targetUrl)
-                    ) return@withContext null
-
-                    val targetCacheKey = if (highRes) "hd_$targetUrl" else targetUrl
-                    ImageCache.getDisk(targetCacheKey)?.let {
-                        ImageCache.putRamOnly(cacheKey, it)
-                        return@withContext it
-                    }
-
-                    val bytes = ImageCache.imageDownloadSemaphore.withPermit {
-                        val b = com.literate.novel.core.network.ResilientHttp.getBytesPublic(
-                            targetUrl, referer = imageRefererFor(targetUrl)
-                        )
-                        if (b == null) {
-                            android.util.Log.d(
-                                "LITERATE_NET",
-                                "IMG ERR ${com.literate.novel.core.network.ResilientHttp.lastBytesFailure} | ${sanitizeUrlForLog(targetUrl)}"
+                    suspend fun download(candidate: String): Bitmap? {
+                        if (candidate.isBlank() ||
+                            !com.literate.novel.core.network.ResilientHttp.isPublicHttpsUrl(candidate)
+                        ) return null
+                        val candidateKey = if (highRes) "hd_$candidate" else candidate
+                        ImageCache.getDisk(candidateKey)?.let {
+                            ImageCache.putRamOnly(cacheKey, it)
+                            return it
+                        }
+                        if (ImageCache.isImageUrlDead(candidate)) return null
+                        val result = ImageCache.imageDownloadSemaphore.withPermit {
+                            com.literate.novel.core.network.ResilientHttp.getBytesPublicResult(
+                                candidate, referer = imageRefererFor(candidate)
                             )
                         }
-                        b
-                    } ?: return@withContext null
-                    decodeDownsampledBitmap(
-                        bytes,
-                        reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
-                        highRes = highRes
-                    )?.also {
-                        ImageCache.put(cacheKey, it)
-                        if (targetCacheKey != cacheKey) ImageCache.putRamOnly(targetCacheKey, it)
+                        val bytes = result.bytes
+                        if (bytes == null) {
+                            if (ImageCache.isDeadImageFailure(result.failure)) {
+                                ImageCache.markImageUrlDead(candidate)
+                            }
+                            android.util.Log.d(
+                                "LITERATE_NET",
+                                "IMG ERR ${result.failure} | ${sanitizeUrlForLog(candidate)}"
+                            )
+                            return null
+                        }
+                        return decodeDownsampledBitmap(
+                            bytes,
+                            reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
+                            highRes = highRes
+                        )?.also {
+                            ImageCache.put(cacheKey, it)
+                            if (candidateKey != cacheKey) ImageCache.putRamOnly(candidateKey, it)
+                        }
                     }
+
+                    val providerUrl = if (url.isNotBlank() && !url.startsWith("asset://")) url else ""
+                    download(providerUrl)?.let { return@withContext it }
+                    // Dead provider cover (404/410, remembered in
+                    // ImageCache): resolve a cover by title once
+                    // instead of re-requesting the dead URL on
+                    // every list visit. Reader pages (highRes)
+                    // never take this path.
+                    if (!highRes && !fallbackTitle.isNullOrBlank() &&
+                        (providerUrl.isBlank() || ImageCache.isImageUrlDead(providerUrl))
+                    ) {
+                        val resolved = ImageCache.resolveCoverUrl(fallbackTitle)
+                        if (resolved != providerUrl) {
+                            download(resolved)?.let { return@withContext it }
+                        }
+                    }
+                    null
                 } catch (e: Exception) {
                     AppLog.swallowed("CommonComponents", e)
                     null

@@ -97,9 +97,9 @@ fun ComicReaderScreen(
         onDispose { readerView.keepScreenOn = false }
     }
 
-    BackHandler {
-        if (!viewModel.onBackPressed()) onBackClick()
-    }
+    // Back leaves the reader; it does not only reveal chrome
+    // (tap already toggles fullscreen).
+    BackHandler { onBackClick() }
 
     val comic = data.comic
     if (comic == null) {
@@ -242,11 +242,20 @@ fun ComicReaderScreen(
                 lastVisibleIndex =
                     info.visibleItemsInfo.lastOrNull()?.index
                         ?: listState.firstVisibleItemIndex,
-                totalItemsCount = info.totalItemsCount
+                totalItemsCount = info.totalItemsCount,
+                firstVisibleItemSize =
+                    info.visibleItemsInfo.firstOrNull()?.size ?: 0,
+                lastVisibleItemBottom =
+                    info.visibleItemsInfo.lastOrNull()
+                        ?.let { it.offset + it.size } ?: 0,
+                viewportEndOffset = info.viewportEndOffset
             )
         }
     }
-    val progressPercent = (progressFraction * 100f).roundToInt().coerceIn(0, 100)
+    // Any real scroll shows at least 1%: a long chapter's first
+    // page can be a fraction of a percent.
+    val progressPercent = (progressFraction * 100f).roundToInt()
+        .coerceIn(if (progressFraction > 0f) 1 else 0, 100)
 
     val hasPrev = activeIndex > 0
     val hasNext = activeIndex < chapters.lastIndex

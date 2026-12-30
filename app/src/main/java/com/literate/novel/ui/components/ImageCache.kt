@@ -19,10 +19,36 @@ import java.net.URLEncoder
  * cache keys, caps, and network policy unchanged.
  */
 object ImageCache {
+    internal const val DEAD_IMAGE_TTL_MS = 24L * 60 * 60 * 1000
     private val resolveSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 8) }
     val imageDownloadSemaphore by lazy { Semaphore(if (LiterateCache.isLowRamDeviceTier) 4 else 10) }
     private val coverDedupe = InFlightDedupe<String>()
     private val missingCoverKeys = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    // Provider cover URLs that answered 404/410 (e.g. the
+    // KomikIndo "The Good Student" cover, dead upstream with
+    // every size variant 404): remember them for a day so each
+    // list visit does not re-request and re-log the same 404,
+    // and let the caller fall back to title cover resolution.
+    private val deadImageUrls =
+        java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    internal fun isDeadImageFailure(failure: String?): Boolean =
+        failure == "HTTP 404" || failure == "HTTP 410"
+
+    fun markImageUrlDead(url: String, nowMs: Long = System.currentTimeMillis()) {
+        if (deadImageUrls.size > 1000) deadImageUrls.clear()
+        deadImageUrls[url] = nowMs
+    }
+
+    fun isImageUrlDead(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val at = deadImageUrls[url] ?: return false
+        if (nowMs - at > DEAD_IMAGE_TTL_MS) {
+            deadImageUrls.remove(url)
+            return false
+        }
+        return true
+    }
 
     fun getRam(key: String): Bitmap? = LiterateCache.getBitmapFromRam(key)
     fun getDisk(key: String): Bitmap? = LiterateCache.getBitmapFromDisk(key)

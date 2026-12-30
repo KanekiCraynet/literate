@@ -94,6 +94,10 @@ internal fun buildPerpustakaanData(
     val visibleProgressComics = if (adultUnlocked) progressComics
         else progressComics.filterNot { AgeGate.isAdultItem(it.id) }
     val allNovels = (novels + remoteNovels).distinctBy { it.id }
+        .filter {
+            adultUnlocked ||
+                (!it.isAdult && !AgeGate.isAdultItem(it.id))
+        }
     val bookmarkedNovels = allNovels
         .filter { it.bookshelf != null || it.readingProgress != null }
     val allComics = (visibleBookmarked + visibleProgressComics)
@@ -144,8 +148,12 @@ internal fun buildPerpustakaanData(
         orderedKeys = orderedSavedKeys(itemMap.keys, savedOrderKeys),
         collectionCount = bookmarkedNovels.size + allComics.size,
         savedCount = savedNovels.size + savedComics.size,
-        finishedNovel = novels
-            .firstOrNull { it.bookshelf == BookshelfType.READ }
+        // Local catalog only, same adult predicate as allNovels:
+        // a READ adult title must not surface while locked.
+        finishedNovel = novels.filter {
+            adultUnlocked ||
+                (!it.isAdult && !AgeGate.isAdultItem(it.id))
+        }.firstOrNull { it.bookshelf == BookshelfType.READ }
     )
 }
 

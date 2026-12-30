@@ -38,7 +38,7 @@ data class GlobalSearchUiState(
 
 class GlobalSearchViewModel(
     private val localNovelPool: () -> List<Novel> = {
-        (NovelRepository.novels + NovelRepository.remoteNovels)
+        (NovelRepository.visibleLocalNovels() + NovelRepository.remoteNovels)
             .distinctBy { it.id }
     },
     private val remoteNovels: () -> List<Novel> =
