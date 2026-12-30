@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.literate.novel.data.AgeGate
 import com.literate.novel.data.Novel
 import com.literate.novel.ui.viewmodel.DetailNovelViewModel
 import com.literate.novel.ui.viewmodel.displayedChapters
@@ -92,9 +93,17 @@ fun DetailNovelScreen(
         return
     }
     val novel = data.novel
-    // Gate error active: retained chapters must not be reachable
-    // through the full-list dialog either.
-    val gateErrorActive = data.chapterLoadError?.contains("18+") == true
+    // Derive the lock from the gate itself, not only from the
+    // load error: while a chapter load is still in flight the
+    // error is not set yet, and after an unlock a retained
+    // error is stale. Reading gateVersion recomposes on
+    // lock/unlock while this screen stays open. Retained
+    // chapters must not be reachable through the read button
+    // or the full-list dialog while locked.
+    AgeGate.gateVersion
+    val gateErrorActive = !AgeGate.isAdult() &&
+        (novel.isAdult || AgeGate.isAdultItem(novel.id) ||
+            data.chapterLoadError?.contains("18+") == true)
     LaunchedEffect(gateErrorActive) {
         if (gateErrorActive) viewModel.onAllChaptersDialogDismissed()
     }

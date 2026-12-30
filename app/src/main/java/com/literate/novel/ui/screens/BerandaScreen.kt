@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.ui.viewmodel.BerandaViewModel
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -74,8 +75,8 @@ fun BerandaScreen(
             ) {
                 NetworkImage(
                     url = spotlightNovel.coverUrl,
-                    contentDescription = "Sampul ${spotlightNovel.title}",
-                    modifier = Modifier.fillMaxSize(),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                     contentScale = ContentScale.Crop,
                     showPlaceholderText = false,
                     fallbackTitle = spotlightNovel.title,
@@ -111,8 +112,8 @@ fun BerandaScreen(
                     ) {
                         NetworkImage(
                             url = spotlightNovel.coverUrl,
-                            contentDescription = spotlightNovel.title,
-                            modifier = Modifier.fillMaxSize(),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                             contentScale = ContentScale.Crop,
                             fallbackTitle = spotlightNovel.title
                         )
@@ -267,8 +268,8 @@ fun BerandaScreen(
                                 ) {
                                     NetworkImage(
                                         url = novel.coverUrl,
-                                        contentDescription = novel.title,
-                                        modifier = Modifier.fillMaxSize(),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                                         contentScale = ContentScale.Crop,
                                         fallbackTitle = novel.title
                                     )
@@ -277,6 +278,7 @@ fun BerandaScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = novel.title,
+                                        modifier = Modifier.clearAndSetSemantics {},
                                         color = TextPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -399,8 +401,10 @@ private fun CleanBookPosterItem(
         ) {
             NetworkImage(
                 url = novel.coverUrl,
-                contentDescription = novel.title,
-                modifier = Modifier.fillMaxSize(),
+                contentDescription = null,
+                // Card semantics announce the title once;
+                // cover/placeholder must not repeat it.
+                modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                 contentScale = ContentScale.Crop,
                 fallbackTitle = novel.originalTitle.ifBlank { novel.title }
             )
@@ -408,6 +412,7 @@ private fun CleanBookPosterItem(
         Spacer(modifier = Modifier.height(7.dp))
         Text(
             text = novel.title,
+            modifier = Modifier.clearAndSetSemantics {},
             color = TextPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,

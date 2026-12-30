@@ -133,7 +133,14 @@ fun NetworkImage(
         if (highRes) "hd_$base" else base
     }
     var bitmap by remember(cacheKey) {
-        mutableStateOf(ImageCache.getRam(cacheKey))
+        // Provider images live in RAM under the shared
+        // provider key, not the title-scoped key, so another
+        // screen whose title variant differs reuses them.
+        val providerRamKey = "img2_" + if (highRes) "hd_$url" else url
+        mutableStateOf(
+            ImageCache.getRam(cacheKey)
+                ?: ImageCache.getRam(providerRamKey)
+        )
     }
     var isLoading by remember(cacheKey) {
         mutableStateOf(bitmap == null && (url.isNotBlank() || !fallbackTitle.isNullOrBlank()))
@@ -188,11 +195,12 @@ fun NetworkImage(
                         // under both keys (byteCount charged per
                         // entry would halve retained reader pages).
                         ImageCache.getDisk(providerDiskKey, cacheInRam = false)?.let {
-                            // Same title-scoped persistence as a
-                            // fresh fallback download, so a restart
-                            // finds it under cacheKey too.
+                            // Fallback covers persist title-scoped;
+                            // provider images stay under the shared
+                            // provider key in RAM so any title key
+                            // for this URL reuses the one entry.
                             if (isFallback) ImageCache.put(cacheKey, it)
-                            else ImageCache.putRamOnly(cacheKey, it)
+                            else ImageCache.putRamOnly(providerDiskKey, it)
                             return it
                         }
                         if (ImageCache.isImageUrlDead(candidate)) return null
@@ -217,13 +225,20 @@ fun NetworkImage(
                             reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
                             highRes = highRes
                         )?.also {
-                            // Provider entry is disk-only; RAM
-                            // holds the bitmap once under cacheKey.
-                            ImageCache.putDiskOnly(providerDiskKey, it)
-                            // Fallback covers also persist under
-                            // the title-scoped key, never shared.
-                            if (isFallback) ImageCache.put(cacheKey, it)
-                            else ImageCache.putRamOnly(cacheKey, it)
+                            if (isFallback) {
+                                // Title-resolved fallback covers
+                                // persist only under the
+                                // title-scoped key, never shared
+                                // through the provider entry.
+                                ImageCache.put(cacheKey, it)
+                            } else {
+                                // Provider image: one disk entry
+                                // and one RAM entry, both under
+                                // the shared provider key, reused
+                                // across differing title keys.
+                                ImageCache.putDiskOnly(providerDiskKey, it)
+                                ImageCache.putRamOnly(providerDiskKey, it)
+                            }
                         }
                     }
 

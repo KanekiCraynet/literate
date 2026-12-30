@@ -215,6 +215,7 @@ fun AuthDialog(
                                 signUpMode = !signUpMode
                             }
                             errorMsg = null
+                            googleFailed = false
                             infoMsg = null
                         }
                     )
@@ -313,6 +314,7 @@ fun AuthDialog(
                                     .clickable {
                                     forgotPasswordMode = true
                                     errorMsg = null
+                                    googleFailed = false
                                     infoMsg = null
                                 }
                             )
@@ -426,6 +428,7 @@ fun AuthDialog(
                 val canSubmit = (!signUpMode || forgotPasswordMode || agreedTerms) && !isSubmitting
                 Button(
                     onClick = {
+                        googleFailed = false
                         if (forgotPasswordMode) {
                             if (email.isBlank() || !email.contains("@")) {
                                 errorMsg = "Masukkan alamat email yang valid."
@@ -496,6 +499,7 @@ fun AuthDialog(
                                                 } else {
                                                     infoMsg = outcome.message
                                                     errorMsg = null
+                                                    googleFailed = false
                                                     signUpMode = false
                                                 }
                                             } else {
@@ -580,6 +584,7 @@ fun AuthDialog(
                 OutlinedButton(
                     onClick = {
                         if (!viewModel.isConfigured) {
+                            googleFailed = false
                             errorMsg = "Masuk dengan Google belum tersedia saat ini. Gunakan email dan kata sandi."
                         } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
                             isSubmitting = true

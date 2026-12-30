@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -394,8 +395,10 @@ private fun NovelGridCard(
         ) {
             NetworkImage(
                 url = novel.coverUrl,
-                contentDescription = novel.title,
-                modifier = Modifier.fillMaxSize(),
+                contentDescription = null,
+                // Card semantics announce the title once;
+                // cover/placeholder must not repeat it.
+                modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                 contentScale = ContentScale.Crop,
                 fallbackTitle = novel.originalTitle.ifBlank { novel.title }
             )
@@ -403,6 +406,7 @@ private fun NovelGridCard(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = novel.title,
+            modifier = Modifier.clearAndSetSemantics {},
             color = TextPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
