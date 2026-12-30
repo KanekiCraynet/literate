@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -440,8 +441,10 @@ private fun ComicGridCard(
         ) {
             NetworkImage(
                 url = comic.coverUrl,
-                contentDescription = comic.title,
-                modifier = Modifier.fillMaxSize(),
+                contentDescription = null,
+                // Card semantics announce the title once;
+                // cover/placeholder must not repeat it.
+                modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
                 contentScale = ContentScale.Crop,
                 fallbackTitle = comic.title
             )
@@ -449,6 +452,7 @@ private fun ComicGridCard(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = comic.title,
+            modifier = Modifier.clearAndSetSemantics {},
             color = TextPrimary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,

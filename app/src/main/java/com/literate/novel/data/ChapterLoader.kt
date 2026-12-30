@@ -112,6 +112,13 @@ internal class ChapterLoader(
                 "lahir di Profil untuk membuka daftar chapter."
             return false
         }
+        // Gate allows access now: a retained 18+ error from the
+        // locked period is stale on every return path below
+        // (cached chapters, in-flight job, bundled preset list),
+        // not only on a fresh fetch.
+        if (chapterLoadErrors[novelId]?.contains("18+") == true) {
+            chapterLoadErrors.remove(novelId)
+        }
         val provider = NovelProviders.byId(novelId)
         if (provider != null) {
             if (target.chaptersList.isNotEmpty() && !loadNextPage) {
