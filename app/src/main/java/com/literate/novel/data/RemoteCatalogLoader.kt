@@ -91,21 +91,28 @@ internal class RemoteCatalogLoader(
                                 )
                             }
                         }.getOrDefault(emptyList())
-                    }.orEmpty()
+                    }
                 }
                 providerTasks.map { it.await() } to syoTask.await()
             }
             if (myRequestId != activeRequestId) return
             val providerPages = pages.first.filterNotNull()
+            // A timed-out provider makes this page partial:
+            // never let the reuse key answer a repeat search
+            // with it as if complete (PR #146 review).
+            if (pages.first.any { it == null } || pages.second == null) {
+                lastQueryKey = ""
+            }
+            val syoNovels = pages.second.orEmpty()
             // Age gate: per-title adult signals and whole-gated
             // providers (LightNovelsAI) never enter the catalog
             // while locked (23 Dec 2026 audit).
             AgeGate.rememberAdultItems(
-                (providerPages.flatMap { it.novels } + pages.second)
+                (providerPages.flatMap { it.novels } + syoNovels)
                     .filter { it.isAdult }.map { it.id }
             )
             val mergedRemote = (providerPages.flatMap { it.novels } +
-                pages.second).filter {
+                syoNovels).filter {
                 AgeGate.isAdult() || (!it.isAdult &&
                     !AgeGate.isAdultItem(it.id))
             }
@@ -114,7 +121,7 @@ internal class RemoteCatalogLoader(
                 // pagination: later pages may hold open titles.
                 currentRemotePage = nextPage
                 hasMoreRemote = providerPages.any { it.hasNext } ||
-                    (!isSearch && pages.second.isNotEmpty())
+                    (!isSearch && syoNovels.isNotEmpty())
                 if (reset && !isSearch && !hasMoreRemote) {
                     remoteError = true
                 }
@@ -157,7 +164,7 @@ internal class RemoteCatalogLoader(
             remoteNovels = existingByNorm.values.toList()
             currentRemotePage = nextPage
             hasMoreRemote = providerPages.any { it.hasNext } ||
-                (!isSearch && pages.second.isNotEmpty())
+                (!isSearch && syoNovels.isNotEmpty())
             remoteTotalCount = remoteNovels.size
         } finally {
             if (myRequestId == activeRequestId) {
