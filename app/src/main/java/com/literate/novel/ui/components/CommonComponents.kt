@@ -121,7 +121,15 @@ fun NetworkImage(
     highRes: Boolean = false
 ) {
     val cacheKey = remember(url, fallbackTitle, highRes) {
-        val base = if (url.isNotBlank()) url else "title:${fallbackTitle?.trim()?.lowercase().orEmpty()}"
+        val titleKey = fallbackTitle?.trim()?.lowercase().orEmpty()
+        val base = when {
+            url.isBlank() -> "title:$titleKey"
+            // Title-scoped: a fallback cover resolved for one
+            // title must not be served to another title that
+            // shares the same dead provider URL (PR #145 review).
+            !highRes && titleKey.isNotBlank() -> "$url|title:$titleKey"
+            else -> url
+        }
         if (highRes) "hd_$base" else base
     }
     var bitmap by remember(cacheKey) {

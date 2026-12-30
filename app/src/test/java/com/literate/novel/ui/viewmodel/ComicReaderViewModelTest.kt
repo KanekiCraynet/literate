@@ -227,6 +227,19 @@ class ComicReaderViewModelTest {
             ),
             0.001f
         )
+        // Appended next chapter visible past the active end:
+        // still 100% even though the later row's bottom is
+        // below the viewport (PR #145 review).
+        assertEquals(
+            1f,
+            comicProgressFraction(
+                entries, 50, 0, 400, 3, 4,
+                firstVisibleItemSize = 1000,
+                lastVisibleItemBottom = 1330,
+                viewportEndOffset = 1280
+            ),
+            0.001f
+        )
         // Whole chapter fits one screen at open: not yet 100%.
         assertEquals(
             0f,

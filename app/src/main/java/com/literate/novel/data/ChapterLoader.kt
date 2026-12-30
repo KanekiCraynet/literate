@@ -138,7 +138,9 @@ internal class ChapterLoader(
                         if (detail != null && !AgeGate.isAdult() &&
                             detail.isAdult
                         ) {
-                            chapterLoadErrors.remove(novelId)
+                            chapterLoadErrors[novelId] =
+                                "Judul ini berating 18+. Verifikasi tanggal " +
+                                "lahir di Profil untuk membuka daftar chapter."
                             // Adult signal only visible in detail
                             // (e.g. RanahNovel Mature genre): mark
                             // the entry, install no chapters.

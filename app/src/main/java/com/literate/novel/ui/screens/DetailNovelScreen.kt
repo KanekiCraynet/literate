@@ -499,8 +499,9 @@ fun DetailNovelScreen(
                     )
                 }
             }
-        } else if (novel.chaptersList.isEmpty() &&
-            data.chapterLoadError != null
+        } else if (data.chapterLoadError != null &&
+            (novel.chaptersList.isEmpty() ||
+                data.chapterLoadError.contains("18+"))
         ) {
             // Failed load: say so and offer an in-place retry
             // instead of a silent empty list (24 Dec 2026).

@@ -1,7 +1,9 @@
 package com.literate.novel.ui.viewmodel
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.literate.novel.data.AgeGate
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.Novel
@@ -73,8 +75,31 @@ class GlobalSearchViewModel(
             ): Boolean = size > MAX_CACHE_ENTRIES
         }
 
+    private var lastQuery: String? = null
+    private var lastScope: String = "Semua"
+
+    init {
+        // Age-gate change (verify/sign-out) changes which titles
+        // may appear: cached results from the other gate state
+        // must not answer, and the active query refreshes
+        // (PR #145 review).
+        viewModelScope.launch {
+            var seen = AgeGate.gateVersion
+            snapshotFlow { AgeGate.gateVersion }.collect { v ->
+                if (v != seen) {
+                    seen = v
+                    novelCache.clear()
+                    comicCache.clear()
+                    lastQuery?.let { onSearchInputChanged(it, lastScope) }
+                }
+            }
+        }
+    }
+
     /** Replaces the old LaunchedEffect(query, scopeFilter). */
     fun onSearchInputChanged(query: String, scopeFilter: String) {
+        lastQuery = query
+        lastScope = scopeFilter
         searchJob?.cancel()
         val generation = ++searchGeneration
         searchJob = viewModelScope.launch { search(query, scopeFilter, generation) }
@@ -91,7 +116,8 @@ class GlobalSearchViewModel(
         val includeComics = scopeFilter == "Semua" || scopeFilter == "Komik"
         val aliases = SearchAliasHelper.getCuratedAliases(q)
         val remoteQuery = aliases.firstOrNull() ?: q
-        val cacheKey = SearchAliasHelper.normalize(remoteQuery)
+        val cacheKey = SearchAliasHelper.normalize(remoteQuery) +
+            "|gate:" + AgeGate.gateVersion
 
         val cachedNovels = if (includeNovels) novelCache[cacheKey] else emptyList()
         val cachedComics = if (includeComics) comicCache[cacheKey] else emptyList()
