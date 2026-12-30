@@ -267,9 +267,13 @@ fun DetailNovelScreen(
             ) {
                 Button(
                     onClick = { onReadChapter(novel.id, resumeChapterNum) },
+                    // Gate error active: the reader cannot load this
+                    // content, so the primary action must not send a
+                    // locked user into it.
+                    enabled = !gateErrorActive,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
                         contentColor = Color.Black
