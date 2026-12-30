@@ -172,12 +172,18 @@ fun NetworkImage(
                     // No host allowlist: CDNs vary per provider/cover.
                     // isPublicHttpsUrl + private-answer-dropping DNS
                     // + per-redirect revalidation are the SSRF guard.
-                    suspend fun download(candidate: String): Bitmap? {
+                    suspend fun download(candidate: String, isFallback: Boolean = false): Bitmap? {
                         if (candidate.isBlank() ||
                             !com.literate.novel.core.network.ResilientHttp.isPublicHttpsUrl(candidate)
                         ) return null
                         val candidateKey = if (highRes) "hd_$candidate" else candidate
-                        ImageCache.getDisk(candidateKey)?.let {
+                        // Namespaced provider entry: successful
+                        // provider images stay reusable across
+                        // screens, and a legacy bare-URL entry
+                        // (possibly another title's fallback) is
+                        // never read for a title-scoped request.
+                        val providerDiskKey = "img2_$candidateKey"
+                        ImageCache.getDisk(providerDiskKey)?.let {
                             ImageCache.putRamOnly(cacheKey, it)
                             return it
                         }
@@ -203,8 +209,11 @@ fun NetworkImage(
                             reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
                             highRes = highRes
                         )?.also {
-                            ImageCache.put(cacheKey, it)
-                            if (candidateKey != cacheKey) ImageCache.putRamOnly(candidateKey, it)
+                            ImageCache.put(providerDiskKey, it)
+                            ImageCache.putRamOnly(cacheKey, it)
+                            // Fallback covers also persist under
+                            // the title-scoped key, never shared.
+                            if (isFallback) ImageCache.put(cacheKey, it)
                         }
                     }
 
@@ -220,7 +229,7 @@ fun NetworkImage(
                     ) {
                         val resolved = ImageCache.resolveCoverUrl(fallbackTitle)
                         if (resolved != providerUrl) {
-                            download(resolved)?.let { return@withContext it }
+                            download(resolved, isFallback = true)?.let { return@withContext it }
                         }
                     }
                     null

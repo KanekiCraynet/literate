@@ -41,7 +41,9 @@ internal class RemoteCatalogLoader(
         reset: Boolean = false,
         forceReload: Boolean = false
     ) {
-        val key = "$search|$genre|$status"
+        // Gate version in the reuse key: results filtered while
+        // locked must not answer after unlock (PR #146 review).
+        val key = "$search|$genre|$status|gate:${AgeGate.gateVersion}"
         if (reset) {
             if (!forceReload && key == lastQueryKey && remoteNovels.isNotEmpty()) {
                 isLoadingRemote = false

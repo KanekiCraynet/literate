@@ -518,6 +518,10 @@ fun DetailNovelScreen(
                         fontSize = 12.sp,
                         lineHeight = 17.sp
                     )
+                    // Gate message: retry deterministically
+                    // re-enters the locked gate; only genuine
+                    // load failures get the retry button.
+                    if (!data.chapterLoadError.contains("18+")) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = { viewModel.onRetryChapters() },
@@ -532,6 +536,7 @@ fun DetailNovelScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
+                    }
                     }
                 }
             }
