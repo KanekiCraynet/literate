@@ -185,6 +185,10 @@ fun NetworkImage(
                         val providerDiskKey = "img2_$candidateKey"
                         ImageCache.getDisk(providerDiskKey)?.let {
                             ImageCache.putRamOnly(cacheKey, it)
+                            // Same title-scoped persistence as a
+                            // fresh fallback download, so a restart
+                            // finds it under cacheKey too.
+                            if (isFallback) ImageCache.put(cacheKey, it)
                             return it
                         }
                         if (ImageCache.isImageUrlDead(candidate)) return null

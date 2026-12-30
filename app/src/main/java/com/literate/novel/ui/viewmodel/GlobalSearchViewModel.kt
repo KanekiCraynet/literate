@@ -32,6 +32,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Activity-scoped ViewModel, so it survives screen disposal just
  * like the object did, without being global state.
  */
+/** Locked gate never sees adult titles, whatever pool they came from. */
+internal fun gateVisibleNovels(
+    novels: List<Novel>,
+    adultUnlocked: Boolean
+): List<Novel> = if (adultUnlocked) novels else novels.filter {
+    !it.isAdult && !AgeGate.isAdultItem(it.id)
+}
+
 data class GlobalSearchUiState(
     val isSearching: Boolean = false,
     val novelResults: List<Novel> = emptyList(),
@@ -124,7 +132,7 @@ class GlobalSearchViewModel(
 
         val instantLocalNovels = if (includeNovels) {
             withContext(Dispatchers.Default) {
-                val pool = localNovelPool()
+                val pool = gateVisibleNovels(localNovelPool(), AgeGate.isAdult())
                 val seenTitles = HashSet<String>()
                 pool.mapNotNull { n ->
                     val s = maxOf(
@@ -142,7 +150,7 @@ class GlobalSearchViewModel(
 
         _uiState.update { state ->
             state.copy(
-                novelResults = cachedNovels ?: instantLocalNovels,
+                novelResults = cachedNovels?.let { gateVisibleNovels(it, AgeGate.isAdult()) } ?: instantLocalNovels,
                 comicResults = when {
                     cachedComics != null -> cachedComics
                     !includeComics -> emptyList()
@@ -162,13 +170,14 @@ class GlobalSearchViewModel(
             coroutineScope {
                 if (includeNovels && cachedNovels == null) {
                     launch {
-                        withTimeoutOrNull(5500L) {
+                        val remoteCompleted = withTimeoutOrNull(5500L) {
                             loadRemoteNovels(remoteQuery)
-                        }
+                            true
+                        } ?: false
                         val merged = withContext(Dispatchers.Default) {
                             val seen = HashSet<String>()
                             val seenIds = HashSet<String>()
-                            (instantLocalNovels + remoteNovels())
+                            (instantLocalNovels + gateVisibleNovels(remoteNovels(), AgeGate.isAdult()))
                                 .asSequence()
                                 .map { n -> n to SearchAliasHelper.scoreTitleMatch(n.title, aliases) }
                                 .filter { it.second >= 60 }
@@ -184,17 +193,20 @@ class GlobalSearchViewModel(
                                 .take(8)
                                 .toList()
                         }
-                        novelCache[cacheKey] = merged
+                        // A timed-out load is partial: show it,
+                        // never cache it as the complete answer.
+                        if (remoteCompleted) novelCache[cacheKey] = merged
                         _uiState.update { it.copy(novelResults = merged) }
                     }
                 }
                 if (includeComics && cachedComics == null) {
                     launch {
                         val limit = if (remoteQuery.contains("umineko", ignoreCase = true)) 12 else 6
-                        val comics = withTimeoutOrNull(3200L) {
+                        val comicResult = withTimeoutOrNull(3200L) {
                             searchComics(remoteQuery).take(limit)
-                        }.orEmpty().distinctBy { it.id }
-                        comicCache[cacheKey] = comics
+                        }
+                        val comics = comicResult.orEmpty().distinctBy { it.id }
+                        if (comicResult != null) comicCache[cacheKey] = comics
                         _uiState.update { it.copy(comicResults = comics) }
                     }
                 }
