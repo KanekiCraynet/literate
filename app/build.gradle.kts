@@ -165,6 +165,15 @@ android {
             // (LiterateCache/SyosetsuApi read 0% while their tests
             // passed). includeNoLocationClasses is the documented
             // Robolectric+JaCoCo configuration.
+            // Robolectric fetches its android-all runtime itself at
+            // test time, ignoring Gradle repositories; point it at
+            // the same Google mirror so a cold ~/.m2 cache does not
+            // depend on Maven Central's 429-prone endpoint.
+            it.systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2"
+            )
+            it.systemProperty("robolectric.dependency.repo.id", "google-mirror")
             it.extensions.configure<JacocoTaskExtension> {
                 isIncludeNoLocationClasses = true
                 excludes = listOf("jdk.internal.*")
