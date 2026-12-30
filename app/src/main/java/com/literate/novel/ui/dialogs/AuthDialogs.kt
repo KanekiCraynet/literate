@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,6 +63,9 @@ fun AuthDialog(
     var showPassword by remember { mutableStateOf(false) }
     var agreedTerms by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    // Browser-OAuth recovery is offered after a configured Google
+    // sign-in fails; keyed on state, not on the message wording.
+    var googleFailed by remember { mutableStateOf(false) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     var isCheckingUsername by remember { mutableStateOf(false) }
@@ -77,6 +81,7 @@ fun AuthDialog(
             val idToken = account?.idToken
             if (idToken.isNullOrBlank()) {
                 isSubmitting = false
+                googleFailed = true
                 errorMsg = "Masuk dengan Google gagal. Coba lagi."
                 return@rememberLauncherForActivityResult
             }
@@ -87,11 +92,14 @@ fun AuthDialog(
                     onDismiss()
                     if (!needsUser) onSuccess("Berhasil masuk dengan Google!")
                 }.onFailure { err ->
+                    googleFailed = true
                     errorMsg = err.message ?: "Gagal masuk dengan Google."
                 }
             }
         } catch (e: com.google.android.gms.common.api.ApiException) {
             isSubmitting = false
+            googleFailed = e.statusCode !=
+                com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED
             errorMsg = when (e.statusCode) {
                 com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED ->
                     "Login Google dibatalkan."
@@ -103,6 +111,7 @@ fun AuthDialog(
             }
         } catch (e: Exception) {
             isSubmitting = false
+            googleFailed = true
             errorMsg = e.message ?: "Gagal memuat akun Google."
         }
     }
@@ -319,12 +328,15 @@ fun AuthDialog(
                             .heightIn(min = 48.dp)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = "Setuju dengan syarat dan ketentuan"
-                                role = Role.Checkbox
                             }
-                            .clickable {
-                            agreedTerms = !agreedTerms
-                            errorMsg = null
-                        }
+                            .toggleable(
+                                value = agreedTerms,
+                                role = Role.Checkbox,
+                                onValueChange = {
+                                    agreedTerms = it
+                                    errorMsg = null
+                                }
+                            )
                     ) {
                         Box(
                             modifier = Modifier
@@ -383,7 +395,7 @@ fun AuthDialog(
                         color = Color(0xFFF87171),
                         fontSize = 12.sp
                     )
-                    if (errorMsg!!.contains("Login Google", ignoreCase = true)) {
+                    if (googleFailed) {
                         TextButton(
                             onClick = {
                                 val oauthUri = android.net.Uri.parse(viewModel.buildOAuthUrl("google"))
@@ -572,6 +584,7 @@ fun AuthDialog(
                         } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
                             isSubmitting = true
                             errorMsg = null
+                            googleFailed = false
                             try {
                                 val gso = com.google.android.gms.auth.api.signin.GoogleSignInOptions.Builder(
                                     com.google.android.gms.auth.api.signin.GoogleSignInOptions.DEFAULT_SIGN_IN
