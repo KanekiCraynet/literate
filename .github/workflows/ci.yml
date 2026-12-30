@@ -162,6 +162,19 @@ jobs:
           cache-provider: basic
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
+      # Robolectric downloads its android-all runtime into ~/.m2 at
+      # test time, outside Gradle, so the Gradle cache never covers
+      # it and every cold run depends on Maven Central mid-test.
+      # Restore from main's cache; only main pushes save it, so PRs
+      # (including forks) cannot poison it.
+      - name: Restore Robolectric runtime cache
+        id: robolectric-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+          restore-keys: robolectric-
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
@@ -178,6 +191,13 @@ jobs:
           path: app/build/reports/jacoco/
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Save Robolectric runtime cache
+        if: github.event_name == 'push' && steps.robolectric-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
 
       - name: Upload test reports
         if: failure()
