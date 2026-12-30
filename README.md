@@ -17,6 +17,8 @@ progress to the cloud, works offline, and updates itself from signed GitHub Rele
 > known limitations. See [SECURITY.md](SECURITY.md) for the current security
 > position and [docs/ci-cd.md](docs/ci-cd.md) for the build pipeline.
 
+> **Provenance:** this is Dzakri Phalosa Nugroho's own fork and direction of [Malfurra/literate](https://github.com/Malfurra/literate), maintained separately with its own CI/CD, releases, and backend.
+
 ## Features
 
 | Area | What you get |
