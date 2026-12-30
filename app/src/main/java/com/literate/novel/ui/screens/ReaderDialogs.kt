@@ -439,6 +439,7 @@ if (uiState.showWordReplaceDialog) {
                         fontSize = 12.sp
                     )
                     Switch(
+                        modifier = Modifier.semantics { contentDescription = "Cocokkan kata utuh saja" },
                         checked = wholeWordOnly,
                         onCheckedChange = viewModel::onWordWholeWordChange,
                         colors = SwitchDefaults.colors(

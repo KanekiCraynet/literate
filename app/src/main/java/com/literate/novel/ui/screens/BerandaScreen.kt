@@ -2,12 +2,10 @@ package com.literate.novel.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -28,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.ui.viewmodel.BerandaViewModel
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import com.literate.novel.ui.components.NetworkImage
@@ -67,6 +66,10 @@ fun BerandaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(275.dp)
+                    .semantics {
+                        contentDescription = "Buka detail ${spotlightNovel.title}"
+                        role = Role.Button
+                    }
                     .clickable { onNovelClick(spotlightNovel.id) }
             ) {
                 NetworkImage(
@@ -191,18 +194,25 @@ fun BerandaScreen(
 
         item {
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
+            // FlowRow, not a horizontal scroll row: a chip cut off at the
+            // viewport edge (e.g. "Mystery" at 50px wide) reads as clipped
+            // and fails the 48dp touch-target check.
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 quickGenres.forEach { genre ->
                     Surface(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .semantics(mergeDescendants = true) { role = Role.Button }
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "Genre $genre"
+                                role = Role.Button
+                            }
                             .clickable { onGenreClick(genre) },
                         color = CardDark,
                         shape = RoundedCornerShape(6.dp)
@@ -237,7 +247,10 @@ fun BerandaScreen(
                         Surface(
                             modifier = Modifier
                                 .width(255.dp)
-                                .semantics(mergeDescendants = true) { role = Role.Button }
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Lanjutkan membaca ${novel.title}"
+                                    role = Role.Button
+                                }
                                 .clickable {
                                     onReadChapter(novel.id, prog?.currentChapter ?: 1)
                                 },
@@ -371,7 +384,10 @@ private fun CleanBookPosterItem(
 ) {
     Column(
         modifier = modifier
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .semantics(mergeDescendants = true) {
+                contentDescription = novel.title
+                role = Role.Button
+            }
             .clickable(onClick = onClick)
     ) {
         Surface(
