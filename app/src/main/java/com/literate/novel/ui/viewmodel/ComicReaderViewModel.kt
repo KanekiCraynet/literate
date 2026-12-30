@@ -93,7 +93,8 @@ internal fun comicProgressFraction(
     firstVisibleIndex: Int,
     firstVisibleScrollOffset: Int,
     lastVisibleIndex: Int,
-    totalItemsCount: Int
+    totalItemsCount: Int,
+    firstVisibleItemSize: Int = 0
 ): Float {
     if (totalItemsCount <= 0 || entries.isEmpty()) return 0f
     val chStart = entries.indexOfFirst {
@@ -103,12 +104,15 @@ internal fun comicProgressFraction(
         it.chapterNumber == activeChapterNumber
     }.coerceAtLeast(chStart)
     val chSpan = (chEnd - chStart).coerceAtLeast(1)
-    return when {
-        firstVisibleIndex <= chStart && firstVisibleScrollOffset == 0 -> 0f
-        lastVisibleIndex >= chEnd -> 1f
-        else -> ((firstVisibleIndex - chStart).toFloat() / chSpan.toFloat())
+    // Scrolling inside one tall page keeps firstVisibleIndex at
+    // the chapter start; the offset within that page is the
+    // progress (QA 30 Dec 2026: still 0% after scrolling page 1).
+    val withinItem = if (firstVisibleItemSize > 0) {
+        (firstVisibleScrollOffset.toFloat() / firstVisibleItemSize.toFloat())
             .coerceIn(0f, 1f)
-    }
+    } else 0f
+    return ((firstVisibleIndex - chStart + withinItem) / chSpan.toFloat())
+        .coerceIn(0f, 1f)
 }
 
 class ComicReaderViewModel(
@@ -213,13 +217,6 @@ class ComicReaderViewModel(
         collectJob?.cancel()
         loadJob?.cancel()
         appendJob?.cancel()
-    }
-
-    /** Returns false when the back press should leave the screen. */
-    fun onBackPressed(): Boolean {
-        if (!_uiState.value.isFullscreen) return false
-        onFullscreenChange(false)
-        return true
     }
 
     fun onToggleFullscreen() =

@@ -94,6 +94,10 @@ internal fun buildPerpustakaanData(
     val visibleProgressComics = if (adultUnlocked) progressComics
         else progressComics.filterNot { AgeGate.isAdultItem(it.id) }
     val allNovels = (novels + remoteNovels).distinctBy { it.id }
+        .filter {
+            adultUnlocked ||
+                (!it.isAdult && !AgeGate.isAdultItem(it.id))
+        }
     val bookmarkedNovels = allNovels
         .filter { it.bookshelf != null || it.readingProgress != null }
     val allComics = (visibleBookmarked + visibleProgressComics)

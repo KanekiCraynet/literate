@@ -18,6 +18,20 @@ object NovelRepository {
     )
         private set
 
+    /**
+     * Local rows a locked gate may see. Remote adult rows never
+     * enter the catalog while locked; bundled adult rows (the
+     * R15 Syosetsu titles) must follow the same rule instead of
+     * rendering a detail page whose chapters the gate refuses.
+     * Reads gateVersion so snapshotFlow callers reload on unlock.
+     */
+    fun visibleLocalNovels(): List<Novel> {
+        AgeGate.gateVersion
+        return if (AgeGate.isAdult()) novels else novels.filter {
+            !it.isAdult && !AgeGate.isAdultItem(it.id)
+        }
+    }
+
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
     private val removedLegacyOffline = mutableSetOf<String>()
     /** Observable bump so library reloads after dismissal. */

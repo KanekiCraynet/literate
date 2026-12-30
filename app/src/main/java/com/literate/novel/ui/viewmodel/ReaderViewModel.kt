@@ -1095,8 +1095,6 @@ class ReaderViewModel(
     fun onToggleFullscreen() = settings.onToggleFullscreen()
 
     /** Back exits fullscreen first; true when handled here. */
-    fun onBackPressed(): Boolean = settings.onBackPressed()
-
     fun onSettingsDialogShown() = settings.onSettingsDialogShown()
 
     fun onSettingsDialogDismissed() =

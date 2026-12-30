@@ -46,7 +46,7 @@ internal fun buildBerandaState(
 
 class BerandaViewModel(
     private val catalogChanges: Flow<Pair<List<Novel>, List<Novel>>> =
-        snapshotFlow { NovelRepository.novels to NovelRepository.remoteNovels }
+        snapshotFlow { NovelRepository.visibleLocalNovels() to NovelRepository.remoteNovels }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BerandaUiState())

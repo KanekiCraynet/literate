@@ -88,11 +88,10 @@ class ReaderSettingsControllerTest {
     }
 
     @Test
-    fun `back exits fullscreen first and dialogs toggle`() {
+    fun `fullscreen and dialogs toggle`() {
         assertTrue(state.value.isFullscreen)
-        assertTrue(controller.onBackPressed())
+        controller.onToggleFullscreen()
         assertFalse(state.value.isFullscreen)
-        assertFalse(controller.onBackPressed())
         controller.onToggleFullscreen()
         assertTrue(state.value.isFullscreen)
         controller.onSettingsDialogShown()

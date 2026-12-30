@@ -125,9 +125,9 @@ fun ReaderScreen(
         isFullscreen && appSettings.fullscreenReader
     )
 
-    BackHandler {
-        if (!viewModel.onBackPressed()) onBackClick()
-    }
+    // Back leaves the reader; it does not only reveal chrome
+    // (tap already toggles fullscreen).
+    BackHandler { onBackClick() }
 
     val novel = data.novel
     if (novel == null) {

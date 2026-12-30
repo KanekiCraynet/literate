@@ -25,13 +25,6 @@ class ReaderSettingsController(
         it.copy(isFullscreen = !it.isFullscreen)
     }
 
-    /** Back exits fullscreen first; true when handled here. */
-    fun onBackPressed(): Boolean {
-        if (!_uiState.value.isFullscreen) return false
-        _uiState.update { it.copy(isFullscreen = false) }
-        return true
-    }
-
     fun onSettingsDialogShown() = _uiState.update {
         it.copy(showSettingsDialog = true)
     }

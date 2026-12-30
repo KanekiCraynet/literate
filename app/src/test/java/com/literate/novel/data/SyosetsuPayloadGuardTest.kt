@@ -84,4 +84,13 @@ class SyosetsuPayloadGuardTest {
             "</head><body>js-novel-text</body></html>"
         assertFalse(SyosetsuApi.isChapterContentHtml(challenge))
     }
+
+    @Test
+    fun `bundled Syosetsu titles carry their R15 adult flag`() {
+        // API isr15=1/iszankoku=1 for both; without the flag a
+        // locked gate showed the title but refused its chapters.
+        val syo = bundledInitialNovels.filter { it.id.startsWith("syo_") }
+        assertTrue(syo.isNotEmpty())
+        assertTrue(syo.all { it.isAdult })
+    }
 }
