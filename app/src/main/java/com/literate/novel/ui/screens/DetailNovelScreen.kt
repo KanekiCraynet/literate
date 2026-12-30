@@ -92,6 +92,12 @@ fun DetailNovelScreen(
         return
     }
     val novel = data.novel
+    // Gate error active: retained chapters must not be reachable
+    // through the full-list dialog either.
+    val gateErrorActive = data.chapterLoadError?.contains("18+") == true
+    LaunchedEffect(gateErrorActive) {
+        if (gateErrorActive) viewModel.onAllChaptersDialogDismissed()
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(novelId) { listState.scrollToItem(0) }
     // Locked (premium/VIP/wait) chapters render as markers in
@@ -422,7 +428,7 @@ fun DetailNovelScreen(
             ) {
                 SectionHeader(
                     title = "Daftar Chapter (${novel.chaptersList.size})",
-                    trailingText = if (novel.chaptersList.size > 20) "Semua" else null,
+                    trailingText = if (!gateErrorActive && novel.chaptersList.size > 20) "Semua" else null,
                     onTrailingClick = { viewModel.onAllChaptersDialogShown() }
                 )
                 if (novel.chapterNote.isNotBlank()) {
@@ -766,7 +772,7 @@ fun DetailNovelScreen(
         }
     }
 
-    if (uiState.showAllChaptersDialog) {
+    if (uiState.showAllChaptersDialog && !gateErrorActive) {
         val chapterQuery = uiState.dialogChapterQuery
         val chapterLimit = uiState.dialogChapterLimit
         val filteredChapters = remember(allDisplayChapters, chapterQuery) {

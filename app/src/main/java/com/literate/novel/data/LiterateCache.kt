@@ -329,9 +329,11 @@ object LiterateCache {
         }
     }
 
-    fun getBitmapFromDisk(key: String): Bitmap? {
+    fun getBitmapFromDisk(key: String, cacheInRam: Boolean = true): Bitmap? {
         if (adultWriteBlocked(isAdultImageKey(key))) return null
-        ramImages.get(key)?.let { return it }
+        if (cacheInRam) ramImages.get(key)?.let { return it }
+        // Transfer, not copy: caller re-keys it in RAM once.
+        else ramImages.remove(key)?.let { return it }
         val dir = imagesDir ?: return null
         val file = File(dir, "${md5(key)}.jpg")
         if (!file.exists()) return null
@@ -346,7 +348,7 @@ object LiterateCache {
                 // can refill it instead of failing on disk forever.
                 runCatching { file.delete() }
                 null
-            } else decoded.also { ramImages.put(key, it) }
+            } else decoded.also { if (cacheInRam) ramImages.put(key, it) }
         } catch (e: Exception) {
             AppLog.swallowed("LiterateCache", e)
             null
@@ -361,6 +363,12 @@ object LiterateCache {
     fun putBitmap(key: String, bitmap: Bitmap) {
         if (adultWriteBlocked(isAdultImageKey(key))) return
         ramImages.put(key, bitmap)
+        putBitmapDiskOnly(key, bitmap)
+    }
+
+    /** Disk persistence without a second RAM entry for the same bitmap. */
+    fun putBitmapDiskOnly(key: String, bitmap: Bitmap) {
+        if (adultWriteBlocked(isAdultImageKey(key))) return
         val dir = imagesDir ?: return
         val generation = purgeGeneration.get()
         cacheScope.launch {

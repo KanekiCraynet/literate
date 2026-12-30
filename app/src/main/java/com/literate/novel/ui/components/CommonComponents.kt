@@ -183,12 +183,16 @@ fun NetworkImage(
                         // (possibly another title's fallback) is
                         // never read for a title-scoped request.
                         val providerDiskKey = "img2_$candidateKey"
-                        ImageCache.getDisk(providerDiskKey)?.let {
-                            ImageCache.putRamOnly(cacheKey, it)
+                        // cacheInRam=false: the bitmap enters RAM
+                        // once, under cacheKey below, not twice
+                        // under both keys (byteCount charged per
+                        // entry would halve retained reader pages).
+                        ImageCache.getDisk(providerDiskKey, cacheInRam = false)?.let {
                             // Same title-scoped persistence as a
                             // fresh fallback download, so a restart
                             // finds it under cacheKey too.
                             if (isFallback) ImageCache.put(cacheKey, it)
+                            else ImageCache.putRamOnly(cacheKey, it)
                             return it
                         }
                         if (ImageCache.isImageUrlDead(candidate)) return null
@@ -213,11 +217,13 @@ fun NetworkImage(
                             reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
                             highRes = highRes
                         )?.also {
-                            ImageCache.put(providerDiskKey, it)
-                            ImageCache.putRamOnly(cacheKey, it)
+                            // Provider entry is disk-only; RAM
+                            // holds the bitmap once under cacheKey.
+                            ImageCache.putDiskOnly(providerDiskKey, it)
                             // Fallback covers also persist under
                             // the title-scoped key, never shared.
                             if (isFallback) ImageCache.put(cacheKey, it)
+                            else ImageCache.putRamOnly(cacheKey, it)
                         }
                     }
 
