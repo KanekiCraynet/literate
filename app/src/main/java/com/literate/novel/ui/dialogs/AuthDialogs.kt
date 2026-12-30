@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +24,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +45,6 @@ import com.literate.novel.ui.viewmodel.AuthViewModel
 import com.literate.novel.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.literate.novel.core.AppLog
 
 @Composable
 fun AuthDialog(
@@ -59,6 +63,9 @@ fun AuthDialog(
     var showPassword by remember { mutableStateOf(false) }
     var agreedTerms by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    // Browser-OAuth recovery is offered after a configured Google
+    // sign-in fails; keyed on state, not on the message wording.
+    var googleFailed by remember { mutableStateOf(false) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
     var isCheckingUsername by remember { mutableStateOf(false) }
@@ -74,7 +81,8 @@ fun AuthDialog(
             val idToken = account?.idToken
             if (idToken.isNullOrBlank()) {
                 isSubmitting = false
-                errorMsg = "ID Token Google kosong. Pastikan GOOGLE_WEB_CLIENT_ID benar."
+                googleFailed = true
+                errorMsg = "Masuk dengan Google gagal. Coba lagi."
                 return@rememberLauncherForActivityResult
             }
             scope.launch {
@@ -84,43 +92,26 @@ fun AuthDialog(
                     onDismiss()
                     if (!needsUser) onSuccess("Berhasil masuk dengan Google!")
                 }.onFailure { err ->
+                    googleFailed = true
                     errorMsg = err.message ?: "Gagal masuk dengan Google."
                 }
             }
         } catch (e: com.google.android.gms.common.api.ApiException) {
             isSubmitting = false
+            googleFailed = e.statusCode !=
+                com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED
             errorMsg = when (e.statusCode) {
                 com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes.SIGN_IN_CANCELLED ->
                     "Login Google dibatalkan."
-                10 -> {
-                    val runtimeSha1 = try {
-                        val pm = context.packageManager
-                        @Suppress("DEPRECATION")
-                        val sig = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
-                                .signingInfo?.apkContentsSigners?.firstOrNull()
-                        } else {
-                            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
-                                .signatures?.firstOrNull()
-                        }
-                        sig?.let {
-                            java.security.MessageDigest.getInstance("SHA-1")
-                                .digest(it.toByteArray())
-                                .joinToString(":") { b -> "%02X".format(b) }
-                        } ?: "unknown"
-                    } catch (e: Exception) {
-                        AppLog.swallowed("AuthDialogs", e)
-                        "unknown"
-                    }
-                    "Login Google gagal (Code 10). Pkg: ${context.packageName} | SHA-1 APK: $runtimeSha1"
-                }
+                10 -> "Masuk dengan Google gagal. Coba lagi nanti."
                 12500 ->
-                    "Login Google gagal (Code 12500: Periksa OAuth Consent Screen / Support Email di Google Cloud Console)."
+                    "Masuk dengan Google gagal. Coba lagi nanti."
                 else ->
-                    "Login Google gagal (Code ${e.statusCode}: ${e.localizedMessage ?: "Play Services error"})."
+                    "Masuk dengan Google gagal. Coba lagi."
             }
         } catch (e: Exception) {
             isSubmitting = false
+            googleFailed = true
             errorMsg = e.message ?: "Gagal memuat akun Google."
         }
     }
@@ -175,14 +166,20 @@ fun AuthDialog(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-0.3).sp
                     )
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Tutup",
-                        tint = TextSecondary,
+                    Box(
                         modifier = Modifier
-                            .size(22.dp)
-                            .clickable(onClick = onDismiss)
-                    )
+                            .size(48.dp)
+                            .semantics { contentDescription = "Tutup"; role = Role.Button }
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
@@ -207,7 +204,11 @@ fun AuthDialog(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         textDecoration = TextDecoration.Underline,
-                        modifier = Modifier.clickable {
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .wrapContentHeight(Alignment.CenterVertically)
+                            .semantics { role = Role.Button }
+                            .clickable {
                             if (forgotPasswordMode) {
                                 forgotPasswordMode = false
                             } else {
@@ -277,8 +278,13 @@ fun AuthDialog(
                         trailingIcon = {
                             Box(
                                 modifier = Modifier
-                                    .padding(end = 12.dp)
-                                    .size(24.dp)
+                                    .padding(end = 4.dp)
+                                    .size(48.dp)
+                                    .semantics {
+                                        contentDescription =
+                                            if (showPassword) "Sembunyikan kata sandi" else "Tampilkan kata sandi"
+                                        role = Role.Button
+                                    }
                                     .clickable { showPassword = !showPassword },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -299,7 +305,12 @@ fun AuthDialog(
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                                 textDecoration = TextDecoration.Underline,
-                                modifier = Modifier.clickable {
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .wrapContentHeight(Alignment.CenterVertically)
+                                    .padding(horizontal = 8.dp)
+                                    .semantics { role = Role.Button }
+                                    .clickable {
                                     forgotPasswordMode = true
                                     errorMsg = null
                                     infoMsg = null
@@ -313,10 +324,19 @@ fun AuthDialog(
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable {
-                            agreedTerms = !agreedTerms
-                            errorMsg = null
-                        }
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "Setuju dengan syarat dan ketentuan"
+                            }
+                            .toggleable(
+                                value = agreedTerms,
+                                role = Role.Checkbox,
+                                onValueChange = {
+                                    agreedTerms = it
+                                    errorMsg = null
+                                }
+                            )
                     ) {
                         Box(
                             modifier = Modifier
@@ -375,7 +395,7 @@ fun AuthDialog(
                         color = Color(0xFFF87171),
                         fontSize = 12.sp
                     )
-                    if (errorMsg!!.contains("Login Google", ignoreCase = true)) {
+                    if (googleFailed) {
                         TextButton(
                             onClick = {
                                 val oauthUri = android.net.Uri.parse(viewModel.buildOAuthUrl("google"))
@@ -424,7 +444,7 @@ fun AuthDialog(
                                     }
                                 }
                             } else {
-                                infoMsg = "Link reset password siap dikirim ke ${email.trim()} setelah Supabase dihubungkan."
+                                infoMsg = "Pengiriman link reset belum tersedia saat ini. Coba lagi nanti."
                             }
                             return@Button
                         }
@@ -560,10 +580,11 @@ fun AuthDialog(
                 OutlinedButton(
                     onClick = {
                         if (!viewModel.isConfigured) {
-                            errorMsg = "Hubungkan SUPABASE_URL & aktifkan Google OAuth di Supabase untuk login Google."
+                            errorMsg = "Masuk dengan Google belum tersedia saat ini. Gunakan email dan kata sandi."
                         } else if (com.literate.novel.BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
                             isSubmitting = true
                             errorMsg = null
+                            googleFailed = false
                             try {
                                 val gso = com.google.android.gms.auth.api.signin.GoogleSignInOptions.Builder(
                                     com.google.android.gms.auth.api.signin.GoogleSignInOptions.DEFAULT_SIGN_IN

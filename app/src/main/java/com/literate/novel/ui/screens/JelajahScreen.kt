@@ -2,11 +2,9 @@ package com.literate.novel.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -17,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -121,17 +120,16 @@ fun JelajahScreen(
         ) {
 
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     statusOptions.forEach { st ->
                         val selected = selectedStatus == st
                         Surface(
-                            modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "Status $st"; role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                             color = if (selected) MintPrimary else CardDark,
                             shape = RoundedCornerShape(8.dp)
                         ) {
@@ -222,7 +220,7 @@ fun JelajahScreen(
                                 statusOptions.forEach { st ->
                                     val selected = selectedStatus == st
                                     Surface(
-                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "Status $st"; role = Role.RadioButton; this.selected = selectedStatus == st }.clickable { viewModel.onStatusSelected(st) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -245,16 +243,16 @@ fun JelajahScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 genreOptions.forEach { g ->
                                     val selected = selectedGenre == g
                                     Surface(
-                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
+                                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "Genre $g"; role = Role.RadioButton; this.selected = selectedGenre == g }.clickable { viewModel.onGenreSelected(g) },
                                         color = if (selected) MintPrimary else ButtonDarkBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -381,7 +379,10 @@ private fun NovelGridCard(
 ) {
     Column(
         modifier = modifier
-            .semantics(mergeDescendants = true) { role = Role.Button }
+            .semantics(mergeDescendants = true) {
+                contentDescription = novel.title
+                role = Role.Button
+            }
             .clickable(onClick = onClick)
     ) {
         Surface(

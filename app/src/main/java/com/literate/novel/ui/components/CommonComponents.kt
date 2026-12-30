@@ -121,7 +121,15 @@ fun NetworkImage(
     highRes: Boolean = false
 ) {
     val cacheKey = remember(url, fallbackTitle, highRes) {
-        val base = if (url.isNotBlank()) url else "title:${fallbackTitle?.trim()?.lowercase().orEmpty()}"
+        val titleKey = fallbackTitle?.trim()?.lowercase().orEmpty()
+        val base = when {
+            url.isBlank() -> "title:$titleKey"
+            // Title-scoped: a fallback cover resolved for one
+            // title must not be served to another title that
+            // shares the same dead provider URL (PR #145 review).
+            !highRes && titleKey.isNotBlank() -> "$url|title:$titleKey"
+            else -> url
+        }
         if (highRes) "hd_$base" else base
     }
     var bitmap by remember(cacheKey) {
@@ -164,13 +172,27 @@ fun NetworkImage(
                     // No host allowlist: CDNs vary per provider/cover.
                     // isPublicHttpsUrl + private-answer-dropping DNS
                     // + per-redirect revalidation are the SSRF guard.
-                    suspend fun download(candidate: String): Bitmap? {
+                    suspend fun download(candidate: String, isFallback: Boolean = false): Bitmap? {
                         if (candidate.isBlank() ||
                             !com.literate.novel.core.network.ResilientHttp.isPublicHttpsUrl(candidate)
                         ) return null
                         val candidateKey = if (highRes) "hd_$candidate" else candidate
-                        ImageCache.getDisk(candidateKey)?.let {
-                            ImageCache.putRamOnly(cacheKey, it)
+                        // Namespaced provider entry: successful
+                        // provider images stay reusable across
+                        // screens, and a legacy bare-URL entry
+                        // (possibly another title's fallback) is
+                        // never read for a title-scoped request.
+                        val providerDiskKey = "img2_$candidateKey"
+                        // cacheInRam=false: the bitmap enters RAM
+                        // once, under cacheKey below, not twice
+                        // under both keys (byteCount charged per
+                        // entry would halve retained reader pages).
+                        ImageCache.getDisk(providerDiskKey, cacheInRam = false)?.let {
+                            // Same title-scoped persistence as a
+                            // fresh fallback download, so a restart
+                            // finds it under cacheKey too.
+                            if (isFallback) ImageCache.put(cacheKey, it)
+                            else ImageCache.putRamOnly(cacheKey, it)
                             return it
                         }
                         if (ImageCache.isImageUrlDead(candidate)) return null
@@ -195,8 +217,13 @@ fun NetworkImage(
                             reqMaxPx = if (LiterateCache.isLowRamDeviceTier) 600 else 900,
                             highRes = highRes
                         )?.also {
-                            ImageCache.put(cacheKey, it)
-                            if (candidateKey != cacheKey) ImageCache.putRamOnly(candidateKey, it)
+                            // Provider entry is disk-only; RAM
+                            // holds the bitmap once under cacheKey.
+                            ImageCache.putDiskOnly(providerDiskKey, it)
+                            // Fallback covers also persist under
+                            // the title-scoped key, never shared.
+                            if (isFallback) ImageCache.put(cacheKey, it)
+                            else ImageCache.putRamOnly(cacheKey, it)
                         }
                     }
 
@@ -212,7 +239,7 @@ fun NetworkImage(
                     ) {
                         val resolved = ImageCache.resolveCoverUrl(fallbackTitle)
                         if (resolved != providerUrl) {
-                            download(resolved)?.let { return@withContext it }
+                            download(resolved, isFallback = true)?.let { return@withContext it }
                         }
                     }
                     null

@@ -406,6 +406,7 @@ private fun SettingToggleCard(
                 Text(text = subtitle, color = TextMuted, fontSize = 11.sp, lineHeight = 15.sp)
             }
             Switch(
+                modifier = Modifier.semantics { contentDescription = title },
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(

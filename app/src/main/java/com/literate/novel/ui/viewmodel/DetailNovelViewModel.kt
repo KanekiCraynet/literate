@@ -3,6 +3,7 @@ package com.literate.novel.ui.viewmodel
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.literate.novel.data.AgeGate
 import com.literate.novel.data.AutoTranslator
 import com.literate.novel.data.ChapterItem
 import com.literate.novel.data.DownloadManager
@@ -267,7 +268,10 @@ class DetailNovelViewModel(
                 NovelRepository.chapterLoadErrorFor(id),
                 NovelRepository.hasMoreChapters(id),
                 DownloadManager.downloadedNovelChapters.toMap(),
-                DownloadManager.activeDownloads.toMap()
+                DownloadManager.activeDownloads.toMap(),
+                // Unlock/lock while detail stays open must
+                // reload chapters (gate error clears / appears).
+                AgeGate.gateVersion
             )
         }.map { }
     }
@@ -290,6 +294,7 @@ class DetailNovelViewModel(
 
     private var changesJob: Job? = null
     private var chaptersRequested = false
+    private var seenGateVersion = AgeGate.gateVersion
     private var synopsisKey: String? = null
     private var synopsisTranslatedKey: String? = null
     private var synopsisFailedKey: String? = null
@@ -489,6 +494,10 @@ class DetailNovelViewModel(
     }
 
     private fun reload() {
+        if (AgeGate.gateVersion != seenGateVersion) {
+            seenGateVersion = AgeGate.gateVersion
+            chaptersRequested = false
+        }
         val loaded = loadDetail(novelId)
         val hadNovel = _uiState.value.data != null
         _uiState.update { it.copy(data = loaded) }

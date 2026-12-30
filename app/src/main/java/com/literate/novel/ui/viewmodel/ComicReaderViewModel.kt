@@ -116,10 +116,15 @@ internal fun comicProgressFraction(
     // Bottom reached: last row visible and fully inside the
     // viewport after some scroll. Last-row-visible alone would
     // report 100% at open for a chapter that fits one screen.
-    val atBottom = lastVisibleIndex >= chEnd &&
-        viewportEndOffset > 0 &&
-        lastVisibleItemBottom in 1..viewportEndOffset &&
-        (firstVisibleIndex > chStart || firstVisibleScrollOffset > 0)
+    val scrolled = firstVisibleIndex > chStart ||
+        firstVisibleScrollOffset > 0
+    // A visible row past the active chapter (auto-appended next
+    // chapter) proves its bottom was reached, whatever that
+    // later row's geometry is (PR #145 review).
+    val atBottom = scrolled && (lastVisibleIndex > chEnd ||
+        (lastVisibleIndex >= chEnd &&
+            viewportEndOffset > 0 &&
+            lastVisibleItemBottom in 1..viewportEndOffset))
     if (atBottom) return 1f
     return ((firstVisibleIndex - chStart + withinItem) / chSpan.toFloat())
         .coerceIn(0f, 1f)

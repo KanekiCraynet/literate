@@ -183,6 +183,20 @@ class RemainingViewModelsTest {
     }
 
     @Test
+    fun gateVisibleNovelsHidesAdultWhenLocked() {
+        val pool = listOf(
+            novel("1", title = "Safe"),
+            novel("2", title = "Adult").copy(isAdult = true),
+            novel("nh_3", title = "Adult source")
+        )
+        assertEquals(
+            listOf("1"),
+            gateVisibleNovels(pool, adultUnlocked = false).map { it.id }
+        )
+        assertEquals(3, gateVisibleNovels(pool, adultUnlocked = true).size)
+    }
+
+    @Test
     fun bantuanFiltersFaqAndTogglesExpansion() {
         val vm = BantuanViewModel()
         assertEquals(0, vm.uiState.value.expandedIndex)

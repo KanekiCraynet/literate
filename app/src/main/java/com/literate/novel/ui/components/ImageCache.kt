@@ -51,8 +51,11 @@ object ImageCache {
     }
 
     fun getRam(key: String): Bitmap? = LiterateCache.getBitmapFromRam(key)
-    fun getDisk(key: String): Bitmap? = LiterateCache.getBitmapFromDisk(key)
+    fun getDisk(key: String, cacheInRam: Boolean = true): Bitmap? =
+        LiterateCache.getBitmapFromDisk(key, cacheInRam)
     fun put(key: String, bitmap: Bitmap) = LiterateCache.putBitmap(key, bitmap)
+    fun putDiskOnly(key: String, bitmap: Bitmap) =
+        LiterateCache.putBitmapDiskOnly(key, bitmap)
     fun putRamOnly(key: String, bitmap: Bitmap) = LiterateCache.putRamOnly(key, bitmap)
 
 

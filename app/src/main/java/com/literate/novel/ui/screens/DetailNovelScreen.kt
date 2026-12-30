@@ -92,6 +92,12 @@ fun DetailNovelScreen(
         return
     }
     val novel = data.novel
+    // Gate error active: retained chapters must not be reachable
+    // through the full-list dialog either.
+    val gateErrorActive = data.chapterLoadError?.contains("18+") == true
+    LaunchedEffect(gateErrorActive) {
+        if (gateErrorActive) viewModel.onAllChaptersDialogDismissed()
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(novelId) { listState.scrollToItem(0) }
     // Locked (premium/VIP/wait) chapters render as markers in
@@ -261,9 +267,13 @@ fun DetailNovelScreen(
             ) {
                 Button(
                     onClick = { onReadChapter(novel.id, resumeChapterNum) },
+                    // Gate error active: the reader cannot load this
+                    // content, so the primary action must not send a
+                    // locked user into it.
+                    enabled = !gateErrorActive,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
                         contentColor = Color.Black
@@ -422,7 +432,7 @@ fun DetailNovelScreen(
             ) {
                 SectionHeader(
                     title = "Daftar Chapter (${novel.chaptersList.size})",
-                    trailingText = if (novel.chaptersList.size > 20) "Semua" else null,
+                    trailingText = if (!gateErrorActive && novel.chaptersList.size > 20) "Semua" else null,
                     onTrailingClick = { viewModel.onAllChaptersDialogShown() }
                 )
                 if (novel.chapterNote.isNotBlank()) {
@@ -499,8 +509,9 @@ fun DetailNovelScreen(
                     )
                 }
             }
-        } else if (novel.chaptersList.isEmpty() &&
-            data.chapterLoadError != null
+        } else if (data.chapterLoadError != null &&
+            (novel.chaptersList.isEmpty() ||
+                data.chapterLoadError.contains("18+"))
         ) {
             // Failed load: say so and offer an in-place retry
             // instead of a silent empty list (24 Dec 2026).
@@ -517,6 +528,10 @@ fun DetailNovelScreen(
                         fontSize = 12.sp,
                         lineHeight = 17.sp
                     )
+                    // Gate message: retry deterministically
+                    // re-enters the locked gate; only genuine
+                    // load failures get the retry button.
+                    if (!data.chapterLoadError.contains("18+")) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = { viewModel.onRetryChapters() },
@@ -531,6 +546,7 @@ fun DetailNovelScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
+                    }
                     }
                 }
             }
@@ -760,7 +776,7 @@ fun DetailNovelScreen(
         }
     }
 
-    if (uiState.showAllChaptersDialog) {
+    if (uiState.showAllChaptersDialog && !gateErrorActive) {
         val chapterQuery = uiState.dialogChapterQuery
         val chapterLimit = uiState.dialogChapterLimit
         val filteredChapters = remember(allDisplayChapters, chapterQuery) {

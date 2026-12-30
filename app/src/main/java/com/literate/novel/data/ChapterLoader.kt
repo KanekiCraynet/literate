@@ -114,7 +114,10 @@ internal class ChapterLoader(
         }
         val provider = NovelProviders.byId(novelId)
         if (provider != null) {
-            if (target.chaptersList.isNotEmpty() && !loadNextPage) return true
+            if (target.chaptersList.isNotEmpty() && !loadNextPage) {
+                chapterLoadErrors.remove(novelId)
+                return true
+            }
             if (loadNextPage) return false // detail fetch is complete
             inflightChapterJobs[novelId]?.let { activeJob ->
                 if (activeJob.isActive) return activeJob.await()
@@ -138,7 +141,9 @@ internal class ChapterLoader(
                         if (detail != null && !AgeGate.isAdult() &&
                             detail.isAdult
                         ) {
-                            chapterLoadErrors.remove(novelId)
+                            chapterLoadErrors[novelId] =
+                                "Judul ini berating 18+. Verifikasi tanggal " +
+                                "lahir di Profil untuk membuka daftar chapter."
                             // Adult signal only visible in detail
                             // (e.g. RanahNovel Mature genre): mark
                             // the entry, install no chapters.
@@ -215,7 +220,10 @@ internal class ChapterLoader(
                 if (activeJob.isActive) return activeJob.await()
             }
             val currentPage = loadedChapterPages[novelId] ?: 0
-            if (!loadNextPage && currentPage > 0) return true
+            if (!loadNextPage && currentPage > 0) {
+                chapterLoadErrors.remove(novelId)
+                return true
+            }
             if (loadNextPage && hasMoreChaptersMap[novelId] == false) return false
             val nextPage = currentPage + 1
             loadingChapterNovels[novelId] = true
