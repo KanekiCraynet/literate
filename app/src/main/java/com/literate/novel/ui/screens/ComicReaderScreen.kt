@@ -244,7 +244,11 @@ fun ComicReaderScreen(
                         ?: listState.firstVisibleItemIndex,
                 totalItemsCount = info.totalItemsCount,
                 firstVisibleItemSize =
-                    info.visibleItemsInfo.firstOrNull()?.size ?: 0
+                    info.visibleItemsInfo.firstOrNull()?.size ?: 0,
+                lastVisibleItemBottom =
+                    info.visibleItemsInfo.lastOrNull()
+                        ?.let { it.offset + it.size } ?: 0,
+                viewportEndOffset = info.viewportEndOffset
             )
         }
     }

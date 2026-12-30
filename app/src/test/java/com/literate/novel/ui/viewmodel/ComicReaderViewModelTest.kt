@@ -216,5 +216,27 @@ class ComicReaderViewModelTest {
             comicProgressFraction(entries, 50, 0, 500, 0, 4, 1000),
             0.001f
         )
+        // Bottom reached with an earlier row still first visible.
+        assertEquals(
+            1f,
+            comicProgressFraction(
+                entries, 50, 0, 400, 1, 4,
+                firstVisibleItemSize = 1000,
+                lastVisibleItemBottom = 1200,
+                viewportEndOffset = 1280
+            ),
+            0.001f
+        )
+        // Whole chapter fits one screen at open: not yet 100%.
+        assertEquals(
+            0f,
+            comicProgressFraction(
+                entries, 50, 0, 0, 1, 4,
+                firstVisibleItemSize = 600,
+                lastVisibleItemBottom = 1200,
+                viewportEndOffset = 1280
+            ),
+            0.001f
+        )
     }
 }

@@ -85,7 +85,7 @@ data class ComicReaderUiState(
 /**
  * Pure progress fraction for the active chapter, extracted from
  * composition so it is unit-testable: 0 at the chapter start, 1
- * once its last row is visible, linear in between.
+ * once the chapter bottom is reached, linear in between.
  */
 internal fun comicProgressFraction(
     entries: List<ComicStreamEntry>,
@@ -94,7 +94,9 @@ internal fun comicProgressFraction(
     firstVisibleScrollOffset: Int,
     lastVisibleIndex: Int,
     totalItemsCount: Int,
-    firstVisibleItemSize: Int = 0
+    firstVisibleItemSize: Int = 0,
+    lastVisibleItemBottom: Int = 0,
+    viewportEndOffset: Int = 0
 ): Float {
     if (totalItemsCount <= 0 || entries.isEmpty()) return 0f
     val chStart = entries.indexOfFirst {
@@ -111,6 +113,14 @@ internal fun comicProgressFraction(
         (firstVisibleScrollOffset.toFloat() / firstVisibleItemSize.toFloat())
             .coerceIn(0f, 1f)
     } else 0f
+    // Bottom reached: last row visible and fully inside the
+    // viewport after some scroll. Last-row-visible alone would
+    // report 100% at open for a chapter that fits one screen.
+    val atBottom = lastVisibleIndex >= chEnd &&
+        viewportEndOffset > 0 &&
+        lastVisibleItemBottom in 1..viewportEndOffset &&
+        (firstVisibleIndex > chStart || firstVisibleScrollOffset > 0)
+    if (atBottom) return 1f
     return ((firstVisibleIndex - chStart + withinItem) / chSpan.toFloat())
         .coerceIn(0f, 1f)
 }

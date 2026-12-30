@@ -148,8 +148,12 @@ internal fun buildPerpustakaanData(
         orderedKeys = orderedSavedKeys(itemMap.keys, savedOrderKeys),
         collectionCount = bookmarkedNovels.size + allComics.size,
         savedCount = savedNovels.size + savedComics.size,
-        finishedNovel = novels
-            .firstOrNull { it.bookshelf == BookshelfType.READ }
+        // Local catalog only, same adult predicate as allNovels:
+        // a READ adult title must not surface while locked.
+        finishedNovel = novels.filter {
+            adultUnlocked ||
+                (!it.isAdult && !AgeGate.isAdultItem(it.id))
+        }.firstOrNull { it.bookshelf == BookshelfType.READ }
     )
 }
 

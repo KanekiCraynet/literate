@@ -145,7 +145,8 @@ class PerpustakaanViewModelTest {
                 novel(
                     "syo_n9669bk", BookshelfType.WANT_TO_READ,
                     adult = true
-                )
+                ),
+                novel("adult_read", BookshelfType.READ, adult = true)
             ),
             remoteNovels = emptyList(),
             comicBookshelves = mapOf(
@@ -173,8 +174,10 @@ class PerpustakaanViewModelTest {
             listOf("nh_1", "ms_2", "y"),
             unlocked.comicProgress.map { it.comicId }
         )
-        assertEquals(5, unlocked.collectionCount)
+        assertEquals(6, unlocked.collectionCount)
         assertEquals(4, unlocked.savedCount)
+        assertNull(locked.finishedNovel)
+        assertEquals("adult_read", unlocked.finishedNovel?.id)
     }
 
     @Test
