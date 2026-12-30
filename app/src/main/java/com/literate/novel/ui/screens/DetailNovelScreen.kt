@@ -440,7 +440,8 @@ fun DetailNovelScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 SectionHeader(
-                    title = "Daftar Chapter (${novel.chaptersList.size})",
+                    title = if (gateErrorActive) "Daftar Chapter"
+                    else "Daftar Chapter (${novel.chaptersList.size})",
                     trailingText = if (!gateErrorActive && novel.chaptersList.size > 20) "Semua" else null,
                     onTrailingClick = { viewModel.onAllChaptersDialogShown() }
                 )
@@ -453,7 +454,7 @@ fun DetailNovelScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(10.dp))
-                if (novel.chaptersList.size > 15) {
+                if (!gateErrorActive && novel.chaptersList.size > 15) {
                     OutlinedTextField(
                         value = uiState.inlineChapterQuery,
                         onValueChange = { viewModel.onInlineChapterQueryChange(it) },
@@ -501,7 +502,30 @@ fun DetailNovelScreen(
             }
         }
 
-        if (isLoadingCh && novel.chaptersList.isEmpty()) {
+        if (gateErrorActive) {
+            // Locked: retained chapter rows, downloads, and
+            // search stay unreachable even before the load
+            // error is set (in-flight) or after it goes stale.
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = data.chapterLoadError
+                            ?.takeIf { it.contains("18+") }
+                            ?: "Judul ini berating 18+. Verifikasi " +
+                            "tanggal lahir di Profil untuk membuka " +
+                            "daftar chapter.",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+        } else if (isLoadingCh && novel.chaptersList.isEmpty()) {
             item {
                 Column(
                     modifier = Modifier
