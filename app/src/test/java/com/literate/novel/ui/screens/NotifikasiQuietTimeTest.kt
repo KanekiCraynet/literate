@@ -19,6 +19,12 @@ class NotifikasiQuietTimeTest {
     }
 
     @Test
+    fun `invalid clock values do not match a preset`() {
+        assertFalse(quietTimeRangesMatch("22.00 – 07.00", "21:60 - 07:00"))
+        assertFalse(quietTimeRangesMatch("00.00 – 08.00", "24:00 - 08:00"))
+    }
+
+    @Test
     fun `unparseable values fall back to exact match`() {
         assertTrue(quietTimeRangesMatch("mati", " mati "))
         assertFalse(quietTimeRangesMatch("mati", "22:00 - 07:00"))
