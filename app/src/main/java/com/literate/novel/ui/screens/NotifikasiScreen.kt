@@ -204,7 +204,7 @@ fun NotifikasiScreen(
                         color = MintSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onQuietTimeDialogShown() }.wrapContentHeight(Alignment.CenterVertically)
+                        modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onQuietTimeDialogShown() }.wrapContentSize(Alignment.Center)
                     )
                 }
             }
@@ -246,7 +246,7 @@ fun NotifikasiScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     presets.forEach { range ->
-                        val selected = range == settings.quietTimeRange
+                        val selected = quietTimeRangesMatch(range, settings.quietTimeRange)
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -275,6 +275,21 @@ fun NotifikasiScreen(
             }
         )
     }
+}
+
+/**
+ * Cloud sync writes "22:00 - 07:00" while presets use "22.00 – 07.00";
+ * compare the parsed start/end minutes so equivalent ranges match.
+ */
+internal fun quietTimeRangesMatch(first: String, second: String): Boolean {
+    fun minutes(range: String) = Regex("""(\d{1,2})[.:](\d{2})""")
+        .findAll(range)
+        .map { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+        .take(2)
+        .toList()
+    val a = minutes(first)
+    val b = minutes(second)
+    return if (a.size == 2 && b.size == 2) a == b else first.trim() == second.trim()
 }
 
 @Composable
