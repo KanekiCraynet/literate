@@ -15,6 +15,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -199,7 +202,7 @@ fun NotifikasiScreen(
                         color = MintSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { viewModel.onQuietTimeDialogShown() }
+                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onQuietTimeDialogShown() }.wrapContentHeight(Alignment.CenterVertically)
                     )
                 }
             }
@@ -212,7 +215,7 @@ fun NotifikasiScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
                     contentColor = Color.Black
@@ -242,6 +245,8 @@ fun NotifikasiScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
                                 .clickable {
                                     viewModel.onQuietTimeRangeSelected(range)
                                     onShowMessage("Waktu tenang diatur ke $range")
@@ -302,7 +307,7 @@ private fun NotificationToggleCard(
                 )
             }
             Switch(
-                modifier = Modifier.semantics { contentDescription = title },
+                modifier = Modifier.minimumInteractiveComponentSize().semantics { contentDescription = title },
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(

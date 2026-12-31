@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -112,7 +115,8 @@ fun PrivasiScreen(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(38.dp)
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = visibility == "Publik" }
                                 .clickable { viewModel.onVisibilityChange("Publik") },
                             color = if (visibility == "Publik") MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
@@ -130,7 +134,8 @@ fun PrivasiScreen(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(38.dp)
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = visibility == "Privat" }
                                 .clickable { viewModel.onVisibilityChange("Privat") },
                             color = if (visibility == "Privat") MintPrimary else InputBg,
                             shape = RoundedCornerShape(8.dp)
@@ -207,7 +212,7 @@ fun PrivasiScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
                     contentColor = Color.Black
@@ -311,7 +316,7 @@ private fun PrivacyToggleCard(
                 )
             }
             Switch(
-                modifier = Modifier.semantics { contentDescription = title },
+                modifier = Modifier.minimumInteractiveComponentSize().semantics { contentDescription = title },
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(

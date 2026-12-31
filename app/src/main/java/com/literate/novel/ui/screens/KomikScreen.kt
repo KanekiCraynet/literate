@@ -246,7 +246,7 @@ fun KomikScreen(
                                     color = MintSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable { viewModel.onFiltersReset() }
+                                    modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onFiltersReset() }.wrapContentHeight(Alignment.CenterVertically)
                                 )
                             }
                         }
@@ -426,6 +426,7 @@ private fun ComicGridCard(
 ) {
     Column(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = comic.title
                 role = Role.Button

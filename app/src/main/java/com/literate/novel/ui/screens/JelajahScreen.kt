@@ -380,6 +380,7 @@ private fun NovelGridCard(
 ) {
     Column(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = novel.title
                 role = Role.Button
