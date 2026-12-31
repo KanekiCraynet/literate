@@ -246,7 +246,7 @@ fun NotifikasiScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
-                                .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = selected }
+                                .semantics(mergeDescendants = true) { role = Role.RadioButton; this.selected = selected }
                                 .clickable {
                                     viewModel.onQuietTimeRangeSelected(range)
                                     onShowMessage("Waktu tenang diatur ke $range")
