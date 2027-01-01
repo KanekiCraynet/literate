@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,6 +51,7 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { doujinDesuResults(primaryQuery, typeFilter) }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
@@ -116,35 +118,49 @@ internal class ComicSearchEngine(
      * source, so it browses their catalog instead of searching
      * the literal text and returning near-nothing.
      */
+    /**
+     * Adult providers block on synchronous HTTP, which
+     * coroutine cancellation cannot interrupt: a plain
+     * withTimeoutOrNull still waits for the blocking call
+     * and completed provider results never return inside
+     * the global-search budget. Run detached and abandon
+     * the await at the deadline; the abandoned request
+     * ends under its own HTTP call timeout.
+     */
+    private suspend fun boundedAdult(
+        block: suspend () -> List<ComicItem>
+    ): List<ComicItem> {
+        val deferred = CoroutineScope(Dispatchers.IO).async { block() }
+        return withTimeoutOrNull(2800L) { deferred.await() }.orEmpty()
+    }
+
     private suspend fun adultSourceResults(
         query: String,
         susuku: Boolean
     ): List<ComicItem> {
         val generic = isGenericAdultQuery(query)
-        return if (susuku) {
-            withTimeoutOrNull(2800L) {
+        return boundedAdult {
+            if (susuku) {
                 if (generic) MangaSusukuApi.fetchCatalog(page = 1)
                 else MangaSusukuApi.searchComics(query)
-            }.orEmpty()
-        } else {
-            withTimeoutOrNull(2800L) {
+            } else {
                 if (generic) NHentaiApi.fetchCatalog(page = 1)
                 else NHentaiApi.searchComics(query)
-            }.orEmpty()
+            }
         }
     }
 
     private suspend fun doujinDesuResults(
         query: String,
         typeFilter: ComicType?
-    ): List<ComicItem> = withTimeoutOrNull(2800L) {
+    ): List<ComicItem> = boundedAdult {
         val rows = if (isGenericAdultQuery(query)) {
             DoujinDesuApi.fetchCatalog(typeFilter, page = 1)
         } else {
             DoujinDesuApi.searchComics(query, typeFilter)
         }
         DoujinDesuApi.filterByType(rows, typeFilter)
-    }.orEmpty()
+    }
 
     /**
      * Genre/tag match: "yuri" or "pregnant" is a tag query, and

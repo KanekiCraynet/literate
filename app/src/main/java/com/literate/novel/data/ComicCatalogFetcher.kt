@@ -107,13 +107,18 @@ internal class ComicCatalogFetcher(
             typeFilter: ComicType? = null
         ): Deferred<List<ComicItem>> =
             repoScope.async {
+                // MangaSusuku/nhentai are manga shelves;
+                // DoujinDesu also carries manhwa, so a
+                // Manhwa catalog fetches DoujinDesu only.
                 val ms = async {
-                    withTimeoutOrNull(6000L) {
+                    if (typeFilter == ComicType.MANHWA) emptyList()
+                    else withTimeoutOrNull(6000L) {
                         MangaSusukuApi.fetchCatalog(page = page)
                     }.orEmpty()
                 }
                 val nh = async {
-                    withTimeoutOrNull(4000L) {
+                    if (typeFilter == ComicType.MANHWA) emptyList()
+                    else withTimeoutOrNull(4000L) {
                         NHentaiApi.fetchCatalog(page = page)
                     }.orEmpty()
                 }
@@ -202,7 +207,9 @@ internal class ComicCatalogFetcher(
             result
         } else {
             val subPage = rules.catalogSubPage(currentPage)
-            if (typeFilter == ComicType.MANGA || typeFilter == null) {
+            if (typeFilter == ComicType.MANGA ||
+                typeFilter == ComicType.MANHWA || typeFilter == null
+            ) {
                 adultDeferred = adultSources(subPage, typeFilter)
             }
             val result = fetchSources(
