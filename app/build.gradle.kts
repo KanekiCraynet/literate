@@ -527,8 +527,15 @@ val buildRustHtml by tasks.registering {
         // Host build so JVM unit tests exercise the real Rust path
         // (provider parser tests call htmlText/htmlParagraphs).
         run(cargo, "build", "--release", "--locked")
-        val hostLib = File(crateDir.asFile, "target/release/libliterate_html.so")
-        val hostDest = File(outDir.parentFile, "rustHost/libliterate_html.so")
+        // Cargo names the host cdylib per platform, and
+        // System.loadLibrary expects that same name in rustHost.
+        val hostLibName = when {
+            hostTag.startsWith("darwin") -> "libliterate_html.dylib"
+            hostTag.startsWith("windows") -> "literate_html.dll"
+            else -> "libliterate_html.so"
+        }
+        val hostLib = File(crateDir.asFile, "target/release/$hostLibName")
+        val hostDest = File(outDir.parentFile, "rustHost/$hostLibName")
         hostDest.parentFile.mkdirs()
         hostLib.copyTo(hostDest, overwrite = true)
     }
