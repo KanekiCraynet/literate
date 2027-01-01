@@ -386,7 +386,7 @@ fun LiterateTopBar(
                 color = TextPrimary,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
+                fontSize = 19.sp,
                 letterSpacing = 0.2.sp
             )
             Text(
@@ -394,7 +394,7 @@ fun LiterateTopBar(
                 color = MintPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 8.sp,
-                letterSpacing = 2.2.sp
+                letterSpacing = 1.5.sp
             )
         }
 
@@ -455,7 +455,9 @@ fun LiterateTopBar(
                     text = "Sign in",
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -474,7 +476,12 @@ fun LiterateTopBar(
                     color = Color.Black,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .wrapContentHeight(Alignment.CenterVertically)
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
                 )
             }
         }
