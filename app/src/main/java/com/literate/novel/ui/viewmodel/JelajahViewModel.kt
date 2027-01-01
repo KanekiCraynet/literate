@@ -60,12 +60,13 @@ internal fun filterJelajahLocal(
                 novel.title.contains(q, ignoreCase = true) ||
                     novel.author.contains(q, ignoreCase = true)
             }
+        // Strict: unknown genre/status must not leak into a
+        // specific filter (user report 1 Jan 2027). Titles with
+        // no stated genre appear under "Semua" only.
         val matchesGenre = selectedGenre == "Semua" ||
-            novel.genres.any { it.equals(selectedGenre, ignoreCase = true) } ||
-            novel.genres.isEmpty() || novel.genres == listOf("Novel")
+            novel.genres.any { it.equals(selectedGenre, ignoreCase = true) }
         val matchesStatus = selectedStatus == "Semua" ||
-            novel.status.equals(selectedStatus, ignoreCase = true) ||
-            novel.status.equals("Unknown", ignoreCase = true)
+            novel.status.equals(selectedStatus, ignoreCase = true)
         matchesQuery && matchesGenre && matchesStatus
     }
 }

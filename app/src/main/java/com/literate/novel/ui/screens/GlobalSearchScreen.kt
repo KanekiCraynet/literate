@@ -27,7 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.literate.novel.ui.components.MidnightChip
+import com.literate.novel.ui.components.MidnightSearchField
 import com.literate.novel.ui.components.NetworkImage
+import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.GlobalSearchViewModel
 
@@ -77,39 +80,11 @@ fun GlobalSearchScreen(
                     tint = TextPrimary
                 )
             }
-            OutlinedTextField(
+            MidnightSearchField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = {
-                    Text(
-                        "Cari novel, manga, manhwa, webtoon...",
-                        color = TextMuted,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = MintPrimary, modifier = Modifier.size(20.dp))
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Hapus", tint = TextMuted, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = InputBg,
-                    unfocusedContainerColor = InputBg,
-                    focusedBorderColor = MintPrimary,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    cursorColor = MintPrimary
-                ),
+                placeholder = "Cari novel, manga, manhwa, webtoon...",
+                contentDescription = "Cari",
                 modifier = Modifier.weight(1f)
             )
         }
@@ -121,26 +96,12 @@ fun GlobalSearchScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             listOf("Semua", "Novel", "Komik").forEach { tab ->
-                val selected = scopeFilter == tab
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Tab
-                            this.selected = scopeFilter == tab
-                        }
-                        .clickable { onScopeFilterChange(tab) },
-                    color = if (selected) MintPrimary else CardDark,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = tab,
-                        color = if (selected) Color.Black else TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
-                }
+                MidnightChip(
+                    label = tab,
+                    selected = scopeFilter == tab,
+                    contentDescription = "Cakupan $tab",
+                    role = Role.Tab
+                ) { onScopeFilterChange(tab) }
             }
         }
 
@@ -202,11 +163,8 @@ fun GlobalSearchScreen(
                 ) {
                     if (comicResults.isNotEmpty()) {
                         item {
-                            Text(
-                                text = "Komik (${comicResults.size})",
-                                color = MintPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                            SectionHeader(
+                                title = "Komik (${comicResults.size})",
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                         }
@@ -222,11 +180,8 @@ fun GlobalSearchScreen(
                     }
                     if (novelResults.isNotEmpty()) {
                         item {
-                            Text(
-                                text = "Novel (${novelResults.size})",
-                                color = CyanAccent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                            SectionHeader(
+                                title = "Novel (${novelResults.size})",
                                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
                             )
                         }
@@ -262,7 +217,8 @@ private fun GlobalSearchCard(
             .semantics(mergeDescendants = true) { role = Role.Button }
             .clickable(onClick = onClick),
         color = CardDark,
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
     ) {
         Row(
             modifier = Modifier
@@ -274,7 +230,7 @@ private fun GlobalSearchCard(
                 modifier = Modifier
                     .width(52.dp)
                     .height(72.dp),
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = CardDarkSecondary
             ) {
                 NetworkImage(

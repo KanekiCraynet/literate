@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
@@ -725,4 +726,129 @@ fun RatingPill(
             fontWeight = FontWeight.SemiBold
         )
     }
+}
+
+/**
+ * Midnight Library chip: compact visual pill (~34dp) inside a
+ * 48dp touch target, same pattern as Beranda's genre row.
+ * Tall 48dp filled blocks dominated the tab screens; the pill
+ * keeps hierarchy while the wrapper keeps accessibility.
+ */
+@Composable
+fun MidnightChip(
+    label: String,
+    selected: Boolean,
+    contentDescription: String,
+    role: Role = Role.RadioButton,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                this.contentDescription = contentDescription
+                this.role = role
+                if (role == Role.RadioButton || role == Role.Tab) {
+                    this.selected = selected
+                }
+            }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = if (selected) MintPrimary else CardDark,
+            shape = RoundedCornerShape(10.dp),
+            border = if (selected) null else
+                androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = label,
+                color = if (selected) Color.Black else TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+/** Serif tab title + mint rule, matching Beranda's greeting hierarchy. */
+@Composable
+fun TabScreenTitle(title: String, subtitle: String? = null) {
+    Text(
+        text = title,
+        color = TextPrimary,
+        fontFamily = FontFamily.Serif,
+        fontSize = 26.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Box(
+        modifier = Modifier
+            .width(28.dp)
+            .height(3.dp)
+            .background(MintPrimary, RoundedCornerShape(2.dp))
+    )
+    if (subtitle != null) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(text = subtitle, color = TextSecondary, fontSize = 13.sp)
+    }
+}
+
+/** One search-field style for Novel/Komik/Global search. */
+@Composable
+fun MidnightSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = {
+            Text(
+                text = placeholder,
+                color = TextMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = contentDescription,
+                tint = MintPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Hapus pencarian",
+                        tint = TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        } else null,
+        modifier = modifier,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = InputBg,
+            unfocusedContainerColor = CardDark,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+            focusedBorderColor = MintPrimary,
+            unfocusedBorderColor = CardBorder,
+            cursorColor = MintPrimary
+        ),
+        shape = RoundedCornerShape(14.dp),
+        singleLine = true
+    )
 }

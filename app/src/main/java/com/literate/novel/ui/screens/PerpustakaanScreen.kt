@@ -42,7 +42,9 @@ import com.literate.novel.ui.components.ManageCollectionToolbar
 import com.literate.novel.ui.components.ManageableCollectionGrid
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.RatingPill
+import com.literate.novel.ui.components.MidnightChip
 import com.literate.novel.ui.components.SectionHeader
+import com.literate.novel.ui.components.TabScreenTitle
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.PerpustakaanViewModel
 
@@ -99,17 +101,9 @@ fun PerpustakaanScreen(
 
         item {
             Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Perpustakaan",
-                color = TextPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Semua ceritamu, tersimpan di satu tempat.",
-                color = TextSecondary,
-                fontSize = 13.sp
+            TabScreenTitle(
+                title = "Perpustakaan",
+                subtitle = "Semua ceritamu, tersimpan di satu tempat."
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -146,8 +140,8 @@ fun PerpustakaanScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = CardDark,
-                shape = RoundedCornerShape(14.dp),
-                border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -163,8 +157,9 @@ fun PerpustakaanScreen(
                     ) {
                         Text(
                             text = "$collectionCount",
-                            color = TextPrimary,
-                            fontSize = 18.sp,
+                            color = MintPrimary,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -188,8 +183,9 @@ fun PerpustakaanScreen(
                     ) {
                         Text(
                             text = "$savedCount",
-                            color = TextPrimary,
-                            fontSize = 18.sp,
+                            color = MintPrimary,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -210,23 +206,15 @@ fun PerpustakaanScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 filters.forEachIndexed { idx, filter ->
-                    val isSelected = selectedFilterIndex == idx
-                    Surface(
-                        modifier = Modifier.clickable { viewModel.onFilterSelected(idx) },
-                        color = if (isSelected) MintPrimary else ButtonDarkBg,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = filter,
-                            color = if (isSelected) Color.Black else Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
+                    MidnightChip(
+                        label = filter,
+                        selected = selectedFilterIndex == idx,
+                        contentDescription = "Filter $filter",
+                        role = androidx.compose.ui.semantics.Role.Tab
+                    ) { viewModel.onFilterSelected(idx) }
                 }
             }
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
         if (selectedFilterIndex == 0) {

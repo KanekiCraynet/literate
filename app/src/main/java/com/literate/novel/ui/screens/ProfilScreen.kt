@@ -62,6 +62,7 @@ import com.literate.novel.ui.components.ManageableCollectionGrid
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.ProfileMusicPickerSheet
 import com.literate.novel.ui.components.ProfileMusicTrimmerSheet
+import com.literate.novel.ui.components.MidnightChip
 import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.ProfilViewModel
@@ -236,7 +237,8 @@ fun ProfilScreen(
                             Text(
                                 text = profile.name,
                                 color = TextPrimary,
-                                fontSize = 17.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -693,25 +695,12 @@ fun ProfilScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         accurateGenres.forEach { genre ->
-                            Surface(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics(mergeDescendants = true) {
-                                        role = Role.Button
-                                    }
-                                    .clickable { onGenreClick(genre) },
-                                color = CardDark,
-                                shape = RoundedCornerShape(8.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                            ) {
-                                Text(
-                                    text = genre,
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
+                            MidnightChip(
+                                label = genre,
+                                selected = false,
+                                contentDescription = "Genre $genre",
+                                role = Role.Button
+                            ) { onGenreClick(genre) }
                         }
                     }
                 }
