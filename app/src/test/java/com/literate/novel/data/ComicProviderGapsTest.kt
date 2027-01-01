@@ -249,9 +249,7 @@ class ComicProviderGapsTest {
     @Test
     fun `wurmz and webtoons cards do not stamp fake status or type genre`() {
         val wurmz = WurmzApi.parseWurmzCards(
-            """{"className":"comic-card","href":"/detail/manhwa/spicy",
-               "src":"/covers/c.jpg","className":"comic-title",
-               "children":"Spicy"}""",
+            """{"className":"comic-card","href":"/detail/manhwa/spicy","src":"/covers/c.jpg","className":"comic-title","children":"Spicy"}""",
             null
         )
         assertEquals(1, wurmz.size)
