@@ -390,7 +390,7 @@ WorkManager sync, then navigation and OkHttp/Coil.
   in `AppOverlayContent`/`GlobalSearchOverlay`). Delegation keeps
   every existing call site, prefs key, JSON shape, work key,
   identical.
-- **Singleton budget.** 54 top-level `object` declarations
+- **Singleton budget.** 52 top-level `object` declarations
   remain: stateless
   provider APIs, the legacy
   repositories/storage ViewModels still reach through default

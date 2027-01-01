@@ -406,7 +406,6 @@ internal class ChapterLoader(
         autoTranslate: Boolean,
         onPartial: ((String) -> Unit)? = null
     ): LoadedChapter = withContext(Dispatchers.IO) {
-        if (gateBlocks(novelId)) return@withContext LoadedChapter(null)
         // Provider fetch + HTML parse + translation never run on
         // the caller's thread: ReaderViewModel calls from the
         // main thread, and parsing a large chapter page there
