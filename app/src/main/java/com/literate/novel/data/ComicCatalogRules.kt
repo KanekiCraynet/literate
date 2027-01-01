@@ -35,6 +35,20 @@ internal class ComicCatalogRules {
     }
 
     /**
+     * Pagination decision after a progressive publish: the
+     * onProgress merges already appended this page's rows, so
+     * the final merge sees only duplicates and its hasMore
+     * reads false, stranding every later page. More pages
+     * exist when the fetch brought anything the pre-fetch
+     * list did not already hold; a duplicate-only page (a
+     * source ignoring its page parameter) still stops.
+     */
+    internal fun hasMoreAfterProgressive(
+        preFetchIds: Set<String>,
+        fetched: List<ComicItem>
+    ): Boolean = fetched.any { it.id !in preFetchIds }
+
+    /**
      * Page for the single-page providers, derived from the
      * BacaKomik page counter (reset fetches 1..4, each append adds
      * 3): appends at currentPage 4/7/10 map to provider pages

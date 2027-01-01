@@ -228,7 +228,7 @@ class NovelProviderGapsTest {
           {"ncode":"N1","title":"Isekai","writer":"A","story":"s",
            "general_all_no":10,"end":1,"novel_type":1,"isstop":0,
            "genre":201,"keyword":"魔法","istensei":1,"istenni":0,
-           "all_point":450,"all_hyoka_cnt":100,
+           "all_point":900,"all_hyoka_cnt":100,
            "isr15":0,"iszankoku":0},
           {"ncode":"N2","title":"Essay","writer":"B","story":"s",
            "general_all_no":1,"end":0,"novel_type":2,"isstop":0,
@@ -249,7 +249,8 @@ class NovelProviderGapsTest {
         assertEquals(0.0, novels[1].rating, 0.001)
         assertEquals(0, novels[1].totalVotes)
         assertEquals(listOf("Isekai"), novels[2].genres)
-        // Average past the 5-point scale caps at 5.
+        // 9.99 points/evaluator is a 4.995-star average,
+        // rounded and capped at 5.
         assertEquals(5.0, novels[2].rating, 0.001)
     }
 }

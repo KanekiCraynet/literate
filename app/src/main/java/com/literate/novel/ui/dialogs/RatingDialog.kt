@@ -97,7 +97,7 @@ fun RatingDialog(
                                 Icon(
                                     imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
                                     contentDescription = "$i Bintang",
-                                    tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                                    tint = if (filled) GoldStar else TextMuted,
                                     modifier = Modifier.size(34.dp)
                                 )
                             }
@@ -225,7 +225,7 @@ fun RatingDialog(
                             .height(42.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
-                            contentColor = Color.Black,
+                            contentColor = OnMintPrimary,
                             disabledContainerColor = ButtonDarkBg,
                             disabledContentColor = TextMuted
                         ),
@@ -267,7 +267,7 @@ private fun AspectRatingRow(
                     Icon(
                         imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
                         contentDescription = "$step Bintang untuk $label",
-                        tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                        tint = if (filled) GoldStar else TextMuted,
                         modifier = Modifier.size(20.dp)
                     )
                 }

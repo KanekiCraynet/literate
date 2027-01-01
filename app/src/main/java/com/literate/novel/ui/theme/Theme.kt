@@ -9,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -29,17 +30,18 @@ import androidx.compose.ui.unit.sp
 internal fun literateColorScheme(themeName: String): ColorScheme =
     if (themeName.equals("LIGHT", ignoreCase = true)) {
         lightColorScheme(
-            // Dark on-colours: BgDark is near-white in LIGHT and
-            // MintPrimary teal on light grey is ~3:1, both below
-            // 4.5:1 for normal text on Material buttons.
+            // On-colours for the darkened LIGHT fills are white:
+            // TextPrimary (111827) on MintPrimary is 3.17:1 and
+            // BgDark is near-white; white is 5.59:1 on primary,
+            // 5.93:1 on secondary, 7.09:1 on tertiary.
             primary = MintPrimary,
-            onPrimary = TextPrimary,
+            onPrimary = OnMintPrimary,
             primaryContainer = MintDark,
             onPrimaryContainer = TextPrimary,
             secondary = MintSecondary,
-            onSecondary = TextPrimary,
+            onSecondary = OnMintSecondary,
             tertiary = GoldStar,
-            onTertiary = TextPrimary,
+            onTertiary = Color.White,
             background = BgDark,
             onBackground = TextPrimary,
             surface = SurfaceDark,
@@ -51,11 +53,11 @@ internal fun literateColorScheme(themeName: String): ColorScheme =
     } else {
         darkColorScheme(
             primary = MintPrimary,
-            onPrimary = BgDark,
+            onPrimary = OnMintPrimary,
             primaryContainer = MintDark,
             onPrimaryContainer = MintPrimary,
             secondary = MintSecondary,
-            onSecondary = BgDark,
+            onSecondary = OnMintSecondary,
             tertiary = GoldStar,
             onTertiary = BgDark,
             background = BgDark,

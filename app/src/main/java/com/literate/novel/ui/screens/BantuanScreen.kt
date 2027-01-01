@@ -272,7 +272,7 @@ fun BantuanScreen(
                             .height(48.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
-                            contentColor = Color.Black
+                            contentColor = OnMintPrimary
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {

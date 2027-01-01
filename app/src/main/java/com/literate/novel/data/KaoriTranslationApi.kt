@@ -108,11 +108,9 @@ internal object KaoriTranslationApi : NovelProvider {
         if (fetchedRaw < total) return null
         // Landing entry summary prints Genre/Author/Status/
         // Year; parse it before dropping it from chapters.
-        val meta = entries
-            .filter { isLandingEntry(it.title, slug) }
-            .map { parseLandingMeta(it.summary) }
-            .firstOrNull { it.genres.isNotEmpty() }
-            ?: LandingMeta()
+        val meta = landingMetaOf(
+            entries.filter { isLandingEntry(it.title, slug) }
+        )
         val ordered = entries.reversed()
             .filterNot { isLandingEntry(it.title, slug) }
         // Source (volume, chapter) numbers as progress keys:
@@ -253,14 +251,12 @@ internal object KaoriTranslationApi : NovelProvider {
         return byLabel.map { (label, entry) ->
             // A landing entry in the window carries the
             // series genre/author/status in its summary.
-            val meta = entries
-                .filter {
+            val meta = landingMetaOf(
+                entries.filter {
                     label in it.labels &&
                         isLandingEntry(it.title, label)
                 }
-                .map { parseLandingMeta(it.summary) }
-                .firstOrNull { it.genres.isNotEmpty() }
-                ?: LandingMeta()
+            )
             providerNovel(
                 this, label, label,
                 coverUrl = entry.thumbnail ?: "",
@@ -273,6 +269,29 @@ internal object KaoriTranslationApi : NovelProvider {
                 language = languageOf(label)
             )
         }
+    }
+
+    /**
+     * Merge landing-post metadata field by field. Selecting
+     * only a landing whose genre parsed discarded author,
+     * status, year, and synopsis from landings that state
+     * those but no genre (or whose genre line did not parse).
+     */
+    internal fun landingMetaOf(landing: List<FeedEntry>): LandingMeta {
+        val metas = landing.map { parseLandingMeta(it.summary) }
+        return LandingMeta(
+            author = metas.firstOrNull { it.author.isNotBlank() }
+                ?.author.orEmpty(),
+            genres = metas.firstOrNull { it.genres.isNotEmpty() }
+                ?.genres.orEmpty(),
+            status = metas.firstOrNull {
+                it.status != STATUS_UNKNOWN
+            }?.status ?: STATUS_UNKNOWN,
+            year = metas.firstOrNull { it.year != 0 }?.year ?: 0,
+            synopsis = metas.firstOrNull {
+                it.synopsis.isNotBlank()
+            }?.synopsis.orEmpty()
+        )
     }
 
     internal fun parseContent(html: String): String? {

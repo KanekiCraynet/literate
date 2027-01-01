@@ -25,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,6 +35,7 @@ import com.literate.novel.ui.theme.CardBorder
 import com.literate.novel.ui.theme.CardDark
 import com.literate.novel.ui.theme.MintPrimary
 import com.literate.novel.ui.theme.MintSecondary
+import com.literate.novel.ui.theme.OnMintPrimary
 import com.literate.novel.ui.theme.TextPrimary
 import com.literate.novel.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -163,7 +163,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
-                                contentColor = Color.Black
+                                contentColor = OnMintPrimary
                             )
                         ) { Text("Benchmark", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                         OutlinedButton(
@@ -183,7 +183,7 @@ fun VoxNexusModelCard(onShowMessage: (String) -> Unit = {}) {
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
-                                contentColor = Color.Black
+                                contentColor = OnMintPrimary
                             )
                         ) {
                             Text(

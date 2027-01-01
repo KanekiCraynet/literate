@@ -14,7 +14,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -124,7 +123,7 @@ fun PrivasiScreen(
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "•  Publik",
-                                    color = if (visibility == "Publik") Color.Black else Color.White,
+                                    color = if (visibility == "Publik") OnMintPrimary else TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -143,7 +142,7 @@ fun PrivasiScreen(
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "○  Privat",
-                                    color = if (visibility == "Privat") Color.Black else Color.White,
+                                    color = if (visibility == "Privat") OnMintPrimary else TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -215,7 +214,7 @@ fun PrivasiScreen(
                     .heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
-                    contentColor = Color.Black
+                    contentColor = OnMintPrimary
                 ),
                 shape = RoundedCornerShape(23.dp)
             ) {

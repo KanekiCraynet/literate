@@ -42,6 +42,9 @@ object ComicRepository {
     // caps load-more when a filter matches nothing (or only
     // gated adult titles) instead of paging forever.
     private var filterEmptyPages = 0
+
+    /** Filtered-catalog pages scanned per load call. */
+    private const val MAX_FILTER_SCAN_PAGES = 12
     private val detailLoadedAtMs = mutableMapOf<String, Long>()
 
     // Reset, pull-to-refresh, and load-more serialize here: without
@@ -250,6 +253,28 @@ object ComicRepository {
         for (c in normalized) comicLookup[c.id] = c
     }
 
+    /**
+     * Seed the lookup so a notification/deep-link target can
+     * open its detail screen even when no catalog page has
+     * loaded it this process: bookmarked meta first, then the
+     * progress entry. False when nothing local knows the id
+     * or the title is adult while the gate is locked.
+     */
+    fun seedComicForDetail(comicId: String): Boolean {
+        if (AgeGate.isAdultItem(comicId) && !AgeGate.isAdult()) {
+            return false
+        }
+        if (getComicById(comicId) != null) return true
+        GuestStorage.loadBookmarkedComicMetas()
+            .firstOrNull { it.id == comicId }
+            ?.let { registerComics(listOf(it)) }
+        if (getComicById(comicId) != null) return true
+        GuestStorage.loadAllComicProgress()
+            .firstOrNull { it.comicId == comicId }
+            ?.let { ensureComicRegistered(it) }
+        return getComicById(comicId) != null
+    }
+
     fun ensureComicRegistered(entry: GuestStorage.ComicProgressEntry) {
         if (getComicById(entry.comicId) == null && entry.path.isNotBlank()) {
             val type = when {
@@ -409,43 +434,61 @@ object ComicRepository {
                 // list rows state neither (they used to echo the
                 // requested filter onto every item), so the
                 // filter runs over Kiryuu + Shinigami rows.
-                val nextPage = if (reset) 1 else currentPage + 1
+                //
+                // Scan forward inside this call until a page
+                // adds a visible match: stopping after a few
+                // matchless pages (or on a duplicate-only match
+                // page) made every later matching page
+                // unreachable. The scan is bounded per call;
+                // exhausting it with raw rows still arriving
+                // keeps hasMore so load-more continues the scan
+                // instead of declaring the catalog over.
+                var nextPage = if (reset) 1 else currentPage + 1
                 if (reset) filterEmptyPages = 0
-                val raw = coroutineScope {
-                    val ky = async {
-                        withTimeoutOrNull(2500L) {
-                            KiryuuApi.fetchCatalog(typeFilter, page = nextPage)
-                        }.orEmpty()
+                var scanned = 0
+                while (true) {
+                    val raw = coroutineScope {
+                        val ky = async {
+                            withTimeoutOrNull(2500L) {
+                                KiryuuApi.fetchCatalog(typeFilter, page = nextPage)
+                            }.orEmpty()
+                        }
+                        val sg = async {
+                            withTimeoutOrNull(2200L) {
+                                ShinigamiApi.fetchCatalog(typeFilter, page = nextPage)
+                            }.orEmpty()
+                        }
+                        ky.await() + sg.await()
                     }
-                    val sg = async {
-                        withTimeoutOrNull(2200L) {
-                            ShinigamiApi.fetchCatalog(typeFilter, page = nextPage)
-                        }.orEmpty()
+                    if (myReq != activeReqId) return
+                    scanned++
+                    val fetched = gateAdultComics(raw, AgeGate.isAdult())
+                        .filter { matchesComicFilter(it, genre, status) }
+                    val merge = mergeCatalogPage(comics, fetched, reset)
+                    registerComics(merge.items)
+                    comics = merge.items
+                    currentPage = nextPage
+                    when {
+                        merge.hasMore -> {
+                            filterEmptyPages = 0
+                            hasMoreCatalog = true
+                            markCatalogSuccess()
+                            return
+                        }
+                        raw.isEmpty() -> {
+                            // Both sources dry: catalog over.
+                            hasMoreCatalog = false
+                            return
+                        }
+                        scanned >= MAX_FILTER_SCAN_PAGES -> {
+                            filterEmptyPages += scanned
+                            hasMoreCatalog = true
+                            markCatalogSuccess()
+                            return
+                        }
+                        else -> nextPage++
                     }
-                    ky.await() + sg.await()
                 }
-                if (myReq != activeReqId) return
-                val fetched = gateAdultComics(raw, AgeGate.isAdult())
-                    .filter { matchesComicFilter(it, genre, status) }
-                val merge = mergeCatalogPage(comics, fetched, reset)
-                registerComics(merge.items)
-                comics = merge.items
-                if (merge.hasMore) {
-                    filterEmptyPages = 0
-                    hasMoreCatalog = true
-                    currentPage = nextPage
-                    markCatalogSuccess()
-                } else if (raw.isNotEmpty() && filterEmptyPages < 3) {
-                    // Page had rows but none matched/were visible:
-                    // later pages may, up to a small cap.
-                    filterEmptyPages++
-                    hasMoreCatalog = true
-                    currentPage = nextPage
-                    markCatalogSuccess()
-                } else {
-                    hasMoreCatalog = false
-                }
-                return
             }
 
             val pagesToFetch = if (reset) {
@@ -455,6 +498,18 @@ object ComicRepository {
             }
 
 
+            // Rows held before this fetch: progressive
+            // publishes append the page as sources land, so
+            // the final merge alone cannot tell a fresh page
+            // from a duplicate-only one.
+            // Reset always advances past its fetched pages,
+            // even when they duplicate the cached rows shown
+            // meanwhile; only appends need the duplicate stop.
+            val preFetchIds = if (reset) {
+                emptySet()
+            } else {
+                comics.map { it.id }.toSet()
+            }
             val fetchResult = catalogFetcher.fetch(
                 typeFilter, reset, pagesToFetch, currentPage,
                 isCurrent = { myReq == activeReqId },
@@ -488,11 +543,14 @@ object ComicRepository {
                 val merge = mergeCatalogPage(comics, fetched, reset)
                 registerComics(merge.items)
                 comics = merge.items
-                if (merge.hasMore) currentPage = pagesToFetch.last()
+                val hasMore = catalogRules.hasMoreAfterProgressive(
+                    preFetchIds, fetched
+                )
+                if (hasMore) currentPage = pagesToFetch.last()
                 if (cacheable && reset) CatalogCache.store(key, merge.items)
                 // CatalogCache.store suspends: a superseded reset must not
                 // overwrite the active request's pagination decision.
-                if (myReq == activeReqId) hasMoreCatalog = merge.hasMore
+                if (myReq == activeReqId) hasMoreCatalog = hasMore
                 markCatalogSuccess()
             } else {
                 // Network empty: cached rows (if shown) stay as fallback,

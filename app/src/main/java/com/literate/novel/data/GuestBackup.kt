@@ -33,9 +33,12 @@ object GuestBackup {
     const val VERSION = 1
     const val MIME_TYPE = "application/json"
 
-    /** Import caps: a backup is a library, not an unbounded blob. */
+    /** Import caps: a backup is a library, not an unbounded blob.
+     * Over-limit input is rejected whole, never truncated into a
+     * partial restore that silently drops the tail of a library. */
     private const val MAX_ENTRIES = 5000
     private const val MAX_STRING = 2000
+    private const val MAX_RAW_CHARS = 16_000_000
 
     data class Summary(
         val novelShelves: Int,
@@ -150,6 +153,14 @@ object GuestBackup {
         GuestStorage.saveCollectionOrder(snapshot.collectionOrder)
         GuestStorage.saveProfileMusic(snapshot.profileMusic)
         GuestStorage.saveSavedMusicTracks(snapshot.savedMusicTracks)
+        // Restored adult titles keep their gate signal on this
+        // device even before any catalog row re-states it.
+        AgeGate.rememberAdultItems(
+            snapshot.comicMetas.filter { it.isAdult }.map { it.id } +
+                (snapshot.novelShelves.keys +
+                    snapshot.comicShelves.keys)
+                    .filter { AgeGate.isAdultItem(it) }
+        )
         // In-memory repositories read GuestStorage once at startup;
         // refresh them so the restore is visible without a restart.
         NovelRepository.reloadGuestData()
@@ -258,6 +269,7 @@ object GuestBackup {
     }
 
     internal fun decode(raw: String): Snapshot {
+        if (raw.length > MAX_RAW_CHARS) malformed()
         val root = try {
             JSONObject(raw)
         } catch (_: Exception) {
@@ -265,18 +277,23 @@ object GuestBackup {
                 "File bukan backup Literate yang valid."
             )
         }
-        if (root.optString("format") != FORMAT) {
+        if (root.opt("format") != FORMAT) {
             throw IllegalArgumentException(
                 "File bukan backup Literate yang valid."
             )
         }
-        val version = root.optInt("version", -1)
+        val version = (root.opt("version") as? Number)?.toInt()
+            ?: malformed()
         if (version !in 1..VERSION) {
             throw IllegalArgumentException(
                 "Versi backup ($version) belum didukung aplikasi ini."
             )
         }
-        val profileObj = root.optJSONObject("profile") ?: JSONObject()
+        // Every section encode() writes must be present with
+        // the right shape. Defaulting a missing/wrong-typed
+        // section to empty turned a malformed file into a
+        // restore that wiped that part of the library.
+        val profileObj = root.reqObj("profile")
         val profile = UserProfile(
             name = profileObj.str("name").ifBlank { "Tamu (Guest)" },
             username = profileObj.str("username").ifBlank { "@guest" },
@@ -285,59 +302,59 @@ object GuestBackup {
             totalCollections = 0,
             totalReading = 0,
             totalFinished = 0,
-            favoriteGenres = profileObj.optJSONArray("favoriteGenres")
+            favoriteGenres = profileObj.reqArr("favoriteGenres")
                 .stringList()
         )
-        val readerObj = root.optJSONObject("readerPrefs") ?: JSONObject()
-        val appObj = root.optJSONObject("appSettings") ?: JSONObject()
-        val notifObj = root.optJSONObject("notificationSettings") ?: JSONObject()
-        val privacyObj = root.optJSONObject("privacySettings") ?: JSONObject()
+        val readerObj = root.reqObj("readerPrefs")
+        val appObj = root.reqObj("appSettings")
+        val notifObj = root.reqObj("notificationSettings")
+        val privacyObj = root.reqObj("privacySettings")
         val defaultNotif = NotificationSettings()
         val defaultPrivacy = PrivacySettings()
         return Snapshot(
             profile = profile,
             avatarText = profileObj.str("avatarText").ifBlank { "G" },
-            avatarColor = profileObj.optLong("avatarColor", 0xFF1F1E2E),
-            bannerColor = profileObj.optLong("bannerColor", 0xFF2B2D31L),
-            novelShelves = shelfMap(root.optJSONObject("novelShelves")),
-            comicShelves = shelfMap(root.optJSONObject("comicShelves")),
-            novelProgress = progressMap(root.optJSONObject("novelProgress")),
-            comicProgress = comicProgressList(root.optJSONArray("comicProgress")),
-            comicMetas = comicMetaList(root.optJSONArray("comicMetas")),
+            avatarColor = profileObj.reqLong("avatarColor", 0xFF1F1E2E),
+            bannerColor = profileObj.reqLong("bannerColor", 0xFF2B2D31L),
+            novelShelves = shelfMap(root.reqObj("novelShelves")),
+            comicShelves = shelfMap(root.reqObj("comicShelves")),
+            novelProgress = progressMap(root.reqObj("novelProgress")),
+            comicProgress = comicProgressList(root.reqArr("comicProgress")),
+            comicMetas = comicMetaList(root.reqArr("comicMetas")),
             readerPrefs = ReaderPrefs(
                 themeName = readerObj.str("themeName").ifBlank { "DARK" },
-                fontSizeSp = readerObj.optInt("fontSizeSp", 16).coerceIn(10, 32),
+                fontSizeSp = readerObj.reqInt("fontSizeSp", 16).coerceIn(10, 32),
                 lineHeightMultiplier = readerObj
-                    .optDouble("lineHeightMultiplier", 1.7).toFloat()
+                    .reqDouble("lineHeightMultiplier", 1.7).toFloat()
                     .coerceIn(1.0f, 2.5f),
-                useSerifFont = readerObj.optBoolean("useSerifFont", true)
+                useSerifFont = readerObj.reqBool("useSerifFont", true)
             ),
             appSettings = AppSettings(
                 appTheme = appObj.str("appTheme").ifBlank { "AMOLED" },
                 readerFontStyle = appObj.str("readerFontStyle").ifBlank { "SANS" },
-                autoNextChapterScroll = appObj.optBoolean("autoNextChapterScroll", true),
-                fullscreenReader = appObj.optBoolean("fullscreenReader", true),
-                keepScreenOn = appObj.optBoolean("keepScreenOn", true),
-                autoTranslateId = appObj.optBoolean("autoTranslateId", true),
-                autoPreloadNext = appObj.optBoolean("autoPreloadNext", true)
+                autoNextChapterScroll = appObj.reqBool("autoNextChapterScroll", true),
+                fullscreenReader = appObj.reqBool("fullscreenReader", true),
+                keepScreenOn = appObj.reqBool("keepScreenOn", true),
+                autoTranslateId = appObj.reqBool("autoTranslateId", true),
+                autoPreloadNext = appObj.reqBool("autoPreloadNext", true)
             ),
             notificationSettings = NotificationSettings(
-                appNotification = notifObj.optBoolean(
+                appNotification = notifObj.reqBool(
                     "appNotification", defaultNotif.appNotification
                 ),
-                emailNotification = notifObj.optBoolean(
+                emailNotification = notifObj.reqBool(
                     "emailNotification", defaultNotif.emailNotification
                 ),
-                newChapter = notifObj.optBoolean("newChapter", defaultNotif.newChapter),
-                reviewReply = notifObj.optBoolean("reviewReply", defaultNotif.reviewReply),
-                novelRecommendation = notifObj.optBoolean(
+                newChapter = notifObj.reqBool("newChapter", defaultNotif.newChapter),
+                reviewReply = notifObj.reqBool("reviewReply", defaultNotif.reviewReply),
+                novelRecommendation = notifObj.reqBool(
                     "novelRecommendation", defaultNotif.novelRecommendation
                 ),
-                readingReminder = notifObj.optBoolean(
+                readingReminder = notifObj.reqBool(
                     "readingReminder", defaultNotif.readingReminder
                 ),
-                appUpdate = notifObj.optBoolean("appUpdate", defaultNotif.appUpdate),
-                quietTimeEnabled = notifObj.optBoolean(
+                appUpdate = notifObj.reqBool("appUpdate", defaultNotif.appUpdate),
+                quietTimeEnabled = notifObj.reqBool(
                     "quietTimeEnabled", defaultNotif.quietTimeEnabled
                 ),
                 quietTimeRange = notifObj.str("quietTimeRange")
@@ -346,103 +363,122 @@ object GuestBackup {
             privacySettings = PrivacySettings(
                 profileVisibility = privacyObj.str("profileVisibility")
                     .ifBlank { defaultPrivacy.profileVisibility },
-                showLibrary = privacyObj.optBoolean(
+                showLibrary = privacyObj.reqBool(
                     "showLibrary", defaultPrivacy.showLibrary
                 ),
-                showReadingProgress = privacyObj.optBoolean(
+                showReadingProgress = privacyObj.reqBool(
                     "showReadingProgress", defaultPrivacy.showReadingProgress
                 ),
-                showRatingAndReview = privacyObj.optBoolean(
+                showRatingAndReview = privacyObj.reqBool(
                     "showRatingAndReview", defaultPrivacy.showRatingAndReview
                 )
             ),
-            savedOrder = root.optJSONArray("savedOrder").stringList(),
-            collectionOrder = root.optJSONArray("collectionOrder").stringList(),
-            profileMusic = root.optJSONObject("profileMusic")?.let { trackOf(it) },
-            savedMusicTracks = root.optJSONArray("savedMusicTracks")
-                ?.let { arr ->
-                    (0 until minOf(arr.length(), MAX_ENTRIES)).mapNotNull { i ->
-                        arr.optJSONObject(i)?.let { trackOf(it) }
+            savedOrder = root.reqArr("savedOrder").stringList(),
+            collectionOrder = root.reqArr("collectionOrder").stringList(),
+            profileMusic = if (root.has("profileMusic") &&
+                !root.isNull("profileMusic")
+            ) {
+                trackOf(root.reqObj("profileMusic"))
+            } else null,
+            savedMusicTracks = root.reqArr("savedMusicTracks")
+                .also { if (it.length() > MAX_ENTRIES) malformed() }
+                .let { arr ->
+                    (0 until arr.length()).map { i ->
+                        trackOf(arr.optJSONObject(i) ?: malformed())
                     }
-                }.orEmpty()
+                }
         )
     }
 
     private fun shelfJson(map: Map<String, BookshelfType>): JSONObject =
         JSONObject().apply { map.forEach { (id, shelf) -> put(id, shelf.name) } }
 
-    private fun shelfMap(obj: JSONObject?): Map<String, BookshelfType> {
-        if (obj == null) return emptyMap()
+    private fun shelfMap(obj: JSONObject): Map<String, BookshelfType> {
+        if (obj.length() > MAX_ENTRIES) malformed()
         val out = mutableMapOf<String, BookshelfType>()
         val keys = obj.keys()
-        while (keys.hasNext() && out.size < MAX_ENTRIES) {
+        while (keys.hasNext()) {
             val id = keys.next()
+            if (id.isBlank() || id.length > MAX_STRING) malformed()
             val shelf = BookshelfType.entries
-                .firstOrNull { it.name == obj.optString(id) } ?: continue
-            if (id.isNotBlank() && id.length <= MAX_STRING) out[id] = shelf
+                .firstOrNull { it.name == obj.opt(id) }
+                ?: malformed()
+            out[id] = shelf
         }
         return out
     }
 
-    private fun progressMap(obj: JSONObject?): Map<String, ReadingProgress> {
-        if (obj == null) return emptyMap()
+    private fun progressMap(obj: JSONObject): Map<String, ReadingProgress> {
+        if (obj.length() > MAX_ENTRIES) malformed()
         val out = mutableMapOf<String, ReadingProgress>()
         val keys = obj.keys()
-        while (keys.hasNext() && out.size < MAX_ENTRIES) {
+        while (keys.hasNext()) {
             val id = keys.next()
-            val p = obj.optJSONObject(id) ?: continue
-            if (id.isBlank() || id.length > MAX_STRING) continue
+            if (id.isBlank() || id.length > MAX_STRING) malformed()
+            val p = obj.optJSONObject(id) ?: malformed()
             out[id] = ReadingProgress(
-                currentChapter = p.optInt("currentChapter", 0).coerceAtLeast(0),
-                totalChapters = p.optInt("totalChapters", 0).coerceAtLeast(0),
+                currentChapter = p.reqInt("currentChapter", 0)
+                    .coerceAtLeast(0),
+                totalChapters = p.reqInt("totalChapters", 0)
+                    .coerceAtLeast(0),
                 lastReadText = p.str("lastReadText"),
-                updatedAtMs = p.optLong("updatedAtMs", 0L).coerceAtLeast(0L)
+                updatedAtMs = p.reqLong("updatedAtMs", 0L)
+                    .coerceAtLeast(0L)
             )
         }
         return out
     }
 
     private fun comicProgressList(
-        arr: JSONArray?
+        arr: JSONArray
     ): List<GuestStorage.ComicProgressEntry> {
-        if (arr == null) return emptyList()
-        return (0 until minOf(arr.length(), MAX_ENTRIES)).mapNotNull { i ->
-            val e = arr.optJSONObject(i) ?: return@mapNotNull null
+        if (arr.length() > MAX_ENTRIES) malformed()
+        return (0 until arr.length()).map { i ->
+            val e = arr.optJSONObject(i) ?: malformed()
             val comicId = e.str("comicId")
-            if (comicId.isBlank()) return@mapNotNull null
+            if (comicId.isBlank()) malformed()
             GuestStorage.ComicProgressEntry(
                 comicId = comicId,
                 title = e.str("title"),
                 coverUrl = e.str("coverUrl"),
-                currentChapter = e.optInt("currentChapter", 0).coerceAtLeast(0),
-                totalChapters = e.optInt("totalChapters", 0).coerceAtLeast(0),
+                currentChapter = e.reqInt("currentChapter", 0)
+                    .coerceAtLeast(0),
+                totalChapters = e.reqInt("totalChapters", 0)
+                    .coerceAtLeast(0),
                 path = e.str("path"),
-                updatedAt = e.optLong("updatedAt", 0L).coerceAtLeast(0L),
-                currentPosition = e.optInt("currentPosition", 0).coerceAtLeast(0),
-                identityResolved = e.optBoolean("identityResolved", true)
+                updatedAt = e.reqLong("updatedAt", 0L)
+                    .coerceAtLeast(0L),
+                currentPosition = e.reqInt("currentPosition", 0)
+                    .coerceAtLeast(0),
+                identityResolved = e.reqBool("identityResolved", true)
             )
         }
     }
 
-    private fun comicMetaList(arr: JSONArray?): List<ComicItem> {
-        if (arr == null) return emptyList()
-        return (0 until minOf(arr.length(), MAX_ENTRIES)).mapNotNull { i ->
-            val c = arr.optJSONObject(i) ?: return@mapNotNull null
+    private fun comicMetaList(arr: JSONArray): List<ComicItem> {
+        if (arr.length() > MAX_ENTRIES) malformed()
+        return (0 until arr.length()).map { i ->
+            val c = arr.optJSONObject(i) ?: malformed()
             val id = c.str("id")
-            if (id.isBlank()) return@mapNotNull null
+            if (id.isBlank()) malformed()
+            val genres = c.reqArr("genres").stringList()
             ComicItem(
                 id = id,
                 title = c.str("title"),
                 type = ComicType.entries
-                    .firstOrNull { it.name == c.optString("type") }
-                    ?: ComicType.MANGA,
+                    .firstOrNull { it.name == c.opt("type") }
+                    ?: malformed(),
                 path = c.str("path"),
                 coverUrl = c.str("coverUrl"),
                 status = c.str("status").ifBlank { "Unknown" },
-                genres = c.optJSONArray("genres").stringList(),
-                estimatedChapters = c.optInt("estimatedChapters", 0)
+                genres = genres,
+                estimatedChapters = c.reqInt("estimatedChapters", 0)
                     .coerceAtLeast(0),
-                isAdult = c.optBoolean("isAdult", false),
+                // A file that omits or clears the flag must not
+                // ungate an adult source/genre on restore.
+                isAdult = c.reqBool("isAdult", false) ||
+                    AgeGate.isAdultItem(id) ||
+                    hasAdultGenre(genres),
                 author = c.str("author")
             )
         }
@@ -462,31 +498,76 @@ object GuestBackup {
         put("lyricOffsetMs", t.lyricOffsetMs)
     }
 
-    private fun trackOf(obj: JSONObject): ProfileMusicTrack? {
+    private fun trackOf(obj: JSONObject): ProfileMusicTrack {
         val videoId = obj.str("videoId")
-        if (videoId.isBlank()) return null
+        if (videoId.isBlank()) malformed()
         return ProfileMusicTrack(
             videoId = videoId,
             title = obj.str("title"),
             artist = obj.str("artist"),
             thumbnailUrl = obj.str("thumbnailUrl"),
             durationText = obj.str("durationText").ifBlank { "3:00" },
-            durationSeconds = obj.optInt("durationSeconds", 180).coerceAtLeast(0),
-            startSeconds = obj.optInt("startSeconds", 0).coerceAtLeast(0),
+            durationSeconds = obj.reqInt("durationSeconds", 180)
+                .coerceAtLeast(0),
+            startSeconds = obj.reqInt("startSeconds", 0)
+                .coerceAtLeast(0),
             provider = obj.str("provider"),
             trackId = obj.str("trackId"),
             previewUrl = obj.str("previewUrl"),
-            lyricOffsetMs = obj.optLong("lyricOffsetMs", 0L).coerceAtLeast(0L)
+            lyricOffsetMs = obj.reqLong("lyricOffsetMs", 0L)
+                .coerceAtLeast(0L)
         )
     }
 
-    private fun JSONObject.str(key: String): String =
-        optString(key, "").take(MAX_STRING)
+    private fun malformed(): Nothing =
+        throw IllegalArgumentException(
+            "File bukan backup Literate yang valid."
+        )
 
-    private fun JSONArray?.stringList(): List<String> {
-        if (this == null) return emptyList()
-        return (0 until minOf(length(), MAX_ENTRIES))
-            .map { optString(it, "").take(MAX_STRING) }
-            .filter { it.isNotBlank() }
+    private fun JSONObject.reqObj(key: String): JSONObject =
+        optJSONObject(key) ?: malformed()
+
+    private fun JSONObject.reqArr(key: String): JSONArray =
+        optJSONArray(key) ?: malformed()
+
+    /** Absent reads as blank; present-but-wrong-typed or
+     * over-limit rejects the whole file instead of truncating. */
+    private fun JSONObject.str(key: String): String {
+        if (!has(key) || isNull(key)) return ""
+        val value = opt(key) as? String ?: malformed()
+        if (value.length > MAX_STRING) malformed()
+        return value
+    }
+
+    private fun JSONObject.reqBool(key: String, default: Boolean): Boolean {
+        if (!has(key) || isNull(key)) return default
+        return opt(key) as? Boolean ?: malformed()
+    }
+
+    private fun JSONObject.reqInt(key: String, default: Int): Int {
+        if (!has(key) || isNull(key)) return default
+        return (opt(key) as? Number)?.toInt() ?: malformed()
+    }
+
+    private fun JSONObject.reqLong(key: String, default: Long): Long {
+        if (!has(key) || isNull(key)) return default
+        return (opt(key) as? Number)?.toLong() ?: malformed()
+    }
+
+    private fun JSONObject.reqDouble(
+        key: String,
+        default: Double
+    ): Double {
+        if (!has(key) || isNull(key)) return default
+        return (opt(key) as? Number)?.toDouble() ?: malformed()
+    }
+
+    private fun JSONArray.stringList(): List<String> {
+        if (length() > MAX_ENTRIES) malformed()
+        return (0 until length()).map { i ->
+            val value = opt(i) as? String ?: malformed()
+            if (value.length > MAX_STRING) malformed()
+            value
+        }.filter { it.isNotBlank() }
     }
 }

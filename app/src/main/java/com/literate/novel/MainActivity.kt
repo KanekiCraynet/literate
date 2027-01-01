@@ -264,6 +264,20 @@ fun LiterateApp(
     LaunchedEffect(pendingDeepLink) {
         val (type, id) = pendingDeepLink ?: return@LaunchedEffect
         onConsumeDeepLink()
+        // Resolve the target before opening: an id in no loaded
+        // list used to open a detail screen with nothing to
+        // render, an unknown type fell through to the novel
+        // screen, and an adult target opened while the gate
+        // was locked. Unresolvable targets stay on the
+        // current screen.
+        val resolved = when (type) {
+            com.literate.novel.notifications.LiterateNotificationManager.TARGET_COMIC ->
+                ComicRepository.seedComicForDetail(id)
+            com.literate.novel.notifications.LiterateNotificationManager.TARGET_NOVEL ->
+                NovelRepository.ensureNovelRow(id)
+            else -> false
+        }
+        if (!resolved) return@LaunchedEffect
         currentSubScreen = AppSubScreen.NONE
         when (type) {
             com.literate.novel.notifications.LiterateNotificationManager.TARGET_COMIC -> {

@@ -70,7 +70,7 @@ internal fun AppDrawerContent(
                 ) {
                     Text(
                         text = "LITERATE",
-                        color = Color.Black,
+                        color = OnMintPrimary,
                         fontWeight = FontWeight.Black,
                         fontSize = 15.sp,
                         letterSpacing = 1.sp,

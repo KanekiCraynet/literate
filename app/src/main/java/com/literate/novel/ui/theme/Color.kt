@@ -20,8 +20,19 @@ var MintSecondary by mutableStateOf(Color(0xFFE8B34B))
 var MintAccent by mutableStateOf(Color(0xFF63E6BE))
 var MintDark by mutableStateOf(Color(0xFF12332A))
 
+// Foreground for text/icons on a MintPrimary/MintSecondary fill.
+// Dark themes use bright fills (black is >10:1); LIGHT darkens
+// the fills so mint text passes on light surfaces, which drops
+// black-on-mint to 3.76:1, so LIGHT flips these to white
+// (5.59:1 on MintPrimary, 5.93:1 on MintSecondary). Hardcoded
+// Color.Black/BgDark on a mint fill is a LIGHT contrast bug.
+var OnMintPrimary by mutableStateOf(Color.Black)
+var OnMintSecondary by mutableStateOf(Color.Black)
+
 var CyanAccent by mutableStateOf(Color(0xFF63E6BE))
-val GoldStar = Color(0xFFE8B34B)
+// Theme-aware: the bright amber is 1.91:1 on LIGHT white
+// (filled stars and rating text); LIGHT uses a dark amber.
+var GoldStar by mutableStateOf(Color(0xFFE8B34B))
 
 var TextPrimary by mutableStateOf(Color(0xFFF2F5F3))
 var TextSecondary by mutableStateOf(Color(0xFFA8B5B0))
@@ -43,6 +54,9 @@ fun applyAppTheme(themeName: String) {
             InputBg = Color(0xFF1A2540)
             MintPrimary = Color(0xFF7DD3FC)
             MintSecondary = Color(0xFF93C5FD)
+            OnMintPrimary = Color.Black
+            OnMintSecondary = Color.Black
+            GoldStar = Color(0xFFE8B34B)
             MintAccent = Color(0xFF7DD3FC)
             MintDark = Color(0xFF1A2540)
             CyanAccent = Color(0xFF60A5FA)
@@ -64,6 +78,9 @@ fun applyAppTheme(themeName: String) {
             InputBg = Color(0xFF142D26)
             MintPrimary = Color(0xFF6EE7B7)
             MintSecondary = Color(0xFF5EEAD4)
+            OnMintPrimary = Color.Black
+            OnMintSecondary = Color.Black
+            GoldStar = Color(0xFFE8B34B)
             MintAccent = Color(0xFF6EE7B7)
             MintDark = Color(0xFF142D26)
             CyanAccent = Color(0xFF34D399)
@@ -78,10 +95,10 @@ fun applyAppTheme(themeName: String) {
         "LIGHT" -> {
             // Mint/muted darkened for >=4.5:1 text contrast on
             // every LIGHT surface incl. CardDarkSecondary/InputBg
-            // (mint 0A7568: 4.51-5.59, muted 596273: 4.96-6.14).
-            // Trade-off: black text on a mint fill drops to
-            // 3.76:1 in LIGHT; on-mint labels need a theme-aware
-            // on-accent (white = 5.59:1) instead of hardcoded black.
+            // (mint 0A7568: 4.51-5.59, muted 596273: 4.96-6.14),
+            // so MintPrimary text itself passes in LIGHT. Labels
+            // ON a mint fill use OnMintPrimary (white, 5.59:1);
+            // black on that fill would be 3.76:1.
             BgDark = Color(0xFFF3F4F6)
             SurfaceDark = Color(0xFFFFFFFF)
             CardDark = Color(0xFFFFFFFF)
@@ -90,6 +107,10 @@ fun applyAppTheme(themeName: String) {
             InputBg = Color(0xFFE5E7EB)
             MintPrimary = Color(0xFF0A7568)
             MintSecondary = Color(0xFF0369A1)
+            OnMintPrimary = Color.White
+            OnMintSecondary = Color.White
+            // 7.09:1 on white, 5.73:1 on InputBg grey.
+            GoldStar = Color(0xFF92400E)
             MintAccent = Color(0xFF0A7568)
             MintDark = Color(0xFFE5E7EB)
             CyanAccent = Color(0xFF0369A1)
@@ -111,6 +132,9 @@ fun applyAppTheme(themeName: String) {
             InputBg = Color(0xFF182228)
             MintPrimary = Color(0xFF63E6BE)
             MintSecondary = Color(0xFFE8B34B)
+            OnMintPrimary = Color.Black
+            OnMintSecondary = Color.Black
+            GoldStar = Color(0xFFE8B34B)
             MintAccent = Color(0xFF63E6BE)
             MintDark = Color(0xFF12332A)
             CyanAccent = Color(0xFF63E6BE)

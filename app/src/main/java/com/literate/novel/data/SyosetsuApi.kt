@@ -106,12 +106,15 @@ object SyosetsuApi {
                 val releaseYear = obj.optString("general_firstup", "")
                     .take(4).toIntOrNull() ?: 0
                 // all_point is the summed evaluation points,
-                // all_hyoka_cnt the evaluator count: their
-                // ratio is the 1-5 average (capped defensively).
+                // all_hyoka_cnt the evaluator count. Each
+                // evaluator awards 2-10 points (1-5 stars x2),
+                // so the ratio is a 2-10 average and the
+                // 5-star rating is half of it; using the raw
+                // ratio clamped nearly every title to 5.0.
                 val votes = obj.optInt("all_hyoka_cnt", 0)
                 val rating = if (votes > 0) {
                     val avg = obj.optInt("all_point", 0)
-                        .toDouble() / votes
+                        .toDouble() / votes / 2.0
                     (kotlin.math.round(avg * 10.0) / 10.0)
                         .coerceIn(0.0, 5.0)
                 } else 0.0

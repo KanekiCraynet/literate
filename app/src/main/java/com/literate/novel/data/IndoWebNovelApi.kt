@@ -306,11 +306,13 @@ internal object IndoWebNovelApi : NovelProvider {
                 else -> STATUS_UNKNOWN
             },
             chapters = chapters.size,
-            // Filter-vocabulary tags first: source tag order
-            // would push System/Reincarnation past the
-            // 6-genre cap behind Acting/Magic/etc.
+            // Filter-vocabulary tags first across genres AND
+            // tags: sorting only the tags left six stated
+            // genres filling the 6-genre cap, so a priority
+            // tag (System/Reincarnation/Mature/...) still
+            // fell off the end.
             genres = normalizeGenres(
-                genres + tags.sortedByDescending {
+                (genres + tags).sortedByDescending {
                     normalizeGenre(it) in setOf(
                         "System", "Reincarnation", "Isekai",
                         "Harem", "Mature", "Smut", "Ecchi",

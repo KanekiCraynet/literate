@@ -571,7 +571,7 @@ fun ComicDetailScreen(
                         .height(44.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
-                        contentColor = Color.Black,
+                        contentColor = OnMintPrimary,
                         disabledContainerColor = ButtonDarkBg,
                         disabledContentColor = TextMuted
                     ),

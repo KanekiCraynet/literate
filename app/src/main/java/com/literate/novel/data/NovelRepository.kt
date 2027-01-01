@@ -133,6 +133,84 @@ object NovelRepository {
         }
 
         novels = novels.map { applySavedState(it) }
+        // Restored/shelved ids that no catalog list carries
+        // still need a row, or the library (which renders
+        // rows, not shelf keys) never shows the restore until
+        // a remote page happens to contain the title.
+        createMissingShelfRows()
+    }
+
+    /**
+     * Materialize placeholder rows for shelf/progress ids
+     * missing from both lists. Detail loading fills real
+     * metadata on open; the placeholder keeps the adult
+     * signal and honest Unknown status meanwhile.
+     */
+    private fun createMissingShelfRows() {
+        val known = novels.map { it.id }.toSet()
+        val missing = (savedBookshelves.keys + savedProgress.keys)
+            .filter {
+                it !in known &&
+                    !it.startsWith("legacy_offline__") &&
+                    NovelProviders.isKnownNovelId(it)
+            }
+        if (missing.isEmpty()) return
+        val rows = missing.map { id ->
+            val remote = remoteNovels.find { it.id == id }
+            val base = remote ?: placeholderNovel(id)
+            applySavedState(
+                base.copy(
+                    bookshelf = savedBookshelves[id],
+                    readingProgress = savedProgress[id]
+                )
+            )
+        }
+        novels = novels + rows
+    }
+
+    private fun placeholderNovel(id: String): Novel {
+        val cleanTitle = id.substringAfter('_', id)
+            .replace('-', ' ').replace('_', ' ').trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { w ->
+                w.replaceFirstChar { c -> c.uppercase() }
+            }
+            .ifBlank { id }
+        return Novel(
+            id = id,
+            title = cleanTitle,
+            coverUrl = "",
+            rating = 0.0,
+            totalVotes = 0,
+            status = STATUS_UNKNOWN,
+            chapters = savedProgress[id]?.totalChapters ?: 0,
+            genres = emptyList(),
+            author = "",
+            originalLanguage = "",
+            releaseYear = 0,
+            synopsis = "",
+            bookshelf = savedBookshelves[id],
+            readingProgress = savedProgress[id],
+            isAdult = AgeGate.isAdultItem(id)
+        )
+    }
+
+    /**
+     * Resolve a notification/deep-link target to a row the
+     * detail screen can open, creating the placeholder when
+     * the title is in no loaded list. False for unknown ids
+     * and for adult titles while the gate is locked.
+     */
+    fun ensureNovelRow(id: String): Boolean {
+        if (!NovelProviders.isKnownNovelId(id)) return false
+        val existing = getNovelById(id)
+        val adult = existing?.isAdult == true ||
+            AgeGate.isAdultItem(id)
+        if (adult && !AgeGate.isAdult()) return false
+        if (existing != null) return true
+        novels = novels + applySavedState(placeholderNovel(id))
+        return true
     }
 
     private fun applySavedState(novel: Novel): Novel {

@@ -43,6 +43,24 @@ class ThemeTest {
     }
 
     @Test
+    fun `light theme on-mint foregrounds are white`() {
+        applyAppTheme("LIGHT")
+        val light = literateColorScheme("LIGHT")
+        // Black/TextPrimary on the darkened LIGHT mint fill is
+        // 3.76:1 / 3.17:1; white is 5.59:1.
+        assertEquals(Color.White, OnMintPrimary)
+        assertEquals(Color.White, light.onPrimary)
+        assertEquals(Color.White, light.onSecondary)
+        assertEquals(Color.White, light.onTertiary)
+        assertEquals(Color(0xFF92400E), GoldStar)
+
+        applyAppTheme("DEFAULT")
+        assertEquals(Color.Black, OnMintPrimary)
+        assertEquals(Color(0xFFE8B34B), GoldStar)
+        assertEquals(Color.Black, literateColorScheme("DEFAULT").onPrimary)
+    }
+
+    @Test
     fun `midnight library type scale and radius family`() {
         assertEquals(19.sp, literateTypography.titleLarge.fontSize)
         assertEquals(14.sp, literateTypography.bodyMedium.fontSize)

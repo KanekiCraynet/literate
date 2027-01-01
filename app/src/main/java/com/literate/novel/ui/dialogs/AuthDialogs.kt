@@ -439,7 +439,7 @@ fun AuthDialog(
                                 Icon(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Terpilih",
-                                    tint = Color.Black,
+                                    tint = OnMintPrimary,
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
@@ -644,9 +644,9 @@ fun AuthDialog(
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
-                        contentColor = BgDark,
+                        contentColor = OnMintPrimary,
                         disabledContainerColor = MintPrimary.copy(alpha = 0.35f),
-                        disabledContentColor = BgDark.copy(alpha = 0.6f)
+                        disabledContentColor = OnMintPrimary.copy(alpha = 0.6f)
                     )
                 ) {
                     Text(
@@ -929,9 +929,9 @@ fun PostLoginUsernameDialog(
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
-                    contentColor = BgDark,
+                    contentColor = OnMintPrimary,
                     disabledContainerColor = MintPrimary.copy(alpha = 0.35f),
-                    disabledContentColor = BgDark.copy(alpha = 0.6f)
+                    disabledContentColor = OnMintPrimary.copy(alpha = 0.6f)
                 )
             ) {
                 Text(if (isSubmitting) "Menyimpan..." else "Simpan Username", fontWeight = FontWeight.Bold)

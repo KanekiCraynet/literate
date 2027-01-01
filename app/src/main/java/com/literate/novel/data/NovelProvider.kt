@@ -342,12 +342,19 @@ internal fun parseLandingMeta(rawText: String): LandingMeta {
         // "Penulis: X, genre: A, B, kategori: Light Novel,
         // status: Ongoing, tahun: 2019, Synopsis..." so a
         // value ends at the next known key, not only newline.
-        val stop = "(?=,\\s*(?:penulis|author|artist|genre|genres|" +
-            "kategori|category|type|status|tahun|year|synopsis)" +
+        // Some landings drop the separators entirely once the
+        // summary HTML collapses to text ("Author: X Genre:
+        // Fantasy Status: Ongoing Year: 2023"): a known key
+        // after plain whitespace also starts a field and ends
+        // the previous value, instead of the first value
+        // swallowing every field after it.
+        val keys = "penulis|author|artist|genre|genres|" +
+            "kategori|category|type|status|tahun|year|synopsis"
+        val stop = "(?=\\s*(?:,|\\|)?\\s*(?:$keys)" +
             "\\b[^:\\n]{0,12}:|[\\n|]|$)"
         for (name in names) {
             val m = Regex(
-                "(?i)(?:^|[\\n|,])\\s*" + Regex.escape(name) +
+                "(?i)(?:^|[\\n|,\\s])\\s*" + Regex.escape(name) +
                     "\\s*(?:in coo)?\\s*:\\s*(.+?)" + stop
             ).find(text)
             if (m != null) return m.groupValues[1].trim()

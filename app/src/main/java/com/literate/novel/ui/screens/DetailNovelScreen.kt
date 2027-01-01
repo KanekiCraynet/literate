@@ -302,7 +302,7 @@ fun DetailNovelScreen(
                         .height(48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
-                        contentColor = Color.Black
+                        contentColor = OnMintPrimary
                     ),
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp)
@@ -589,7 +589,7 @@ fun DetailNovelScreen(
                         onClick = { viewModel.onRetryChapters() },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
-                            contentColor = Color.Black
+                            contentColor = OnMintPrimary
                         ),
                         shape = RoundedCornerShape(14.dp)
                     ) {

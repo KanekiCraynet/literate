@@ -204,7 +204,15 @@ internal class ChapterLoader(
                             // the entry, install no chapters.
                             val marker: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
-                                    n.copy(isAdult = true)
+                                    // Drop retained chapter rows:
+                                    // titles/URLs loaded before the
+                                    // adult signal arrived must not
+                                    // stay reachable while locked.
+                                    n.copy(
+                                        isAdult = true,
+                                        chaptersList = emptyList(),
+                                        lockedChapters = emptyList()
+                                    )
                                 } else n
                             }
                             novels = novels.map(marker)
@@ -376,6 +384,12 @@ internal class ChapterLoader(
         return target.chaptersList.isNotEmpty()
     }
 
+    /** Locked gate + adult signal on this title. */
+    private fun gateBlocks(novelId: String): Boolean =
+        !AgeGate.isAdult() &&
+            (AgeGate.isAdultItem(novelId) ||
+                getNovelById(novelId)?.isAdult == true)
+
     suspend fun loadChapterContent(
         novelId: String,
         chapter: ChapterItem,
@@ -383,10 +397,7 @@ internal class ChapterLoader(
     ): LoadedChapter {
         // Locked gate never serves adult chapter bodies, even
         // from a stale library entry.
-        if (!AgeGate.isAdult() &&
-            (AgeGate.isAdultItem(novelId) ||
-                getNovelById(novelId)?.isAdult == true)
-        ) return LoadedChapter(null)
+        if (gateBlocks(novelId)) return LoadedChapter(null)
         val autoTranslate = appSettings.autoTranslateId
         // Source URL in the key: same ordinal can name a
         // different source chapter after a catalog shift, and a
@@ -402,14 +413,18 @@ internal class ChapterLoader(
                         loadChapterContentInternal(
                             novelId, chapter, autoTranslate
                         ) { partial ->
-                            // Fan out to every foreground caller
-                            // that joined, not only the creator.
-                            val subscribers = synchronized(
-                                created.partialSubscribers
-                            ) {
-                                created.partialSubscribers.toList()
+                            // No partial text after a mid-load
+                            // gate lock either. Fan out to every
+                            // foreground caller that joined, not
+                            // only the creator.
+                            if (!gateBlocks(novelId)) {
+                                val subscribers = synchronized(
+                                    created.partialSubscribers
+                                ) {
+                                    created.partialSubscribers.toList()
+                                }
+                                subscribers.forEach { it(partial) }
                             }
-                            subscribers.forEach { it(partial) }
                         }
                     }
                     created.deferred.invokeOnCompletion {
@@ -424,7 +439,16 @@ internal class ChapterLoader(
             // Awaiting a shared load: cancelling this caller
             // (leaving the reader) does not cancel the load other
             // callers still need.
-            return inflight.deferred.await()
+            val loaded = inflight.deferred.await()
+            // The gate may have locked (logout) or the adult
+            // signal may have landed while the load ran: the
+            // entry check alone would still hand the body to
+            // this caller.
+            return if (gateBlocks(novelId)) {
+                LoadedChapter(null)
+            } else {
+                loaded
+            }
         } finally {
             if (onPartial != null) {
                 inflight.partialSubscribers -= onPartial
@@ -455,6 +479,7 @@ internal class ChapterLoader(
         autoTranslate: Boolean,
         onPartial: ((String) -> Unit)? = null
     ): LoadedChapter = withContext(Dispatchers.IO) {
+        if (gateBlocks(novelId)) return@withContext LoadedChapter(null)
         // Provider fetch + HTML parse + translation never run on
         // the caller's thread: ReaderViewModel calls from the
         // main thread, and parsing a large chapter page there

@@ -111,20 +111,25 @@ fun JelajahScreen(
                     }
                     item {
                         val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
+                        val filterLabel = buildString {
+                            append("Filter")
+                            if (hasActiveFilter) {
+                                val parts = listOfNotNull(
+                                    selectedStatus.takeIf { it != "Semua" },
+                                    selectedGenre.takeIf { it != "Semua" }
+                                )
+                                append(" (${parts.joinToString(" · ")})")
+                            }
+                        }
                         MidnightChip(
-                            label = buildString {
-                                append("Filter")
-                                if (hasActiveFilter) {
-                                    val parts = listOfNotNull(
-                                        selectedStatus.takeIf { it != "Semua" },
-                                        selectedGenre.takeIf { it != "Semua" }
-                                    )
-                                    append(" (${parts.joinToString(" · ")})")
-                                }
-                            },
+                            label = filterLabel,
                             selected = hasActiveFilter || showFilters,
-                            contentDescription = "Filter",
-                            role = Role.Button
+                            contentDescription = filterLabel,
+                            role = Role.Button,
+                            // Button role carries no selected state,
+                            // so expanded/collapsed is announced as
+                            // the state description (Bantuan pattern).
+                            stateDescription = if (showFilters) "Terbuka" else "Tertutup"
                         ) { viewModel.onFiltersToggle() }
                     }
                 }

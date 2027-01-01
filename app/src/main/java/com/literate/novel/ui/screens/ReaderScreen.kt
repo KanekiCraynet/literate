@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -670,7 +669,7 @@ fun ReaderScreen(
                             modifier = Modifier.heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
-                                contentColor = Color.Black
+                                contentColor = OnMintPrimary
                             ),
                             shape = RoundedCornerShape(14.dp)
                         ) {

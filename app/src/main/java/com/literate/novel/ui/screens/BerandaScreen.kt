@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.Novel
 import com.literate.novel.data.displayChapterNumber
+import com.literate.novel.data.readingProgressPercentage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.ui.viewmodel.BerandaViewModel
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
@@ -147,17 +149,18 @@ fun BerandaScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
+                                    val percentage = novel.readingProgressPercentage()
                                     Text(
                                         text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter" +
-                                            (prog?.let { " · ${it.percentage}%" } ?: ""),
+                                            (percentage?.let { " · $it%" } ?: ""),
                                         color = MintSecondary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                     Spacer(modifier = Modifier.height(7.dp))
-                                    if (prog != null) {
+                                    if (percentage != null) {
                                         LinearProgressIndicator(
-                                            progress = { (prog.percentage / 100f).coerceIn(0.03f, 1f) },
+                                            progress = { (percentage / 100f).coerceIn(0.03f, 1f) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(3.dp)
@@ -180,7 +183,7 @@ fun BerandaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(262.dp)
+                    .heightIn(min = 262.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
                     .semantics {
@@ -219,7 +222,9 @@ fun BerandaScreen(
                 ) {
                     Text(
                         text = "✦ NOVEL PILIHAN EDITOR",
-                        color = MintPrimary,
+                        // Fixed dark badge surface: keep the bright
+                        // mint in LIGHT too (theme mint is 3.46:1 here).
+                        color = Color(0xFF63E6BE),
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
@@ -429,6 +434,8 @@ private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .heightIn(min = 48.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = if (selected) "Semua genre" else "Genre $label"
+                role = Role.RadioButton
+                this.selected = selected
             },
         color = Color.Transparent
     ) {
@@ -440,7 +447,7 @@ private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
         ) {
             Text(
                 text = label,
-                color = if (selected) Color.Black else TextSecondary,
+                color = if (selected) OnMintPrimary else TextSecondary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
@@ -467,7 +474,7 @@ private fun HeroButton(label: String, primary: Boolean, onClick: () -> Unit) {
         ) {
             Text(
                 text = label,
-                color = if (primary) Color.Black else TextPrimary,
+                color = if (primary) OnMintPrimary else Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -397,7 +398,7 @@ fun LiterateTopBar(
                     Icon(
                         imageVector = LiterateIcons.MenuBook,
                         contentDescription = null,
-                        tint = Color.Black,
+                        tint = OnMintPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -511,7 +512,7 @@ fun LiterateTopBar(
                 Surface(color = MintPrimary, shape = RoundedCornerShape(11.dp)) {
                     Text(
                         text = "Sign up",
-                        color = Color.Black,
+                        color = OnMintPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -708,7 +709,7 @@ fun StarDisplay(
             Icon(
                 imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
                 contentDescription = null,
-                tint = if (filled) GoldStar else CardBorder,
+                tint = if (filled) GoldStar else TextMuted,
                 modifier = Modifier.size(starSize)
             )
         }
@@ -750,6 +751,7 @@ fun MidnightChip(
     selected: Boolean,
     contentDescription: String,
     role: Role = Role.RadioButton,
+    stateDescription: String? = null,
     onClick: () -> Unit
 ) {
     Box(
@@ -760,6 +762,9 @@ fun MidnightChip(
                 this.role = role
                 if (role == Role.RadioButton || role == Role.Tab) {
                     this.selected = selected
+                }
+                if (stateDescription != null) {
+                    this.stateDescription = stateDescription
                 }
             }
             .clickable(onClick = onClick),
@@ -773,7 +778,7 @@ fun MidnightChip(
         ) {
             Text(
                 text = label,
-                color = if (selected) Color.Black else TextSecondary,
+                color = if (selected) OnMintPrimary else TextSecondary,
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,

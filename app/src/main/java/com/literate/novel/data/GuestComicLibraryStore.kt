@@ -49,6 +49,14 @@ class GuestComicLibraryStore(
                     put("path", c.path)
                     put("coverUrl", c.coverUrl)
                     put("status", c.status)
+                    // Genres/adult/author must survive the meta
+                    // round-trip: dropping isAdult here meant a
+                    // backup export (and every restart) lost the
+                    // per-title gate signal for adult comics
+                    // whose id carries no adult prefix.
+                    put("genres", JSONArray(c.genres))
+                    put("isAdult", c.isAdult)
+                    put("author", c.author)
                     put("estimatedChapters", c.chapters.size.coerceAtLeast(c.estimatedChapters))
                 }
             )
@@ -67,6 +75,15 @@ class GuestComicLibraryStore(
                 val title = obj.optString("title", "")
                 if (id.isBlank() || title.isBlank()) continue
                 val type = ComicType.entries.find { it.name == obj.optString("type", "") } ?: ComicType.MANGA
+                val genresArr = obj.optJSONArray("genres")
+                val genres = if (genresArr == null) {
+                    // Legacy metas stored no genres.
+                    listOf(type.label)
+                } else {
+                    (0 until genresArr.length())
+                        .map { genresArr.optString(it) }
+                        .filter { it.isNotBlank() }
+                }
                 list.add(
                     ComicItem(
                         id = id,
@@ -75,8 +92,15 @@ class GuestComicLibraryStore(
                         path = obj.optString("path", ""),
                         coverUrl = obj.optString("coverUrl", ""),
                         status = obj.optString("status", "Ongoing"),
-                        genres = listOf(type.label),
-                        estimatedChapters = obj.optInt("estimatedChapters", 0)
+                        genres = genres,
+                        estimatedChapters = obj.optInt("estimatedChapters", 0),
+                        // Derive from id/genres too: a legacy
+                        // meta written before isAdult persisted
+                        // must not resurrect as ungated.
+                        isAdult = obj.optBoolean("isAdult", false) ||
+                            AgeGate.isAdultItem(id) ||
+                            hasAdultGenre(genres),
+                        author = obj.optString("author", "")
                     )
                 )
             }

@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -382,7 +381,7 @@ internal fun GuestProfilePrompt(
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
-                                contentColor = Color.Black
+                                contentColor = OnMintPrimary
                             )
                         ) {
                             Text("Masuk", fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -653,9 +652,9 @@ internal fun BackupSection(onShowMessage: (String) -> Unit = {}) {
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
-                    contentColor = BgDark,
+                    contentColor = OnMintPrimary,
                     disabledContainerColor = MintPrimary.copy(alpha = 0.35f),
-                    disabledContentColor = BgDark.copy(alpha = 0.6f)
+                    disabledContentColor = OnMintPrimary.copy(alpha = 0.6f)
                 )
             ) {
                 Text(

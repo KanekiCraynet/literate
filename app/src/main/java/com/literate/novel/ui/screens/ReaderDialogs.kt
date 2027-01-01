@@ -114,9 +114,15 @@ if (uiState.showSettingsDialog) {
                                     color = if (isSelected) MintPrimary else CardBorder
                                 )
                             ) {
+                                // fillMaxWidth+min-height, not
+                                // fillMaxHeight: a bounded parent
+                                // (dialog/LazyColumn) would let
+                                // the box claim its full height
+                                // and stretch the chip.
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -161,7 +167,8 @@ if (uiState.showSettingsDialog) {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight()
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -183,7 +190,8 @@ if (uiState.showSettingsDialog) {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxHeight()
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -217,13 +225,14 @@ if (uiState.showSettingsDialog) {
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (isSelected) Color.Black else TextPrimary,
+                                        color = if (isSelected) OnMintPrimary else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = if (isSerif) FontFamily.Serif else FontFamily.SansSerif
@@ -258,13 +267,14 @@ if (uiState.showSettingsDialog) {
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (isSelected) Color.Black else TextPrimary,
+                                        color = if (isSelected) OnMintPrimary else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -393,7 +403,8 @@ if (uiState.showChapterListDialog) {
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxHeight()
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -509,12 +520,12 @@ if (uiState.showWordReplaceDialog) {
                         checked = wholeWordOnly,
                         onCheckedChange = null,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.Black,
+                            checkedThumbColor = OnMintPrimary,
                             checkedTrackColor = MintPrimary,
                             // Null callback (row owns the toggle)
                             // renders with disabled colors; map
                             // them back to the active palette.
-                            disabledCheckedThumbColor = Color.Black,
+                            disabledCheckedThumbColor = OnMintPrimary,
                             disabledCheckedTrackColor = MintPrimary,
                             disabledUncheckedThumbColor = TextMuted,
                             disabledUncheckedTrackColor = InputBg,
@@ -531,7 +542,7 @@ if (uiState.showWordReplaceDialog) {
                         .heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
-                        contentColor = Color.Black,
+                        contentColor = OnMintPrimary,
                         disabledContainerColor = ButtonDarkBg,
                         disabledContentColor = TextMuted
                     ),

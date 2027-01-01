@@ -55,7 +55,9 @@ class GuestBackupTest {
                 status = "Ongoing",
                 genres = listOf("Aksi"),
                 estimatedChapters = 50,
-                isAdult = false,
+                // ms_ is an adult source: the flag must
+                // survive the round-trip.
+                isAdult = true,
                 author = "Penulis"
             )
         ),
@@ -123,19 +125,62 @@ class GuestBackupTest {
     }
 
     @Test
-    fun decodeSkipsInvalidEntriesInsteadOfFailing() {
-        val raw = """
-            {
-              "format": "${GuestBackup.FORMAT}",
-              "version": 1,
-              "novelShelves": {"rue_a": "READ", "rue_b": "BUKAN_RAK"},
-              "comicProgress": [{"title": "tanpa id"}]
-            }
-        """.trimIndent()
-        val decoded = GuestBackup.decode(raw)
-        assertEquals(
-            mapOf("rue_a" to BookshelfType.READ), decoded.novelShelves
+    fun decodeRejectsMalformedAndOverLimitFiles() {
+        // A valid header with missing/wrong-typed sections used
+        // to restore as empty and wipe those parts of the
+        // library; invalid entries were silently dropped.
+        val base = GuestBackup.encode(sample(), exportedAtMs = 42L)
+        fun mutated(mutate: (org.json.JSONObject) -> Unit): String {
+            val json = org.json.JSONObject(base)
+            mutate(json)
+            return json.toString()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GuestBackup.decode(
+                """{"format":"${GuestBackup.FORMAT}","version":1}"""
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GuestBackup.decode(mutated {
+                it.put("novelShelves", org.json.JSONArray())
+            })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GuestBackup.decode(mutated {
+                it.getJSONObject("novelShelves")
+                    .put("rue_b", "BUKAN_RAK")
+            })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GuestBackup.decode(mutated {
+                it.getJSONArray("comicProgress")
+                    .put(org.json.JSONObject().put("title", "tanpa id"))
+            })
+        }
+        // Over-limit rejects whole instead of truncating.
+        assertThrows(IllegalArgumentException::class.java) {
+            GuestBackup.decode(mutated {
+                val shelves = org.json.JSONObject()
+                for (i in 0..5000) shelves.put("rue_$i", "READ")
+                it.put("novelShelves", shelves)
+            })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GuestBackup.decode(mutated {
+                it.getJSONObject("profile")
+                    .put("bio", "x".repeat(2001))
+            })
+        }
+    }
+
+    @Test
+    fun decodePreservesAdultSignalWhenFlagCleared() {
+        val json = org.json.JSONObject(
+            GuestBackup.encode(sample(), exportedAtMs = 42L)
         )
-        assertTrue(decoded.comicProgress.isEmpty())
+        json.getJSONArray("comicMetas").getJSONObject(0)
+            .put("isAdult", false)
+        val decoded = GuestBackup.decode(json.toString())
+        assertTrue(decoded.comicMetas.single().isAdult)
     }
 }

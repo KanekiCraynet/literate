@@ -91,10 +91,21 @@ class GuestSettingsStore(
 
     fun saveAppSettings(s: AppSettings) {
         val p = prefs ?: return
+        // Custom font is device-local: a blank name/path means
+        // "not carried by this writer" (cloud pull from another
+        // device, backup restore), never an intentional clear
+        // (no UI clears it), so keep this device's font instead
+        // of overwriting it with blanks.
+        val fontName = s.customFontName.ifBlank {
+            p.getString("app_custom_font_name", "") ?: ""
+        }
+        val fontPath = s.customFontPath.ifBlank {
+            p.getString("app_custom_font_path", "") ?: ""
+        }
         p.edit()
             .putString("app_theme", s.appTheme)
-            .putString("app_custom_font_name", s.customFontName)
-            .putString("app_custom_font_path", s.customFontPath)
+            .putString("app_custom_font_name", fontName)
+            .putString("app_custom_font_path", fontPath)
             .putString("app_reader_font_style", s.readerFontStyle)
             .putBoolean("app_auto_next_ch", s.autoNextChapterScroll)
             .putBoolean("app_fullscreen_reader", s.fullscreenReader)

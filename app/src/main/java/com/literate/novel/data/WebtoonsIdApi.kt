@@ -51,7 +51,7 @@ object WebtoonsIdApi {
 
         val all = parseWebtoonsCards(html)
         val pageSize = 30
-        val fromIdx = (page - 1) * pageSize
+        val fromIdx = (page.coerceAtLeast(1) - 1) * pageSize
         if (fromIdx >= all.size) emptyList()
         else all.subList(fromIdx, (fromIdx + pageSize).coerceAtMost(all.size))
     }
@@ -64,6 +64,9 @@ object WebtoonsIdApi {
             RegexOption.IGNORE_CASE
         )
         for (m in cardRegex.findAll(html)) {
+            // Bound the parse: a pathological page must not
+            // materialize an unbounded catalog.
+            if (result.size >= MAX_CARDS) break
             val fullUrl = m.groupValues[1]
             val genreRaw = m.groupValues[2]
             val titleNo = m.groupValues[4]
@@ -127,49 +130,84 @@ object WebtoonsIdApi {
             else -> comic.status
         }
 
-        val epCacheKey = "keiyoushi_webtoons_eps_$titleNo"
-        val epUrl = "$MOBILE_BASE/api/v1/webtoon/$titleNo/episodes?pageSize=1000"
-        val epJsonRaw = LiterateCache.cachedApiResponse(epCacheKey, { ProviderPayload.isJsonObjectField(it, "result") }) { httpGet(epUrl, mobile = true) }
-
+        // Episodes page at 1000: series past that cap lost
+        // every later episode. Walk pages until a short page
+        // or a page with no new episode numbers (an API that
+        // ignores the page parameter repeats page 1, which
+        // the dedupe reads as the end), bounded overall.
         val chapters = ArrayList<ComicChapter>()
-        if (!epJsonRaw.isNullOrBlank()) {
-            try {
-                val root = JSONObject(epJsonRaw)
-                val list = root.optJSONObject("result")?.optJSONArray("episodeList")
-                if (list != null) {
-                    for (i in 0 until list.length()) {
-                        val obj = list.optJSONObject(i) ?: continue
-                        val epNo = obj.optInt("episodeNo", i + 1)
-                        val epTitle = obj.optString("episodeTitle", "Episode $epNo")
-                        val viewerLink = obj.optString("viewerLink", "")
-                        if (viewerLink.isNotBlank()) {
-                            // viewerLink comes from the API JSON: it must be a
-                            // site path or a webtoons.com URL, never another host.
-                            val chPath = if (viewerLink.startsWith("/")) "$WEB_BASE$viewerLink"
-                                else if (isAllowedHost(viewerLink, ALLOWED_HOSTS)) viewerLink
-                                else ""
-                            if (chPath.isNotBlank()) {
-                                chapters.add(
-                                    ComicChapter(
-                                        number = epNo,
-                                        title = epTitle,
-                                        path = chPath
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                AppLog.swallowed("WebtoonsIdApi", e)
+        val seenEpisodes = HashSet<Int>()
+        var epPage = 1
+        while (epPage <= MAX_EPISODE_PAGES) {
+            val epCacheKey =
+                "keiyoushi_webtoons_eps_${titleNo}_p$epPage"
+            val epUrl = "$MOBILE_BASE/api/v1/webtoon/$titleNo" +
+                "/episodes?pageSize=$EPISODE_PAGE_SIZE&page=$epPage"
+            val epJsonRaw = LiterateCache.cachedApiResponse(
+                epCacheKey,
+                { ProviderPayload.isJsonObjectField(it, "result") }
+            ) { httpGet(epUrl, mobile = true) }
+            val pageChapters = parseEpisodes(epJsonRaw)
+            if (pageChapters.isEmpty()) break
+            val fresh = pageChapters.filter {
+                seenEpisodes.add(it.number)
             }
+            if (fresh.isEmpty()) break
+            chapters.addAll(fresh)
+            if (pageChapters.size < EPISODE_PAGE_SIZE) break
+            epPage++
         }
+        chapters.sortBy { it.number }
 
         comic.copy(
             status = statusText,
             synopsis = synopsis.ifBlank { comic.synopsis },
             chapters = chapters.ifEmpty { comic.chapters }
         )
+    }
+
+    private const val MAX_CARDS = 1000
+    private const val EPISODE_PAGE_SIZE = 1000
+    private const val MAX_EPISODE_PAGES = 10
+    private const val MAX_CHAPTER_IMAGES = 1000
+
+    /** One episodes-API page; empty on any shape failure. */
+    internal fun parseEpisodes(epJsonRaw: String?): List<ComicChapter> {
+        if (epJsonRaw.isNullOrBlank()) return emptyList()
+        val chapters = ArrayList<ComicChapter>()
+        try {
+            val root = JSONObject(epJsonRaw)
+            val list = root.optJSONObject("result")
+                ?.optJSONArray("episodeList") ?: return emptyList()
+            for (i in 0 until minOf(list.length(), EPISODE_PAGE_SIZE)) {
+                val obj = list.optJSONObject(i) ?: continue
+                val epNo = obj.optInt("episodeNo", i + 1)
+                val epTitle = obj.optString(
+                    "episodeTitle", "Episode $epNo"
+                )
+                val viewerLink = obj.optString("viewerLink", "")
+                if (viewerLink.isBlank()) continue
+                // viewerLink comes from the API JSON: it must be a
+                // site path or a webtoons.com URL, never another host.
+                val chPath = if (viewerLink.startsWith("/")) {
+                    "$WEB_BASE$viewerLink"
+                } else if (isAllowedHost(viewerLink, ALLOWED_HOSTS)) {
+                    viewerLink
+                } else ""
+                if (chPath.isNotBlank()) {
+                    chapters.add(
+                        ComicChapter(
+                            number = epNo,
+                            title = epTitle,
+                            path = chPath
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            AppLog.swallowed("WebtoonsIdApi", e)
+        }
+        return chapters
     }
 
     suspend fun fetchChapterPages(chapterUrl: String): List<String> = withContext(Dispatchers.IO) {
@@ -201,6 +239,7 @@ object WebtoonsIdApi {
             .map { it.groupValues[1].trim() }
             .filter { !it.contains("bg_transparency", ignoreCase = true) }
             .distinct()
+            .take(MAX_CHAPTER_IMAGES)
             .toList()
     }
 
