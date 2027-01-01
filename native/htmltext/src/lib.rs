@@ -308,7 +308,9 @@ pub fn html_paragraphs(fragment: &str) -> String {
             match first_img_src(&scoped[next..]) {
                 Some((offset, src)) => {
                     let src = src.to_owned();
-                    blocks.push(format!("[[IMG:{}]]", decode_entities(&src)));
+                    if !src.trim().is_empty() {
+                        blocks.push(format!("[[IMG:{}]]", decode_entities(&src)));
+                    }
                     let tag_start = next + offset;
                     i = scoped[tag_start..]
                         .find('>')
@@ -406,6 +408,7 @@ mod tests {
         );
         assert_eq!(html_text("a<br><br> \n b"), "a\n\nb");
         assert_eq!(html_text("<\u{1f600}tag>text"), "text");
+        assert_eq!(html_paragraphs("<img src=\" \">"), "");
     }
 }
 
