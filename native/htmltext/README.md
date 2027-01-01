@@ -31,10 +31,10 @@ implementation (same regex engine family, same per-call pattern
 compilation), 250,730-byte chapter body, 2,000 paragraphs,
 20 iterations, InstaBox x86-64, 1 Jan 2027:
 
-- Rust: 93 ms total
+- Rust: 137 ms total
 - Java regex equivalent: 608 ms total
 
-About 6.5x on the host. The A10s (armeabi-v7a) number is not
+About 4.4x on the host. The A10s (armeabi-v7a) number is not
 measured yet; the `.so` is 224 KB for armeabi-v7a, 323 KB for
 arm64-v8a, 16 KB page aligned.
 

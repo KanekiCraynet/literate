@@ -88,11 +88,11 @@ fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     if n.is_empty() || h.len() < from + n.len() {
         return None;
     }
-    // Needles here always start with '<': jump between tag starts
-    // instead of comparing at every byte.
+    // Jump between candidate first bytes (either case) instead of
+    // comparing at every byte.
     let mut i = from;
     while i + n.len() <= h.len() {
-        match h[i..].iter().position(|&b| b == n[0]) {
+        match h[i..].iter().position(|&b| b.eq_ignore_ascii_case(&n[0])) {
             Some(offset) => {
                 i += offset;
                 if i + n.len() <= h.len() && h[i..i + n.len()].eq_ignore_ascii_case(n) {
@@ -110,23 +110,13 @@ fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
 /// matching the Kotlin non-greedy regexes: the opening tag name has
 /// no word boundary (`<scriptx>` also opens a span), and an unclosed
 /// span is left in place for the tag stripper.
-fn strip_script_style(fragment: &str) -> std::borrow::Cow<'_, str> {
-    if find_ascii_ci(fragment, "<script", 0).is_none()
-        && find_ascii_ci(fragment, "<style", 0).is_none()
-    {
+fn strip_spans<'a>(fragment: &'a str, open: &str, close: &str) -> std::borrow::Cow<'a, str> {
+    if find_ascii_ci(fragment, open, 0).is_none() {
         return std::borrow::Cow::Borrowed(fragment);
     }
     let mut out = String::with_capacity(fragment.len());
     let mut i = 0;
-    while i < fragment.len() {
-        let script = find_ascii_ci(fragment, "<script", i);
-        let style = find_ascii_ci(fragment, "<style", i);
-        let (start, close) = match (script, style) {
-            (Some(a), Some(b)) if a <= b => (a, "</script>"),
-            (Some(a), None) => (a, "</script>"),
-            (_, Some(b)) => (b, "</style>"),
-            (None, None) => break,
-        };
+    while let Some(start) = find_ascii_ci(fragment, open, i) {
         match find_ascii_ci(fragment, close, start) {
             Some(end) => {
                 out.push_str(&fragment[i..start]);
@@ -140,28 +130,39 @@ fn strip_script_style(fragment: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(out)
 }
 
+fn strip_script_style(fragment: &str) -> std::borrow::Cow<'_, str> {
+    // Sequential passes, like the Kotlin regexes: script first,
+    // then style, so an unclosed script cannot shield a style span.
+    let no_script = strip_spans(fragment, "<script", "</script>");
+    match strip_spans(&no_script, "<style", "</style>") {
+        std::borrow::Cow::Borrowed(_) => no_script,
+        owned => std::borrow::Cow::Owned(owned.into_owned()),
+    }
+}
+
 /// True when `tag` (including the angle brackets) matches the Kotlin
 /// `<br\s*/?>` pattern.
 fn is_br_tag(tag: &str) -> bool {
-    let inner = &tag[1..tag.len() - 1];
-    let Some(rest) = inner.get(2..) else {
-        return false;
-    };
-    if !inner[..2].eq_ignore_ascii_case("br") {
+    let inner = tag[1..tag.len() - 1].as_bytes();
+    if inner.len() < 2 || !inner[..2].eq_ignore_ascii_case(b"br") {
         return false;
     }
-    let rest = rest.trim_start_matches([' ', '\t', '\n', '\x0C', '\r']);
-    rest.is_empty() || rest == "/"
+    let rest = &inner[2..];
+    let rest = match rest.iter().position(|b| !matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r')) {
+        Some(at) => &rest[at..],
+        None => &[][..],
+    };
+    rest.is_empty() || rest == b"/"
 }
 
 /// True when `tag` matches the Kotlin `</p\s*>` pattern.
 fn is_close_p_tag(tag: &str) -> bool {
-    let inner = &tag[1..tag.len() - 1];
+    let inner = tag[1..tag.len() - 1].as_bytes();
     inner.len() >= 2
-        && inner[..2].eq_ignore_ascii_case("/p")
+        && inner[..2].eq_ignore_ascii_case(b"/p")
         && inner[2..]
-            .chars()
-            .all(|c| matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r'))
+            .iter()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | 0x0C | b'\r'))
 }
 
 /// Visible text of an HTML fragment, whitespace collapsed.
@@ -221,10 +222,31 @@ fn collapse_whitespace(raw: &str) -> String {
                 }
             }
             '\n' => {
+                // Count the whole run: newlines separated only by
+                // spaces/tabs are one run, because the Kotlin
+                // `\n[ \t]+` pass deletes those spaces first.
                 let mut count = 1;
-                while chars.peek() == Some(&'\n') {
-                    chars.next();
-                    count += 1;
+                loop {
+                    match chars.peek() {
+                        Some('\n') => {
+                            chars.next();
+                            count += 1;
+                        }
+                        Some(' ' | '\t') => {
+                            // Look past the spaces: only consume
+                            // them when another newline follows.
+                            let mut lookahead = chars.clone();
+                            while matches!(lookahead.peek(), Some(' ' | '\t')) {
+                                lookahead.next();
+                            }
+                            if lookahead.peek() == Some(&'\n') {
+                                chars = lookahead;
+                            } else {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
                 }
                 out.push('\n');
                 if count >= 2 {
@@ -245,7 +267,14 @@ fn first_img_src(fragment: &str) -> Option<(usize, &str)> {
     while let Some(start) = find_ascii_ci(fragment, "<img", from) {
         let tag_end = fragment[start..].find('>').map(|e| start + e)?;
         let tag = &fragment[start..tag_end];
-        if let Some(src_at) = find_ascii_ci(tag, "src=\"", 5) {
+        let tag_bytes = tag.as_bytes();
+        let src_at = (5..tag.len().saturating_sub(4)).find(|&at| {
+            // Attribute boundary: whitespace before src, so a
+            // data-src lazy-load placeholder cannot shadow it.
+            tag_bytes[at - 1].is_ascii_whitespace()
+                && tag_bytes[at..at + 5].eq_ignore_ascii_case(b"src=\"")
+        });
+        if let Some(src_at) = src_at {
             let value_start = start + src_at + 5;
             if let Some(rel_end) = fragment[value_start..].find('"') {
                 if rel_end > 0 && value_start + rel_end <= tag_end {
@@ -285,7 +314,11 @@ pub fn html_paragraphs(fragment: &str) -> String {
                 Some((offset, src)) => {
                     let src = src.to_owned();
                     blocks.push(format!("[[IMG:{}]]", decode_entities(&src)));
-                    i = next + offset + 4;
+                    let tag_start = next + offset;
+                    i = scoped[tag_start..]
+                        .find('>')
+                        .map(|e| tag_start + e + 1)
+                        .unwrap_or(scoped.len());
                 }
                 None => break,
             }
@@ -294,7 +327,10 @@ pub fn html_paragraphs(fragment: &str) -> String {
         // Paragraph token: <p[^>]*>(.*?)</p>
         let open_end = scoped[next..].find('>').map(|e| next + e + 1).unwrap();
         let Some(close_at) = find_ascii_ci(&scoped, "</p>", open_end) else {
-            break;
+            // Unclosed paragraph: skip the opening tag and keep
+            // scanning, so a following image is not lost.
+            i = open_end;
+            continue;
         };
         let inner = &scoped[open_end..close_at];
         let inner_img = first_img_src(inner).map(|(_, src)| src.to_owned());
@@ -354,6 +390,27 @@ mod tests {
         );
         assert_eq!(html_paragraphs("no paragraphs<br>here"), "no paragraphs\nhere");
         assert_eq!(html_paragraphs("<p>  </p>"), "");
+        // Review batch: uppercase SRC, data-src shadow, unclosed
+        // paragraph before an image, unclosed script before style,
+        // newline run split by spaces, multibyte tag name.
+        assert_eq!(
+            html_paragraphs("<p>x</p><IMG SRC=\"up.jpg\">"),
+            "x\n\n[[IMG:up.jpg]]"
+        );
+        assert_eq!(
+            html_paragraphs("<img data-src=\"lazy.jpg\" src=\"real.jpg\">"),
+            "[[IMG:real.jpg]]"
+        );
+        assert_eq!(
+            html_paragraphs("<p>unclosed <img src=\"after.jpg\">"),
+            "[[IMG:after.jpg]]"
+        );
+        assert_eq!(
+            html_text("<script>unclosed <style>.a{}</style>visible"),
+            "unclosed visible"
+        );
+        assert_eq!(html_text("a<br><br> \n b"), "a\n\nb");
+        assert_eq!(html_text("<\u{1f600}tag>text"), "text");
     }
 }
 

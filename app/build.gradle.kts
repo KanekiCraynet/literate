@@ -465,7 +465,12 @@ val buildRustHtml by tasks.registering {
                 "no Kotlin fallback. Install Rust (https://rustup.rs)."
         }
         val ndkDir = android.ndkDirectory
-        val llvmBin = File(ndkDir, "toolchains/llvm/prebuilt/linux-x86_64/bin")
+        val hostTag = when {
+            System.getProperty("os.name").startsWith("Mac") -> "darwin-x86_64"
+            System.getProperty("os.name").startsWith("Windows") -> "windows-x86_64"
+            else -> "linux-x86_64"
+        }
+        val llvmBin = File(ndkDir, "toolchains/llvm/prebuilt/$hostTag/bin")
         // ABI -> (rust target, NDK clang wrapper for minSdk 24)
         val targets = mapOf(
             "armeabi-v7a" to ("armv7-linux-androideabi" to "armv7a-linux-androideabi24-clang"),
@@ -496,7 +501,10 @@ val buildRustHtml by tasks.registering {
         run(rustup, "target", "add", *targets.values.map { it.first }.toTypedArray())
         for ((abi, targetAndClang) in targets) {
             val (target, clang) = targetAndClang
-            val linker = File(llvmBin, clang)
+            val linker = File(
+                llvmBin,
+                if (hostTag.startsWith("windows")) "$clang.cmd" else clang
+            )
             check(linker.exists()) { "NDK clang wrapper missing: $linker" }
             run(
                 cargo, "build", "--release", "--locked", "--target", target,
