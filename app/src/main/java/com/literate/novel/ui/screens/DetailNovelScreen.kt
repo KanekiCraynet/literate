@@ -153,7 +153,7 @@ fun DetailNovelScreen(
                 NetworkImage(
                     url = novel.coverUrl,
                     contentDescription = "Sampul ${novel.title}",
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.matchParentSize(),
                     contentScale = ContentScale.Crop,
                     showPlaceholderText = false,
                     fallbackTitle = novel.originalTitle.ifBlank { novel.title },
@@ -161,7 +161,7 @@ fun DetailNovelScreen(
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(

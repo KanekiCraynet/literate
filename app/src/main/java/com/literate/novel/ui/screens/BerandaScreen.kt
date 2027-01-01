@@ -160,7 +160,7 @@ fun BerandaScreen(
                 NetworkImage(
                     url = spotlightNovel.coverUrl,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
+                    modifier = Modifier.matchParentSize().clearAndSetSemantics {},
                     contentScale = ContentScale.Crop,
                     showPlaceholderText = false,
                     fallbackTitle = spotlightNovel.title,
@@ -168,7 +168,7 @@ fun BerandaScreen(
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
