@@ -12,4 +12,10 @@ fn main() {
     let mut total = 0usize;
     for _ in 0..20 { total += literate_html::html_paragraphs(&html).len(); }
     println!("rust html_paragraphs x20: {:?} (total {})", start.elapsed(), total);
+    // Image-free chapter: the next-image scan must stay linear.
+    let plain = "<p>Chapter text without any illustration at all here.</p>".repeat(2000);
+    let start = Instant::now();
+    let mut total = 0usize;
+    for _ in 0..20 { total += literate_html::html_paragraphs(&plain).len(); }
+    println!("rust image-free x20: {:?} (total {})", start.elapsed(), total);
 }

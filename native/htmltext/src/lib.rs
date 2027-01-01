@@ -70,11 +70,16 @@ fn parse_entity(s: &str) -> Option<(char, usize)> {
         Some(hex) if rest.starts_with('x') => (hex, 16),
         _ => (rest, 10),
     };
-    let end = digits.find(';')?;
-    let num = &digits[..end];
-    if num.is_empty() || !num.chars().all(|c| c.is_digit(radix)) {
+    // Scan valid digits first: searching for ';' first would rescan
+    // the whole suffix on input like "&#" repeated (no ';' at all).
+    let end = digits
+        .bytes()
+        .position(|b| !(b as char).is_digit(radix))
+        .unwrap_or(digits.len());
+    if end == 0 || !digits[end..].starts_with(';') {
         return None;
     }
+    let num = &digits[..end];
     let code = u32::from_str_radix(num, radix).ok()?;
     let ch = char::from_u32(code)?;
     Some((ch, s.len() - digits.len() + end + 1))
@@ -254,28 +259,34 @@ fn collapse_whitespace(raw: &str) -> String {
     out.trim().to_owned()
 }
 
+/// Value of attribute `name` (`src` / `data-src`) in an `<img` tag
+/// (without the closing `>`), double quotes only. The attribute
+/// must follow whitespace, so `data-src` never matches `src`.
+fn img_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let bytes = tag.as_bytes();
+    let pat_len = name.len() + 2; // name + ="
+    let at = (5..tag.len().saturating_sub(pat_len - 1)).find(|&at| {
+        bytes[at - 1].is_ascii_whitespace()
+            && bytes[at..at + name.len()].eq_ignore_ascii_case(name.as_bytes())
+            && &bytes[at + name.len()..at + pat_len] == b"=\""
+    })?;
+    let value = &tag[at + pat_len..];
+    let end = value.find('"')?;
+    (!value[..end].trim().is_empty()).then_some(&value[..end])
+}
+
 /// First `<img ... src="...">` source in `fragment`, matching the
 /// Kotlin regex `<img[^>]+src="([^"]+)"[^>]*>`: at least one
-/// character between `<img` and `src=`, double quotes only.
+/// character between `<img` and `src=`, double quotes only. A real
+/// `src` wins; `data-src` alone still counts, as it did under the
+/// Kotlin regex (lazy-loaded illustrations).
 fn first_img_src(fragment: &str) -> Option<(usize, &str)> {
     let mut from = 0;
     while let Some(start) = find_ascii_ci(fragment, "<img", from) {
         let tag_end = fragment[start..].find('>').map(|e| start + e)?;
         let tag = &fragment[start..tag_end];
-        let tag_bytes = tag.as_bytes();
-        let src_at = (5..tag.len().saturating_sub(4)).find(|&at| {
-            // Attribute boundary: whitespace before src, so a
-            // data-src lazy-load placeholder cannot shadow it.
-            tag_bytes[at - 1].is_ascii_whitespace()
-                && tag_bytes[at..at + 5].eq_ignore_ascii_case(b"src=\"")
-        });
-        if let Some(src_at) = src_at {
-            let value_start = start + src_at + 5;
-            if let Some(rel_end) = fragment[value_start..].find('"') {
-                if rel_end > 0 && value_start + rel_end <= tag_end {
-                    return Some((start, &fragment[value_start..value_start + rel_end]));
-                }
-            }
+        if let Some(src) = img_attr(tag, "src").or_else(|| img_attr(tag, "data-src")) {
+            return Some((start, src));
         }
         from = start + 4;
     }
@@ -289,14 +300,30 @@ pub fn html_paragraphs(fragment: &str) -> String {
     let scoped = strip_script_style(fragment);
     let mut blocks: Vec<String> = Vec::new();
     let mut i = 0;
+    // Cached next-token positions: rescanning the suffix for the
+    // next image (or paragraph) on every iteration is quadratic on
+    // a long image-free chapter.
+    let mut next_p: Option<Option<usize>> = None;
+    let mut next_img: Option<Option<(usize, &str)>> = None;
     while i < scoped.len() {
-        let p_at = find_ascii_ci(&scoped, "<p", i).filter(|&at| {
-            scoped[at..].find('>').is_some_and(|e| {
-                // <p[^>]*> : the char after p may be anything but >
-                e >= 2
+        if matches!(next_p, Some(Some(at)) if at < i) {
+            next_p = None;
+        }
+        if matches!(next_img, Some(Some((at, _))) if at < i) {
+            next_img = None;
+        }
+        let p_at = *next_p.get_or_insert_with(|| {
+            find_ascii_ci(&scoped, "<p", i).filter(|&at| {
+                scoped[at..].find('>').is_some_and(|e| {
+                    // <p[^>]*> : the char after p may be anything but >
+                    e >= 2
+                })
             })
         });
-        let img_at = first_img_src(&scoped[i..]).map(|(offset, _)| i + offset);
+        let img = *next_img.get_or_insert_with(|| {
+            first_img_src(&scoped[i..]).map(|(offset, src)| (i + offset, src))
+        });
+        let img_at = img.map(|(at, _)| at);
         let next = match (p_at, img_at) {
             (Some(a), Some(b)) => a.min(b),
             (Some(a), None) => a,
@@ -305,20 +332,16 @@ pub fn html_paragraphs(fragment: &str) -> String {
         };
         if Some(next) == img_at && (p_at.is_none() || next < p_at.unwrap()) {
             // Standalone image token.
-            match first_img_src(&scoped[next..]) {
-                Some((offset, src)) => {
-                    let src = src.to_owned();
-                    if !src.trim().is_empty() {
-                        blocks.push(format!("[[IMG:{}]]", decode_entities(&src)));
-                    }
-                    let tag_start = next + offset;
-                    i = scoped[tag_start..]
-                        .find('>')
-                        .map(|e| tag_start + e + 1)
-                        .unwrap_or(scoped.len());
-                }
-                None => break,
+            let Some((tag_start, src)) = img else { break };
+            let src = src.to_owned();
+            if !src.trim().is_empty() {
+                blocks.push(format!("[[IMG:{}]]", decode_entities(&src)));
             }
+            i = scoped[tag_start..]
+                .find('>')
+                .map(|e| tag_start + e + 1)
+                .unwrap_or(scoped.len());
+            next_img = None;
             continue;
         }
         // Paragraph token: <p[^>]*>(.*?)</p>
@@ -360,6 +383,10 @@ mod tests {
         assert_eq!(decode_entities("&#65;&#x42;&#X43;"), "AB&#X43;");
         assert_eq!(decode_entities("&#99999999; &#xZZ; &unknown;"), "&#99999999; &#xZZ; &unknown;");
         assert_eq!(decode_entities("plain"), "plain");
+        // No ';' anywhere: digit scan must reject at once, and a
+        // digit run not closed by ';' stays literal.
+        assert_eq!(decode_entities("&#&#&#"), "&#&#&#");
+        assert_eq!(decode_entities("&#65x; &#x41x;"), "&#65x; &#x41x;");
     }
 
     #[test]
@@ -409,6 +436,15 @@ mod tests {
         assert_eq!(html_text("a<br><br> \n b"), "a\n\nb");
         assert_eq!(html_text("<\u{1f600}tag>text"), "text");
         assert_eq!(html_paragraphs("<img src=\" \">"), "");
+        // data-src alone is the lazy-load URL, not a placeholder to
+        // drop; a real src still wins over it (asserted above).
+        assert_eq!(
+            html_paragraphs("<p>Text</p><img data-src=\"real.jpg\">"),
+            "Text\n\n[[IMG:real.jpg]]"
+        );
+        // Long image-free chapter: cached scan, same output.
+        let plain = "<p>para</p>".repeat(2000);
+        assert_eq!(html_paragraphs(&plain).matches("para").count(), 2000);
     }
 }
 
