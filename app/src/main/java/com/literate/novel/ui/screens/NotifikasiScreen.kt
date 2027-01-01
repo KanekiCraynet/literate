@@ -283,11 +283,11 @@ fun NotifikasiScreen(
  */
 internal fun quietTimeRangesMatch(first: String, second: String): Boolean {
     fun minutes(range: String): List<Int>? {
-        val matches = Regex("""(\d{1,2})[.:](\d{2})""").findAll(range).toList()
-        if (matches.size != 2) return null
-        return matches.map {
-            val hour = it.groupValues[1].toInt()
-            val minute = it.groupValues[2].toInt()
+        val match = Regex("""^\s*(\d{1,2})[.:](\d{2})\s*[-–—]\s*(\d{1,2})[.:](\d{2})\s*$""")
+            .matchEntire(range) ?: return null
+        return listOf(1, 3).map { index ->
+            val hour = match.groupValues[index].toInt()
+            val minute = match.groupValues[index + 1].toInt()
             if (hour in 0..23 && minute in 0..59) hour * 60 + minute else return null
         }
     }

@@ -23,6 +23,7 @@ class NotifikasiQuietTimeTest {
         assertFalse(quietTimeRangesMatch("22.00 – 07.00", "21:60 - 07:00"))
         assertFalse(quietTimeRangesMatch("00.00 – 08.00", "24:00 - 08:00"))
         assertFalse(quietTimeRangesMatch("22.00 – 07.00", "99:99 22:00 - 07:00"))
+        assertFalse(quietTimeRangesMatch("22.00 – 07.00", "x 22:00 - 07:00"))
     }
 
     @Test
