@@ -222,7 +222,7 @@ internal object RanahNovelApi : NovelProvider {
             .filter {
                 it.isNotBlank() && !it.startsWith("Lihat genre")
             }.distinct().toList()
-        val genres = allGenres.take(4)
+        val genres = allGenres.take(6)
         // Detail carries "Status OnGoing/Completed" text; the
         // catalog badge alone used to flip Completed back to
         // Ongoing here (audit 23 Dec 2026).
@@ -231,13 +231,29 @@ internal object RanahNovelApi : NovelProvider {
             RegexOption.IGNORE_CASE
         ).find(htmlText(html))?.groupValues?.get(1)?.let {
             if (it.equals("ongoing", true)) "Ongoing" else "Completed"
-        } ?: "Ongoing"
+        } ?: STATUS_UNKNOWN
         val author = Regex("""href="/author/[^"]+">\s*([^<]+?)\s*</a>""")
             .find(html)?.groupValues?.get(1)?.let(::htmlText).orEmpty()
-        val synopsis = Regex("""synopsis-full"[^>]*>([\s\S]*?)</p>""")
-            .find(html)?.groupValues?.get(1)?.let(::htmlText)
+        // Synopsis moved to div.summary-text (verified live
+        // 1 Jan 2027); synopsis-full is dead markup and the
+        // og:description fallback is truncated.
+        val synopsis = scopedHtml(
+            html,
+            Regex("""<div class="summary-text">"""),
+            "div"
+        )?.let { htmlParagraphs(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: Regex("""synopsis-full"[^>]*>([\s\S]*?)</p>""")
+                .find(html)?.groupValues?.get(1)?.let(::htmlText)
             ?: Regex("""<meta property="og:description" content="([^"]+)"""")
                 .find(html)?.groupValues?.get(1)?.let(::htmlText).orEmpty()
+        val ratingText = Regex(
+            """rating-text">\s*([\d.]+)\s*/\s*5\s*\((\d+)\s*votes?\)"""
+        ).find(html)
+        val rating = ratingText?.groupValues?.get(1)
+            ?.toDoubleOrNull() ?: 0.0
+        val votes = ratingText?.groupValues?.get(2)
+            ?.toIntOrNull() ?: 0
         val chapters = (1..total).map { num ->
             ChapterItem(
                 number = num,
@@ -255,6 +271,8 @@ internal object RanahNovelApi : NovelProvider {
             language = LANG,
             synopsis = synopsis,
             chaptersList = chapters,
+            rating = rating.coerceIn(0.0, 5.0),
+            totalVotes = votes,
             isAdult = hasAdultGenre(allGenres)
         )
     }

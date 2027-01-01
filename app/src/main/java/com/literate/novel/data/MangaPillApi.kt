@@ -38,8 +38,75 @@ data class ComicItem(
     val genres: List<String>,
     val synopsis: String = "",
     val chapters: List<ComicChapter> = emptyList(),
-    val estimatedChapters: Int = 0
+    val estimatedChapters: Int = 0,
+    /** Per-title 18+ signal (adult genre/tag); whole-source
+     * adult ids are gated separately by [AgeGate.isAdultItem]. */
+    val isAdult: Boolean = false,
+    val author: String = ""
 )
+
+private val COMIC_ADULT_GENRES = setOf(
+    "ecchi", "mature", "hentai", "18+", "adult", "smut"
+)
+
+/** True when any genre/tag is an adult signal. */
+internal fun comicAdultSignal(genres: List<String>): Boolean =
+    genres.any { genre ->
+        val g = genre.trim().lowercase()
+        g in COMIC_ADULT_GENRES || g.contains("18+")
+    }
+
+/**
+ * Ingestion normalization: derive [ComicItem.isAdult] from the
+ * genres the source actually stated and drop legacy type-label
+ * "genres" (Manga/Manhwa/Webtoon prepended by old parsers and
+ * still sitting in catalog/shelf caches).
+ */
+internal fun ComicItem.normalizedComic(): ComicItem {
+    val cleanGenres = genres.filterNot { genre ->
+        ComicType.entries.any { it.label.equals(genre.trim(), ignoreCase = true) }
+    }
+    val adult = isAdult || comicAdultSignal(cleanGenres)
+    return if (cleanGenres == genres && adult == isAdult) this
+    else copy(genres = cleanGenres, isAdult = adult)
+}
+
+/**
+ * Central per-title adult gate for catalog/search ingestion:
+ * normalize, remember adult ids so shelves/offline entries stay
+ * gated, and hide adult items while the gate is locked.
+ */
+internal fun gateAdultComics(
+    items: List<ComicItem>,
+    adultUnlocked: Boolean
+): List<ComicItem> {
+    val normalized = items.map { it.normalizedComic() }
+    AgeGate.rememberAdultItems(
+        normalized.filter { it.isAdult }.map { it.id }
+    )
+    return if (adultUnlocked) normalized
+    else normalized.filterNot { it.isAdult || AgeGate.isAdultItem(it.id) }
+}
+
+/** Honest genre/status filter over real source fields only:
+ * unknown genre/status never matches a specific filter. */
+internal fun matchesComicFilter(
+    item: ComicItem,
+    genre: String,
+    status: String
+): Boolean {
+    val genreOk = genre == "Semua" || genre.isBlank() ||
+        item.genres.any { it.equals(genre, ignoreCase = true) }
+    val statusOk = when (status) {
+        "Semua", "" -> true
+        "Completed" -> item.status.lowercase() in
+            setOf("completed", "complete", "tamat", "finished", "end")
+        "Ongoing" -> item.status.lowercase() in
+            setOf("ongoing", "berjalan", "publishing")
+        else -> item.status.equals(status, ignoreCase = true)
+    }
+    return genreOk && statusOk
+}
 
 object MangaPillApi {
     private const val BASE_URL = "https://mangapill.com"
@@ -71,7 +138,7 @@ object MangaPillApi {
             parseSearchHtml(html, typeFilter ?: ComicType.MANGA)
         }
 
-    private fun parseSearchHtml(html: String, defaultType: ComicType): List<ComicItem> {
+    internal fun parseSearchHtml(html: String, defaultType: ComicType): List<ComicItem> {
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
         val cardRegex = Regex(
@@ -87,20 +154,18 @@ object MangaPillApi {
                 .replace("&amp;", "&")
                 .replace("&quot;", "\"")
             val idPart = path.removePrefix("/manga/").substringBefore("/")
-            val inferredType = when {
-                defaultType != ComicType.MANGA -> defaultType
-                title.contains("Solo", true) || title.contains("Tower", true) || title.contains("Omniscient", true) -> ComicType.MANHWA
-                else -> ComicType.MANGA
-            }
+            // Search cards state no type/genre/status: keep the
+            // requested type filter as the type and leave the
+            // rest unknown instead of guessing from the title.
             result.add(
                 ComicItem(
                     id = "mp_$idPart",
                     title = title,
-                    type = inferredType,
+                    type = defaultType,
                     path = path,
                     coverUrl = cover,
-                    status = "Ongoing",
-                    genres = listOf(inferredType.label, "Action")
+                    status = "Unknown",
+                    genres = emptyList()
                 )
             )
         }
@@ -145,7 +210,7 @@ object MangaPillApi {
         comic.copy(
             coverUrl = resolvedCover,
             synopsis = synopsis,
-            chapters = chapters
+            chapters = chapters.ifEmpty { comic.chapters }
         )
     }
 

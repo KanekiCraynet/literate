@@ -29,6 +29,52 @@ data class LoadedChapter(
 )
 
 /**
+ * Detail replaces the catalog row, but a parser that leaves a
+ * field at its default (Unknown status/author, placeholder
+ * genre/synopsis, zero rating/year, isAdult=false) must not
+ * erase catalog metadata or the adult gate (provider audit
+ * 1 Jan 2027: LightNovelsTranslations detail did exactly that).
+ */
+internal fun mergeNovelDetail(catalog: Novel, detail: Novel): Novel {
+    fun placeholderGenres(g: List<String>) =
+        g.isEmpty() || g.all { it == "Novel" || it == "Light Novel" }
+    fun genericSynopsis(s: String) = s.isBlank() ||
+        (s.startsWith("Novel dari ") &&
+            s.endsWith("dibaca langsung dari sumbernya."))
+    return detail.copy(
+        title = detail.title.ifBlank { catalog.title },
+        coverUrl = detail.coverUrl.ifBlank { catalog.coverUrl },
+        rating = if (detail.rating > 0) detail.rating else catalog.rating,
+        totalVotes = if (detail.totalVotes > 0) {
+            detail.totalVotes
+        } else catalog.totalVotes,
+        status = if (detail.status.isBlank() ||
+            detail.status == "Unknown"
+        ) catalog.status else detail.status,
+        chapters = if (detail.chapters > 0) {
+            detail.chapters
+        } else catalog.chapters,
+        genres = if (placeholderGenres(detail.genres) &&
+            !placeholderGenres(catalog.genres)
+        ) catalog.genres else detail.genres,
+        author = if (detail.author.isBlank() ||
+            detail.author == "Unknown"
+        ) catalog.author else detail.author,
+        originalLanguage = detail.originalLanguage
+            .ifBlank { catalog.originalLanguage },
+        releaseYear = if (detail.releaseYear > 0) {
+            detail.releaseYear
+        } else catalog.releaseYear,
+        synopsis = if (genericSynopsis(detail.synopsis) &&
+            !genericSynopsis(catalog.synopsis)
+        ) catalog.synopsis else detail.synopsis,
+        originalTitle = detail.originalTitle
+            .ifBlank { catalog.originalTitle },
+        isAdult = detail.isAdult || catalog.isAdult
+    )
+}
+
+/**
  * Chapter list and content loading extracted verbatim from
  * [NovelRepository]: provider dispatch by id and by exact
  * allowlisted host, Syosetsu paging, in-flight dedupe. The novel
@@ -140,7 +186,9 @@ internal class ChapterLoader(
                         }.getOrNull()
                     }
                     withContext(Dispatchers.Main) {
-                        if (detail != null && detail.isAdult) {
+                        if (detail != null &&
+                            (detail.isAdult || target.isAdult)
+                        ) {
                             AgeGate.rememberAdultItems(
                                 listOf(novelId)
                             )
@@ -174,13 +222,7 @@ internal class ChapterLoader(
                             val updater: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
                                     applySavedState(
-                                        detail.copy(
-                                            coverUrl = detail.coverUrl
-                                                .ifBlank { n.coverUrl },
-                                            rating = if (detail.rating > 0) {
-                                                detail.rating
-                                            } else n.rating
-                                        )
+                                        mergeNovelDetail(n, detail)
                                     )
                                 } else n
                             }

@@ -73,9 +73,11 @@ object CatalogCache {
         dao: CatalogCacheDao,
         cacheKey: String,
         adult: Boolean
-    ): List<ComicItem> = dao.getByKey(cacheKey)
-        .filter { adult || !AgeGate.isAdultItem(it.itemId) }
-        .map { row ->
+    ): List<ComicItem> {
+        // isAdult is re-derived from the persisted genres (the
+        // cache entity has no adult/author columns; author is
+        // restored by the next detail refresh).
+        val items = dao.getByKey(cacheKey).map { row ->
             ComicItem(
                 id = row.itemId,
                 title = row.title,
@@ -85,8 +87,14 @@ object CatalogCache {
                 status = row.status,
                 genres = parseGenres(row.genresJson),
                 estimatedChapters = row.estimatedChapters
-            )
+            ).let { it.copy(isAdult = comicAdultSignal(it.genres)) }
         }
+        AgeGate.rememberAdultItems(
+            items.filter { it.isAdult }.map { it.id }
+        )
+        return if (adult) items
+        else items.filterNot { it.isAdult || AgeGate.isAdultItem(it.id) }
+    }
 
     internal suspend fun storeTo(
         dao: CatalogCacheDao,
@@ -95,8 +103,14 @@ object CatalogCache {
         adultAllowed: Boolean = true
     ) {
         val now = System.currentTimeMillis()
-        val visible = if (adultAllowed) items
-        else items.filterNot { AgeGate.isAdultItem(it.id) }
+        val normalized = items.map {
+            it.copy(isAdult = it.isAdult || comicAdultSignal(it.genres))
+        }
+        AgeGate.rememberAdultItems(
+            normalized.filter { it.isAdult }.map { it.id }
+        )
+        val visible = if (adultAllowed) normalized
+        else normalized.filterNot { it.isAdult || AgeGate.isAdultItem(it.id) }
         dao.replaceByKey(
             cacheKey,
             visible.take(MAX_ROWS_PER_KEY).mapIndexed { index, item ->

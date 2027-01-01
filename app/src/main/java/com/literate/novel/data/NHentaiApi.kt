@@ -95,7 +95,7 @@ object NHentaiApi {
         parseList(json.optJSONArray("result"))
     }
 
-    private fun parseList(array: JSONArray?): List<ComicItem> {
+    internal fun parseList(array: JSONArray?): List<ComicItem> {
         if (array == null) return emptyList()
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
@@ -118,7 +118,8 @@ object NHentaiApi {
                     status = "Completed",
                     genres = listOf("18+"),
                     synopsis = "",
-                    estimatedChapters = 1
+                    estimatedChapters = 1,
+                    isAdult = true
                 )
             )
         }
@@ -134,20 +135,29 @@ object NHentaiApi {
         val tagsArray = json.optJSONArray("tags")
         val parsedGenres = ArrayList<String>()
         parsedGenres.add("18+")
+        val artists = ArrayList<String>()
         if (tagsArray != null) {
             for (i in 0 until tagsArray.length()) {
                 val tag = tagsArray.optJSONObject(i) ?: continue
-                if (tag.optString("type") != "tag") continue
                 val name = tag.optString("name").trim()
-                if (name.isNotBlank() && name !in parsedGenres) parsedGenres.add(name)
-                if (parsedGenres.size >= 9) break
+                if (name.isBlank()) continue
+                when (tag.optString("type")) {
+                    "artist" -> if (name !in artists) artists.add(name)
+                    "tag" -> if (name !in parsedGenres && parsedGenres.size < 9) {
+                        parsedGenres.add(name)
+                    }
+                }
             }
         }
 
         val coverPath = json.optJSONObject("cover")?.optString("path").orEmpty()
         comic.copy(
             coverUrl = if (coverPath.isNotBlank()) thumbUrl(coverPath, id) else comic.coverUrl,
-            genres = parsedGenres,
+            genres = if (parsedGenres.size > 1 || comic.genres.isEmpty()) {
+                parsedGenres
+            } else comic.genres,
+            isAdult = true,
+            author = artists.joinToString(", ").ifBlank { comic.author },
             chapters = listOf(
                 ComicChapter(number = 1, title = "Chapter 1", path = "nh_ch_$id")
             )

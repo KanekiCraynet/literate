@@ -111,7 +111,9 @@ internal class ComicCatalogFetcher(
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
             interleaveSources(results)
         }
-        return Result(fetched, adultDeferred)
+        // Per-title gate at ingestion; the repository re-gates
+        // at publish in case the gate locked mid-fetch.
+        return Result(gateAdultComics(fetched, AgeGate.isAdult()), adultDeferred)
     }
 
     /** Round-robin merge so every source shows on the first screen. */

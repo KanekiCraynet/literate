@@ -92,7 +92,7 @@ object MangaSusukuApi {
         parseList(json.optJSONArray("results"))
     }
 
-    private fun parseList(array: JSONArray?): List<ComicItem> {
+    internal fun parseList(array: JSONArray?): List<ComicItem> {
         if (array == null) return emptyList()
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
@@ -111,10 +111,11 @@ object MangaSusukuApi {
                     type = ComicType.MANGA,
                     path = "https://mangasusuku.com/manga/$slug/",
                     coverUrl = item.optString("image"),
-                    status = "Ongoing",
+                    status = "Unknown",
                     genres = listOf("18+"),
                     synopsis = "",
-                    estimatedChapters = chapterNum
+                    estimatedChapters = chapterNum,
+                    isAdult = true
                 )
             )
         }
@@ -190,11 +191,30 @@ object MangaSusukuApi {
             ComicChapter(number = idx + 1, title = chTitle, path = "ms_ch_$chSlug")
         }
 
+        val rawStatus = json.optString("status").trim()
+            .ifBlank { json.optJSONObject("detail")?.optString("status")?.trim().orEmpty() }
+        val resolvedStatus = when {
+            rawStatus.contains("Tamat", true) ||
+                rawStatus.contains("Completed", true) ||
+                rawStatus.contains("Complete", true) -> "Completed"
+            rawStatus.contains("Berjalan", true) ||
+                rawStatus.contains("Ongoing", true) -> "Ongoing"
+            else -> comic.status
+        }
+        // parsedGenres always carries "18+"; only replace the
+        // known genres when the detail stated real ones.
+        val resolvedGenres =
+            if (parsedGenres.size > 1 || comic.genres.isEmpty()) parsedGenres
+            else comic.genres
         comic.copy(
             coverUrl = json.optString("image").takeIf { it.startsWith("http") } ?: comic.coverUrl,
-            genres = parsedGenres,
-            synopsis = json.optString("synopsis").replace(Regex("\\s+"), " ").trim(),
-            chapters = chapters.ifEmpty { comic.chapters }
+            status = resolvedStatus,
+            genres = resolvedGenres,
+            synopsis = json.optString("synopsis").replace(Regex("\\s+"), " ").trim()
+                .ifBlank { comic.synopsis },
+            chapters = chapters.ifEmpty { comic.chapters },
+            isAdult = true,
+            author = json.optString("author").trim().ifBlank { comic.author }
         )
     }
 

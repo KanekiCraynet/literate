@@ -233,6 +233,7 @@ internal fun providerNovel(
     synopsis: String = "",
     chaptersList: List<ChapterItem> = emptyList(),
     rating: Double = 0.0,
+    totalVotes: Int = 0,
     releaseYear: Int = 0,
     isAdult: Boolean = false,
     lockedChapters: List<ChapterItem> = emptyList(),
@@ -244,7 +245,7 @@ internal fun providerNovel(
     title = title,
     coverUrl = coverUrl,
     rating = rating,
-    totalVotes = 0,
+    totalVotes = totalVotes,
     status = status,
     chapters = chapters.coerceAtLeast(chaptersList.size),
     genres = genres.ifEmpty { listOf("Novel") },
@@ -284,7 +285,15 @@ internal fun normalizeGenre(raw: String): String {
         "martial arts" -> "Martial Arts"
         "school life" -> "School Life"
         "different world (isekai)", "isekai" -> "Isekai"
-        "light novel", "web novel", "novel" -> ""
+        "transmigration" -> "Reincarnation"
+        "yuri", "shoujo ai" -> "Romance"
+        "yuri harem", "multiple partners" -> "Harem"
+        "cultivation" -> "Xianxia"
+        "apocalyptic", "post apocalyptic" -> "Post-Apocalyptic"
+        "light novel", "web novel", "novel",
+        // Protagonist descriptors are tags, not genres.
+        "op main lead", "male protagonist",
+        "female protagonist", "male lead", "female lead" -> ""
         // Indonesian genre labels (Kaori landing posts).
         "komedi" -> "Comedy"
         "romantis", "romansa" -> "Romance"

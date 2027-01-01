@@ -105,6 +105,8 @@ object IkiruApi {
             genres = detail.genres.takeIf { it.isNotEmpty() } ?: comic.genres,
             synopsis = detail.synopsis.ifBlank { comic.synopsis },
             chapters = detail.chapters.ifEmpty { comic.chapters },
+            isAdult = comic.isAdult ||
+                comicAdultSignal(detail.genres.ifEmpty { comic.genres }),
             estimatedChapters = maxOf(comic.estimatedChapters, detail.chapters.size)
         )
     }
@@ -160,8 +162,8 @@ object IkiruApi {
                     type = type,
                     path = "$BASE/series/$slug",
                     coverUrl = cover,
-                    status = "Ongoing",
-                    genres = listOf(type.label),
+                    status = "Unknown",
+                    genres = emptyList(),
                     estimatedChapters = latestChapter.toInt()
                 )
             )

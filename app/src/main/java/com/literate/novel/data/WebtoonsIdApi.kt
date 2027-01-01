@@ -56,7 +56,7 @@ object WebtoonsIdApi {
         else all.subList(fromIdx, (fromIdx + pageSize).coerceAtMost(all.size))
     }
 
-    private fun parseWebtoonsCards(html: String): List<ComicItem> {
+    internal fun parseWebtoonsCards(html: String): List<ComicItem> {
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
         val cardRegex = Regex(
@@ -88,7 +88,7 @@ object WebtoonsIdApi {
                     type = ComicType.WEBTOON,
                     path = fullUrl,
                     coverUrl = cover,
-                    status = "Ongoing",
+                    status = "Unknown",
                     genres = listOf(genreLabel),
                     synopsis = ""
                 )
@@ -167,8 +167,8 @@ object WebtoonsIdApi {
 
         comic.copy(
             status = statusText,
-            synopsis = synopsis,
-            chapters = chapters
+            synopsis = synopsis.ifBlank { comic.synopsis },
+            chapters = chapters.ifEmpty { comic.chapters }
         )
     }
 
