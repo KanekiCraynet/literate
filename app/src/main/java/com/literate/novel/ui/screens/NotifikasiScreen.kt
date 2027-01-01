@@ -204,7 +204,7 @@ fun NotifikasiScreen(
                         color = MintSecondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onQuietTimeDialogShown() }.wrapContentHeight(Alignment.CenterVertically)
+                        modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onQuietTimeDialogShown() }.wrapContentSize(Alignment.Center)
                     )
                 }
             }
@@ -246,7 +246,7 @@ fun NotifikasiScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     presets.forEach { range ->
-                        val selected = range == settings.quietTimeRange
+                        val selected = quietTimeRangesMatch(range, settings.quietTimeRange)
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -275,6 +275,25 @@ fun NotifikasiScreen(
             }
         )
     }
+}
+
+/**
+ * Cloud sync writes "22:00 - 07:00" while presets use "22.00 – 07.00";
+ * compare the parsed start/end minutes so equivalent ranges match.
+ */
+internal fun quietTimeRangesMatch(first: String, second: String): Boolean {
+    fun minutes(range: String): List<Int>? {
+        val match = Regex("""^\s*(\d{1,2})[.:](\d{2})\s*[-–—]\s*(\d{1,2})[.:](\d{2})\s*$""")
+            .matchEntire(range) ?: return null
+        return listOf(1, 3).map { index ->
+            val hour = match.groupValues[index].toInt()
+            val minute = match.groupValues[index + 1].toInt()
+            if (hour in 0..23 && minute in 0..59) hour * 60 + minute else return null
+        }
+    }
+    val a = minutes(first)
+    val b = minutes(second)
+    return if (a != null && b != null) a == b else first.trim() == second.trim()
 }
 
 @Composable

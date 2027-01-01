@@ -246,7 +246,7 @@ fun KomikScreen(
                                     color = MintSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onFiltersReset() }.wrapContentHeight(Alignment.CenterVertically)
+                                    modifier = Modifier.minimumInteractiveComponentSize().semantics(mergeDescendants = true) { role = Role.Button }.clickable { viewModel.onFiltersReset() }.wrapContentSize(Alignment.Center)
                                 )
                             }
                         }
