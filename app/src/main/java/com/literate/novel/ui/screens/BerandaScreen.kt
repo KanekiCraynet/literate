@@ -1,6 +1,7 @@
 package com.literate.novel.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,17 +63,17 @@ fun BerandaScreen(
     ) {
         item {
             val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-            val greeting = when (hour) {
-                in 4..10 -> "Selamat pagi,"
-                in 11..14 -> "Selamat siang,"
-                in 15..18 -> "Selamat sore,"
-                else -> "Selamat malam,"
+            val (greeting, period) = when (hour) {
+                in 4..10 -> "Selamat pagi," to "pagi"
+                in 11..14 -> "Selamat siang," to "siang"
+                in 15..18 -> "Selamat sore," to "sore"
+                else -> "Selamat malam," to "malam"
             }
             Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)) {
                 Text(greeting, color = TextSecondary, fontSize = 13.sp)
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    "Mau baca apa hari ini?",
+                    "Mau baca apa $period ini?",
                     color = TextPrimary,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
@@ -179,8 +180,9 @@ fun BerandaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .heightIn(min = 228.dp)
+                    .height(262.dp)
                     .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
                     .semantics {
                         contentDescription = "Buka detail ${spotlightNovel.title}"
                         role = Role.Button
@@ -210,118 +212,65 @@ fun BerandaScreen(
                         )
                 )
 
-                Row(
+                Surface(
+                    color = Color(0xCC0B0E10),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(14.dp)
+                ) {
+                    Text(
+                        text = "✦ NOVEL PILIHAN EDITOR",
+                        color = MintPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.Bottom
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .width(92.dp)
-                            .height(134.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        shadowElevation = 10.dp
-                    ) {
-                        NetworkImage(
-                            url = spotlightNovel.coverUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
-                            contentScale = ContentScale.Crop,
-                            fallbackTitle = spotlightNovel.title
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Surface(color = Color(0xCC0B0E10), shape = RoundedCornerShape(8.dp)) {
-                            Text(
-                                text = "✦ NOVEL PILIHAN EDITOR",
-                                color = MintPrimary,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = spotlightNovel.title,
+                        color = TextPrimary,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 32.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (spotlightNovel.author.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = spotlightNovel.genres.take(3).joinToString(" · "),
-                            color = MintSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
+                            text = "oleh ${spotlightNovel.author}",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = spotlightNovel.title,
-                            color = TextPrimary,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 27.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = spotlightNovel.synopsis,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1.6f)
-                                    .heightIn(min = 48.dp)
-                                    .semantics(mergeDescendants = true) { role = Role.Button }
-                                    .clickable {
-                                        val ch = spotlightNovel.readingProgress?.currentChapter ?: 1
-                                        onReadChapter(spotlightNovel.id, ch)
-                                    },
-                                color = MintPrimary,
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text(
-                                    text = "Baca Sekarang →",
-                                    color = Color.Black,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp, vertical = 7.dp)
-                                )
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .semantics(mergeDescendants = true) { role = Role.Button }
-                                    .clickable { onNovelClick(spotlightNovel.id) },
-                                color = ButtonDarkBg,
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text(
-                                    text = "Detail",
-                                    color = TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp, vertical = 7.dp)
-                                )
-                            }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = listOfNotNull(
+                            spotlightNovel.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+                            spotlightNovel.genres.firstOrNull(),
+                            "${spotlightNovel.chapters} Bab"
+                        ).joinToString("  ·  "),
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HeroButton("Baca Sekarang →", primary = true) {
+                            onReadChapter(spotlightNovel.id, spotlightNovel.readingProgress?.currentChapter ?: 1)
                         }
+                        HeroButton("Detail", primary = false) { onNovelClick(spotlightNovel.id) }
                     }
                 }
             }
@@ -354,8 +303,8 @@ fun BerandaScreen(
         item {
             Spacer(modifier = Modifier.height(24.dp))
             SectionHeader(
-                title = "Novel Pilihan",
-                trailingText = "Lihat semua",
+                title = "Populer Minggu Ini",
+                trailingText = "Lihat Semua",
                 onTrailingClick = onExploreAllClick,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -495,9 +444,36 @@ private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
             )
         }
       }
+    }
+}
+
+@Composable
+private fun HeroButton(label: String, primary: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = if (primary) MintPrimary else Color(0xCC0B0E10),
+            shape = RoundedCornerShape(11.dp),
+            border = if (primary) null else androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = label,
+                color = if (primary) Color.Black else TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
     }
 }

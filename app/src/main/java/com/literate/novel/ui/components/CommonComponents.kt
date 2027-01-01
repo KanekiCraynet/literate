@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -369,44 +370,69 @@ fun LiterateTopBar(
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onMenuClick) {
-            Icon(
-                imageVector = Icons.Default.Menu,
-                contentDescription = "Menu",
-                tint = TextPrimary,
-                modifier = Modifier.size(24.dp)
-            )
+        // Logo mark doubles as the menu button (concept A header).
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Menu"
+                }
+                .clickable(onClick = onMenuClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(color = MintPrimary, shape = RoundedCornerShape(11.dp), modifier = Modifier.size(36.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = LiterateIcons.MenuBook,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(4.dp))
 
         Column {
             Text(
                 text = "Literate",
                 color = TextPrimary,
-                fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                letterSpacing = 0.2.sp
+                fontSize = 16.sp,
+                letterSpacing = (-0.2).sp
             )
             Text(
-                text = "MIDNIGHT LIBRARY",
+                text = "Midnight Library",
                 color = MintPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 8.sp,
-                letterSpacing = 1.5.sp
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp
             )
         }
 
         Spacer(modifier = Modifier.weight(1f))
 
-        IconButton(onClick = onSearchClick) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = "Search",
-                tint = TextPrimary,
-                modifier = Modifier.size(21.dp)
-            )
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Search"
+                }
+                .clickable(onClick = onSearchClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(color = CardDark, shape = CircleShape, modifier = Modifier.size(36.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
 
         if (isLoggedIn) {
@@ -449,19 +475,19 @@ fun LiterateTopBar(
         } else {
             TextButton(
                 onClick = onSignInClick,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = "Sign in",
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     softWrap = false
                 )
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(2.dp))
 
             // Compact visual pill (36dp) inside a 48dp touch target.
             Box(
@@ -479,7 +505,7 @@ fun LiterateTopBar(
                         fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                     )
                 }
             }
@@ -533,22 +559,10 @@ fun LiterateBottomBar(
             val indicatorWidth = 36.dp
             val indicatorOffset = (slotWidth * effectivePos) + (slotWidth - indicatorWidth) / 2f
 
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .padding(top = 4.dp)
-                    .width(indicatorWidth)
-                    .height(3.dp)
-                    .background(
-                        MintPrimary,
-                        RoundedCornerShape(50)
-                    )
-            )
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 7.dp),
+                    .padding(top = 6.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabItems.forEachIndexed { idx, (tab, label, icons) ->
@@ -590,12 +604,21 @@ private fun BottomNavItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = if (isSelected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = activeColor,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(
+            modifier = Modifier
+                .width(52.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MintPrimary.copy(alpha = 0.18f * selectionFraction)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = activeColor,
+                modifier = Modifier.size(21.dp)
+            )
+        }
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
@@ -630,7 +653,7 @@ fun SectionHeader(
             Text(
                 text = title,
                 color = TextPrimary,
-                fontSize = 18.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.2).sp
             )
