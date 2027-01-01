@@ -64,12 +64,12 @@ enum class ReaderThemeMode(
 ) {
     DARK(
         label = "Gelap",
-        bg = Color(0xFF000000),
-        surface = Color(0xFF0E0E12),
-        border = Color(0xFF1F1F26),
-        text = Color(0xFFFFFFFF),
-        muted = Color(0xFFA1A1AA),
-        accent = MintPrimary
+        bg = Color(0xFF0B0E10),
+        surface = Color(0xFF141C21),
+        border = Color(0xFF26333B),
+        text = Color(0xFFEDF2EF),
+        muted = Color(0xFF9AA8A2),
+        accent = Color(0xFF63E6BE)
     ),
     SEPIA(
         label = "Sepia",
@@ -241,6 +241,7 @@ fun ReaderScreen(
             color = themeMode.text,
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
+            letterSpacing = 0.15.sp,
             fontFamily = activeFontFamily
         )
     }
@@ -489,7 +490,7 @@ fun ReaderScreen(
                                 viewModel.onDownloadCurrentChapterClick()
                             },
                         color = themeMode.bg,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             when {
@@ -523,7 +524,7 @@ fun ReaderScreen(
                         .semantics(mergeDescendants = true) { role = Role.Button }
                         .clickable { viewModel.onWordReplaceDialogShown() },
                     color = themeMode.bg,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -543,7 +544,7 @@ fun ReaderScreen(
                         .semantics(mergeDescendants = true) { role = Role.Button }
                         .clickable { viewModel.onFullscreenChange(true) },
                     color = themeMode.bg,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -560,7 +561,7 @@ fun ReaderScreen(
                         .padding(end = 6.dp)
                         .clickable { viewModel.onSettingsDialogShown() },
                     color = themeMode.bg,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
                         text = "Aa",
@@ -653,7 +654,7 @@ fun ReaderScreen(
                                 containerColor = MintPrimary,
                                 contentColor = Color.Black
                             ),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -669,7 +670,7 @@ fun ReaderScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 24.dp),
                         verticalArrangement = Arrangement.spacedBy((fontSizeSp * 1.35f).coerceAtLeast(22f).dp)
                     ) {
 
@@ -680,7 +681,7 @@ fun ReaderScreen(
                                     color = themeMode.accent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 1.6.sp
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -697,7 +698,7 @@ fun ReaderScreen(
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Surface(
                                         color = themeMode.surface,
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -731,7 +732,7 @@ fun ReaderScreen(
                                         color = themeMode.accent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.sp
+                                        letterSpacing = 1.6.sp
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
@@ -748,7 +749,7 @@ fun ReaderScreen(
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Surface(
                                             color = themeMode.surface,
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
@@ -808,7 +809,7 @@ fun ReaderScreen(
                     progress = { chapterProgressFraction },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp),
+                        .height(4.dp),
                     color = themeMode.accent,
                     trackColor = themeMode.border
                 )
@@ -835,7 +836,7 @@ fun ReaderScreen(
                     Surface(
                         modifier = Modifier.clickable { viewModel.onChapterListDialogShown() },
                         color = themeMode.bg,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
                             text = "Ch. $visibleChapterNumber / ${novel.chapters} · $chapterProgressPercent%",
@@ -892,7 +893,7 @@ private fun ReaderParagraphItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(RoundedCornerShape(14.dp)),
                 contentScale = ContentScale.FillWidth,
                 showPlaceholderText = false,
                 highRes = true

@@ -61,12 +61,96 @@ fun BerandaScreen(
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
 
+        if (readingNovels.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(14.dp))
+                SectionHeader(
+                    title = "Lanjutkan Membaca",
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(readingNovels, key = { it.id }) { novel ->
+                        val prog = novel.readingProgress
+                        Surface(
+                            modifier = Modifier
+                                .width(288.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Lanjutkan membaca ${novel.title}"
+                                    role = Role.Button
+                                }
+                                .clickable {
+                                    onReadChapter(novel.id, prog?.currentChapter ?: 1)
+                                },
+                            color = CardDark,
+                            shape = RoundedCornerShape(18.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(width = 52.dp, height = 74.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    NetworkImage(
+                                        url = novel.coverUrl,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
+                                        contentScale = ContentScale.Crop,
+                                        fallbackTitle = novel.title
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = novel.title,
+                                        modifier = Modifier.clearAndSetSemantics {},
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter" +
+                                            (prog?.let { " · ${it.percentage}%" } ?: ""),
+                                        color = MintSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(7.dp))
+                                    if (prog != null) {
+                                        LinearProgressIndicator(
+                                            progress = { (prog.percentage / 100f).coerceIn(0.03f, 1f) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp)),
+                                            color = MintPrimary,
+                                            trackColor = ButtonDarkBg
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (spotlightNovel != null) {
         item(key = "hero_${spotlightNovel.id}") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(275.dp)
+                    .height(248.dp)
                     .semantics {
                         contentDescription = "Buka detail ${spotlightNovel.title}"
                         role = Role.Button
@@ -107,7 +191,7 @@ fun BerandaScreen(
                         modifier = Modifier
                             .width(106.dp)
                             .height(154.dp),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(12.dp),
                         shadowElevation = 10.dp
                     ) {
                         NetworkImage(
@@ -126,7 +210,8 @@ fun BerandaScreen(
                             text = spotlightNovel.genres.take(3).joinToString(" · "),
                             color = MintSecondary,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -134,9 +219,9 @@ fun BerandaScreen(
                         Text(
                             text = spotlightNovel.title,
                             color = TextPrimary,
-                            fontSize = 19.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 23.sp,
+                            lineHeight = 25.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -160,7 +245,7 @@ fun BerandaScreen(
                                         onReadChapter(spotlightNovel.id, ch)
                                     },
                                 color = MintPrimary,
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text(
                                     text = "Mulai Baca",
@@ -176,7 +261,7 @@ fun BerandaScreen(
                                     .semantics(mergeDescendants = true) { role = Role.Button }
                                     .clickable { onNovelClick(spotlightNovel.id) },
                                 color = ButtonDarkBg,
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text(
                                     text = "Detail",
@@ -216,7 +301,8 @@ fun BerandaScreen(
                             }
                             .clickable { onGenreClick(genre) },
                         color = CardDark,
-                        shape = RoundedCornerShape(6.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                     ) {
                         Text(
                             text = genre,
@@ -225,87 +311,6 @@ fun BerandaScreen(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
                         )
-                    }
-                }
-            }
-        }
-
-        if (readingNovels.isNotEmpty()) {
-            item {
-                Spacer(modifier = Modifier.height(22.dp))
-                SectionHeader(
-                    title = "Lanjutkan Membaca",
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(readingNovels, key = { it.id }) { novel ->
-                        val prog = novel.readingProgress
-                        Surface(
-                            modifier = Modifier
-                                .width(255.dp)
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = "Lanjutkan membaca ${novel.title}"
-                                    role = Role.Button
-                                }
-                                .clickable {
-                                    onReadChapter(novel.id, prog?.currentChapter ?: 1)
-                                },
-                            color = CardDark,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(width = 46.dp, height = 66.dp),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    NetworkImage(
-                                        url = novel.coverUrl,
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
-                                        contentScale = ContentScale.Crop,
-                                        fallbackTitle = novel.title
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = novel.title,
-                                        modifier = Modifier.clearAndSetSemantics {},
-                                        color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(7.dp))
-                                    if (prog != null) {
-                                        LinearProgressIndicator(
-                                            progress = { (prog.percentage / 100f).coerceIn(0.03f, 1f) },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(3.dp)
-                                                .clip(RoundedCornerShape(2.dp)),
-                                            color = MintPrimary,
-                                            trackColor = ButtonDarkBg
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -397,7 +402,7 @@ private fun CleanBookPosterItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(coverHeight),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(12.dp),
             color = CardDark
         ) {
             NetworkImage(
@@ -415,9 +420,9 @@ private fun CleanBookPosterItem(
             text = novel.title,
             modifier = Modifier.clearAndSetSemantics {},
             color = TextPrimary,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            lineHeight = 15.sp,
+            lineHeight = 16.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )

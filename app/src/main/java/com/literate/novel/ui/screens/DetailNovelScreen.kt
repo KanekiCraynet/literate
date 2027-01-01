@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -147,7 +148,7 @@ fun DetailNovelScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(300.dp)
+                    .height(272.dp)
             ) {
                 NetworkImage(
                     url = novel.coverUrl,
@@ -175,18 +176,18 @@ fun DetailNovelScreen(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(14.dp)
-                        .size(36.dp)
+                        .padding(10.dp)
+                        .size(48.dp)
                         .clickable(onClick = onBackClick),
                     color = Color(0x88000000),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Kembali",
                             tint = TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -202,7 +203,7 @@ fun DetailNovelScreen(
                         modifier = Modifier
                             .width(106.dp)
                             .height(154.dp),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         shadowElevation = 8.dp
                     ) {
                         NetworkImage(
@@ -220,28 +221,44 @@ fun DetailNovelScreen(
                         Text(
                             text = novel.title,
                             color = TextPrimary,
-                            fontSize = 19.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 23.sp
+                            lineHeight = 26.sp
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Text(
                             text = "${novel.status} · ${novel.chapters} chapter",
-                            color = CyanAccent,
+                            color = MintSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
 
-                        Text(
-                            text = data.genreLabel,
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            data.genreLabel.split(" · ").filter { it.isNotBlank() }.forEach { genre ->
+                                Surface(
+                                    color = CardDark.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(4.dp))
 
@@ -287,7 +304,7 @@ fun DetailNovelScreen(
                         containerColor = MintPrimary,
                         contentColor = Color.Black
                     ),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp)
                 ) {
                     Icon(
@@ -309,12 +326,12 @@ fun DetailNovelScreen(
                     onClick = { onBookmarkClick(novel) },
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .height(48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = CardDarkSecondary,
                         contentColor = TextPrimary
                     ),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp)
                 ) {
                     Icon(
@@ -341,17 +358,18 @@ fun DetailNovelScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 color = CardDark,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row {
                         Text(text = "Status  ", color = TextMuted, fontSize = 12.sp)
-                        Text(text = novel.status, color = CyanAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = novel.status, color = MintSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row {
                         Text(text = "Total Bab  ", color = TextMuted, fontSize = 12.sp)
@@ -377,9 +395,10 @@ fun DetailNovelScreen(
                 val displaySynopsis = uiState.displaySynopsis
                 Text(
                     text = displaySynopsis,
-                    color = Color(0xFFD4D4D8),
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
+                    color = TextSecondary,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 15.sp,
+                    lineHeight = 23.sp,
                     maxLines = if (uiState.isSynopsisExpanded) Int.MAX_VALUE else 4,
                     overflow = TextOverflow.Ellipsis,
                     onTextLayout = { result ->
@@ -402,7 +421,7 @@ fun DetailNovelScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (uiState.isSynopsisExpanded) "Tampilkan lebih sedikit" else "Selengkapnya",
-                        color = MintSecondary,
+                        color = MintPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.clickable { viewModel.onSynopsisExpandedToggle() }
@@ -422,7 +441,7 @@ fun DetailNovelScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = CardDark,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         DetailRow(label = "Penulis", value = novel.author)
@@ -486,7 +505,7 @@ fun DetailNovelScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = CardDark,
                             unfocusedContainerColor = CardDark,
@@ -572,7 +591,7 @@ fun DetailNovelScreen(
                             containerColor = MintPrimary,
                             contentColor = Color.Black
                         ),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
                             text = "Coba Lagi",
@@ -591,7 +610,7 @@ fun DetailNovelScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                         .clickable { onReadChapter(novel.id, 1) },
                     color = CardDark,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
                         text = "Mulai baca Chapter 1",
@@ -614,7 +633,7 @@ fun DetailNovelScreen(
                             onReadChapter(novel.id, chapter.number)
                         },
                     color = CardDark,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -659,7 +678,7 @@ fun DetailNovelScreen(
                                     viewModel.onDownloadChapter(chapter)
                                 },
                             color = if (isDl) MintPrimary.copy(alpha = 0.16f) else InputBg,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 when {
@@ -695,7 +714,7 @@ fun DetailNovelScreen(
                             .padding(horizontal = 16.dp)
                             .clickable { viewModel.onInlineChapterLimitIncrease() },
                         color = CardDark,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -722,7 +741,7 @@ fun DetailNovelScreen(
                             .padding(horizontal = 16.dp)
                             .clickable { viewModel.onLoadNextChapterPage() },
                         color = CardDark,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -769,7 +788,7 @@ fun DetailNovelScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(145.dp),
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = CardDark
                                     ) {
                                         NetworkImage(
@@ -872,7 +891,7 @@ fun DetailNovelScreen(
                             focusedBorderColor = MintPrimary,
                             unfocusedBorderColor = Color.Transparent
                         ),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -901,7 +920,7 @@ fun DetailNovelScreen(
                                             onReadChapter(novel.id, ch.number)
                                         },
                                     color = InputBg,
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier
@@ -947,7 +966,7 @@ fun DetailNovelScreen(
                                         .fillMaxWidth()
                                         .clickable { viewModel.onDialogChapterLimitIncrease() },
                                     color = ButtonDarkBg,
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -972,7 +991,7 @@ fun DetailNovelScreen(
                                         .fillMaxWidth()
                                         .clickable { viewModel.onLoadNextChapterPage() },
                                     color = ButtonDarkBg,
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(14.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1024,7 +1043,7 @@ fun DetailNovelScreen(
                                     viewModel.onReviewClick(rev.id, rev.isSpoiler)
                                 },
                             color = InputBg,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(

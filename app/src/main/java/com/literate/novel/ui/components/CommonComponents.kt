@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -315,7 +314,7 @@ fun NetworkImage(
     } else {
         val placeholderModifier = if (highRes && contentScale != ContentScale.Crop) modifier.height(320.dp) else modifier
         Box(
-            modifier = placeholderModifier.background(Color(0xFF141820)),
+            modifier = placeholderModifier.background(CardDarkSecondary),
             contentAlignment = Alignment.Center
         ) {
             if (isLoading) {
@@ -333,8 +332,9 @@ fun NetworkImage(
                 ) {
                     Text(
                         text = fallbackTitle,
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 10.sp,
+                        color = TextPrimary.copy(alpha = 0.85f),
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 11.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 3,
@@ -366,7 +366,7 @@ fun LiterateTopBar(
             // Top + sides: status bar and display cutout (landscape
             // large screens); bottom inset is the bottom bar's job.
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onMenuClick) {
@@ -380,17 +380,21 @@ fun LiterateTopBar(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        Surface(
-            color = MintPrimary,
-            shape = RoundedCornerShape(4.dp)
-        ) {
+        Column {
             Text(
-                text = "LITERATE",
-                color = Color.Black,
-                fontWeight = FontWeight.Black,
-                fontSize = 14.sp,
-                letterSpacing = 1.sp,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                text = "Literate",
+                color = TextPrimary,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                letterSpacing = 0.2.sp
+            )
+            Text(
+                text = "MIDNIGHT LIBRARY",
+                color = MintPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 8.sp,
+                letterSpacing = 2.2.sp
             )
         }
 
@@ -463,7 +467,7 @@ fun LiterateTopBar(
                     .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(onClick = onSignUpClick),
                 color = MintPrimary,
-                shape = RoundedCornerShape(6.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text(
                     text = "Sign up",
@@ -530,7 +534,7 @@ fun LiterateBottomBar(
                     .width(indicatorWidth)
                     .height(3.dp)
                     .background(
-                        Brush.horizontalGradient(listOf(CyanAccent, MintPrimary)),
+                        MintPrimary,
                         RoundedCornerShape(50)
                     )
             )
@@ -566,7 +570,7 @@ private fun BottomNavItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val activeColor = androidx.compose.ui.graphics.lerp(TextMuted, CyanAccent, selectionFraction)
+    val activeColor = androidx.compose.ui.graphics.lerp(TextMuted, MintPrimary, selectionFraction)
     val isSelected = selectionFraction >= 0.5f
     Column(
         modifier = modifier
@@ -609,16 +613,26 @@ fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            color = TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .background(MintPrimary, RoundedCornerShape(2.dp))
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp
+            )
+        }
         if (trailingText != null && onTrailingClick != null) {
             Text(
                 text = trailingText,
-                color = MintSecondary,
+                color = MintPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
@@ -652,7 +666,7 @@ fun StarDisplay(
             Icon(
                 imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
                 contentDescription = null,
-                tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                tint = if (filled) GoldStar else CardBorder,
                 modifier = Modifier.size(starSize)
             )
         }

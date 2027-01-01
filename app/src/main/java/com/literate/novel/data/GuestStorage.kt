@@ -26,7 +26,7 @@ data class ReaderPrefs(
     val themeName: String = "DARK",
     val fontSizeSp: Int = 16,
     val lineHeightMultiplier: Float = 1.7f,
-    val useSerifFont: Boolean = false
+    val useSerifFont: Boolean = true
 )
 
 data class AppSettings(

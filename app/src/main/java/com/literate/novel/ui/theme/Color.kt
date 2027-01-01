@@ -5,29 +5,32 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
-var BgDark by mutableStateOf(Color(0xFF000000))
-var SurfaceDark by mutableStateOf(Color(0xFF0F0F16))
-var CardDark by mutableStateOf(Color(0xFF12121A))
-var CardDarkSecondary by mutableStateOf(Color(0xFF181824))
-var CardBorder by mutableStateOf(Color(0xFF20202C))
-var InputBg by mutableStateOf(Color(0xFF1B1B26))
+// Midnight Library (DEFAULT): charcoal shelf, mint accent,
+// amber secondary. Initial values match the DEFAULT branch of
+// applyAppTheme so the first frame is already on-palette.
+var BgDark by mutableStateOf(Color(0xFF0B0E10))
+var SurfaceDark by mutableStateOf(Color(0xFF10161A))
+var CardDark by mutableStateOf(Color(0xFF141C21))
+var CardDarkSecondary by mutableStateOf(Color(0xFF1B252C))
+var CardBorder by mutableStateOf(Color(0xFF26333B))
+var InputBg by mutableStateOf(Color(0xFF182228))
 
-var MintPrimary by mutableStateOf(Color(0xFFD4FFF6))
-var MintSecondary by mutableStateOf(Color(0xFF9EF5FF))
-var MintAccent by mutableStateOf(Color(0xFFD4FFF6))
-var MintDark by mutableStateOf(Color(0xFF1B1B26))
+var MintPrimary by mutableStateOf(Color(0xFF63E6BE))
+var MintSecondary by mutableStateOf(Color(0xFFE8B34B))
+var MintAccent by mutableStateOf(Color(0xFF63E6BE))
+var MintDark by mutableStateOf(Color(0xFF12332A))
 
-var CyanAccent by mutableStateOf(Color(0xFF9EF5FF))
-val GoldStar = Color(0xFFF5B841)
+var CyanAccent by mutableStateOf(Color(0xFF63E6BE))
+val GoldStar = Color(0xFFE8B34B)
 
-var TextPrimary by mutableStateOf(Color(0xFFF9FAFB))
-var TextSecondary by mutableStateOf(Color(0xFFA1A1AA))
-var TextMuted by mutableStateOf(Color(0xFF71717A))
-var TextLightTeal by mutableStateOf(Color(0xFF9EF5FF))
+var TextPrimary by mutableStateOf(Color(0xFFF2F5F3))
+var TextSecondary by mutableStateOf(Color(0xFFA8B5B0))
+var TextMuted by mutableStateOf(Color(0xFF84948E))
+var TextLightTeal by mutableStateOf(Color(0xFF63E6BE))
 
-var ButtonDarkBg by mutableStateOf(Color(0xFF232330))
-var ButtonDarkBorder by mutableStateOf(Color(0xFF2E2E3E))
-var DividerDark by mutableStateOf(Color(0xFF1E1E2A))
+var ButtonDarkBg by mutableStateOf(Color(0xFF1E2A31))
+var ButtonDarkBorder by mutableStateOf(Color(0xFF2E3D46))
+var DividerDark by mutableStateOf(Color(0xFF1E2A31))
 
 fun applyAppTheme(themeName: String) {
     when (themeName.uppercase()) {
@@ -92,24 +95,25 @@ fun applyAppTheme(themeName: String) {
             DividerDark = Color(0xFFE5E7EB)
         }
         else -> {
-            BgDark = Color(0xFF000000)
-            SurfaceDark = Color(0xFF0F0F16)
-            CardDark = Color(0xFF12121A)
-            CardDarkSecondary = Color(0xFF181824)
-            CardBorder = Color(0xFF20202C)
-            InputBg = Color(0xFF1B1B26)
-            MintPrimary = Color(0xFFD4FFF6)
-            MintSecondary = Color(0xFF9EF5FF)
-            MintAccent = Color(0xFFD4FFF6)
-            MintDark = Color(0xFF1B1B26)
-            CyanAccent = Color(0xFF9EF5FF)
-            TextPrimary = Color(0xFFF9FAFB)
-            TextSecondary = Color(0xFFA1A1AA)
-            TextMuted = Color(0xFF71717A)
-            TextLightTeal = Color(0xFF9EF5FF)
-            ButtonDarkBg = Color(0xFF232330)
-            ButtonDarkBorder = Color(0xFF2E2E3E)
-            DividerDark = Color(0xFF1E1E2A)
+            // DEFAULT and unknown names: Midnight Library.
+            BgDark = Color(0xFF0B0E10)
+            SurfaceDark = Color(0xFF10161A)
+            CardDark = Color(0xFF141C21)
+            CardDarkSecondary = Color(0xFF1B252C)
+            CardBorder = Color(0xFF26333B)
+            InputBg = Color(0xFF182228)
+            MintPrimary = Color(0xFF63E6BE)
+            MintSecondary = Color(0xFFE8B34B)
+            MintAccent = Color(0xFF63E6BE)
+            MintDark = Color(0xFF12332A)
+            CyanAccent = Color(0xFF63E6BE)
+            TextPrimary = Color(0xFFF2F5F3)
+            TextSecondary = Color(0xFFA8B5B0)
+            TextMuted = Color(0xFF84948E)
+            TextLightTeal = Color(0xFF63E6BE)
+            ButtonDarkBg = Color(0xFF1E2A31)
+            ButtonDarkBorder = Color(0xFF2E3D46)
+            DividerDark = Color(0xFF1E2A31)
         }
     }
 }

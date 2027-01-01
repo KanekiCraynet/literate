@@ -85,7 +85,7 @@ class GuestSettingsStore(
             themeName = p.getString("reader_theme", "DARK") ?: "DARK",
             fontSizeSp = p.getInt("reader_font_size", 16),
             lineHeightMultiplier = p.getFloat("reader_line_height", 1.7f),
-            useSerifFont = p.getBoolean("reader_serif", false)
+            useSerifFont = p.getBoolean("reader_serif", true)
         )
     }
 

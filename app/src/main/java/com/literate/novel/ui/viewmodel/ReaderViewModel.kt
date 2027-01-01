@@ -115,7 +115,7 @@ data class ReaderUiState(
     val themeName: String = "DARK",
     val fontSizeSp: Int = 16,
     val lineHeightMultiplier: Float = 1.7f,
-    val useSerifFont: Boolean = false,
+    val useSerifFont: Boolean = true,
     val customFontFamily: FontFamily? = null,
     val translatedChapterTitle: String = "",
     // Honest translation status for the visible chapter (and
