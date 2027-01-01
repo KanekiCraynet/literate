@@ -56,8 +56,8 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
-                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
+                    async { adultSourceResults(primaryQuery, susuku = true) },
+                    async { adultSourceResults(primaryQuery, susuku = false) }
                 )
                 else -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
@@ -67,8 +67,8 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1800L) { BacaKomikApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(8000L) { MangaSusukuApi.searchComics(primaryQuery) } else emptyList()).orEmpty() },
-                    async { (if (AgeGate.isAdult()) withTimeoutOrNull(6000L) { NHentaiApi.searchComics(primaryQuery) } else emptyList()).orEmpty() }
+                    async { adultSourceResults(primaryQuery, susuku = true) },
+                    async { adultSourceResults(primaryQuery, susuku = false) }
                 )
             }
             tasks.awaitAll().flatten()
@@ -102,13 +102,70 @@ internal class ComicSearchEngine(
         return@withContext sortedResult
     }
 
+
+    /** Queries that name the adult shelf itself, not a title/tag. */
+    internal fun isGenericAdultQuery(query: String): Boolean =
+        SearchAliasHelper.normalize(query) in setOf(
+            "18", "18 plus", "r18", "r 18", "adult", "hentai",
+            "ecchi", "mature", "smut", "dewasa"
+        )
+
+    /**
+     * Adult sources only run unlocked. A generic adult query
+     * ("18+", "hentai") is not a searchable title/tag at either
+     * source, so it browses their catalog instead of searching
+     * the literal text and returning near-nothing.
+     */
+    private suspend fun adultSourceResults(
+        query: String,
+        susuku: Boolean
+    ): List<ComicItem> {
+        if (!AgeGate.isAdult()) return emptyList()
+        val generic = isGenericAdultQuery(query)
+        return if (susuku) {
+            withTimeoutOrNull(8000L) {
+                if (generic) MangaSusukuApi.fetchCatalog(page = 1)
+                else MangaSusukuApi.searchComics(query)
+            }.orEmpty()
+        } else {
+            withTimeoutOrNull(6000L) {
+                if (generic) NHentaiApi.fetchCatalog(page = 1)
+                else NHentaiApi.searchComics(query)
+            }.orEmpty()
+        }
+    }
+
+    /**
+     * Genre/tag match: "yuri" or "pregnant" is a tag query, and
+     * rows whose stated genres carry it are relevant even when
+     * the title never mentions it.
+     */
+    internal fun genreScore(item: ComicItem, variants: List<String>): Int {
+        var best = 0
+        for (variant in variants) {
+            val q = SearchAliasHelper.normalize(variant)
+            if (q.isBlank()) continue
+            for (genre in item.genres) {
+                val g = SearchAliasHelper.normalize(genre)
+                val score = when {
+                    g == q -> 640
+                    g.isNotBlank() && (g.contains(q) || q.contains(g)) -> 560
+                    else -> 0
+                }
+                if (score > best) best = score
+            }
+        }
+        return best
+    }
+
     /**
      * Pure ranking of fetched rows: dedupe by id, score against
      * the alias variants (below 60 drops out), group by canonical
      * title keeping the best source, then cap. Null when nothing
      * scored, so the caller can skip registering an empty result
      * exactly as before. Umineko keeps episode order, cap 12;
-     * everything else caps at 5.
+     * everything else caps at 30 (5 hid every
+     * result past the first screenful of normal titles).
      */
     internal fun rankResults(
         rawAll: List<ComicItem>,
@@ -121,10 +178,27 @@ internal class ComicSearchEngine(
         fun sourcePriority(id: String): Int =
             com.literate.novel.data.source.ComicSourceRegistry.priorityFor(id)
 
+        val genericAdult = isGenericAdultQuery(trimmed)
         val scored = dedupedById.mapNotNull { item ->
-            val baseScore = SearchAliasHelper.scoreTitleMatch(item.title, variants)
+            var baseScore = maxOf(
+                SearchAliasHelper.scoreTitleMatch(item.title, variants),
+                genreScore(item, variants)
+            )
+            // Whole-source adult rows state only genre "18+";
+            // the source's own search already matched the query
+            // against its tags/title, so a title-only score of 0
+            // wrongly dropped every R18 tag hit (pregnant, yuri).
+            // Floor them below real title matches, not above.
+            val adultSource = item.id.startsWith("nh_") ||
+                item.id.startsWith("ms_")
+            if (adultSource) {
+                baseScore = maxOf(baseScore, if (genericAdult) 700 else 500)
+            }
             if (baseScore < 60) return@mapNotNull null
-            val chapterWeight = item.estimatedChapters.coerceAtMost(2000)
+            // Chapter count is a tiebreak only: at *2 up to 2000
+            // it added +4000 and buried exact title matches and
+            // every 1-chapter adult row under long manhwa.
+            val chapterWeight = item.estimatedChapters.coerceAtMost(50)
             val bonus = sourcePriority(item.id)
             item to (baseScore + chapterWeight * 2 + bonus)
         }
@@ -163,7 +237,7 @@ internal class ComicSearchEngine(
                 )
                 .take(12)
         } else {
-            uniqueBest.take(5)
+            uniqueBest.take(30)
         }
         return sortedResult
     }

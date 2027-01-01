@@ -20,7 +20,9 @@ class CollaboratorExtractionTest {
         id: String,
         title: String,
         estimatedChapters: Int = 0,
-        chapters: List<ComicChapter> = emptyList()
+        chapters: List<ComicChapter> = emptyList(),
+        genres: List<String> = emptyList(),
+        isAdult: Boolean = false
     ) = ComicItem(
         id = id,
         title = title,
@@ -28,9 +30,10 @@ class CollaboratorExtractionTest {
         path = id,
         coverUrl = "",
         status = "Ongoing",
-        genres = emptyList(),
+        genres = genres,
         chapters = chapters,
-        estimatedChapters = estimatedChapters
+        estimatedChapters = estimatedChapters,
+        isAdult = isAdult
     )
 
     private fun chapter(number: Int) =
@@ -75,6 +78,65 @@ class CollaboratorExtractionTest {
             trimmed = "Solo Leveling"
         )
         assertEquals(listOf("ki_2"), ranked?.map { it.id })
+    }
+
+
+    @Test
+    fun `tag query keeps adult source and genre matches past five`() {
+        val engine = ComicSearchEngine { }
+        val normal = (1..8).map {
+            item("sg_$it", "Pregnant Wife Story $it", estimatedChapters = 500)
+        }
+        val ranked = engine.rankResults(
+            rawAll = normal + listOf(
+                item("nh_1", "Untitled Doujin", estimatedChapters = 1,
+                    genres = listOf("18+"), isAdult = true),
+                item("ki_9", "Some Series", genres = listOf("Yuri", "Romance"))
+            ),
+            variants = listOf("pregnant"),
+            trimmed = "pregnant"
+        )
+        val ids = ranked!!.map { it.id }
+        assertTrue(ids.size > 5)
+        assertTrue("nh_1" in ids)
+    }
+
+    @Test
+    fun `genre query matches stated genre and generic adult query floors adult`() {
+        val engine = ComicSearchEngine { }
+        val yuri = engine.rankResults(
+            rawAll = listOf(
+                item("ki_1", "Quiet Days", genres = listOf("Yuri")),
+                item("ki_2", "Loud Days", genres = listOf("Action"))
+            ),
+            variants = listOf("yuri"), trimmed = "yuri"
+        )
+        assertEquals(listOf("ki_1"), yuri?.map { it.id })
+        assertTrue(engine.isGenericAdultQuery("18+"))
+        assertTrue(engine.isGenericAdultQuery("hentai"))
+        assertFalse(engine.isGenericAdultQuery("pregnant"))
+        val adult = engine.rankResults(
+            rawAll = listOf(
+                item("nh_7", "Some Doujin", estimatedChapters = 1,
+                    genres = listOf("18+"), isAdult = true),
+                item("sg_7", "The 18 Year Old Spy", estimatedChapters = 900)
+            ),
+            variants = listOf("18+"), trimmed = "18+"
+        )
+        assertEquals("nh_7", adult?.first()?.id)
+    }
+
+    @Test
+    fun `exact title beats long series partial match`() {
+        val engine = ComicSearchEngine { }
+        val ranked = engine.rankResults(
+            rawAll = listOf(
+                item("sg_1", "Yuri", estimatedChapters = 3),
+                item("sg_2", "Yuri Is No Joke Extra Long Saga", estimatedChapters = 2000)
+            ),
+            variants = listOf("yuri"), trimmed = "yuri"
+        )
+        assertEquals("sg_1", ranked?.first()?.id)
     }
 
     @Test
