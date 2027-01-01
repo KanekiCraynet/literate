@@ -441,10 +441,8 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
 // Rust HTML-to-text core (native/htmltext). Built from source here,
 // never checked in as a binary: the provenance gate pins every .so
 // in jniLibs, and a checked-in Rust binary could not be reviewed.
-// A machine without cargo still builds the app; RustHtml then
-// falls back to the Kotlin implementation at runtime. When cargo
-// is present a failed Rust build fails the build, so a release can
-// never silently ship the slow path. -PnoRustHtml skips explicitly.
+// There is no Kotlin fallback: a machine without cargo fails
+// here, so a release can never silently ship without the core.
 val rustHtmlOut = layout.buildDirectory.dir("generated/rustJniLibs")
 val buildRustHtml by tasks.registering {
     val crateDir = rootProject.layout.projectDirectory.dir("native/htmltext")
@@ -455,10 +453,6 @@ val buildRustHtml by tasks.registering {
     doLast {
         val outDir = rustHtmlOut.get().asFile
         outDir.deleteRecursively()
-        if (project.hasProperty("noRustHtml")) {
-            logger.lifecycle("Rust HTML core skipped (-PnoRustHtml); Kotlin fallback ships.")
-            return@doLast
-        }
         val cargo = listOf("cargo", "${System.getProperty("user.home")}/.cargo/bin/cargo")
             .firstOrNull { name ->
                 runCatching {
@@ -466,12 +460,9 @@ val buildRustHtml by tasks.registering {
                         .start().waitFor() == 0
                 }.getOrDefault(false)
             }
-        if (cargo == null) {
-            logger.warn(
-                "cargo not found: Rust HTML core not built, Kotlin fallback ships. " +
-                    "Install Rust (https://rustup.rs) for the fast path."
-            )
-            return@doLast
+        check(cargo != null) {
+            "cargo not found: the Rust HTML core is required and has " +
+                "no Kotlin fallback. Install Rust (https://rustup.rs)."
         }
         val ndkDir = android.ndkDirectory
         val llvmBin = File(ndkDir, "toolchains/llvm/prebuilt/linux-x86_64/bin")

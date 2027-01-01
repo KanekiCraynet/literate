@@ -7,10 +7,9 @@ rescanned on every call, once per paragraph (`htmlText` /
 
 Scope is deliberately small: this crate only converts HTML
 fragments to reader text. UI, providers, storage, and translation
-stay Kotlin. The Kotlin implementation remains in the app as the
-fallback when this library is not packaged, and as the parity
-oracle (`HtmlTextParityTest` mirrors the cargo tests case for
-case).
+stay Kotlin. There is no Kotlin fallback for this feature: the
+previous regex implementation was deleted, and a build without
+cargo fails in Gradle.
 
 ## Build
 
@@ -18,14 +17,12 @@ Gradle builds it from source (`buildRustHtml` in
 `app/build.gradle.kts`) for `armeabi-v7a` and `arm64-v8a` when
 cargo is on the machine, and packages the result as
 `libliterate_html.so`. No binary is checked in. A machine without
-cargo still builds the app and ships the Kotlin fallback;
-`-PnoRustHtml` skips explicitly. If cargo is present and the Rust
-build fails, the Gradle build fails with it.
+cargo fails the Gradle build; so does a failed Rust build.
 
 There are no crate dependencies. JNI is four vtable slots
 (`GetArrayLength`, `NewByteArray`, `GetByteArrayRegion`,
-`SetByteArrayRegion`) over UTF-8 byte arrays; a null return makes
-Kotlin fall back.
+`SetByteArrayRegion`) over UTF-8 byte arrays; a null return is a
+native failure and Kotlin throws.
 
 ## Measured
 

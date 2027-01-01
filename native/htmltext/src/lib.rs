@@ -1,10 +1,10 @@
 //! Single-pass HTML-to-text conversion for chapter bodies.
 //!
-//! This mirrors the semantics of the Kotlin implementation in
-//! `NovelProvider.kt` (`htmlText` / `htmlParagraphs`), which remains
-//! the fallback when this library is not packaged. The Kotlin version
-//! compiles about ten regexes and rescans the fragment on every call,
-//! once per paragraph; this version walks the input once.
+//! This replaces the Kotlin implementation that used to live in
+//! `NovelProvider.kt` (`htmlText` / `htmlParagraphs`): it compiled
+//! about ten regexes and rescanned the fragment on every call,
+//! once per paragraph. This version walks the input once, and
+//! there is no Kotlin fallback.
 //!
 //! One deliberate divergence: numeric entities naming a lone UTF-16
 //! surrogate (for example `&#55296;`) are left as-is here, because a
@@ -365,7 +365,7 @@ mod jni_bridge {
     //! the NDK 27 `jni.h` (GetArrayLength 171, NewByteArray 176,
     //! GetByteArrayRegion 200, SetByteArrayRegion 208, counting the
     //! four reserved slots). Returning null on any failure makes
-    //! the Kotlin side fall back to its own implementation.
+    //! the Kotlin side throw; there is no fallback.
     use super::{html_paragraphs, html_text};
     use std::ffi::c_void;
 

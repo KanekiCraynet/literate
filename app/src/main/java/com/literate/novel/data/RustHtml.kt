@@ -1,43 +1,36 @@
 package com.literate.novel.data
 
 /**
- * Rust HTML-to-text core (`native/htmltext`), built by Gradle when
- * cargo is available and packaged as `libliterate_html.so`.
+ * Rust HTML-to-text core (`native/htmltext`), built by Gradle and
+ * packaged as `libliterate_html.so`. This is the only
+ * implementation of [htmlText]/[htmlParagraphs]: chapter parsing
+ * calls them once per paragraph, and the previous Kotlin version
+ * compiled about ten regexes and rescanned the fragment on every
+ * call. The Rust version walks the input once.
  *
- * Chapter parsing calls [htmlText]/[htmlParagraphs] once per
- * paragraph; the Kotlin implementation compiles about ten regexes
- * and rescans the fragment on every call. The Rust version walks
- * the input once. When the library is absent (a build machine
- * without cargo, or an ABI we do not ship), every call falls back
- * to the Kotlin implementation, which stays the parity oracle.
+ * There is no Kotlin fallback. A build without cargo fails in
+ * Gradle, and a library that cannot load fails here, loudly,
+ * instead of silently shipping the slow path.
  */
 internal class RustHtml {
-    private val loaded: Boolean = loadLibrary()
+    init {
+        System.loadLibrary("literate_html")
+    }
 
-    fun htmlText(fragment: String): String? = convert(fragment, ::htmlTextNative)
+    fun htmlText(fragment: String): String = convert(fragment, ::htmlTextNative)
 
-    fun htmlParagraphs(fragment: String): String? =
+    fun htmlParagraphs(fragment: String): String =
         convert(fragment, ::htmlParagraphsNative)
 
     // UTF-8 byte arrays across JNI: no modified-UTF-8 surprises
-    // from GetStringUTFChars, and a null return means "fall back".
-    private fun convert(fragment: String, native: (ByteArray) -> ByteArray?): String? {
-        if (!loaded) return null
-        return runCatching {
-            native(fragment.toByteArray(Charsets.UTF_8))
-                ?.toString(Charsets.UTF_8)
-        }.getOrNull()
+    // from GetStringUTFChars. A null return is a native failure.
+    private fun convert(fragment: String, native: (ByteArray) -> ByteArray?): String {
+        val out = native(fragment.toByteArray(Charsets.UTF_8))
+        return checkNotNull(out) { "Rust HTML core returned null" }
+            .toString(Charsets.UTF_8)
     }
 
     private external fun htmlTextNative(fragment: ByteArray): ByteArray?
 
     private external fun htmlParagraphsNative(fragment: ByteArray): ByteArray?
-
-    private companion object {
-        // loadLibrary is idempotent; every instance shares the
-        // same loaded library and native method table.
-        fun loadLibrary(): Boolean = runCatching {
-            System.loadLibrary("literate_html")
-        }.isSuccess
-    }
 }
