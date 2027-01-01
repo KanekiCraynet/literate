@@ -2,6 +2,8 @@ package com.literate.novel.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /**
  * The Rust core in `native/htmltext` is the only HTML-to-text
@@ -9,6 +11,10 @@ import org.junit.Test
  * `java.library.path`, so these cases exercise the real Rust
  * path on the JVM, mirroring the cargo tests.
  */
+// Robolectric runner like the provider parser tests: its sandbox
+// classloader loads libliterate_html.so first, and a plain JUnit
+// classloader cannot load the same library a second time.
+@RunWith(RobolectricTestRunner::class)
 class HtmlTextParityTest {
     @Test
     fun textStripsTagsScriptStyle() {

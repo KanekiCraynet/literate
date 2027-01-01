@@ -92,16 +92,11 @@ fn find_ascii_ci(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     // comparing at every byte.
     let mut i = from;
     while i + n.len() <= h.len() {
-        match h[i..].iter().position(|&b| b.eq_ignore_ascii_case(&n[0])) {
-            Some(offset) => {
-                i += offset;
-                if i + n.len() <= h.len() && h[i..i + n.len()].eq_ignore_ascii_case(n) {
-                    return Some(i);
-                }
-                i += 1;
-            }
-            None => return None,
+        i += h[i..].iter().position(|&b| b.eq_ignore_ascii_case(&n[0]))?;
+        if i + n.len() <= h.len() && h[i..i + n.len()].eq_ignore_ascii_case(n) {
+            return Some(i);
         }
+        i += 1;
     }
     None
 }
