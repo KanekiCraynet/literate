@@ -106,6 +106,13 @@ internal object KaoriTranslationApi : NovelProvider {
         if (entries.isEmpty()) return null
         // Never publish a partial list renumbered as complete.
         if (fetchedRaw < total) return null
+        // Landing entry summary prints Genre/Author/Status/
+        // Year; parse it before dropping it from chapters.
+        val meta = entries
+            .filter { isLandingEntry(it.title, slug) }
+            .map { parseLandingMeta(it.summary) }
+            .firstOrNull { it.genres.isNotEmpty() }
+            ?: LandingMeta()
         val ordered = entries.reversed()
             .filterNot { isLandingEntry(it.title, slug) }
         // Source (volume, chapter) numbers as progress keys:
@@ -125,6 +132,12 @@ internal object KaoriTranslationApi : NovelProvider {
         return providerNovel(
             this, slug, slug,
             coverUrl = entries.firstNotNullOfOrNull { it.thumbnail } ?: "",
+            status = meta.status,
+            genres = meta.genres,
+            author = meta.author,
+            synopsis = meta.synopsis,
+            releaseYear = meta.year,
+            isAdult = hasAdultGenre(meta.genres),
             chapters = chapters.size,
             language = languageOf(slug),
             chaptersList = chapters,
@@ -174,7 +187,8 @@ internal object KaoriTranslationApi : NovelProvider {
         val title: String,
         val link: String,
         val labels: List<String>,
-        val thumbnail: String?
+        val thumbnail: String?,
+        val summary: String = ""
     )
 
     internal fun parseFeed(raw: String): Pair<Int, List<FeedEntry>> =
@@ -216,7 +230,11 @@ internal object KaoriTranslationApi : NovelProvider {
             val thumb = e.optJSONObject("media\$thumbnail")
                 ?.optString("url")?.takeIf { it.isNotBlank() }
                 ?.replace(Regex("""/s\d+(-c)?/"""), "/s400/")
-            entries.add(FeedEntry(title, link, labels, thumb))
+            val summary = e.optJSONObject("summary")
+                ?.optString("\$t").orEmpty()
+            entries.add(
+                FeedEntry(title, link, labels, thumb, summary)
+            )
         }
         return Triple(total, entries, arr.length())
     }
@@ -233,9 +251,25 @@ internal object KaoriTranslationApi : NovelProvider {
             }
         }
         return byLabel.map { (label, entry) ->
+            // A landing entry in the window carries the
+            // series genre/author/status in its summary.
+            val meta = entries
+                .filter {
+                    label in it.labels &&
+                        isLandingEntry(it.title, label)
+                }
+                .map { parseLandingMeta(it.summary) }
+                .firstOrNull { it.genres.isNotEmpty() }
+                ?: LandingMeta()
             providerNovel(
                 this, label, label,
                 coverUrl = entry.thumbnail ?: "",
+                status = meta.status,
+                genres = meta.genres,
+                author = meta.author,
+                synopsis = meta.synopsis,
+                releaseYear = meta.year,
+                isAdult = hasAdultGenre(meta.genres),
                 language = languageOf(label)
             )
         }

@@ -85,7 +85,8 @@ internal object RueNovelApi : NovelProvider {
     private fun categoryToNovel(
         obj: JSONObject,
         status: String = STATUS_UNKNOWN,
-        coverUrl: String = ""
+        coverUrl: String = "",
+        meta: LandingMeta = LandingMeta()
     ): Novel? {
         val id = obj.optInt("id", 0)
         val name = htmlText(obj.optString("name"))
@@ -94,6 +95,11 @@ internal object RueNovelApi : NovelProvider {
             this, id.toString(), name,
             coverUrl = coverUrl,
             status = status,
+            genres = meta.genres,
+            author = meta.author,
+            synopsis = meta.synopsis,
+            releaseYear = meta.year,
+            isAdult = hasAdultGenre(meta.genres),
             // Category count includes the landing post.
             chapters = (obj.optInt("count", 0) - 1).coerceAtLeast(0),
             language = LANG
@@ -105,13 +111,38 @@ internal object RueNovelApi : NovelProvider {
      * shelf categories: shelf posts are the series landing
      * posts and carry the series category id + featured media
      * (verified live 23 Dec 2026). Catalog had neither status
-     * nor cover before. No genre taxonomy exists at the
-     * source (categories are series/shelves/years only).
+     * nor cover before. Genre taxonomy does exist: WP tags
+     * on the landing posts (verified live 1 Jan 2027, 41
+     * tags); shelf posts carry the tag ids.
      */
     internal data class ShelfMeta(
         val status: String,
-        val coverMediaId: Int
+        val coverMediaId: Int,
+        val tagIds: List<Int> = emptyList()
     )
+
+    /** Tag id -> genre name, one request for the taxonomy. */
+    private suspend fun fetchTagNames(): Map<Int, String> {
+        val url = "$BASE/wp-json/wp/v2/tags?per_page=100&" +
+            fields("id", "name")
+        val raw = providerGet(
+            "rue_tags", url, hosts, jsonArrayValidator()
+        ) ?: return emptyMap()
+        return parseTagNames(raw)
+    }
+
+    internal fun parseTagNames(raw: String): Map<Int, String> {
+        val arr = runCatching { JSONArray(raw) }
+            .getOrNull() ?: return emptyMap()
+        val out = HashMap<Int, String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optInt("id", 0)
+            val name = htmlText(obj.optString("name"))
+            if (id > 0 && name.isNotBlank()) out[id] = name
+        }
+        return out
+    }
 
     private suspend fun fetchShelfMeta(
         categories: List<JSONObject>
@@ -130,7 +161,7 @@ internal object RueNovelApi : NovelProvider {
                 val url = "$BASE/wp-json/wp/v2/posts" +
                     "?categories=${shelf.optInt("id")}" +
                     "&per_page=100&page=$page&" +
-                    fields("id", "title", "featured_media", "categories")
+                    fields("id", "title", "featured_media", "categories", "tags")
                 val raw = providerGet(
                     "rue_shelf_${shelf.optInt("id")}_$page",
                     url, hosts, jsonArrayValidator()
@@ -145,11 +176,20 @@ internal object RueNovelApi : NovelProvider {
                     for (j in 0 until cats.length()) {
                         val catId = cats.optInt(j)
                         if (catId > 0 && catId != shelf.optInt("id")) {
+                            val tags = post.optJSONArray("tags")
+                            val tagIds = if (tags == null) {
+                                emptyList()
+                            } else {
+                                (0 until tags.length())
+                                    .map { tags.optInt(it) }
+                                    .filter { it > 0 }
+                            }
                             out.putIfAbsent(
                                 catId,
                                 ShelfMeta(
                                     status,
-                                    post.optInt("featured_media", 0)
+                                    post.optInt("featured_media", 0),
+                                    tagIds
                                 )
                             )
                         }
@@ -179,6 +219,7 @@ internal object RueNovelApi : NovelProvider {
             .drop((p - 1) * PAGE_SIZE)
             .take(PAGE_SIZE)
         val shelfMeta = fetchShelfMeta(rawCategories)
+        val tagNames = fetchTagNames()
         val semaphore = Semaphore(8)
         val novels = coroutineScope {
             slice.map { obj ->
@@ -193,7 +234,13 @@ internal object RueNovelApi : NovelProvider {
                         categoryToNovel(
                             obj,
                             status = meta?.status ?: STATUS_UNKNOWN,
-                            coverUrl = cover
+                            coverUrl = cover,
+                            meta = LandingMeta(
+                                genres = normalizeGenres(
+                                    meta?.tagIds.orEmpty()
+                                        .mapNotNull { tagNames[it] }
+                                )
+                            )
                         )
                     }
                 }
@@ -270,11 +317,31 @@ internal object RueNovelApi : NovelProvider {
             )
         }
         val shelfMeta = fetchShelfMeta(fetchCategoriesRaw())
-        val status = shelfMeta[categoryId]?.status ?: STATUS_UNKNOWN
-        if (chapters.isEmpty() && lockedChapters.isEmpty()) {
-            return base.copy(coverUrl = cover, status = status)
+        val landing = posts.firstOrNull { isLandingTitle(it.title) }
+        val landingMeta = if (landing != null) {
+            fetchLandingMeta(landing.slug)
+        } else LandingMeta()
+        val tagNames = fetchTagNames()
+        val genres = landingMeta.genres.ifEmpty {
+            normalizeGenres(
+                shelfMeta[categoryId]?.tagIds.orEmpty()
+                    .mapNotNull { tagNames[it] }
+            )
         }
-        return base.copy(
+        val meta = landingMeta.copy(genres = genres)
+        val status = shelfMeta[categoryId]?.status
+            ?: meta.status
+        val enriched = base.copy(
+            genres = genres.ifEmpty { base.genres },
+            author = meta.author.ifBlank { base.author },
+            synopsis = meta.synopsis.ifBlank { base.synopsis },
+            releaseYear = meta.year,
+            isAdult = hasAdultGenre(genres)
+        )
+        if (chapters.isEmpty() && lockedChapters.isEmpty()) {
+            return enriched.copy(coverUrl = cover, status = status)
+        }
+        return enriched.copy(
             coverUrl = cover,
             status = status,
             chapters = chapters.size,
@@ -285,6 +352,34 @@ internal object RueNovelApi : NovelProvider {
                     "tidak termasuk daftar baca."
             } else "",
             volumeEncodedChapters = numbered.volumeEncoded
+        )
+    }
+
+    /** Landing post body prints Penulis/genre/status/tahun/
+     * Synopsis; parse it instead of dropping the post. */
+    private suspend fun fetchLandingMeta(
+        slug: String
+    ): LandingMeta {
+        val url = "$BASE/wp-json/wp/v2/posts?slug=$slug&" +
+            fields("content", "tags")
+        val raw = providerGet(
+            "rue_landing_$slug", url, hosts,
+            jsonArrayValidator()
+        ) ?: return LandingMeta()
+        val post = runCatching { JSONArray(raw) }
+            .getOrNull()?.optJSONObject(0) ?: return LandingMeta()
+        val html = post.optJSONObject("content")
+            ?.optString("rendered").orEmpty()
+        val meta = parseLandingMeta(html)
+        if (meta.genres.isNotEmpty()) return meta
+        val tags = post.optJSONArray("tags") ?: return meta
+        val tagNames = fetchTagNames()
+        return meta.copy(
+            genres = normalizeGenres(
+                (0 until tags.length())
+                    .map { tags.optInt(it) }
+                    .mapNotNull { tagNames[it] }
+            )
         )
     }
 
