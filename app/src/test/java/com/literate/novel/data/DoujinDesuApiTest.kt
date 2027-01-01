@@ -1,0 +1,68 @@
+package com.literate.novel.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.net.URLEncoder
+
+@RunWith(RobolectricTestRunner::class)
+class DoujinDesuApiTest {
+
+    /** Inverse of the bundle XOR chain, for round-trip proof. */
+    private fun encrypt(plain: String, nowMs: Long): String {
+        val key = DoujinDesuApi.hourlyKey(nowMs / 3600000L)
+        val encoded = URLEncoder.encode(plain, "UTF-8")
+            .replace("+", "%20")
+        val bytes = encoded.toByteArray(Charsets.ISO_8859_1)
+        val out = StringBuilder()
+        var chain = 42
+        for (i in bytes.indices) {
+            val cipher = (bytes[i].toInt() and 0xFF) xor
+                key[i % key.length].code xor ((i * 13) and 0xFF) xor chain
+            out.append("%02x".format(cipher and 0xFF))
+            chain = (chain + (cipher and 0xFF)) % 256
+        }
+        return out.toString()
+    }
+
+    @Test
+    fun `decrypts hourly xor payload`() {
+        val now = 1798818130000L
+        val plain = """[{"title":"Contoh Judul é"}]"""
+        val decoded = DoujinDesuApi.decryptResponse(
+            encrypt(plain, now), now
+        )
+        assertEquals(plain, decoded)
+    }
+
+    @Test
+    fun `parses catalog row with genres and chapters`() {
+        val row = JSONObject(
+            """
+            {"slug":"contoh-judul","title":"Contoh Judul",
+             "cover_url":"https://pic.desu.xxx/c.webp",
+             "status":"publishing","type":"manhwa",
+             "chapter_count":12,"author":"Penulis",
+             "description":"<div>Sinopsis</div> singkat",
+             "manga_genres":[{"genres":{"name":"Yuri"}},
+                             {"genres":{"name":"Romance"}}],
+             "chapters":[{"id":"ch-2","chapter_number":2},
+                         {"id":"ch-1","chapter_number":1}]}
+            """.trimIndent()
+        )
+        val items = DoujinDesuApi.parseList(JSONArray().put(row))
+        assertEquals(1, items.size)
+        val item = items.first()
+        assertEquals("dd_contoh-judul", item.id)
+        assertEquals(ComicType.MANHWA, item.type)
+        assertEquals("Ongoing", item.status)
+        assertTrue(item.isAdult)
+        assertTrue("Yuri" in item.genres)
+        assertEquals(listOf(1, 2), item.chapters.map { it.number })
+        assertEquals("dd_ch_ch-1", item.chapters.first().path)
+    }
+}

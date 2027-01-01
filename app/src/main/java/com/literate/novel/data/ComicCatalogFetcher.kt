@@ -114,7 +114,14 @@ internal class ComicCatalogFetcher(
                         NHentaiApi.fetchCatalog(page = page)
                     }.orEmpty()
                 }
-                interleaveSources(listOf(ms.await(), nh.await()))
+                val dd = async {
+                    withTimeoutOrNull(5000L) {
+                        DoujinDesuApi.fetchCatalog(page = page)
+                    }.orEmpty()
+                }
+                interleaveSources(
+                    listOf(ms.await(), nh.await(), dd.await())
+                )
             }
         // BacaKomik pages are one publish slot, fetched in
         // parallel and concatenated in page order as before.

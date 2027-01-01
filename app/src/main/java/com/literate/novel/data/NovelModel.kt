@@ -102,6 +102,7 @@ enum class BookshelfType(val label: String) {
  * source states no per-title genre. */
 internal fun isAdultSourceId(id: String): Boolean =
     id.startsWith("nh_") || id.startsWith("ms_") ||
+        id.startsWith("dd_") ||
         id.startsWith("lnai_")
 
 @Immutable

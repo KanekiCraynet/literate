@@ -57,7 +57,8 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { adultSourceResults(primaryQuery, susuku = true) },
-                    async { adultSourceResults(primaryQuery, susuku = false) }
+                    async { adultSourceResults(primaryQuery, susuku = false) },
+                    async { doujinDesuResults(primaryQuery) }
                 )
                 else -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
@@ -68,7 +69,8 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { adultSourceResults(primaryQuery, susuku = true) },
-                    async { adultSourceResults(primaryQuery, susuku = false) }
+                    async { adultSourceResults(primaryQuery, susuku = false) },
+                    async { doujinDesuResults(primaryQuery) }
                 )
             }
             tasks.awaitAll().flatten()
@@ -132,6 +134,16 @@ internal class ComicSearchEngine(
         }
     }
 
+    private suspend fun doujinDesuResults(
+        query: String
+    ): List<ComicItem> = withTimeoutOrNull(6000L) {
+        if (isGenericAdultQuery(query)) {
+            DoujinDesuApi.fetchCatalog(page = 1)
+        } else {
+            DoujinDesuApi.searchComics(query)
+        }
+    }.orEmpty()
+
     /**
      * Genre/tag match: "yuri" or "pregnant" is a tag query, and
      * rows whose stated genres carry it are relevant even when
@@ -189,7 +201,8 @@ internal class ComicSearchEngine(
             // adult query names the adult shelf itself, so adult
             // rows rank first (exact title match still above).
             val adultSource = item.id.startsWith("nh_") ||
-                item.id.startsWith("ms_")
+                item.id.startsWith("ms_") ||
+                item.id.startsWith("dd_")
             if (adultSource) {
                 baseScore = maxOf(baseScore, if (genericAdult) 900 else 500)
             }
