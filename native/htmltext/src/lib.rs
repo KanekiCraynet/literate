@@ -265,14 +265,31 @@ fn collapse_whitespace(raw: &str) -> String {
 fn img_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let bytes = tag.as_bytes();
     let pat_len = name.len() + 2; // name + ="
-    let at = (5..tag.len().saturating_sub(pat_len - 1)).find(|&at| {
-        bytes[at - 1].is_ascii_whitespace()
-            && bytes[at..at + name.len()].eq_ignore_ascii_case(name.as_bytes())
-            && &bytes[at + name.len()..at + pat_len] == b"=\""
-    })?;
-    let value = &tag[at + pat_len..];
-    let end = value.find('"')?;
-    (!value[..end].trim().is_empty()).then_some(&value[..end])
+    // Skip other attributes' quoted values: alt='Use data-src="x"'
+    // must not match the data-src inside the alt text.
+    let mut quote: Option<u8> = None;
+    let mut at = 5;
+    while at + pat_len <= tag.len() {
+        match quote {
+            Some(q) => {
+                if bytes[at] == q {
+                    quote = None;
+                }
+            }
+            None if bytes[at] == b'\'' || bytes[at] == b'"' => quote = Some(bytes[at]),
+            None if bytes[at - 1].is_ascii_whitespace()
+                && bytes[at..at + name.len()].eq_ignore_ascii_case(name.as_bytes())
+                && &bytes[at + name.len()..at + pat_len] == b"=\"" =>
+            {
+                let value = &tag[at + pat_len..];
+                let end = value.find('"')?;
+                return (!value[..end].trim().is_empty()).then_some(&value[..end]);
+            }
+            None => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 /// First `<img ... src="...">` source in `fragment`, matching the
@@ -443,6 +460,10 @@ mod tests {
             "Text\n\n[[IMG:real.jpg]]"
         );
         // Long image-free chapter: cached scan, same output.
+        assert_eq!(
+            html_paragraphs("<img alt='Use data-src=\"sample.jpg\"' data-src=\"real.jpg\">"),
+            "[[IMG:real.jpg]]"
+        );
         let plain = "<p>para</p>".repeat(2000);
         assert_eq!(html_paragraphs(&plain).matches("para").count(), 2000);
     }
