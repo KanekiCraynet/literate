@@ -386,7 +386,7 @@ fun LiterateTopBar(
                 color = TextPrimary,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = 19.sp,
+                fontSize = 17.sp,
                 letterSpacing = 0.2.sp
             )
             Text(
@@ -463,26 +463,25 @@ fun LiterateTopBar(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            Surface(
+            // Compact visual pill (36dp) inside a 48dp touch target.
+            Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(onClick = onSignUpClick),
-                color = MintPrimary,
-                shape = RoundedCornerShape(14.dp)
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Sign up",
-                    color = Color.Black,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .wrapContentHeight(Alignment.CenterVertically)
-                        .padding(horizontal = 13.dp, vertical = 7.dp)
-                )
+                Surface(color = MintPrimary, shape = RoundedCornerShape(11.dp)) {
+                    Text(
+                        text = "Sign up",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
+                    )
+                }
             }
         }
     }

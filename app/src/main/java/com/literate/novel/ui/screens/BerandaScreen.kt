@@ -60,6 +60,34 @@ fun BerandaScreen(
             .background(BgDark),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
+        item {
+            val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+            val greeting = when (hour) {
+                in 4..10 -> "Selamat pagi,"
+                in 11..14 -> "Selamat siang,"
+                in 15..18 -> "Selamat sore,"
+                else -> "Selamat malam,"
+            }
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)) {
+                Text(greeting, color = TextSecondary, fontSize = 13.sp)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    "Mau baca apa hari ini?",
+                    color = TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MintPrimary)
+                )
+            }
+        }
 
         if (readingNovels.isNotEmpty()) {
             item {
@@ -150,7 +178,9 @@ fun BerandaScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 248.dp)
+                    .padding(horizontal = 16.dp)
+                    .heightIn(min = 228.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .semantics {
                         contentDescription = "Buka detail ${spotlightNovel.title}"
                         role = Role.Button
@@ -189,8 +219,8 @@ fun BerandaScreen(
                 ) {
                     Surface(
                         modifier = Modifier
-                            .width(106.dp)
-                            .height(154.dp),
+                            .width(92.dp)
+                            .height(134.dp),
                         shape = RoundedCornerShape(12.dp),
                         shadowElevation = 10.dp
                     ) {
@@ -206,6 +236,17 @@ fun BerandaScreen(
                     Spacer(modifier = Modifier.width(14.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
+                        Surface(color = Color(0xCC0B0E10), shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = "✦ NOVEL PILIHAN EDITOR",
+                                color = MintPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = spotlightNovel.genres.take(3).joinToString(" · "),
                             color = MintSecondary,
@@ -219,9 +260,10 @@ fun BerandaScreen(
                         Text(
                             text = spotlightNovel.title,
                             color = TextPrimary,
-                            fontSize = 21.sp,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            fontSize = 23.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 25.sp,
+                            lineHeight = 27.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -238,6 +280,7 @@ fun BerandaScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 modifier = Modifier
+                                    .weight(1.6f)
                                     .heightIn(min = 48.dp)
                                     .semantics(mergeDescendants = true) { role = Role.Button }
                                     .clickable {
@@ -248,15 +291,19 @@ fun BerandaScreen(
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text(
-                                    text = "Mulai Baca",
+                                    text = "Baca Sekarang →",
                                     color = Color.Black,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 16.dp, vertical = 7.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp, vertical = 7.dp)
                                 )
                             }
                             Surface(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .semantics(mergeDescendants = true) { role = Role.Button }
                                     .clickable { onNovelClick(spotlightNovel.id) },
@@ -268,7 +315,10 @@ fun BerandaScreen(
                                     color = TextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 8.dp, vertical = 7.dp)
                                 )
                             }
                         }
@@ -279,39 +329,24 @@ fun BerandaScreen(
         }
 
         item {
+            Spacer(modifier = Modifier.height(22.dp))
+            SectionHeader(
+                title = "Jelajahi Genre",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
             Spacer(modifier = Modifier.height(6.dp))
-            // FlowRow, not a horizontal scroll row: a chip cut off at the
-            // viewport edge (e.g. "Mystery" at 50px wide) reads as clipped
-            // and fails the 48dp touch-target check.
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // One compact horizontal row (concept A), not a FlowRow block:
+            // 14 wrapped 48dp chips dominated the first screen. Visual pill
+            // is 34dp; the 48dp wrapper keeps the touch target accessible.
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                quickGenres.forEach { genre ->
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Genre $genre"
-                                role = Role.Button
-                            }
-                            .clickable { onGenreClick(genre) },
-                        color = CardDark,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                    ) {
-                        Text(
-                            text = genre,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
-                        )
-                    }
+                item {
+                    GenreChip(label = "✦ Semua", selected = true) { onExploreAllClick() }
+                }
+                items(quickGenres, key = { it }) { genre ->
+                    GenreChip(label = genre, selected = false) { onGenreClick(genre) }
                 }
             }
         }
@@ -434,5 +469,35 @@ private fun CleanBookPosterItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (selected) "Semua genre" else "Genre $label"
+            },
+        color = Color.Transparent
+    ) {
+      Box(modifier = Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            color = if (selected) MintPrimary else CardDark,
+            shape = RoundedCornerShape(10.dp),
+            border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = label,
+                color = if (selected) Color.Black else TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+      }
     }
 }

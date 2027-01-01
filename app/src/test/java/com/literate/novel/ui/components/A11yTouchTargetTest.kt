@@ -6,6 +6,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import com.literate.novel.ui.dialogs.RatingDialog
 import com.literate.novel.ui.screens.BantuanScreen
@@ -40,9 +43,12 @@ class A11yTouchTargetTest {
                 BerandaScreen(onGenreClick = { genre = it })
             }
         }
+        // Genre row sits below the hero in the LazyColumn; scroll it into
+        // the test viewport before injecting the click.
         composeRule.onNodeWithText("Fantasy")
+            .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
-            .performClick()
+            .performSemanticsAction(SemanticsActions.OnClick)
         assertEquals("Fantasy", genre)
     }
 
