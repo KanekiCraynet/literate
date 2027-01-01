@@ -150,7 +150,7 @@ fun BerandaScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(248.dp)
+                    .heightIn(min = 248.dp)
                     .semantics {
                         contentDescription = "Buka detail ${spotlightNovel.title}"
                         role = Role.Button

@@ -639,7 +639,9 @@ fun SectionHeader(
         if (trailingText != null && onTrailingClick != null) {
             Text(
                 text = trailingText,
-                color = MintPrimary,
+                // CyanAccent, not MintPrimary: mint on the LIGHT
+                // background is below 4.5:1 (CodeAnt review).
+                color = CyanAccent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier

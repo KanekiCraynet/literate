@@ -148,7 +148,7 @@ fun DetailNovelScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(272.dp)
+                    .heightIn(min = 272.dp)
             ) {
                 NetworkImage(
                     url = novel.coverUrl,
