@@ -60,7 +60,14 @@ object CatalogCache {
         items: List<ComicItem>
     ) {
         val now = System.currentTimeMillis()
-        val normalized = items.map { it.normalizedComic() }
+        // Preserve stated genres verbatim; only the adult
+        // metadata flag is derived here.
+        val normalized = items.map {
+            it.copy(
+                isAdult = it.isAdult || isAdultSourceId(it.id) ||
+                    comicAdultSignal(it.genres)
+            )
+        }
         dao.replaceByKey(
             cacheKey,
             normalized.take(MAX_ROWS_PER_KEY).mapIndexed { index, item ->

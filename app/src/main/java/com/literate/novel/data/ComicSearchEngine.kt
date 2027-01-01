@@ -185,11 +185,13 @@ internal class ComicSearchEngine(
             // the source's own search already matched the query
             // against its tags/title, so a title-only score of 0
             // wrongly dropped every R18 tag hit (pregnant, yuri).
-            // Floor them below real title matches, not above.
+            // Tag query: floor below real title matches. Generic
+            // adult query names the adult shelf itself, so adult
+            // rows rank first (exact title match still above).
             val adultSource = item.id.startsWith("nh_") ||
                 item.id.startsWith("ms_")
             if (adultSource) {
-                baseScore = maxOf(baseScore, if (genericAdult) 700 else 500)
+                baseScore = maxOf(baseScore, if (genericAdult) 900 else 500)
             }
             if (baseScore < 60) return@mapNotNull null
             // Chapter count is a tiebreak only: at *2 up to 2000
