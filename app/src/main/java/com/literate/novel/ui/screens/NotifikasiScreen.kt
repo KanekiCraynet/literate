@@ -282,18 +282,18 @@ fun NotifikasiScreen(
  * compare the parsed start/end minutes so equivalent ranges match.
  */
 internal fun quietTimeRangesMatch(first: String, second: String): Boolean {
-    fun minutes(range: String) = Regex("""(\d{1,2})[.:](\d{2})""")
-        .findAll(range)
-        .mapNotNull {
+    fun minutes(range: String): List<Int>? {
+        val matches = Regex("""(\d{1,2})[.:](\d{2})""").findAll(range).toList()
+        if (matches.size != 2) return null
+        return matches.map {
             val hour = it.groupValues[1].toInt()
             val minute = it.groupValues[2].toInt()
-            if (hour in 0..23 && minute in 0..59) hour * 60 + minute else null
+            if (hour in 0..23 && minute in 0..59) hour * 60 + minute else return null
         }
-        .take(2)
-        .toList()
+    }
     val a = minutes(first)
     val b = minutes(second)
-    return if (a.size == 2 && b.size == 2) a == b else first.trim() == second.trim()
+    return if (a != null && b != null) a == b else first.trim() == second.trim()
 }
 
 @Composable
