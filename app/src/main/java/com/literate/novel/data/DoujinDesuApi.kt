@@ -116,14 +116,31 @@ object DoujinDesuApi {
         parseList(cachedArray("doujindesu_catalog_$url", url))
     }
 
-    suspend fun searchComics(query: String): List<ComicItem> =
-        withContext(Dispatchers.IO) {
-            val trimmed = query.trim()
-            if (trimmed.isBlank()) return@withContext emptyList()
-            val enc = URLEncoder.encode(trimmed, "UTF-8")
-            val url = "$API_BASE/manga?limit=24&search=$enc"
-            parseList(cachedArray("doujindesu_search_$enc", url))
-        }
+    suspend fun searchComics(
+        query: String,
+        typeFilter: ComicType? = null
+    ): List<ComicItem> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+        val enc = URLEncoder.encode(trimmed, "UTF-8")
+        val type = typeParam(typeFilter)?.let { "&type=$it" }.orEmpty()
+        val url = "$API_BASE/manga?limit=24&search=$enc$type"
+        filterByType(
+            parseList(cachedArray("doujindesu_search_$url", url)),
+            typeFilter
+        )
+    }
+
+    /**
+     * The API type parameter is a hint, not a guarantee:
+     * re-check parsed rows so a Manga-filtered catalog/search
+     * never surfaces manhwa rows. Null filter keeps all.
+     */
+    internal fun filterByType(
+        rows: List<ComicItem>,
+        typeFilter: ComicType?
+    ): List<ComicItem> = if (typeFilter == null) rows
+        else rows.filter { it.type == typeFilter }
 
     internal fun parseGenres(item: JSONObject): List<String> {
         val genres = ArrayList<String>()

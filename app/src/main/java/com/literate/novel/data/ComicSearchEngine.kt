@@ -58,7 +58,7 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { adultSourceResults(primaryQuery, susuku = true) },
                     async { adultSourceResults(primaryQuery, susuku = false) },
-                    async { doujinDesuResults(primaryQuery) }
+                    async { doujinDesuResults(primaryQuery, typeFilter) }
                 )
                 else -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
@@ -70,7 +70,7 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { adultSourceResults(primaryQuery, susuku = true) },
                     async { adultSourceResults(primaryQuery, susuku = false) },
-                    async { doujinDesuResults(primaryQuery) }
+                    async { doujinDesuResults(primaryQuery, typeFilter) }
                 )
             }
             tasks.awaitAll().flatten()
@@ -122,12 +122,12 @@ internal class ComicSearchEngine(
     ): List<ComicItem> {
         val generic = isGenericAdultQuery(query)
         return if (susuku) {
-            withTimeoutOrNull(8000L) {
+            withTimeoutOrNull(2800L) {
                 if (generic) MangaSusukuApi.fetchCatalog(page = 1)
                 else MangaSusukuApi.searchComics(query)
             }.orEmpty()
         } else {
-            withTimeoutOrNull(6000L) {
+            withTimeoutOrNull(2800L) {
                 if (generic) NHentaiApi.fetchCatalog(page = 1)
                 else NHentaiApi.searchComics(query)
             }.orEmpty()
@@ -135,13 +135,15 @@ internal class ComicSearchEngine(
     }
 
     private suspend fun doujinDesuResults(
-        query: String
-    ): List<ComicItem> = withTimeoutOrNull(6000L) {
-        if (isGenericAdultQuery(query)) {
-            DoujinDesuApi.fetchCatalog(page = 1)
+        query: String,
+        typeFilter: ComicType?
+    ): List<ComicItem> = withTimeoutOrNull(2800L) {
+        val rows = if (isGenericAdultQuery(query)) {
+            DoujinDesuApi.fetchCatalog(typeFilter, page = 1)
         } else {
-            DoujinDesuApi.searchComics(query)
+            DoujinDesuApi.searchComics(query, typeFilter)
         }
+        DoujinDesuApi.filterByType(rows, typeFilter)
     }.orEmpty()
 
     /**
@@ -156,9 +158,16 @@ internal class ComicSearchEngine(
             if (q.isBlank()) continue
             for (genre in item.genres) {
                 val g = SearchAliasHelper.normalize(genre)
+                // Token-boundary phrase match only: raw
+                // substring gave genre points for "action"
+                // inside "reaction", "18" inside "2018", and
+                // title abbreviations ("sl", "ri") inside
+                // unrelated genres.
                 val score = when {
                     g == q -> 640
-                    g.isNotBlank() && (g.contains(q) || q.contains(g)) -> 560
+                    g.isNotBlank() &&
+                        (" $g ".contains(" $q ") ||
+                            " $q ".contains(" $g ")) -> 560
                     else -> 0
                 }
                 if (score > best) best = score
@@ -212,7 +221,11 @@ internal class ComicSearchEngine(
             // every 1-chapter adult row under long manhwa.
             val chapterWeight = item.estimatedChapters.coerceAtMost(50)
             val bonus = sourcePriority(item.id)
-            item to (baseScore + chapterWeight * 2 + bonus)
+            // Bonuses order within a relevance tier only:
+            // additive bonuses let a 900-chapter non-exact
+            // title outrank the generic-adult shelf and a
+            // tag-only hit outrank a real title match.
+            item to (baseScore * 1000 + chapterWeight * 2 + bonus)
         }
 
         if (scored.isEmpty()) return null

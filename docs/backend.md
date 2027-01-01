@@ -94,5 +94,5 @@ has RLS enabled and all grants revoked from `public`/`anon`/
 
 In-app/web account deletion UI and the move to Supabase Pro
 before real users depend on it. (Catalog cache, username login,
-age gate and Credential Manager sign-in have since landed; see
+Credential Manager sign-in has since landed; see
 the migrations and `SupabaseSync`.)

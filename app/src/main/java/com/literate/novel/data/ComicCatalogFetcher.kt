@@ -102,7 +102,10 @@ internal class ComicCatalogFetcher(
         // nhentai (4s) before publishing anything kept the whole
         // catalog spinner up for the slowest source.
         var adultDeferred: Deferred<List<ComicItem>>? = null
-        fun adultSources(page: Int): Deferred<List<ComicItem>> =
+        fun adultSources(
+            page: Int,
+            typeFilter: ComicType? = null
+        ): Deferred<List<ComicItem>> =
             repoScope.async {
                 val ms = async {
                     withTimeoutOrNull(6000L) {
@@ -116,7 +119,10 @@ internal class ComicCatalogFetcher(
                 }
                 val dd = async {
                     withTimeoutOrNull(5000L) {
-                        DoujinDesuApi.fetchCatalog(page = page)
+                        DoujinDesuApi.filterByType(
+                            DoujinDesuApi.fetchCatalog(typeFilter, page = page),
+                            typeFilter
+                        )
                     }.orEmpty()
                 }
                 interleaveSources(
@@ -197,7 +203,7 @@ internal class ComicCatalogFetcher(
         } else {
             val subPage = rules.catalogSubPage(currentPage)
             if (typeFilter == ComicType.MANGA || typeFilter == null) {
-                adultDeferred = adultSources(subPage)
+                adultDeferred = adultSources(subPage, typeFilter)
             }
             val result = fetchSources(
                 sources = listOf(

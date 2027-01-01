@@ -65,4 +65,21 @@ class DoujinDesuApiTest {
         assertEquals(listOf(1, 2), item.chapters.map { it.number })
         assertEquals("dd_ch_ch-1", item.chapters.first().path)
     }
+
+    @Test
+    fun `type filter drops manhwa from manga rows`() {
+        val rows = DoujinDesuApi.parseList(JSONArray()
+            .put(JSONObject(
+                """{"slug":"a","title":"A","type":"manhwa"}"""
+            ))
+            .put(JSONObject(
+                """{"slug":"b","title":"B","type":"manga"}"""
+            )))
+        assertEquals(
+            listOf("dd_b"),
+            DoujinDesuApi.filterByType(rows, ComicType.MANGA)
+                .map { it.id }
+        )
+        assertEquals(2, DoujinDesuApi.filterByType(rows, null).size)
+    }
 }

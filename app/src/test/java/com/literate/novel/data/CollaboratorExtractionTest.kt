@@ -127,6 +127,50 @@ class CollaboratorExtractionTest {
     }
 
     @Test
+    fun `genre score ignores substring and abbreviation hits`() {
+        val engine = ComicSearchEngine { }
+        val reaction = item("ki_1", "Quiet", genres = listOf("Reaction"))
+        assertEquals(0, engine.genreScore(reaction, listOf("action")))
+        val year = item("ki_2", "Quiet", genres = listOf("2018"))
+        assertEquals(0, engine.genreScore(year, listOf("18")))
+        val slice = item(
+            "ki_3", "Quiet", genres = listOf("Slice of Life")
+        )
+        assertEquals(0, engine.genreScore(slice, listOf("sl")))
+        assertEquals(
+            560, engine.genreScore(slice, listOf("slice"))
+        )
+        assertEquals(
+            640, engine.genreScore(slice, listOf("slice of life"))
+        )
+    }
+
+    @Test
+    fun `bonuses stay within relevance tier`() {
+        val engine = ComicSearchEngine { }
+        val pregnant = engine.rankResults(
+            rawAll = listOf(
+                item("ms_1", "Untitled", estimatedChapters = 50,
+                    genres = listOf("18+"), isAdult = true),
+                item("bk_1", "The Pregnant Young Wife",
+                    estimatedChapters = 1)
+            ),
+            variants = listOf("pregnant wife"),
+            trimmed = "pregnant wife"
+        )
+        assertEquals("bk_1", pregnant?.first()?.id)
+        val exact = engine.rankResults(
+            rawAll = listOf(
+                item("nh_1", "Some Doujin", estimatedChapters = 1,
+                    genres = listOf("18+"), isAdult = true),
+                item("sg_1", "18+", estimatedChapters = 1)
+            ),
+            variants = listOf("18+"), trimmed = "18+"
+        )
+        assertEquals("sg_1", exact?.first()?.id)
+    }
+
+    @Test
     fun `exact title beats long series partial match`() {
         val engine = ComicSearchEngine { }
         val ranked = engine.rankResults(
