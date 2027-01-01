@@ -357,7 +357,7 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "android")]
+// Compiled on the host too: JVM unit tests load the host build.
 mod jni_bridge {
     //! Zero-dependency JNI over UTF-8 byte arrays. The `jni` crate
     //! pulls 30 packages for two calls; the four vtable slots used
