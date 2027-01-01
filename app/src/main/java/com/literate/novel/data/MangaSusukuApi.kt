@@ -88,7 +88,7 @@ object MangaSusukuApi {
             .replace("&#039;", "'").replace("&apos;", "'")
             .replace("&lt;", "<").replace("&gt;", ">")
             .replace("&nbsp;", " ")
-        out = Regex("&#(\d+);").replace(out) {
+        out = Regex("&#(\\d+);").replace(out) {
             it.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
         }
         return out.replace(Regex("\\s+"), " ").trim()
