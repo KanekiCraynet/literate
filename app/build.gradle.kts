@@ -437,3 +437,123 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
         }
     }
 }
+
+// Rust HTML-to-text core (native/htmltext). Built from source here,
+// never checked in as a binary: the provenance gate pins every .so
+// in jniLibs, and a checked-in Rust binary could not be reviewed.
+// There is no Kotlin fallback: a machine without cargo fails
+// here, so a release can never silently ship without the core.
+val rustHtmlOut = layout.buildDirectory.dir("generated/rustJniLibs")
+val buildRustHtml by tasks.registering {
+    val crateDir = rootProject.layout.projectDirectory.dir("native/htmltext")
+    inputs.dir(crateDir.dir("src"))
+    inputs.file(crateDir.file("Cargo.toml"))
+    inputs.file(crateDir.file("Cargo.lock"))
+    outputs.dir(rustHtmlOut)
+    outputs.dir(layout.buildDirectory.dir("generated/rustHost"))
+    doLast {
+        val outDir = rustHtmlOut.get().asFile
+        outDir.deleteRecursively()
+        val cargo = listOf("cargo", "${System.getProperty("user.home")}/.cargo/bin/cargo")
+            .firstOrNull { name ->
+                runCatching {
+                    ProcessBuilder(name, "--version").redirectErrorStream(true)
+                        .start().waitFor() == 0
+                }.getOrDefault(false)
+            }
+        check(cargo != null) {
+            "cargo not found: the Rust HTML core is required and has " +
+                "no Kotlin fallback. Install Rust (https://rustup.rs)."
+        }
+        val ndkDir = android.ndkDirectory
+        val hostTag = when {
+            System.getProperty("os.name").startsWith("Mac") -> "darwin-x86_64"
+            System.getProperty("os.name").startsWith("Windows") -> "windows-x86_64"
+            else -> "linux-x86_64"
+        }
+        val llvmBin = File(ndkDir, "toolchains/llvm/prebuilt/$hostTag/bin")
+        // ABI -> (rust target, NDK clang wrapper for minSdk 24)
+        val targets = mapOf(
+            "armeabi-v7a" to ("armv7-linux-androideabi" to "armv7a-linux-androideabi24-clang"),
+            "arm64-v8a" to ("aarch64-linux-android" to "aarch64-linux-android24-clang")
+        )
+        fun run(vararg command: String, env: Map<String, String> = emptyMap()) {
+            val process = ProcessBuilder(*command)
+                .directory(crateDir.asFile)
+                .redirectErrorStream(true)
+                .apply { environment().putAll(env) }
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) {
+                "Rust HTML core build failed: ${command.joinToString(" ")}\n$output"
+            }
+        }
+        val rustup = listOf("rustup", "${System.getProperty("user.home")}/.cargo/bin/rustup")
+            .firstOrNull { name ->
+                runCatching {
+                    ProcessBuilder(name, "--version").redirectErrorStream(true)
+                        .start().waitFor() == 0
+                }.getOrDefault(false)
+            }
+        check(rustup != null) {
+            "rustup not found: cannot install the Android Rust targets " +
+                "the HTML core needs. Install Rust via https://rustup.rs."
+        }
+        run(rustup, "target", "add", *targets.values.map { it.first }.toTypedArray())
+        for ((abi, targetAndClang) in targets) {
+            val (target, clang) = targetAndClang
+            val linker = File(
+                llvmBin,
+                if (hostTag.startsWith("windows")) "$clang.cmd" else clang
+            )
+            check(linker.exists()) { "NDK clang wrapper missing: $linker" }
+            run(
+                cargo, "build", "--release", "--locked", "--target", target,
+                env = mapOf(
+                    "CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER" to linker.path,
+                    // 16 KB page alignment, same as the VoxNexus shim.
+                    "RUSTFLAGS" to "-C link-arg=-Wl,-z,max-page-size=16384"
+                )
+            )
+            val built = File(
+                crateDir.asFile,
+                "target/$target/release/libliterate_html.so"
+            )
+            val dest = File(outDir, "$abi/libliterate_html.so")
+            dest.parentFile.mkdirs()
+            built.copyTo(dest, overwrite = true)
+            logger.lifecycle("Rust HTML core: $abi (${dest.length()} bytes)")
+        }
+        // Host build so JVM unit tests exercise the real Rust path
+        // (provider parser tests call htmlText/htmlParagraphs).
+        run(cargo, "build", "--release", "--locked")
+        // Cargo names the host cdylib per platform, and
+        // System.loadLibrary expects that same name in rustHost.
+        val hostLibName = when {
+            hostTag.startsWith("darwin") -> "libliterate_html.dylib"
+            hostTag.startsWith("windows") -> "literate_html.dll"
+            else -> "libliterate_html.so"
+        }
+        val hostLib = File(crateDir.asFile, "target/release/$hostLibName")
+        val hostDest = File(outDir.parentFile, "rustHost/$hostLibName")
+        hostDest.parentFile.mkdirs()
+        hostLib.copyTo(hostDest, overwrite = true)
+    }
+}
+android.sourceSets.getByName("main") {
+    jniLibs.srcDir(rustHtmlOut)
+}
+tasks.configureEach {
+    if (name.startsWith("merge") &&
+        (name.endsWith("NativeLibs") || name.endsWith("JniLibFolders"))
+    ) {
+        dependsOn(buildRustHtml)
+    }
+    if (this is Test) {
+        dependsOn(buildRustHtml)
+        systemProperty(
+            "java.library.path",
+            layout.buildDirectory.dir("generated/rustHost").get().asFile.absolutePath
+        )
+    }
+}

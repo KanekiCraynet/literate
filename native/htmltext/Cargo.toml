@@ -1,0 +1,18 @@
+[package]
+name = "literate-htmltext"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Single-pass HTML-to-text core for Literate chapter parsing"
+
+[lib]
+name = "literate_html"
+crate-type = ["cdylib", "rlib"]
+
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

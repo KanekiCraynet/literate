@@ -163,70 +163,21 @@ internal fun htmlValidator(vararg markers: String): (String) -> Boolean =
 internal fun jsonArrayValidator(): (String) -> Boolean =
     { raw -> ProviderPayload.isJsonArray(raw) }
 
-internal fun decodeEntities(raw: String): String {
-    var out = raw
-        .replace("&nbsp;", " ")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-    out = Regex("""&#(\d+);""").replace(out) { m ->
-        m.groupValues[1].toIntOrNull()?.let { code ->
-            runCatching { String(Character.toChars(code)) }.getOrNull()
-        } ?: m.value
-    }
-    out = Regex("""&#x([0-9a-fA-F]+);""").replace(out) { m ->
-        m.groupValues[1].toIntOrNull(16)?.let { code ->
-            runCatching { String(Character.toChars(code)) }.getOrNull()
-        } ?: m.value
-    }
-    return out.replace("&amp;", "&")
-}
+/** Visible text of an HTML fragment, whitespace collapsed.
+ * Rust core only (native/htmltext); no Kotlin fallback. */
+// Lazy so touching other top-level helpers in this file does not
+// load the native library before the first conversion call.
+private val rustHtml by lazy { RustHtml() }
 
-/** Visible text of an HTML fragment, whitespace collapsed. */
-internal fun htmlText(fragment: String): String = decodeEntities(
-    fragment
-        .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
-        .replace(Regex("""</p\s*>""", RegexOption.IGNORE_CASE), "\n\n")
-        .replace(Regex("<[^>]+>"), " ")
-).replace(Regex("[ \t]+"), " ")
-    .replace(Regex("\n[ \t]+"), "\n")
-    .replace(Regex("\n{3,}"), "\n\n")
-    .trim()
+internal fun decodeEntities(raw: String): String = rustHtml.decodeEntities(raw)
+
+internal fun htmlText(fragment: String): String = rustHtml.htmlText(fragment)
 
 /** Paragraphs of a chapter body fragment, blank spacers dropped.
  * Illustrations keep their place as [[IMG:url]] entries, the
- * format the reader already renders. */
-internal fun htmlParagraphs(fragment: String): String {
-    val scoped = fragment
-        .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
-    val blocks = ArrayList<String>()
-    val token = Regex(
-        """<p[^>]*>([\s\S]*?)</p>|<img[^>]+src="([^"]+)"[^>]*>""",
-        RegexOption.IGNORE_CASE
-    )
-    for (m in token.findAll(scoped)) {
-        val img = m.groupValues[2]
-        if (img.isNotBlank()) {
-            blocks.add("[[IMG:${decodeEntities(img)}]]")
-            continue
-        }
-        val inner = m.groupValues[1]
-        val innerImg = Regex("""<img[^>]+src="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
-            .find(inner)?.groupValues?.get(1)
-        val text = htmlText(inner)
-        if (text.isNotBlank()) blocks.add(text)
-        if (!innerImg.isNullOrBlank()) {
-            blocks.add("[[IMG:${decodeEntities(innerImg)}]]")
-        }
-    }
-    if (blocks.isNotEmpty()) return blocks.joinToString("\n\n")
-    return htmlText(scoped)
-}
+ * format the reader already renders. Rust core only. */
+internal fun htmlParagraphs(fragment: String): String =
+    rustHtml.htmlParagraphs(fragment)
 
 /** Inner HTML of the first element whose opening tag matches
  * [openTag], counting nested elements of the same tag so a nested

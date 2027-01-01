@@ -250,3 +250,24 @@ jobs:
           name: literate-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 7
+
+  rust:
+    name: Rust HTML core tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Cargo is preinstalled on the runner image; no extra action
+      # to pin. The Kotlin parity oracle is HtmlTextParityTest in
+      # the unit-test job; these are the same cases on the Rust side.
+      - name: Cargo test (native/htmltext)
+        run: cargo test --locked --manifest-path native/htmltext/Cargo.toml
+
+      - name: Cargo clippy (native/htmltext)
+        run: >-
+          cargo clippy --locked --all-targets
+          --manifest-path native/htmltext/Cargo.toml -- -D warnings
