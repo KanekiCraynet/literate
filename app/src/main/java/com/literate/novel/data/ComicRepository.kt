@@ -273,6 +273,12 @@ object ComicRepository {
         typeFilter: ComicType? = null
     ): List<ComicItem> = searchEngine.searchComicsRanked(query, typeFilter)
 
+    suspend fun searchComicsRankedOutcome(
+        query: String,
+        typeFilter: ComicType? = null
+    ): ComicSearchOutcome =
+        searchEngine.searchComicsRankedOutcome(query, typeFilter)
+
     // Catalog rules live in ComicCatalogRules; delegation keeps
     // call sites and tests identical.
     internal fun mergeCatalogPage(

@@ -2,6 +2,7 @@ package com.literate.novel.ui.viewmodel
 
 import com.literate.novel.data.AppSettings
 import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicSearchOutcome
 import com.literate.novel.data.Novel
 import com.literate.novel.data.ReaderPrefs
 import kotlinx.coroutines.Dispatchers
@@ -164,7 +165,7 @@ class RemainingViewModelsTest {
             localNovelPool = { listOf(novel("1", title = "Solo Leveling")) },
             remoteNovels = { emptyList() },
             loadRemoteNovels = { remoteLoads++ },
-            searchComics = { emptyList() }
+            searchComics = { ComicSearchOutcome(emptyList(), true) }
         )
         vm.onSearchInputChanged("s", "Semua")
         dispatcher.scheduler.advanceTimeBy(1000)

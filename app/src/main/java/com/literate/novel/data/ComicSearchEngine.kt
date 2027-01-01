@@ -7,6 +7,14 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Ranked rows plus whether every bounded provider answered;
+ * partial results may display but must not cache as complete. */
+data class ComicSearchOutcome(
+    val items: List<ComicItem>,
+    val complete: Boolean
+)
 
 /**
  * Ranked comic search across providers, extracted from
@@ -22,9 +30,18 @@ internal class ComicSearchEngine(
     suspend fun searchComicsRanked(
         query: String,
         typeFilter: ComicType? = null
-    ): List<ComicItem> = withContext(Dispatchers.Default) {
+    ): List<ComicItem> =
+        searchComicsRankedOutcome(query, typeFilter).items
+
+    suspend fun searchComicsRankedOutcome(
+        query: String,
+        typeFilter: ComicType? = null
+    ): ComicSearchOutcome = withContext(Dispatchers.Default) {
         val trimmed = query.trim()
-        if (trimmed.length < 2) return@withContext emptyList()
+        if (trimmed.length < 2) {
+            return@withContext ComicSearchOutcome(emptyList(), true)
+        }
+        val partial = AtomicBoolean(false)
 
         var variants = SearchAliasHelper.getCuratedAliases(trimmed)
         val primaryQuery = variants.firstOrNull() ?: trimmed
@@ -51,16 +68,16 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { doujinDesuResults(primaryQuery, typeFilter) }
+                    async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { adultSourceResults(primaryQuery, susuku = true) },
-                    async { adultSourceResults(primaryQuery, susuku = false) },
-                    async { doujinDesuResults(primaryQuery, typeFilter) }
+                    async { adultSourceResults(primaryQuery, susuku = true, partial) },
+                    async { adultSourceResults(primaryQuery, susuku = false, partial) },
+                    async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
                 else -> listOf(
                     async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
@@ -70,9 +87,9 @@ internal class ComicSearchEngine(
                     async { withTimeoutOrNull(1800L) { BacaKomikApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
                     async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { adultSourceResults(primaryQuery, susuku = true) },
-                    async { adultSourceResults(primaryQuery, susuku = false) },
-                    async { doujinDesuResults(primaryQuery, typeFilter) }
+                    async { adultSourceResults(primaryQuery, susuku = true, partial) },
+                    async { adultSourceResults(primaryQuery, susuku = false, partial) },
+                    async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
             }
             tasks.awaitAll().flatten()
@@ -96,12 +113,15 @@ internal class ComicSearchEngine(
 
         val sortedResult = rankResults(
             normalizeComics(rawAll), variants, trimmed
+        ) ?: return@withContext ComicSearchOutcome(
+            emptyList(), !partial.get()
         )
-            ?: return@withContext emptyList()
         withContext(Dispatchers.Main) {
             registerComics(sortedResult)
         }
-        return@withContext sortedResult
+        return@withContext ComicSearchOutcome(
+            sortedResult, !partial.get()
+        )
     }
 
 
@@ -128,18 +148,22 @@ internal class ComicSearchEngine(
      * ends under its own HTTP call timeout.
      */
     private suspend fun boundedAdult(
+        partial: AtomicBoolean,
         block: suspend () -> List<ComicItem>
     ): List<ComicItem> {
         val deferred = CoroutineScope(Dispatchers.IO).async { block() }
-        return withTimeoutOrNull(2800L) { deferred.await() }.orEmpty()
+        val result = withTimeoutOrNull(2800L) { deferred.await() }
+        if (result == null) partial.set(true)
+        return result.orEmpty()
     }
 
     private suspend fun adultSourceResults(
         query: String,
-        susuku: Boolean
+        susuku: Boolean,
+        partial: AtomicBoolean
     ): List<ComicItem> {
         val generic = isGenericAdultQuery(query)
-        return boundedAdult {
+        return boundedAdult(partial) {
             if (susuku) {
                 if (generic) MangaSusukuApi.fetchCatalog(page = 1)
                 else MangaSusukuApi.searchComics(query)
@@ -152,8 +176,9 @@ internal class ComicSearchEngine(
 
     private suspend fun doujinDesuResults(
         query: String,
-        typeFilter: ComicType?
-    ): List<ComicItem> = boundedAdult {
+        typeFilter: ComicType?,
+        partial: AtomicBoolean
+    ): List<ComicItem> = boundedAdult(partial) {
         val rows = if (isGenericAdultQuery(query)) {
             DoujinDesuApi.fetchCatalog(typeFilter, page = 1)
         } else {

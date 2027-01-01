@@ -306,6 +306,15 @@ class ComicProviderGapsTest {
         assertEquals("Unknown", rows[0].status)
         assertEquals("Completed", rows[1].status)
         assertTrue(rows.all { it.isAdult })
+        // Stable title ID, real slug only in path.
+        val affair = MangaSusukuApi.parseDirectList(
+            """<div class="bsx"> <a href="https://mangasusuku.com/komik/affair-agency/" title="Agensi Perselingkuhan"><div class="epxs">Chapter 9</div></a></div>"""
+        )
+        assertEquals("ms_agensi-perselingkuhan", affair[0].id)
+        assertEquals(
+            "https://mangasusuku.com/komik/affair-agency/",
+            affair[0].path
+        )
     }
 
     @Test
@@ -356,6 +365,61 @@ class ComicProviderGapsTest {
             MangaSusukuApi.parseDirectDetail(
                 html.replace("Set It!", "Other Series"), comic
             )
+        )
+    }
+
+    @Test
+    fun `mangasusuku suffixed and decimal chapters stay distinct`() {
+        val comic = ComicItem(
+            id = "ms_secret-class", title = "Secret Class",
+            type = ComicType.MANGA,
+            path = "https://mangasusuku.com/komik/secret-class/",
+            coverUrl = "", status = "Unknown",
+            genres = listOf("18+"), isAdult = true,
+            chapters = listOf(
+                ComicChapter(1, "Chapter 1", "ms_ch_old-1")
+            )
+        )
+        fun detail(rows: String) = MangaSusukuApi.parseDirectDetail(
+            """<h1 class="entry-title">Secret Class</h1>
+               <div id="chapterlist"><ul>$rows</ul></div>""",
+            comic
+        )
+        val suffixed = detail(
+            """
+            <li data-num="325 End"><a href="https://mangasusuku.com/secret-class-chapter-325/">
+            <span class="chapternum">Chapter 325 End</span></a></li>
+            <li data-num="37 b"><a href="https://mangasusuku.com/secret-class-chapter-37-b/">
+            <span class="chapternum">Chapter 37 b</span></a></li>
+            <li data-num="37 a"><a href="https://mangasusuku.com/secret-class-chapter-37-a/">
+            <span class="chapternum">Chapter 37 a</span></a></li>
+            """.trimIndent()
+        )
+        assertEquals(
+            listOf(
+                "ms_ch_secret-class-chapter-37-a",
+                "ms_ch_secret-class-chapter-37-b",
+                "ms_ch_secret-class-chapter-325"
+            ),
+            suffixed?.chapters?.map { it.path }
+        )
+        assertEquals(
+            3, suffixed?.chapters?.map { it.number }?.distinct()?.size
+        )
+        val decimal = detail(
+            """
+            <li data-num="1.5"><a href="https://mangasusuku.com/secret-class-chapter-1-5/">
+            <span class="chapternum">Chapter 1.5</span></a></li>
+            <li data-num="1"><a href="https://mangasusuku.com/secret-class-chapter-1/">
+            <span class="chapternum">Chapter 1</span></a></li>
+            """.trimIndent()
+        )
+        assertEquals(listOf(1, 2), decimal?.chapters?.map { it.number })
+        // No parseable chapters: empty, not retained old list,
+        // so caller attempts Sanka fallback.
+        assertEquals(
+            emptyList<ComicChapter>(),
+            detail("")?.chapters
         )
     }
 

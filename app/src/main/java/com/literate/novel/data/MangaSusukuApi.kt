@@ -117,7 +117,10 @@ object MangaSusukuApi {
                 ?.groupValues?.get(1)?.toIntOrNull() ?: 0
             result.add(
                 ComicItem(
-                    id = "ms_$slug",
+                    // Stable ID from title (pre-direct parser); real
+                    // site slug lives in path for fetching, so
+                    // bookmarks/progress keep resolving.
+                    id = "ms_${slugify(title)}",
                     title = title,
                     type = ComicType.MANGA,
                     path = "https://mangasusuku.com/komik/$slug/",
@@ -246,25 +249,55 @@ object MangaSusukuApi {
         val cover = Regex(
             """property="og:image" content="([^"]+)""""
         ).find(html)?.groupValues?.get(1).orEmpty()
-        val chapters = ArrayList<ComicChapter>()
+        // data-num carries suffixes live ("325 End", "37 a"):
+        // parse leading number, suffix breaks ordering ties.
+        data class RawChapter(val key: Double, val chapter: ComicChapter)
+        val rawChapters = ArrayList<RawChapter>()
         val seenChapters = HashSet<String>()
         Regex(
-            """<li data-num="([\d.]+)">[\s\S]*?<a href="https?://(?:www\.)?mangasusuku\.com/([^/"]+)/">\s*<span class="chapternum">([^<]+)</span>"""
+            """<li data-num="([^"]*)">[\s\S]*?<a href="https?://(?:www\.)?mangasusuku\.com/([^/"]+)/">\s*<span class="chapternum">([^<]+)</span>"""
         ).findAll(html).forEach { m ->
             val chSlug = m.groupValues[2].trim()
             if (chSlug.isBlank() || !seenChapters.add(chSlug)) {
                 return@forEach
             }
-            chapters.add(
-                ComicChapter(
-                    number = m.groupValues[1].toDoubleOrNull()
-                        ?.toInt() ?: (chapters.size + 1),
-                    title = decodeHtml(m.groupValues[3]),
-                    path = "ms_ch_$chSlug"
+            val label = m.groupValues[1].trim()
+            val value = Regex("""^(\d+(?:\.\d+)?)""").find(label)
+                ?.groupValues?.get(1)?.toDoubleOrNull()
+            val suffix = label.removePrefix(
+                Regex("""^\d+(?:\.\d+)?""").find(label)?.value.orEmpty()
+            ).trim().lowercase()
+            val tie = when {
+                suffix.isBlank() -> 0.0
+                suffix.length == 1 && suffix[0] in 'a'..'z' ->
+                    (suffix[0] - 'a' + 1) / 100.0
+                else -> 0.005
+            }
+            rawChapters.add(
+                RawChapter(
+                    key = (value ?: Double.MAX_VALUE) + tie,
+                    chapter = ComicChapter(
+                        number = value?.toInt() ?: 0,
+                        title = decodeHtml(m.groupValues[3]),
+                        path = "ms_ch_$chSlug"
+                    )
                 )
             )
         }
-        chapters.sortBy { it.number }
+        rawChapters.sortBy { it.key }
+        // Decimal/suffixed labels collapse to one integer
+        // (1 and 1.5, 37 a and 37 b): distinct positional
+        // numbers, as the Sanka path assigns, even for <3.
+        val parsedNumbers = rawChapters.map { it.chapter.number }
+        val chapters = if (parsedNumbers.distinct().size ==
+            parsedNumbers.size && parsedNumbers.all { it > 0 }
+        ) {
+            rawChapters.map { it.chapter }
+        } else {
+            rawChapters.mapIndexed { idx, raw ->
+                raw.chapter.copy(number = idx + 1)
+            }
+        }
         val author = info("Author").takeIf {
             it.isNotBlank() && !it.equals("Unknown", true)
         } ?: info("Artist").takeIf {
@@ -276,7 +309,7 @@ object MangaSusukuApi {
             status = status,
             genres = if (genres.size > 1) genres else comic.genres,
             synopsis = synopsis.ifBlank { comic.synopsis },
-            chapters = chapters.ifEmpty { comic.chapters },
+            chapters = chapters,
             estimatedChapters = maxOf(
                 comic.estimatedChapters,
                 chapters.maxOfOrNull { it.number } ?: 0
@@ -297,7 +330,14 @@ object MangaSusukuApi {
     }
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
-        val slug = comic.id.removePrefix("ms_").takeIf { it.isNotBlank() && it != comic.id }
+        // Fetch slug from path (real site slug); ID stays the
+        // stable title-derived key. Legacy rows carry
+        // /manga/<derived>/, which redirects to the real slug.
+        val slug = slugFromFinalUrl(comic.path)
+            ?: comic.path.trim('/').substringAfterLast('/')
+                .takeIf { it.isNotBlank() && it.contains("mangasusuku") == false }
+            ?: comic.id.removePrefix("ms_")
+                .takeIf { it.isNotBlank() && it != comic.id }
             ?: return@withContext comic
         val directUrl = "https://mangasusuku.com/komik/$slug/"
         val direct = cachedHtml(
@@ -319,7 +359,9 @@ object MangaSusukuApi {
         if (json == null) {
             val (_, failure) = fetchJson(url)
             lastDetailError = failure.describe("MangaSusuku")
-            return@withContext comic
+            return@withContext direct?.copy(
+                chapters = comic.chapters
+            ) ?: comic
         }
         // Identity: detail title or alternative titles must be this work.
         val detailTitle = json.optString("title")
@@ -339,7 +381,9 @@ object MangaSusukuApi {
         }
         if (!identityOk) {
             lastDetailError = "Detail MangaSusuku tidak cocok dengan judul ini."
-            return@withContext comic
+            return@withContext direct?.copy(
+                chapters = comic.chapters
+            ) ?: comic
         }
         lastDetailError = null
 
@@ -388,6 +432,9 @@ object MangaSusukuApi {
         val resolvedGenres =
             if (parsedGenres.size > 1 || comic.genres.isEmpty()) parsedGenres
             else comic.genres
+        if (chapters.isEmpty() && direct != null) {
+            return@withContext direct.copy(chapters = comic.chapters)
+        }
         comic.copy(
             coverUrl = json.optString("image").takeIf { it.startsWith("http") } ?: comic.coverUrl,
             status = resolvedStatus,

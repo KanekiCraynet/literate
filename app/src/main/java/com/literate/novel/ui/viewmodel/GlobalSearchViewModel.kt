@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
+import com.literate.novel.data.ComicSearchOutcome
 import com.literate.novel.data.Novel
 import com.literate.novel.data.NovelRepository
 import com.literate.novel.data.SearchAliasHelper
@@ -51,9 +52,12 @@ class GlobalSearchViewModel(
             reset = true
         )
     },
-    private val searchComics: suspend (String) -> List<ComicItem> = { query ->
-        ComicRepository.searchComicsRanked(query, typeFilter = null)
-    }
+    private val searchComics: suspend (String) -> ComicSearchOutcome =
+        { query ->
+            ComicRepository.searchComicsRankedOutcome(
+                query, typeFilter = null
+            )
+        }
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(GlobalSearchUiState())
@@ -174,10 +178,15 @@ class GlobalSearchViewModel(
                     launch {
                         val limit = if (remoteQuery.contains("umineko", ignoreCase = true)) 12 else 6
                         val comicResult = withTimeoutOrNull(3200L) {
-                            searchComics(remoteQuery).take(limit)
+                            searchComics(remoteQuery)
                         }
-                        val comics = comicResult.orEmpty().distinctBy { it.id }
-                        if (comicResult != null) comicCache[cacheKey] = comics
+                        val comics = comicResult?.items.orEmpty()
+                            .take(limit).distinctBy { it.id }
+                        // Partial (adult provider timed out):
+                        // display, never cache as complete.
+                        if (comicResult?.complete == true) {
+                            comicCache[cacheKey] = comics
+                        }
                         _uiState.update { it.copy(comicResults = comics) }
                     }
                 }
