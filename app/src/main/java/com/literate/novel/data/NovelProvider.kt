@@ -163,33 +163,13 @@ internal fun htmlValidator(vararg markers: String): (String) -> Boolean =
 internal fun jsonArrayValidator(): (String) -> Boolean =
     { raw -> ProviderPayload.isJsonArray(raw) }
 
-internal fun decodeEntities(raw: String): String {
-    var out = raw
-        .replace("&nbsp;", " ")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-    out = Regex("""&#(\d+);""").replace(out) { m ->
-        m.groupValues[1].toIntOrNull()?.let { code ->
-            runCatching { String(Character.toChars(code)) }.getOrNull()
-        } ?: m.value
-    }
-    out = Regex("""&#x([0-9a-fA-F]+);""").replace(out) { m ->
-        m.groupValues[1].toIntOrNull(16)?.let { code ->
-            runCatching { String(Character.toChars(code)) }.getOrNull()
-        } ?: m.value
-    }
-    return out.replace("&amp;", "&")
-}
-
 /** Visible text of an HTML fragment, whitespace collapsed.
  * Rust core only (native/htmltext); no Kotlin fallback. */
-// Lazy so touching other top-level helpers in this file (unit
-// tests call decodeEntities on the JVM) does not load the native
-// library; the first htmlText/htmlParagraphs call does.
+// Lazy so touching other top-level helpers in this file does not
+// load the native library before the first conversion call.
 private val rustHtml by lazy { RustHtml() }
+
+internal fun decodeEntities(raw: String): String = rustHtml.decodeEntities(raw)
 
 internal fun htmlText(fragment: String): String = rustHtml.htmlText(fragment)
 

@@ -143,7 +143,7 @@ fn strip_script_style(fragment: &str) -> std::borrow::Cow<'_, str> {
 /// True when `tag` (including the angle brackets) matches the Kotlin
 /// `<br\s*/?>` pattern.
 fn is_br_tag(tag: &str) -> bool {
-    let inner = tag[1..tag.len() - 1].as_bytes();
+    let inner = &tag.as_bytes()[1..tag.len() - 1];
     if inner.len() < 2 || !inner[..2].eq_ignore_ascii_case(b"br") {
         return false;
     }
@@ -157,7 +157,7 @@ fn is_br_tag(tag: &str) -> bool {
 
 /// True when `tag` matches the Kotlin `</p\s*>` pattern.
 fn is_close_p_tag(tag: &str) -> bool {
-    let inner = tag[1..tag.len() - 1].as_bytes();
+    let inner = &tag.as_bytes()[1..tag.len() - 1];
     inner.len() >= 2
         && inner[..2].eq_ignore_ascii_case(b"/p")
         && inner[2..]
@@ -423,7 +423,7 @@ mod jni_bridge {
     //! GetByteArrayRegion 200, SetByteArrayRegion 208, counting the
     //! four reserved slots). Returning null on any failure makes
     //! the Kotlin side throw; there is no fallback.
-    use super::{html_paragraphs, html_text};
+    use super::{decode_entities, html_paragraphs, html_text};
     use std::ffi::c_void;
 
     type JNIEnv = *mut *const usize;
@@ -473,6 +473,15 @@ mod jni_bridge {
         input: JObject,
     ) -> JObject {
         unsafe { convert(env, input, html_text) }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_literate_novel_data_RustHtml_decodeEntitiesNative(
+        env: JNIEnv,
+        _this: JObject,
+        input: JObject,
+    ) -> JObject {
+        unsafe { convert(env, input, decode_entities) }
     }
 
     #[no_mangle]

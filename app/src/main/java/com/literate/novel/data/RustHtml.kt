@@ -19,6 +19,8 @@ internal class RustHtml {
 
     fun htmlText(fragment: String): String = convert(fragment, ::htmlTextNative)
 
+    fun decodeEntities(raw: String): String = convert(raw, ::decodeEntitiesNative)
+
     fun htmlParagraphs(fragment: String): String =
         convert(fragment, ::htmlParagraphsNative)
 
@@ -31,6 +33,8 @@ internal class RustHtml {
     }
 
     private external fun htmlTextNative(fragment: ByteArray): ByteArray?
+
+    private external fun decodeEntitiesNative(raw: ByteArray): ByteArray?
 
     private external fun htmlParagraphsNative(fragment: ByteArray): ByteArray?
 }

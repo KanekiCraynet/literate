@@ -450,6 +450,7 @@ val buildRustHtml by tasks.registering {
     inputs.file(crateDir.file("Cargo.toml"))
     inputs.file(crateDir.file("Cargo.lock"))
     outputs.dir(rustHtmlOut)
+    outputs.dir(layout.buildDirectory.dir("generated/rustHost"))
     doLast {
         val outDir = rustHtmlOut.get().asFile
         outDir.deleteRecursively()
