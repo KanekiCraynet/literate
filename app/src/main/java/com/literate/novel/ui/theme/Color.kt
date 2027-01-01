@@ -48,7 +48,8 @@ fun applyAppTheme(themeName: String) {
             CyanAccent = Color(0xFF60A5FA)
             TextPrimary = Color(0xFFF8FAFC)
             TextSecondary = Color(0xFF94A3B8)
-            TextMuted = Color(0xFF64748B)
+            // 4.60-5.87:1 on MIDNIGHT surfaces (was 3.15-4.02).
+            TextMuted = Color(0xFF7E90A8)
             TextLightTeal = Color(0xFF7DD3FC)
             ButtonDarkBg = Color(0xFF1E293B)
             ButtonDarkBorder = Color(0xFF334155)
@@ -75,20 +76,26 @@ fun applyAppTheme(themeName: String) {
             DividerDark = Color(0xFF18362D)
         }
         "LIGHT" -> {
+            // Mint/muted darkened for >=4.5:1 text contrast on
+            // every LIGHT surface incl. CardDarkSecondary/InputBg
+            // (mint 0A7568: 4.51-5.59, muted 596273: 4.96-6.14).
+            // Trade-off: black text on a mint fill drops to
+            // 3.76:1 in LIGHT; on-mint labels need a theme-aware
+            // on-accent (white = 5.59:1) instead of hardcoded black.
             BgDark = Color(0xFFF3F4F6)
             SurfaceDark = Color(0xFFFFFFFF)
             CardDark = Color(0xFFFFFFFF)
             CardDarkSecondary = Color(0xFFE5E7EB)
             CardBorder = Color(0xFFD1D5DB)
             InputBg = Color(0xFFE5E7EB)
-            MintPrimary = Color(0xFF0D9488)
+            MintPrimary = Color(0xFF0A7568)
             MintSecondary = Color(0xFF0369A1)
-            MintAccent = Color(0xFF0D9488)
+            MintAccent = Color(0xFF0A7568)
             MintDark = Color(0xFFE5E7EB)
             CyanAccent = Color(0xFF0369A1)
             TextPrimary = Color(0xFF111827)
             TextSecondary = Color(0xFF4B5563)
-            TextMuted = Color(0xFF6B7280)
+            TextMuted = Color(0xFF596273)
             TextLightTeal = Color(0xFF0369A1)
             ButtonDarkBg = Color(0xFFE5E7EB)
             ButtonDarkBorder = Color(0xFFD1D5DB)

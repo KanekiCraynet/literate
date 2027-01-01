@@ -46,6 +46,55 @@ object NovelRepository {
     fun initGuestData() {
         if (guestInitialized) return
         guestInitialized = true
+        loadGuestSnapshot()
+        // Startup snapshot may predate Room hydration (JSON
+        // fallback); re-read once Room state lands so Room, not
+        // the legacy blob, is what the UI keeps. Registered once
+        // here, not in loadGuestSnapshot, so a backup restore
+        // reloading the snapshot cannot stack duplicate listeners.
+        GuestStorage.addRoomHydrationListener {
+            val shelves = GuestStorage.loadBookshelves()
+            val progress = GuestStorage.loadReadingProgress()
+            if (shelves == savedBookshelves && progress == savedProgress) {
+                return@addRoomHydrationListener
+            }
+            savedBookshelves.clear()
+            savedBookshelves.putAll(shelves)
+            savedProgress.clear()
+            savedProgress.putAll(progress)
+            val updater: (Novel) -> Novel = { n ->
+                n.copy(bookshelf = shelves[n.id], readingProgress = progress[n.id])
+            }
+            novels = novels.map(updater)
+            remoteNovels = remoteNovels.map(updater)
+        }
+    }
+
+    /**
+     * Re-read all guest state from [GuestStorage] after an
+     * out-of-band write (backup restore). Shelf/progress are
+     * applied explicitly (including removals) before
+     * [applySavedState], whose keep-existing fallback would
+     * otherwise resurrect a shelf the restore removed.
+     */
+    fun reloadGuestData() {
+        if (!guestInitialized) {
+            initGuestData()
+            return
+        }
+        loadGuestSnapshot()
+        val shelves = GuestStorage.loadBookshelves()
+        val progress = GuestStorage.loadReadingProgress()
+        val updater: (Novel) -> Novel = { n ->
+            applySavedState(
+                n.copy(bookshelf = shelves[n.id], readingProgress = progress[n.id])
+            )
+        }
+        novels = novels.map(updater)
+        remoteNovels = remoteNovels.map(updater)
+    }
+
+    private fun loadGuestSnapshot() {
 
         val (prof, loggedIn, avText, avColor) = GuestStorage.loadProfile()
         userProfile = prof
@@ -68,26 +117,6 @@ object NovelRepository {
 
         savedProgress.clear()
         savedProgress.putAll(GuestStorage.loadReadingProgress())
-
-        // Startup snapshot above may predate Room hydration (JSON
-        // fallback); re-read once Room state lands so Room, not the
-        // legacy blob, is what the UI keeps.
-        GuestStorage.addRoomHydrationListener {
-            val shelves = GuestStorage.loadBookshelves()
-            val progress = GuestStorage.loadReadingProgress()
-            if (shelves == savedBookshelves && progress == savedProgress) {
-                return@addRoomHydrationListener
-            }
-            savedBookshelves.clear()
-            savedBookshelves.putAll(shelves)
-            savedProgress.clear()
-            savedProgress.putAll(progress)
-            val updater: (Novel) -> Novel = { n ->
-                n.copy(bookshelf = shelves[n.id], readingProgress = progress[n.id])
-            }
-            novels = novels.map(updater)
-            remoteNovels = remoteNovels.map(updater)
-        }
 
         savedReviewsByNovel.clear()
         val loadedReviews = GuestStorage.loadUserReviews()

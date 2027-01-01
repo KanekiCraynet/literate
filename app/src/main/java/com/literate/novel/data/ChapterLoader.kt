@@ -561,6 +561,59 @@ internal class ChapterLoader(
         fetchAndTranslate(novelId, chapter, autoTranslate, onPartial)
     }
 
+    /**
+     * Parsed chapter-body disk cache (raw source text, before
+     * translation, so toggling Auto Translate reuses it and the
+     * translation cache stays keyed by source hash). Providers
+     * cache raw HTML, but every reopen still re-parsed it and
+     * Scribd/uncached providers refetched. Key carries the
+     * source URL hash: a catalog shift that renumbers chapters
+     * can never serve the previous chapter under a new ordinal.
+     * Fresh for the LiterateCache API TTL (24h); on fetch
+     * failure the stale entry serves up to its 7d bound, then
+     * evicts on read. Adult titles are never cached: the API
+     * cache's adult-write block only recognises comic adult
+     * keys, so a novel adult body could be written back after
+     * a gate-lock purge. Downloads are untouched (separate,
+     * user-owned store checked before this path).
+     */
+    private suspend fun cachedChapterBody(
+        novelId: String,
+        chapter: ChapterItem,
+        extUrl: String,
+        fetch: suspend () -> String?
+    ): String? {
+        val cacheable = !AgeGate.isAdultItem(novelId) &&
+            getNovelById(novelId)?.isAdult != true
+        val key = "novel_chapter_v1_" + LiterateCache.sha256Hex(
+            "$novelId#${chapter.number}#$extUrl"
+        )
+        if (cacheable) {
+            LiterateCache.getCachedApiResponse(key)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        val fresh = fetch()?.takeIf { it.isNotBlank() }
+        if (fresh != null) {
+            // Cap entry size: the API disk cache has no total
+            // trim, one pathological body must not bloat it.
+            if (cacheable && fresh.length <= MAX_CACHED_CHAPTER_CHARS) {
+                LiterateCache.putCachedApiResponse(key, fresh)
+            }
+            return fresh
+        }
+        if (cacheable) {
+            return LiterateCache.getCachedApiResponse(
+                key, allowExpired = true
+            )?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    private companion object {
+        const val MAX_CACHED_CHAPTER_CHARS = 1024 * 1024
+    }
+
     private suspend fun fetchAndTranslate(
         novelId: String,
         chapter: ChapterItem,
@@ -570,8 +623,10 @@ internal class ChapterLoader(
         val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
             ?: return LoadedChapter(null)
         if (extUrl.startsWith("scribd://")) {
-            val body = withTimeoutOrNull(20000L) {
-                ScribdApi.fetchChapterContent(extUrl)
+            val body = cachedChapterBody(novelId, chapter, extUrl) {
+                withTimeoutOrNull(20000L) {
+                    ScribdApi.fetchChapterContent(extUrl)
+                }
             }
             if (body.isNullOrBlank()) return LoadedChapter(null)
             if (extUrl.startsWith("scribd://888585392/") &&
@@ -606,14 +661,16 @@ internal class ChapterLoader(
         if (provider == null && !isSyosetsu) {
             return LoadedChapter(null)
         }
-        val raw = withTimeoutOrNull(30000L) {
-            runCatching {
-                if (isSyosetsu) {
-                    SyosetsuApi.fetchChapterContent(extUrl)
-                } else {
-                    provider!!.fetchContent(extUrl)
-                }
-            }.getOrNull()
+        val raw = cachedChapterBody(novelId, chapter, extUrl) {
+            withTimeoutOrNull(30000L) {
+                runCatching {
+                    if (isSyosetsu) {
+                        SyosetsuApi.fetchChapterContent(extUrl)
+                    } else {
+                        provider!!.fetchContent(extUrl)
+                    }
+                }.getOrNull()
+            }
         }
         if (raw.isNullOrBlank()) return LoadedChapter(null)
         if (!needsTranslation(novelId, chapter) || !autoTranslate) {

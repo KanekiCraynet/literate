@@ -6,9 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,17 +24,22 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -63,6 +68,14 @@ fun AuthDialog(
     var showPassword by remember { mutableStateOf(false) }
     var agreedTerms by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    // Per-field validation errors, shown as supporting text under
+    // the offending field (and announced via semantics error()),
+    // instead of one unassociated line at the bottom.
+    var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    fun clearFieldError(field: String) {
+        if (field in fieldErrors) fieldErrors = fieldErrors - field
+        errorMsg = null
+    }
     // Browser-OAuth recovery is offered after a configured Google
     // sign-in fails; keyed on state, not on the message wording.
     var googleFailed by remember { mutableStateOf(false) }
@@ -140,7 +153,7 @@ fun AuthDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             color = CardDark,
             border = BorderStroke(1.dp, CardBorder)
         ) {
@@ -155,17 +168,30 @@ fun AuthDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = when {
-                            forgotPasswordMode -> "Reset password"
-                            signUpMode -> "Create an account"
-                            else -> "Welcome back"
-                        },
-                        color = TextPrimary,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        // Midnight Library wordmark, same eyebrow as
+                        // the guest profile prompt.
+                        Text(
+                            text = "\u2726 MIDNIGHT LIBRARY",
+                            color = MintPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = when {
+                                forgotPasswordMode -> "Atur Ulang Kata Sandi"
+                                signUpMode -> "Buat Akun"
+                                else -> "Selamat Datang Kembali"
+                            },
+                            color = TextPrimary,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(48.dp)
@@ -187,23 +213,22 @@ fun AuthDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = when {
-                            forgotPasswordMode -> "Remember your password? "
-                            signUpMode -> "Already have an account? "
-                            else -> "Don't have an account? "
+                            forgotPasswordMode -> "Ingat kata sandimu? "
+                            signUpMode -> "Sudah punya akun? "
+                            else -> "Belum punya akun? "
                         },
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
                     Text(
                         text = when {
-                            forgotPasswordMode -> "Back to log in"
-                            signUpMode -> "Log in"
-                            else -> "Sign up"
+                            forgotPasswordMode -> "Kembali masuk"
+                            signUpMode -> "Masuk"
+                            else -> "Daftar"
                         },
-                        color = MintSecondary,
+                        color = MintPrimary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .wrapContentHeight(Alignment.CenterVertically)
@@ -215,6 +240,7 @@ fun AuthDialog(
                                 signUpMode = !signUpMode
                             }
                             errorMsg = null
+                            fieldErrors = emptyMap()
                             googleFailed = false
                             infoMsg = null
                         }
@@ -230,22 +256,52 @@ fun AuthDialog(
                     ) {
                         AuthInputField(
                             value = firstName,
-                            onValueChange = { firstName = it; errorMsg = null },
-                            placeholder = "First name",
+                            onValueChange = { firstName = it; clearFieldError("firstName") },
+                            label = "Nama depan",
+                            placeholder = "Nama depan",
+                            errorText = fieldErrors["firstName"],
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next
+                            ),
+                            autofillContentType = ContentType.PersonFirstName,
                             modifier = Modifier.weight(1f)
                         )
                         AuthInputField(
                             value = lastName,
-                            onValueChange = { lastName = it; errorMsg = null },
-                            placeholder = "Last name",
+                            onValueChange = { lastName = it; clearFieldError("lastName") },
+                            label = "Nama belakang",
+                            placeholder = "Nama belakang",
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next
+                            ),
+                            autofillContentType = ContentType.PersonLastName,
                             modifier = Modifier.weight(1f)
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     AuthInputField(
                         value = username,
-                        onValueChange = { username = it.replace(" ", "").removePrefix("@").lowercase(); errorMsg = null },
-                        placeholder = "Username",
+                        onValueChange = {
+                            username = it.replace(" ", "").removePrefix("@").lowercase()
+                            clearFieldError("username")
+                        },
+                        label = "Username",
+                        placeholder = "username",
+                        errorText = fieldErrors["username"] ?: when (isUsernameAvailable) {
+                            true -> "Username tersedia."
+                            false -> "Username sudah dipakai."
+                            null -> null
+                        },
+                        isError = fieldErrors["username"] != null ||
+                            isUsernameAvailable == false,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next
+                        ),
+                        autofillContentType = ContentType.Username,
                         trailingIcon = {
                             UsernameCheckTrailingIcon(
                                 isChecking = isCheckingUsername,
@@ -259,11 +315,39 @@ fun AuthDialog(
 
                 AuthInputField(
                     value = email,
-                    onValueChange = { email = it; errorMsg = null; infoMsg = null },
-                    placeholder = when {
-                        forgotPasswordMode -> "Enter your registered email"
+                    onValueChange = {
+                        email = it
+                        clearFieldError("email")
+                        infoMsg = null
+                    },
+                    label = when {
+                        forgotPasswordMode -> "Email terdaftar"
                         signUpMode -> "Email"
-                        else -> "Email atau Username"
+                        else -> "Email atau username"
+                    },
+                    placeholder = when {
+                        forgotPasswordMode -> "nama@email.com"
+                        signUpMode -> "nama@email.com"
+                        else -> "Email atau username"
+                    },
+                    errorText = fieldErrors["email"],
+                    keyboardOptions = KeyboardOptions(
+                        // Sign-in also accepts a username, so the
+                        // plain text keyboard there; email keyboard
+                        // where only an email is valid.
+                        keyboardType = if (signUpMode || forgotPasswordMode) {
+                            KeyboardType.Email
+                        } else {
+                            KeyboardType.Text
+                        },
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        imeAction = if (forgotPasswordMode) ImeAction.Done else ImeAction.Next
+                    ),
+                    autofillContentType = if (signUpMode || forgotPasswordMode) {
+                        ContentType.EmailAddress
+                    } else {
+                        ContentType.Username
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -273,8 +357,21 @@ fun AuthDialog(
 
                     AuthInputField(
                         value = password,
-                        onValueChange = { password = it; errorMsg = null },
-                        placeholder = "Enter your password",
+                        onValueChange = { password = it; clearFieldError("password") },
+                        label = "Kata sandi",
+                        placeholder = "Kata sandi",
+                        errorText = fieldErrors["password"],
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Done
+                        ),
+                        autofillContentType = if (signUpMode) {
+                            ContentType.NewPassword
+                        } else {
+                            ContentType.Password
+                        },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             Box(
@@ -303,9 +400,9 @@ fun AuthDialog(
                         ) {
                             Text(
                                 text = "Lupa kata sandi?",
-                                color = TextSecondary,
+                                color = MintPrimary,
                                 fontSize = 12.sp,
-                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.Medium,
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .wrapContentHeight(Alignment.CenterVertically)
@@ -314,6 +411,7 @@ fun AuthDialog(
                                     .clickable {
                                     forgotPasswordMode = true
                                     errorMsg = null
+                                    fieldErrors = emptyMap()
                                     googleFailed = false
                                     infoMsg = null
                                 }
@@ -336,7 +434,7 @@ fun AuthDialog(
                                 role = Role.Checkbox,
                                 onValueChange = {
                                     agreedTerms = it
-                                    errorMsg = null
+                                    clearFieldError("terms")
                                 }
                             )
                     ) {
@@ -362,23 +460,27 @@ fun AuthDialog(
                             }
                         }
                         Spacer(modifier = Modifier.width(10.dp))
+                        // Plain consent text: there is no terms
+                        // document to link to, so nothing here is
+                        // styled or announced as a link.
                         Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = TextSecondary)) {
-                                    append("I agree to the ")
-                                }
-                                withStyle(
-                                    SpanStyle(
-                                        color = MintSecondary,
-                                        textDecoration = TextDecoration.Underline
-                                    )
-                                ) {
-                                    append("Terms & Conditions")
-                                }
-                            },
+                            text = "Saya menyetujui syarat dan ketentuan Literate.",
+                            color = TextSecondary,
                             fontSize = 12.sp
                         )
                     }
+                }
+
+                fieldErrors["terms"]?.let { termsError ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = termsError,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Assertive
+                        }
+                    )
                 }
 
                 if (infoMsg != null) {
@@ -386,7 +488,10 @@ fun AuthDialog(
                     Text(
                         text = infoMsg!!,
                         color = MintPrimary,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        }
                     )
                 }
 
@@ -394,8 +499,11 @@ fun AuthDialog(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = errorMsg!!,
-                        color = Color(0xFFF87171),
-                        fontSize = 12.sp
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp,
+                        modifier = Modifier.semantics {
+                            liveRegion = LiveRegionMode.Assertive
+                        }
                     )
                     if (googleFailed) {
                         TextButton(
@@ -414,8 +522,8 @@ fun AuthDialog(
                             contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "Login Google via Browser",
-                                color = MintSecondary,
+                                text = "Masuk Google via browser",
+                                color = MintPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -425,13 +533,18 @@ fun AuthDialog(
 
                 Spacer(modifier = Modifier.height(20.dp))
 
-                val canSubmit = (!signUpMode || forgotPasswordMode || agreedTerms) && !isSubmitting
+                // Always tappable (except while submitting) so validation can
+                // explain what is missing under its field instead of a
+                // silently disabled button.
+                val canSubmit = !isSubmitting
                 Button(
                     onClick = {
                         googleFailed = false
                         if (forgotPasswordMode) {
                             if (email.isBlank() || !email.contains("@")) {
-                                errorMsg = "Masukkan alamat email yang valid."
+                                fieldErrors = mapOf(
+                                    "email" to "Masukkan alamat email yang valid."
+                                )
                                 return@Button
                             }
                             if (viewModel.isConfigured) {
@@ -451,30 +564,35 @@ fun AuthDialog(
                             }
                             return@Button
                         }
+                        // Collect every field error at once so each
+                        // message lands under its own field.
+                        val errors = mutableMapOf<String, String>()
                         if (signUpMode && firstName.isBlank()) {
-                            errorMsg = "First name is required."
-                            return@Button
+                            errors["firstName"] = "Nama depan wajib diisi."
                         }
                         if (signUpMode && username.trim().removePrefix("@").length < 3) {
-                            errorMsg = "Username minimal 3 karakter."
-                            return@Button
+                            errors["username"] = "Username minimal 3 karakter."
+                        } else if (signUpMode && isUsernameAvailable == false) {
+                            errors["username"] = "Username sudah dipakai."
                         }
                         if (signUpMode && (email.isBlank() || !email.contains("@"))) {
-                            errorMsg = "Please enter a valid email address."
-                            return@Button
+                            errors["email"] = "Masukkan alamat email yang valid."
                         }
                         if (!signUpMode && email.isBlank()) {
-                            errorMsg = "Masukkan email atau username."
-                            return@Button
+                            errors["email"] = "Masukkan email atau username."
                         }
                         if (password.length < 6) {
-                            errorMsg = "Password must be at least 6 characters."
-                            return@Button
+                            errors["password"] = "Kata sandi minimal 6 karakter."
                         }
                         if (signUpMode && !agreedTerms) {
-                            errorMsg = "Please agree to the Terms & Conditions."
+                            errors["terms"] =
+                                "Centang persetujuan untuk melanjutkan."
+                        }
+                        if (errors.isNotEmpty()) {
+                            fieldErrors = errors
                             return@Button
                         }
+                        fieldErrors = emptyMap()
                         val cleanUser = username.trim().removePrefix("@").lowercase()
                         if (viewModel.isConfigured) {
                             isSubmitting = true
@@ -516,7 +634,10 @@ fun AuthDialog(
                         } else {
                             if (signUpMode) {
                                 if (viewModel.isLocalUsernameTaken(cleanUser)) {
-                                    errorMsg = "Username sudah dipakai, pilih username lain."
+                                    fieldErrors = mapOf(
+                                        "username" to
+                                            "Username sudah dipakai, pilih username lain."
+                                    )
                                     return@Button
                                 }
                                 val fullName = listOf(firstName.trim(), lastName.trim())
@@ -534,21 +655,21 @@ fun AuthDialog(
                     enabled = canSubmit,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(8.dp),
+                        .heightIn(min = 48.dp),
+                    shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black,
-                        disabledContainerColor = Color.White.copy(alpha = 0.25f),
-                        disabledContentColor = Color.White.copy(alpha = 0.45f)
+                        containerColor = MintPrimary,
+                        contentColor = BgDark,
+                        disabledContainerColor = MintPrimary.copy(alpha = 0.35f),
+                        disabledContentColor = BgDark.copy(alpha = 0.6f)
                     )
                 ) {
                     Text(
                         text = when {
                             isSubmitting -> "Memproses..."
-                            forgotPasswordMode -> "Kirim Link Reset"
-                            signUpMode -> "Create account"
-                            else -> "Log in"
+                            forgotPasswordMode -> "Kirim Tautan Reset"
+                            signUpMode -> "Buat Akun"
+                            else -> "Masuk"
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -567,7 +688,11 @@ fun AuthDialog(
                         color = DividerDark
                     )
                     Text(
-                        text = if (signUpMode) "Or register with" else "Or log in with",
+                        text = when {
+                            forgotPasswordMode -> "atau masuk dengan"
+                            signUpMode -> "atau daftar dengan"
+                            else -> "atau masuk dengan"
+                        },
                         color = TextMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 12.dp)
@@ -620,8 +745,8 @@ fun AuthDialog(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp),
-                    shape = RoundedCornerShape(8.dp),
+                        .heightIn(min = 48.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, ButtonDarkBorder),
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -632,7 +757,7 @@ fun AuthDialog(
                     GoogleLogo()
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Continue with Google",
+                        text = "Lanjut dengan Google",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -689,7 +814,7 @@ fun UsernameCheckTrailingIcon(
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = "Username sudah dipakai",
-                    tint = Color(0xFFF87171),
+                    tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -733,20 +858,43 @@ fun PostLoginUsernameDialog(
     AlertDialog(
         onDismissRequest = {},
         containerColor = CardDark,
+        shape = MaterialTheme.shapes.large,
         title = {
-            Text("Buat Username", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Column {
+                Text(
+                    text = "\u2726 MIDNIGHT LIBRARY",
+                    color = MintPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Buat Username",
+                    color = TextPrimary,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp
+                )
+            }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Login berhasil! Silakan tentukan username unik kamu sebelum melanjutkan.",
+                    text = "Berhasil masuk! Tentukan username unik kamu sebelum melanjutkan.",
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
                 AuthInputField(
                     value = displayName,
                     onValueChange = { displayName = it; errorMsg = null },
+                    label = "Nama tampilan",
                     placeholder = "Nama tampilan",
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next
+                    ),
+                    autofillContentType = ContentType.PersonFullName,
                     modifier = Modifier.fillMaxWidth()
                 )
                 AuthInputField(
@@ -755,7 +903,20 @@ fun PostLoginUsernameDialog(
                         usernameInput = it.replace(" ", "").removePrefix("@").lowercase()
                         errorMsg = null
                     },
-                    placeholder = "Username",
+                    label = "Username",
+                    placeholder = "username",
+                    errorText = errorMsg ?: when (isAvailable) {
+                        true -> "Username tersedia."
+                        false -> "Username sudah dipakai."
+                        null -> null
+                    },
+                    isError = errorMsg != null || isAvailable == false,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done
+                    ),
+                    autofillContentType = ContentType.Username,
                     trailingIcon = {
                         UsernameCheckTrailingIcon(
                             isChecking = isChecking,
@@ -764,9 +925,6 @@ fun PostLoginUsernameDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = Color(0xFFF87171), fontSize = 12.sp)
-                }
             }
         },
         confirmButton = {
@@ -784,7 +942,14 @@ fun PostLoginUsernameDialog(
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MintPrimary,
+                    contentColor = BgDark,
+                    disabledContainerColor = MintPrimary.copy(alpha = 0.35f),
+                    disabledContentColor = BgDark.copy(alpha = 0.6f)
+                )
             ) {
                 Text(if (isSubmitting) "Menyimpan..." else "Simpan Username", fontWeight = FontWeight.Bold)
             }
@@ -792,18 +957,36 @@ fun PostLoginUsernameDialog(
     )
 }
 
+/**
+ * Midnight Library text field: persistent Indonesian label (not
+ * placeholder-only), theme control radius, mint focus, and the
+ * error as supporting text tied to the field both visually and
+ * via semantics error() for screen readers. Callers pass the
+ * keyboard type and autofill content type for their field.
+ */
 @Composable
 private fun AuthInputField(
     value: String,
     onValueChange: (String) -> Unit,
+    label: String,
     placeholder: String,
     modifier: Modifier = Modifier,
+    errorText: String? = null,
+    isError: Boolean = errorText != null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    autofillContentType: ContentType? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: @Composable (() -> Unit)? = null
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
+        label = {
+            Text(
+                text = label,
+                fontSize = 13.sp
+            )
+        },
         placeholder = {
             Text(
                 text = placeholder,
@@ -811,19 +994,51 @@ private fun AuthInputField(
                 fontSize = 13.sp
             )
         },
+        supportingText = errorText?.let { msg ->
+            {
+                Text(
+                    text = msg,
+                    color = if (isError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MintPrimary
+                    },
+                    fontSize = 12.sp
+                )
+            }
+        },
+        isError = isError,
+        keyboardOptions = keyboardOptions,
         visualTransformation = visualTransformation,
         trailingIcon = trailingIcon,
         singleLine = true,
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.semantics {
+            if (autofillContentType != null) {
+                contentType = autofillContentType
+            }
+            if (isError && errorText != null) {
+                error(errorText)
+            }
+        },
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = InputBg,
             unfocusedContainerColor = InputBg,
+            errorContainerColor = InputBg,
             focusedTextColor = TextPrimary,
             unfocusedTextColor = TextPrimary,
-            cursorColor = MintSecondary,
-            focusedBorderColor = MintSecondary,
-            unfocusedBorderColor = Color.Transparent
+            errorTextColor = TextPrimary,
+            cursorColor = MintPrimary,
+            errorCursorColor = MaterialTheme.colorScheme.error,
+            focusedBorderColor = MintPrimary,
+            unfocusedBorderColor = CardBorder,
+            errorBorderColor = MaterialTheme.colorScheme.error,
+            focusedLabelColor = MintPrimary,
+            unfocusedLabelColor = TextSecondary,
+            errorLabelColor = MaterialTheme.colorScheme.error,
+            focusedSupportingTextColor = MintPrimary,
+            unfocusedSupportingTextColor = TextSecondary,
+            errorSupportingTextColor = MaterialTheme.colorScheme.error
         )
     )
 }
@@ -911,38 +1126,5 @@ private fun GoogleLogo() {
             strokeWidth = stroke,
             cap = StrokeCap.Butt
         )
-    }
-}
-
-@Composable
-private fun FacebookLogo() {
-    Canvas(
-        modifier = Modifier
-            .size(18.dp)
-            .clip(CircleShape)
-    ) {
-        val w = size.width
-        val h = size.height
-        drawRect(color = Color(0xFF0866FF))
-        val fPath = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * 0.42f, h * 1.02f)
-            lineTo(w * 0.42f, h * 0.62f)
-            lineTo(w * 0.27f, h * 0.62f)
-            lineTo(w * 0.27f, h * 0.46f)
-            lineTo(w * 0.42f, h * 0.46f)
-            lineTo(w * 0.42f, h * 0.35f)
-            cubicTo(w * 0.42f, h * 0.20f, w * 0.51f, h * 0.13f, w * 0.65f, h * 0.13f)
-            lineTo(w * 0.77f, h * 0.14f)
-            lineTo(w * 0.77f, h * 0.28f)
-            lineTo(w * 0.68f, h * 0.28f)
-            cubicTo(w * 0.60f, h * 0.28f, w * 0.58f, h * 0.31f, w * 0.58f, h * 0.38f)
-            lineTo(w * 0.58f, h * 0.46f)
-            lineTo(w * 0.76f, h * 0.46f)
-            lineTo(w * 0.72f, h * 0.62f)
-            lineTo(w * 0.58f, h * 0.62f)
-            lineTo(w * 0.58f, h * 1.02f)
-            close()
-        }
-        drawPath(path = fPath, color = Color.White)
     }
 }

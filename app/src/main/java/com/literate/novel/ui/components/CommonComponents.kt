@@ -2,6 +2,7 @@ package com.literate.novel.ui.components
 
 import com.literate.novel.data.imageRefererFor
 import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -47,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.literate.novel.core.AppLog
 
 @Composable
@@ -101,14 +105,6 @@ fun SystemBarIconContrastEffect(lightBars: Boolean) {
 }
 
 
-private val bookCoverPalettes = listOf(
-    listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
-    listOf(Color(0xFF2E1065), Color(0xFF0F0A1E)),
-    listOf(Color(0xFF134E4A), Color(0xFF081C1B)),
-    listOf(Color(0xFF3B1D2E), Color(0xFF140A10)),
-    listOf(Color(0xFF1E1B4B), Color(0xFF0B0A1D)),
-    listOf(Color(0xFF27272A), Color(0xFF09090B))
-)
 
 
 @Composable
@@ -276,27 +272,41 @@ fun NetworkImage(
     val currentBmp = bitmap
     if (currentBmp != null) {
         if (highRes && contentScale != ContentScale.Crop && currentBmp.height > 2048 && currentBmp.width > 0) {
-            val sliceBitmaps = remember(currentBmp) {
-                val maxSliceH = 2048
-                val list = ArrayList<androidx.compose.ui.graphics.ImageBitmap>()
+            // Tall page: draw 2048px-high source rects of the one
+            // decoded bitmap (GPU texture limit) instead of
+            // Bitmap.createBitmap slice copies, which duplicated
+            // the whole page in RAM on top of the cached original.
+            val imageBitmap = remember(currentBmp) { currentBmp.asImageBitmap() }
+            val sliceTops = remember(currentBmp) {
+                val tops = ArrayList<Int>()
                 var y = 0
-                while (y < currentBmp.height) {
-                    val h = (currentBmp.height - y).coerceAtMost(maxSliceH)
-                    list.add(Bitmap.createBitmap(currentBmp, 0, y, currentBmp.width, h).asImageBitmap())
-                    y += h
-                }
-                list
+                while (y < currentBmp.height) { tops.add(y); y += 2048 }
+                tops
             }
-            Column(modifier = modifier) {
-                sliceBitmaps.forEachIndexed { idx, sliceBmp ->
-                    Image(
-                        bitmap = sliceBmp,
-                        contentDescription = if (idx == 0) contentDescription else null,
+            Column(
+                modifier = modifier.semantics {
+                    if (contentDescription != null) {
+                        this.contentDescription = contentDescription
+                    }
+                }
+            ) {
+                sliceTops.forEach { top ->
+                    val sliceH = (currentBmp.height - top).coerceAtMost(2048)
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(sliceBmp.width.toFloat() / sliceBmp.height.toFloat()),
-                        contentScale = ContentScale.FillBounds
-                    )
+                            .aspectRatio(currentBmp.width.toFloat() / sliceH.toFloat())
+                    ) {
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset(0, top),
+                            srcSize = IntSize(currentBmp.width, sliceH),
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            )
+                        )
+                    }
                 }
             }
         } else {

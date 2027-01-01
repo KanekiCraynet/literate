@@ -324,7 +324,7 @@ object ImageCache {
 /**
  * Reader pixel budget. Width alone was capped at 1600, so a tall
  * webtoon page (1600x30000) decoded to ~192 MB ARGB and OOM-killed
- * low-RAM phones; the slice rendering then copied it again. The
+ * low-RAM phones. The
  * sample size now also brings total pixels under [maxPixels]
  * (RGB_565: ~2 bytes/px, so 8 MP ~= 16 MB per page bitmap).
  */

@@ -54,6 +54,11 @@ enum class AppSubScreen {
 class MainActivity : ComponentActivity() {
     private var pendingOAuthUri by mutableStateOf<android.net.Uri?>(null)
 
+    // Notification deep link: (targetType, targetId) from
+    // LiterateNotificationManager extras, consumed by LiterateApp
+    // which opens the matching detail overlay.
+    private var pendingDeepLink by mutableStateOf<Pair<String, String>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Edge-to-edge (enforced at targetSdk 35+): draw behind the
@@ -79,6 +84,7 @@ class MainActivity : ComponentActivity() {
         NovelRepository.initGuestData()
         applyAppTheme(NovelRepository.appSettings.appTheme)
         handleOAuthIntent(intent)
+        handleDeepLinkIntent(intent)
         // Notification alarm re-arming (channel creation, prefs,
         // AlarmManager IPC) and the realtime sync loop do not
         // affect the first frame; run them after it is posted
@@ -129,7 +135,9 @@ class MainActivity : ComponentActivity() {
             LiterateTheme(themeName = NovelRepository.appSettings.appTheme) {
                 LiterateApp(
                     pendingOAuthUri = pendingOAuthUri,
-                    onConsumeOAuthUri = { pendingOAuthUri = null }
+                    onConsumeOAuthUri = { pendingOAuthUri = null },
+                    pendingDeepLink = pendingDeepLink,
+                    onConsumeDeepLink = { pendingDeepLink = null }
                 )
             }
         }
@@ -149,11 +157,30 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleOAuthIntent(intent)
+        handleDeepLinkIntent(intent)
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         LiterateCache.trimMemory(level)
+    }
+
+    private fun handleDeepLinkIntent(intent: android.content.Intent?) {
+        val type = intent?.getStringExtra(
+            com.literate.novel.notifications.LiterateNotificationManager.EXTRA_TARGET_TYPE
+        ) ?: return
+        val id = intent.getStringExtra(
+            com.literate.novel.notifications.LiterateNotificationManager.EXTRA_TARGET_ID
+        )?.takeIf { it.isNotBlank() } ?: return
+        // Consume the extras so a config-change recreation does
+        // not reopen a detail the user already closed.
+        intent.removeExtra(
+            com.literate.novel.notifications.LiterateNotificationManager.EXTRA_TARGET_TYPE
+        )
+        intent.removeExtra(
+            com.literate.novel.notifications.LiterateNotificationManager.EXTRA_TARGET_ID
+        )
+        pendingDeepLink = type to id
     }
 
     private fun handleOAuthIntent(intent: android.content.Intent?) {
@@ -177,7 +204,9 @@ internal fun <T : Enum<T>> enumSaver(entries: List<T>): Saver<T, String> = Saver
 @Composable
 fun LiterateApp(
     pendingOAuthUri: android.net.Uri? = null,
-    onConsumeOAuthUri: () -> Unit = {}
+    onConsumeOAuthUri: () -> Unit = {},
+    pendingDeepLink: Pair<String, String>? = null,
+    onConsumeDeepLink: () -> Unit = {}
 ) {
     // Navigation state is saveable so process death (the system
     // killing the app in the background) restores the tab, open
@@ -228,6 +257,25 @@ fun LiterateApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var showSidebarLogoutDialog by remember { mutableStateOf(false) }
     var cacheSizeLabel by remember { mutableStateOf("0 B") }
+
+    // Notification tap: open the title's detail overlay. Placed
+    // before the reader early-returns so the target is recorded
+    // even while reading; it shows when the reader closes.
+    LaunchedEffect(pendingDeepLink) {
+        val (type, id) = pendingDeepLink ?: return@LaunchedEffect
+        onConsumeDeepLink()
+        currentSubScreen = AppSubScreen.NONE
+        when (type) {
+            com.literate.novel.notifications.LiterateNotificationManager.TARGET_COMIC -> {
+                detailNovelId = null
+                detailComicId = id
+            }
+            else -> {
+                detailComicId = null
+                detailNovelId = id
+            }
+        }
+    }
 
     val activeReading = readingTarget
     if (activeReading != null) {

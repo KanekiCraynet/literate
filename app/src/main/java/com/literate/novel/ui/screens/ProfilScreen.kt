@@ -106,7 +106,8 @@ fun ProfilScreen(
         GuestProfilePrompt(
             isSyncingAuthProfile = data.isSyncingAuthProfile,
             onSignInClick = onSignInClick,
-            onSignUpClick = onSignUpClick
+            onSignUpClick = onSignUpClick,
+            onShowMessage = onShowMessage
         )
         return
     }
@@ -669,6 +670,11 @@ fun ProfilScreen(
 
         item {
             DownloadFolderSection()
+            Spacer(modifier = Modifier.height(22.dp))
+        }
+
+        item {
+            BackupSection(onShowMessage = onShowMessage)
             Spacer(modifier = Modifier.height(22.dp))
         }
 

@@ -87,6 +87,15 @@ object ComicRepository {
         }
     }
 
+    /**
+     * Re-read comic shelves/metas from [GuestStorage] after an
+     * out-of-band write (backup restore).
+     */
+    fun reloadGuestShelves() {
+        comicBookshelves = GuestStorage.loadComicBookshelves()
+        registerComics(GuestStorage.loadBookmarkedComicMetas())
+    }
+
     fun removeComicProgress(comicId: String) {
         GuestStorage.removeComicProgressEntry(comicId)
         SupabaseSync.deleteReadingProgress("comic", comicId)
@@ -447,8 +456,30 @@ object ComicRepository {
 
 
             val fetchResult = catalogFetcher.fetch(
-                typeFilter, reset, pagesToFetch, currentPage
-            ) { myReq == activeReqId } ?: return
+                typeFilter, reset, pagesToFetch, currentPage,
+                isCurrent = { myReq == activeReqId },
+                onProgress = { partial ->
+                    // Progressive publish: rows land as each
+                    // source completes instead of waiting for
+                    // the slowest. No pagination/TTL/cache
+                    // decision here; the final publish below
+                    // owns those. Only grow the visible list,
+                    // so a partial never shrinks cached rows
+                    // already on screen during a reset.
+                    if (myReq == activeReqId) {
+                        val gated = gateAdultComics(
+                            partial, AgeGate.isAdult()
+                        )
+                        val merge = mergeCatalogPage(
+                            comics, gated, reset
+                        )
+                        if (merge.items.size > comics.size) {
+                            registerComics(merge.items)
+                            comics = merge.items
+                        }
+                    }
+                }
+            ) ?: return
             val fetched = gateAdultComics(
                 fetchResult.fetched, AgeGate.isAdult()
             )
