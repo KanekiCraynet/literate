@@ -106,6 +106,11 @@ internal object KaoriTranslationApi : NovelProvider {
         if (entries.isEmpty()) return null
         // Never publish a partial list renumbered as complete.
         if (fetchedRaw < total) return null
+        // Landing entry summary prints Genre/Author/Status/
+        // Year; parse it before dropping it from chapters.
+        val meta = landingMetaOf(
+            entries.filter { isLandingEntry(it.title, slug) }
+        )
         val ordered = entries.reversed()
             .filterNot { isLandingEntry(it.title, slug) }
         // Source (volume, chapter) numbers as progress keys:
@@ -125,6 +130,12 @@ internal object KaoriTranslationApi : NovelProvider {
         return providerNovel(
             this, slug, slug,
             coverUrl = entries.firstNotNullOfOrNull { it.thumbnail } ?: "",
+            status = meta.status,
+            genres = meta.genres,
+            author = meta.author,
+            synopsis = meta.synopsis,
+            releaseYear = meta.year,
+            isAdult = hasAdultGenre(meta.genres),
             chapters = chapters.size,
             language = languageOf(slug),
             chaptersList = chapters,
@@ -174,7 +185,8 @@ internal object KaoriTranslationApi : NovelProvider {
         val title: String,
         val link: String,
         val labels: List<String>,
-        val thumbnail: String?
+        val thumbnail: String?,
+        val summary: String = ""
     )
 
     internal fun parseFeed(raw: String): Pair<Int, List<FeedEntry>> =
@@ -216,7 +228,11 @@ internal object KaoriTranslationApi : NovelProvider {
             val thumb = e.optJSONObject("media\$thumbnail")
                 ?.optString("url")?.takeIf { it.isNotBlank() }
                 ?.replace(Regex("""/s\d+(-c)?/"""), "/s400/")
-            entries.add(FeedEntry(title, link, labels, thumb))
+            val summary = e.optJSONObject("summary")
+                ?.optString("\$t").orEmpty()
+            entries.add(
+                FeedEntry(title, link, labels, thumb, summary)
+            )
         }
         return Triple(total, entries, arr.length())
     }
@@ -233,12 +249,49 @@ internal object KaoriTranslationApi : NovelProvider {
             }
         }
         return byLabel.map { (label, entry) ->
+            // A landing entry in the window carries the
+            // series genre/author/status in its summary.
+            val meta = landingMetaOf(
+                entries.filter {
+                    label in it.labels &&
+                        isLandingEntry(it.title, label)
+                }
+            )
             providerNovel(
                 this, label, label,
                 coverUrl = entry.thumbnail ?: "",
+                status = meta.status,
+                genres = meta.genres,
+                author = meta.author,
+                synopsis = meta.synopsis,
+                releaseYear = meta.year,
+                isAdult = hasAdultGenre(meta.genres),
                 language = languageOf(label)
             )
         }
+    }
+
+    /**
+     * Merge landing-post metadata field by field. Selecting
+     * only a landing whose genre parsed discarded author,
+     * status, year, and synopsis from landings that state
+     * those but no genre (or whose genre line did not parse).
+     */
+    internal fun landingMetaOf(landing: List<FeedEntry>): LandingMeta {
+        val metas = landing.map { parseLandingMeta(it.summary) }
+        return LandingMeta(
+            author = metas.firstOrNull { it.author.isNotBlank() }
+                ?.author.orEmpty(),
+            genres = metas.firstOrNull { it.genres.isNotEmpty() }
+                ?.genres.orEmpty(),
+            status = metas.firstOrNull {
+                it.status != STATUS_UNKNOWN
+            }?.status ?: STATUS_UNKNOWN,
+            year = metas.firstOrNull { it.year != 0 }?.year ?: 0,
+            synopsis = metas.firstOrNull {
+                it.synopsis.isNotBlank()
+            }?.synopsis.orEmpty()
+        )
     }
 
     internal fun parseContent(html: String): String? {

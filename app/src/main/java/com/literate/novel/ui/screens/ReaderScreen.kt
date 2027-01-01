@@ -21,13 +21,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -64,12 +64,12 @@ enum class ReaderThemeMode(
 ) {
     DARK(
         label = "Gelap",
-        bg = Color(0xFF000000),
-        surface = Color(0xFF0E0E12),
-        border = Color(0xFF1F1F26),
-        text = Color(0xFFFFFFFF),
-        muted = Color(0xFFA1A1AA),
-        accent = MintPrimary
+        bg = Color(0xFF0B0E10),
+        surface = Color(0xFF141C21),
+        border = Color(0xFF26333B),
+        text = Color(0xFFEDF2EF),
+        muted = Color(0xFF9AA8A2),
+        accent = Color(0xFF63E6BE)
     ),
     SEPIA(
         label = "Sepia",
@@ -241,6 +241,7 @@ fun ReaderScreen(
             color = themeMode.text,
             fontSize = fontSizeSp.sp,
             lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
+            letterSpacing = 0.15.sp,
             fontFamily = activeFontFamily
         )
     }
@@ -433,7 +434,10 @@ fun ReaderScreen(
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBackClick) {
+                IconButton(
+                    onClick = onBackClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Kembali",
@@ -459,7 +463,10 @@ fun ReaderScreen(
                     )
                 }
 
-                IconButton(onClick = { viewModel.onChapterListDialogShown() }) {
+                IconButton(
+                    onClick = { viewModel.onChapterListDialogShown() },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Default.Menu,
                         contentDescription = "Daftar Chapter",
@@ -473,8 +480,7 @@ fun ReaderScreen(
                     Surface(
                         modifier = Modifier
                             .padding(end = 5.dp)
-                            .minimumInteractiveComponentSize()
-                            .size(32.dp)
+                            .size(48.dp)
                             .semantics(mergeDescendants = true) {
                                 role = Role.Button
                                 contentDescription = when {
@@ -489,7 +495,7 @@ fun ReaderScreen(
                                 viewModel.onDownloadCurrentChapterClick()
                             },
                         color = themeMode.bg,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             when {
@@ -518,12 +524,14 @@ fun ReaderScreen(
                 Surface(
                     modifier = Modifier
                         .padding(end = 5.dp)
-                        .minimumInteractiveComponentSize()
-                        .size(32.dp)
-                        .semantics(mergeDescendants = true) { role = Role.Button }
+                        .size(48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "Ganti kata"
+                        }
                         .clickable { viewModel.onWordReplaceDialogShown() },
                     color = themeMode.bg,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -538,12 +546,14 @@ fun ReaderScreen(
                 Surface(
                     modifier = Modifier
                         .padding(end = 5.dp)
-                        .minimumInteractiveComponentSize()
-                        .size(32.dp)
-                        .semantics(mergeDescendants = true) { role = Role.Button }
+                        .size(48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "Layar penuh"
+                        }
                         .clickable { viewModel.onFullscreenChange(true) },
                     color = themeMode.bg,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -558,16 +568,24 @@ fun ReaderScreen(
                 Surface(
                     modifier = Modifier
                         .padding(end = 6.dp)
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "Pengaturan baca"
+                        }
                         .clickable { viewModel.onSettingsDialogShown() },
                     color = themeMode.bg,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
                         text = "Aa",
                         color = themeMode.text,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .wrapContentHeight(Alignment.CenterVertically)
                     )
                 }
             }
@@ -649,11 +667,12 @@ fun ReaderScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(
                             onClick = { viewModel.onRetryClick() },
+                            modifier = Modifier.heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
-                                contentColor = Color.Black
+                                contentColor = OnMintPrimary
                             ),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -669,7 +688,7 @@ fun ReaderScreen(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 22.dp),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 24.dp),
                         verticalArrangement = Arrangement.spacedBy((fontSizeSp * 1.35f).coerceAtLeast(22f).dp)
                     ) {
 
@@ -680,7 +699,7 @@ fun ReaderScreen(
                                     color = themeMode.accent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 1.6.sp
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -697,7 +716,7 @@ fun ReaderScreen(
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Surface(
                                         color = themeMode.surface,
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
@@ -731,7 +750,7 @@ fun ReaderScreen(
                                         color = themeMode.accent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.sp
+                                        letterSpacing = 1.6.sp
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
@@ -748,7 +767,7 @@ fun ReaderScreen(
                                         Spacer(modifier = Modifier.height(10.dp))
                                         Surface(
                                             color = themeMode.surface,
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(14.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
@@ -808,7 +827,7 @@ fun ReaderScreen(
                     progress = { chapterProgressFraction },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(3.dp),
+                        .height(4.dp),
                     color = themeMode.accent,
                     trackColor = themeMode.border
                 )
@@ -822,7 +841,8 @@ fun ReaderScreen(
                 ) {
                     TextButton(
                         onClick = viewModel::onPrevChapterClick,
-                        enabled = hasPrev
+                        enabled = hasPrev,
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = "‹ Prev",
@@ -833,22 +853,33 @@ fun ReaderScreen(
                     }
 
                     Surface(
-                        modifier = Modifier.clickable { viewModel.onChapterListDialogShown() },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription =
+                                    "Chapter $visibleChapterNumber dari ${novel.chapters}, " +
+                                        "$chapterProgressPercent persen. Ketuk untuk daftar chapter"
+                            }
+                            .clickable { viewModel.onChapterListDialogShown() },
                         color = themeMode.bg,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
                             text = "Ch. $visibleChapterNumber / ${novel.chapters} · $chapterProgressPercent%",
                             color = themeMode.text,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .wrapContentHeight(Alignment.CenterVertically)
                         )
                     }
 
                     TextButton(
                         onClick = viewModel::onNextChapterClick,
-                        enabled = hasNext && !isLoadingChaptersForThis
+                        enabled = hasNext && !isLoadingChaptersForThis,
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = "Next ›",
@@ -892,7 +923,7 @@ private fun ReaderParagraphItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(RoundedCornerShape(14.dp)),
                 contentScale = ContentScale.FillWidth,
                 showPlaceholderText = false,
                 highRes = true

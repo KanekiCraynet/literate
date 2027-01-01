@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -307,7 +306,8 @@ internal fun DownloadFolderSection() {
 internal fun GuestProfilePrompt(
     isSyncingAuthProfile: Boolean = false,
     onSignInClick: () -> Unit,
-    onSignUpClick: () -> Unit
+    onSignUpClick: () -> Unit,
+    onShowMessage: (String) -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -335,54 +335,77 @@ internal fun GuestProfilePrompt(
             }
         } else {
             Column(
-                modifier = Modifier.widthIn(max = 280.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                modifier = Modifier.widthIn(max = 320.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Masuk ke Akun Literate",
-                    color = TextPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Masuk atau daftar untuk melihat dan mengatur profilmu.",
-                    color = TextSecondary,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = onSignInClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color.Black
-                    )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CardDark,
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                 ) {
-                    Text("Sign In", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "✦ MIDNIGHT LIBRARY",
+                            color = MintPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = "Masuk ke Akun Literate",
+                            color = TextPrimary,
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Masuk atau daftar untuk melihat dan mengatur profilmu.",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Button(
+                            onClick = onSignInClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MintPrimary,
+                                contentColor = OnMintPrimary
+                            )
+                        ) {
+                            Text("Masuk", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onSignUpClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = TextPrimary
+                            )
+                        ) {
+                            Text("Daftar", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
-                OutlinedButton(
-                    onClick = onSignUpClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, ButtonDarkBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = TextPrimary
-                    )
-                ) {
-                    Text("Sign Up", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 DownloadFolderSection()
-                CrashReportSection()
+                Spacer(modifier = Modifier.height(22.dp))
+                BackupSection(onShowMessage = onShowMessage)
+                CrashReportSection(onShowMessage = onShowMessage)
             }
         }
     }
@@ -496,8 +519,9 @@ internal fun StatColumn(
     ) {
         Text(
             text = number,
-            color = TextPrimary,
-            fontSize = 17.sp,
+            color = MintPrimary,
+            fontFamily = FontFamily.Serif,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -508,3 +532,262 @@ internal fun StatColumn(
         )
     }
 }
+
+/**
+ * Backup/restore of local guest data (see GuestBackup), shared by
+ * the signed-in profile and the guest prompt: guests are exactly
+ * who has no cloud copy. Export/import go through SAF document
+ * pickers, so no storage permission is involved and the file
+ * lands wherever the user chooses.
+ */
+@Composable
+internal fun BackupSection(onShowMessage: (String) -> Unit = {}) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var confirmExport by remember { mutableStateOf(false) }
+    var confirmImport by remember { mutableStateOf(false) }
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument(
+            com.literate.novel.data.GuestBackup.MIME_TYPE
+        )
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val result = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO
+            ) {
+                runCatching {
+                    val json = com.literate.novel.data.GuestBackup.exportJson()
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Tidak bisa membuka file tujuan.")
+                    stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            busy = false
+            onShowMessage(
+                if (result.isSuccess) {
+                    "Cadangan data tersimpan."
+                } else {
+                    "Gagal menyimpan cadangan: " +
+                        (result.exceptionOrNull()?.message ?: "kesalahan tidak dikenal")
+                }
+            )
+        }
+    }
+
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            val result = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO
+            ) {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Tidak bisa membuka file cadangan.")
+                    // Cap the read: a backup is well under this,
+                    // anything bigger is not one of ours.
+                    val bytes = stream.use { input ->
+                        val buffer = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(chunk)
+                            if (read < 0) break
+                            buffer.write(chunk, 0, read)
+                            if (buffer.size() > MAX_BACKUP_BYTES) {
+                                error("File cadangan terlalu besar.")
+                            }
+                        }
+                        buffer.toByteArray()
+                    }
+                    com.literate.novel.data.GuestBackup
+                        .importJson(bytes.toString(Charsets.UTF_8))
+                        .getOrThrow()
+                }
+            }
+            busy = false
+            result.onSuccess { summary ->
+                // Restored notification settings take effect now,
+                // not at the next app start.
+                com.literate.novel.notifications.LiterateNotificationScheduler
+                    .syncSchedule(
+                        context,
+                        com.literate.novel.data.GuestStorage
+                            .loadNotificationSettings()
+                    )
+                onShowMessage("Cadangan dipulihkan: ${summary.describe()}.")
+            }.onFailure { err ->
+                onShowMessage(
+                    "Gagal memulihkan cadangan: " +
+                        (err.message ?: "file tidak valid")
+                )
+            }
+        }
+    }
+
+    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        SectionHeader(title = "Cadangan Data")
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "Simpan rak, progres baca, profil, dan pengaturan lokal " +
+                "ke satu file JSON, lalu pulihkan di perangkat ini atau " +
+                "perangkat lain. Download dan sesi login tidak ikut dicadangkan.",
+            color = TextMuted,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { confirmExport = true },
+                enabled = !busy,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MintPrimary,
+                    contentColor = OnMintPrimary,
+                    disabledContainerColor = MintPrimary.copy(alpha = 0.35f),
+                    disabledContentColor = OnMintPrimary.copy(alpha = 0.6f)
+                )
+            ) {
+                Text(
+                    if (busy) "Memproses..." else "Ekspor Cadangan",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            OutlinedButton(
+                onClick = { confirmImport = true },
+                enabled = !busy,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = TextPrimary
+                )
+            ) {
+                Text(
+                    "Impor Cadangan",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+
+    if (confirmExport) {
+        AlertDialog(
+            onDismissRequest = { confirmExport = false },
+            containerColor = CardDark,
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    "Ekspor Cadangan",
+                    color = TextPrimary,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "File cadangan berisi data pribadi (nama, email, " +
+                        "rak, dan progres baca) dalam teks biasa. Simpan di " +
+                        "tempat yang aman dan jangan bagikan ke orang lain.",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmExport = false
+                        exportLauncher.launch(
+                            com.literate.novel.data.GuestBackup
+                                .suggestedFileName()
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        "Pilih Lokasi",
+                        color = MintPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmExport = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Batal", color = TextSecondary) }
+            }
+        )
+    }
+
+    if (confirmImport) {
+        AlertDialog(
+            onDismissRequest = { confirmImport = false },
+            containerColor = CardDark,
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text(
+                    "Impor Cadangan",
+                    color = TextPrimary,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Text(
+                    text = "Impor mengganti rak, progres baca, profil, dan " +
+                        "pengaturan lokal saat ini dengan isi file cadangan. " +
+                        "Sesi login perangkat ini tidak berubah. Lanjutkan?",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmImport = false
+                        importLauncher.launch(
+                            arrayOf(
+                                "application/json",
+                                "text/plain",
+                                "application/octet-stream"
+                            )
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        "Pilih File",
+                        color = MintPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmImport = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Batal", color = TextSecondary) }
+            }
+        )
+    }
+}
+
+private const val MAX_BACKUP_BYTES = 10 * 1024 * 1024

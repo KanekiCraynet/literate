@@ -28,40 +28,79 @@ object WeebCentralApi {
             val html = LiterateCache.cachedApiResponse(cacheKey, { it.contains("<article") && !ProviderPayload.isErrorPage(it) }) { httpGet(url) }
                 ?: return@withContext emptyList()
 
-            val result = ArrayList<ComicItem>()
-            val seen = HashSet<String>()
-            val blocks = html.split("""<article""")
-            for (i in 1 until blocks.size) {
-                val block = blocks[i]
-                val linkMatch = Regex("""href="(https?://weebcentral\.com/series/([A-Za-z0-9]+)/([^"]+))"""").find(block)
-                    ?: continue
-                val fullUrl = linkMatch.groupValues[1]
-                val seriesId = linkMatch.groupValues[2]
-                if (!seen.add(seriesId)) continue
-
-                val imgMatch = Regex("""<img[^>]+src="([^"]+)"""").find(block)
-                val cover = imgMatch?.groupValues?.get(1)?.trim().orEmpty()
-
-                val titleMatch = Regex("""class="[^"]*link-hover[^"]*"[^>]*>\s*([^<]+?)\s*</a>""").find(block)
-                val rawTitle = decodeHtml(titleMatch?.groupValues?.get(1).orEmpty())
-                if (rawTitle.isBlank()) continue
-
-                val inferredType = typeFilter ?: ComicType.MANGA
-                result.add(
-                    ComicItem(
-                        id = "wc_$seriesId",
-                        title = rawTitle,
-                        type = inferredType,
-                        path = fullUrl,
-                        coverUrl = cover,
-                        status = "Ongoing",
-                        genres = listOf(inferredType.label),
-                        synopsis = ""
-                    )
-                )
-            }
-            result
+            parseSearchHtml(html, typeFilter)
         }
+
+    /**
+     * Search blocks carry Status/Type/Author(s)/Tag(s) lines;
+     * parse them instead of stamping Ongoing + the type label.
+     */
+    internal fun parseSearchHtml(
+        html: String,
+        typeFilter: ComicType?
+    ): List<ComicItem> {
+        val result = ArrayList<ComicItem>()
+        val seen = HashSet<String>()
+        val blocks = html.split("""<article""")
+        for (i in 1 until blocks.size) {
+            val block = blocks[i]
+            val linkMatch = Regex("""href="(https?://weebcentral\.com/series/([A-Za-z0-9]+)/([^"]+))"""").find(block)
+                ?: continue
+            val fullUrl = linkMatch.groupValues[1]
+            val seriesId = linkMatch.groupValues[2]
+            if (!seen.add(seriesId)) continue
+
+            val imgMatch = Regex("""<img[^>]+src="([^"]+)"""").find(block)
+            val cover = imgMatch?.groupValues?.get(1)?.trim().orEmpty()
+
+            val titleMatch = Regex("""class="[^"]*link-hover[^"]*"[^>]*>\s*([^<]+?)\s*</a>""").find(block)
+            val rawTitle = decodeHtml(titleMatch?.groupValues?.get(1).orEmpty())
+            if (rawTitle.isBlank()) continue
+
+            val rawType = labeledValue(block, "Type")
+            val type = when {
+                rawType.contains("manhwa", true) -> ComicType.MANHWA
+                rawType.contains("manhua", true) -> ComicType.WEBTOON
+                rawType.contains("manga", true) -> ComicType.MANGA
+                else -> typeFilter ?: ComicType.MANGA
+            }
+            val rawStatus = labeledValue(block, "Status")
+            val status = when {
+                rawStatus.contains("complete", true) -> "Completed"
+                rawStatus.contains("ongoing", true) -> "Ongoing"
+                rawStatus.isNotBlank() -> rawStatus
+                else -> "Unknown"
+            }
+            val tags = labeledValue(block, "Tag(s)")
+                .split(",").map { it.trim() }.filter { it.isNotBlank() }
+            result.add(
+                ComicItem(
+                    id = "wc_$seriesId",
+                    title = rawTitle,
+                    type = type,
+                    path = fullUrl,
+                    coverUrl = cover,
+                    status = status,
+                    genres = tags,
+                    synopsis = "",
+                    isAdult = comicAdultSignal(tags),
+                    author = labeledValue(block, "Author(s)")
+                )
+            )
+        }
+        return result
+    }
+
+    /** Text after a `<strong>Label:</strong>` line, tags stripped,
+     * up to the next label or block end. */
+    private fun labeledValue(block: String, label: String): String {
+        val m = Regex(
+            """<strong>\s*${Regex.escape(label)}\s*:?\s*</strong>([\s\S]*?)(?=<strong>|</div>|</article>|$)""",
+            RegexOption.IGNORE_CASE
+        ).find(block) ?: return ""
+        return decodeHtml(m.groupValues[1].replace(Regex("<[^>]+>"), " "))
+            .replace(Regex("\\s+"), " ").trim().trim(',')
+    }
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val seriesId = comic.id.removePrefix("wc_")
@@ -104,8 +143,8 @@ object WeebCentralApi {
         }
 
         comic.copy(
-            synopsis = synopsis,
-            chapters = chapters
+            synopsis = synopsis.ifBlank { comic.synopsis },
+            chapters = chapters.ifEmpty { comic.chapters }
         )
     }
 

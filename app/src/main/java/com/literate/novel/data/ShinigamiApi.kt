@@ -51,7 +51,7 @@ object ShinigamiApi {
         page: Int = 1
     ): List<ComicItem> = fetchCatalog(typeFilter = typeFilter, page = page, query = query)
 
-    private fun parseMangaList(json: String, fallbackType: ComicType?): List<ComicItem> {
+    internal fun parseMangaList(json: String, fallbackType: ComicType?): List<ComicItem> {
         return try {
             val root = JSONObject(json)
             val data = root.optJSONArray("data") ?: return emptyList()
@@ -67,10 +67,11 @@ object ShinigamiApi {
                     .replace("\\[", "[")
                     .replace("\\]", "]")
                 val latestCh = obj.optInt("latest_chapter_number", 0)
-                val statusInt = obj.optInt("status", 1)
-                val status = when (statusInt) {
-                    2 -> "Completed"
-                    else -> "Ongoing"
+                val status = when {
+                    !obj.has("status") -> "Unknown"
+                    obj.optInt("status", 0) == 2 -> "Completed"
+                    obj.optInt("status", 0) == 1 -> "Ongoing"
+                    else -> "Unknown"
                 }
 
                 val tax = obj.optJSONObject("taxonomy")
@@ -91,6 +92,7 @@ object ShinigamiApi {
                         if (name.isNotBlank()) genres.add(name)
                     }
                 }
+                val author = taxonomyNames(tax, "Author", "Artist")
 
                 out.add(
                     ComicItem(
@@ -102,7 +104,10 @@ object ShinigamiApi {
                         status = status,
                         genres = genres.take(6),
                         synopsis = desc,
-                        estimatedChapters = latestCh
+                        estimatedChapters = latestCh,
+                        // Signal checked before the take(6) cap.
+                        isAdult = comicAdultSignal(genres),
+                        author = author
                     )
                 )
             }
@@ -139,23 +144,13 @@ object ShinigamiApi {
         if (!isPathSafeToken(mangaId)) return@withContext comic
         var updatedComic = comic
 
-        if (updatedComic.synopsis.isBlank() || updatedComic.genres.isEmpty()) {
-            val detailUrl = "$API_BASE/manga/detail/$mangaId"
-            val detailKey = "shinigami_detail_$mangaId"
-            val detailJson = LiterateCache.cachedApiResponse(detailKey, { ProviderPayload.isJsonObjectField(it, "data") }) { httpGet(detailUrl) }
-            if (!detailJson.isNullOrBlank()) {
-                runCatching {
-                    val d = JSONObject(detailJson).optJSONObject("data")
-                    if (d != null) {
-                        val desc = d.optString("description").trim()
-                            .replace("\\[", "[")
-                            .replace("\\]", "]")
-                        if (desc.isNotBlank()) {
-                            updatedComic = updatedComic.copy(synopsis = desc)
-                        }
-                    }
-                }
-            }
+        // Always refresh metadata (cached): genre/status/author
+        // used to freeze at whatever the catalog row first said.
+        val detailUrl = "$API_BASE/manga/detail/$mangaId"
+        val detailKey = "shinigami_detail_$mangaId"
+        val detailJson = LiterateCache.cachedApiResponse(detailKey, { ProviderPayload.isJsonObjectField(it, "data") }) { httpGet(detailUrl) }
+        if (!detailJson.isNullOrBlank()) {
+            updatedComic = mergeDetailMeta(updatedComic, detailJson)
         }
 
         val allChapters = ArrayList<Pair<Double, ComicChapter>>()
@@ -211,8 +206,64 @@ object ShinigamiApi {
             .mapIndexed { idx, (_, ch) -> ch.copy(number = idx + 1) }
 
         updatedComic.copy(
-            chapters = sorted,
+            chapters = sorted.ifEmpty { updatedComic.chapters },
             estimatedChapters = maxOf(updatedComic.estimatedChapters, sorted.size)
+        )
+    }
+
+    /** Names from taxonomy groups, deduped, comma-joined. */
+    internal fun taxonomyNames(
+        tax: JSONObject?,
+        vararg groups: String
+    ): String {
+        val names = ArrayList<String>()
+        for (group in groups) {
+            val arr = tax?.optJSONArray(group) ?: continue
+            for (i in 0 until arr.length()) {
+                val name = arr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                if (name.isNotBlank() && name !in names) names.add(name)
+            }
+        }
+        return names.joinToString(", ")
+    }
+
+    /**
+     * Merge detail metadata over [comic] with overwrite guards:
+     * a blank/empty parsed field keeps the known value, so a
+     * partial detail answer never erases synopsis/genres/status.
+     */
+    internal fun mergeDetailMeta(comic: ComicItem, detailJson: String): ComicItem {
+        val d = runCatching { JSONObject(detailJson).optJSONObject("data") }
+            .getOrNull() ?: return comic
+        val desc = d.optString("description").trim()
+            .replace("\\[", "[")
+            .replace("\\]", "]")
+        val tax = d.optJSONObject("taxonomy")
+        val genres = ArrayList<String>()
+        val genreArr = tax?.optJSONArray("Genre")
+        if (genreArr != null) {
+            for (g in 0 until genreArr.length()) {
+                val name = genreArr.optJSONObject(g)?.optString("name")?.trim().orEmpty()
+                if (name.isNotBlank() && name !in genres) genres.add(name)
+            }
+        }
+        val resolvedGenres = genres.ifEmpty { comic.genres }
+        val status = when {
+            !d.has("status") -> comic.status
+            d.optInt("status", 0) == 2 -> "Completed"
+            d.optInt("status", 0) == 1 -> "Ongoing"
+            else -> comic.status
+        }
+        return comic.copy(
+            synopsis = desc.ifBlank { comic.synopsis },
+            genres = resolvedGenres,
+            status = status,
+            coverUrl = d.optString("cover_portrait_url").trim()
+                .ifBlank { d.optString("cover_image_url").trim() }
+                .ifBlank { comic.coverUrl },
+            isAdult = comic.isAdult || comicAdultSignal(resolvedGenres),
+            author = taxonomyNames(tax, "Author", "Artist")
+                .ifBlank { comic.author }
         )
     }
 

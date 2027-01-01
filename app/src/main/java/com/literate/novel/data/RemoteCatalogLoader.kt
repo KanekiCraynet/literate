@@ -140,17 +140,14 @@ internal class RemoteCatalogLoader(
                 .map { dedupeKey(it) }.toSet()
             for (n in mergedRemote) {
                 val normKey = dedupeKey(n)
-                // Unknown genre/status is not a fake value:
-                // providers whose source states neither must
-                // not vanish from genre/Completed filters
-                // (audit 23 Dec 2026).
+                // Strict filter (user report 1 Jan 2027):
+                // unknown genre/status titles belong under
+                // "Semua" only, never inside a specific
+                // genre/status result set.
                 val matchGenre = genre == "Semua" ||
-                    n.genres.any { it.equals(genre, ignoreCase = true) } ||
-                    n.genres.isEmpty() ||
-                    n.genres == listOf("Novel")
+                    n.genres.any { it.equals(genre, ignoreCase = true) }
                 val matchStatus = status == "Semua" ||
-                    n.status.equals(status, ignoreCase = true) ||
-                    n.status.equals(STATUS_UNKNOWN, ignoreCase = true)
+                    n.status.equals(status, ignoreCase = true)
                 if (!matchGenre || !matchStatus) continue
                 val prev = existingByNorm[normKey]
                 if (prev != null) {

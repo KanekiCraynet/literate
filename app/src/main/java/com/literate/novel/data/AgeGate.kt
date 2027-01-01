@@ -94,9 +94,10 @@ object AgeGate {
     fun applyServerBirthDate(isoDate: String, userId: String): Boolean {
         val clean = isoDate.trim()
         if (userId.isBlank()) return false
-        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(clean)) return false
-        prefs()?.edit()?.putString("birth_date", clean)
-            ?.putString("birth_date_owner", userId)?.apply()
+        if (!isPlausibleIsoDate(clean)) return false
+        val p = prefs() ?: return false
+        p.edit().putString("birth_date", clean)
+            .putString("birth_date_owner", userId).apply()
         gateVersion++
         // A server date that locks the gate (underage account)
         // must not keep the previous session's adult caches.
@@ -118,10 +119,33 @@ object AgeGate {
         return date
     }
 
+    /** Real calendar date, not future, within a human lifespan.
+     * A regex-shaped impossibility (2000-02-31, 2999-01-01)
+     * must never become the locked date. */
+    internal fun isPlausibleIsoDate(iso: String): Boolean {
+        val parts = iso.split("-").mapNotNull { it.toIntOrNull() }
+        if (parts.size != 3 || iso.length != 10) return false
+        val (year, month, day) = parts
+        if (month !in 1..12 || day !in 1..31) return false
+        val cal = Calendar.getInstance().apply {
+            isLenient = false
+            clear()
+            set(year, month - 1, day)
+        }
+        val valid = runCatching { cal.timeInMillis }.isSuccess &&
+            cal.get(Calendar.YEAR) == year &&
+            cal.get(Calendar.MONTH) == month - 1 &&
+            cal.get(Calendar.DAY_OF_MONTH) == day
+        if (!valid) return false
+        val now = Calendar.getInstance()
+        if (year < now.get(Calendar.YEAR) - 130) return false
+        return !cal.after(now)
+    }
+
     fun isAdult(): Boolean {
         val raw = birthDate() ?: return false
+        if (!isPlausibleIsoDate(raw)) return false
         val parts = raw.split("-").mapNotNull { it.toIntOrNull() }
-        if (parts.size != 3) return false
         val (year, month, day) = parts
         val now = Calendar.getInstance()
         var age = now.get(Calendar.YEAR) - year
@@ -130,9 +154,14 @@ object AgeGate {
         return age >= 18
     }
 
-    /** Returns false when a date is already locked in or implausible. */
+    /** Returns false when a date is already locked in or implausible.
+     * The lock is on ANY stored date, not only one visible to the
+     * current identity: birthDate() hides another owner's date, so
+     * checking it let a signed-in account overwrite (and unlock
+     * past) a guest/underage date locked on this device. */
     fun setBirthDate(epochMillisUtc: Long): Boolean {
-        if (birthDate() != null) return false
+        val p = prefs() ?: return false
+        if (p.getString("birth_date", null) != null) return false
         val picked = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
             timeInMillis = epochMillisUtc
         }
@@ -146,7 +175,8 @@ object AgeGate {
         val iso = "%04d-%02d-%02d".format(
             year, picked.get(Calendar.MONTH) + 1, picked.get(Calendar.DAY_OF_MONTH)
         )
-        prefs()?.edit()?.putString("birth_date", iso)?.putString("birth_date_owner", currentOwnerId())?.apply()
+        p.edit().putString("birth_date", iso)
+            .putString("birth_date_owner", currentOwnerId()).apply()
         gateVersion++
         if (isAdult()) LiterateCache.onGateUnlocked()
         else purgeAdultCaches()

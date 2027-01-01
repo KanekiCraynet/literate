@@ -98,17 +98,34 @@ object SyosetsuApi {
                     else -> "Ongoing"
                 }
                 val keyword = obj.optString("keyword", "")
-                val genres = syosetsuGenres(obj.optInt("genre", 0), keyword)
+                val genres = syosetsuGenres(
+                    obj.optInt("genre", 0), keyword,
+                    istensei = obj.optInt("istensei", 0) == 1,
+                    istenni = obj.optInt("istenni", 0) == 1
+                )
                 val releaseYear = obj.optString("general_firstup", "")
                     .take(4).toIntOrNull() ?: 0
+                // all_point is the summed evaluation points,
+                // all_hyoka_cnt the evaluator count. Each
+                // evaluator awards 2-10 points (1-5 stars x2),
+                // so the ratio is a 2-10 average and the
+                // 5-star rating is half of it; using the raw
+                // ratio clamped nearly every title to 5.0.
+                val votes = obj.optInt("all_hyoka_cnt", 0)
+                val rating = if (votes > 0) {
+                    val avg = obj.optInt("all_point", 0)
+                        .toDouble() / votes / 2.0
+                    (kotlin.math.round(avg * 10.0) / 10.0)
+                        .coerceIn(0.0, 5.0)
+                } else 0.0
 
                 list.add(
                     Novel(
                         id = "syo_$ncode",
                         title = title,
                         coverUrl = "",
-                        rating = 0.0,
-                        totalVotes = 0,
+                        rating = rating,
+                        totalVotes = votes,
                         status = status,
                         chapters = totalCh,
                         genres = genres,
@@ -139,7 +156,12 @@ object SyosetsuApi {
     /** Syosetsu genre code + Japanese keywords mapped to the
      * Jelajah filter vocabulary; raw Japanese keywords never
      * matched a filter (audit 23 Dec 2026). */
-    internal fun syosetsuGenres(genreCode: Int, keyword: String): List<String> {
+    internal fun syosetsuGenres(
+        genreCode: Int,
+        keyword: String,
+        istensei: Boolean = false,
+        istenni: Boolean = false
+    ): List<String> {
         val byCode = when (genreCode) {
             101, 102 -> "Romance"
             201, 202 -> "Fantasy"
@@ -152,6 +174,12 @@ object SyosetsuApi {
             401 -> "System"
             402, 403 -> "Sci-Fi"
             404 -> "Thriller"
+            // Non-fiction/other codes outside 101-404 used to
+            // collapse to a fake Light Novel genre.
+            9901 -> "Fairy Tale"
+            9902 -> "Poetry"
+            9903 -> "Essay"
+            9904 -> "Replay"
             else -> ""
         }
         val keywordMap = mapOf(
@@ -185,8 +213,13 @@ object SyosetsuApi {
         )
         val fromKeywords = keyword.split(Regex("""[\s　]+"""))
             .mapNotNull { keywordMap[it.trim()] }
-        return (listOf(byCode) + fromKeywords)
-            .filter { it.isNotBlank() }.distinct().take(4)
+        // API isekai flags (転生/転移) are authoritative even
+        // when the keyword list omits 異世界.
+        val isekai = if (istensei || istenni) {
+            listOf("Isekai")
+        } else emptyList()
+        return (listOf(byCode) + isekai + fromKeywords)
+            .filter { it.isNotBlank() }.distinct().take(6)
             .ifEmpty { listOf("Light Novel") }
     }
 

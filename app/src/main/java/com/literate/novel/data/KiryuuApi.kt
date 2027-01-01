@@ -107,13 +107,21 @@ object KiryuuApi {
         val synopsis = metaText?.let { parseSynopsis(it) }.orEmpty()
         val html = cachedText("kiryuu_chapters_$slug", "$BASE/manga/$slug/") { ProviderPayload.isHtml(it, "/manga/$slug/") }
         val chapters = html?.let { parseChapterLinks(it, slug) }.orEmpty()
+        val resolvedGenres =
+            meta?.genres?.takeIf { it.isNotEmpty() } ?: comic.genres
         comic.copy(
             title = meta?.title?.ifBlank { comic.title } ?: comic.title,
             coverUrl = meta?.coverUrl?.ifBlank { comic.coverUrl } ?: comic.coverUrl,
-            status = meta?.status?.ifBlank { comic.status } ?: comic.status,
-            genres = meta?.genres?.takeIf { it.isNotEmpty() } ?: comic.genres,
+            // Unknown from a term-less refresh must not erase a
+            // known status.
+            status = meta?.status?.takeIf {
+                it.isNotBlank() && !it.equals("Unknown", true)
+            } ?: comic.status,
+            genres = resolvedGenres,
             synopsis = synopsis.ifBlank { comic.synopsis },
             chapters = chapters.ifEmpty { comic.chapters },
+            isAdult = comic.isAdult || comicAdultSignal(resolvedGenres),
+            author = meta?.author?.ifBlank { comic.author } ?: comic.author,
             estimatedChapters = maxOf(comic.estimatedChapters, chapters.size)
         )
     }
@@ -144,9 +152,10 @@ object KiryuuApi {
             val embedded = item.optJSONObject("_embedded")
             val cover = embedded?.optJSONArray("wp:featuredmedia")
                 ?.optJSONObject(0)?.optString("source_url").orEmpty()
-            var status = "Ongoing"
+            var status = "Unknown"
             var type = fallbackType ?: ComicType.MANGA
             val genres = ArrayList<String>()
+            val authors = ArrayList<String>()
             val termGroups = embedded?.optJSONArray("wp:term")
             if (termGroups != null) {
                 for (g in 0 until termGroups.length()) {
@@ -163,6 +172,10 @@ object KiryuuApi {
                             }
                             "genre" -> term.optString("name")
                                 .takeIf { it.isNotBlank() }?.let { genres.add(it) }
+                            "series-author", "author", "artist" ->
+                                term.optString("name").trim()
+                                    .takeIf { it.isNotBlank() && it !in authors }
+                                    ?.let { authors.add(it) }
                         }
                     }
                 }
@@ -175,7 +188,9 @@ object KiryuuApi {
                     path = "$BASE/manga/$slug/",
                     coverUrl = cover,
                     status = status,
-                    genres = listOf(type.label) + genres
+                    genres = genres,
+                    isAdult = comicAdultSignal(genres),
+                    author = authors.joinToString(", ")
                 )
             )
         }

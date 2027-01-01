@@ -57,7 +57,7 @@ object WurmzApi {
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }
 
-    private fun parseWurmzCards(html: String, fallbackType: ComicType?): List<ComicItem> {
+    internal fun parseWurmzCards(html: String, fallbackType: ComicType?): List<ComicItem> {
         val normalized = html.replace("\\\"", "\"")
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
@@ -99,8 +99,8 @@ object WurmzApi {
                     type = comicType,
                     path = "$BASE_URL$path",
                     coverUrl = cover,
-                    status = "Ongoing",
-                    genres = listOf(comicType.label),
+                    status = "Unknown",
+                    genres = emptyList(),
                     synopsis = "",
                     estimatedChapters = chMatch
                 )
@@ -158,8 +158,9 @@ object WurmzApi {
         comic.copy(
             status = resolvedStatus,
             genres = resolvedGenres,
-            synopsis = synopsis,
-            chapters = chapters
+            synopsis = synopsis.ifBlank { comic.synopsis },
+            chapters = chapters.ifEmpty { comic.chapters },
+            isAdult = comic.isAdult || comicAdultSignal(resolvedGenres)
         )
     }
 

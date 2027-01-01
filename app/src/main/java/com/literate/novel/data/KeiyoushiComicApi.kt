@@ -47,7 +47,7 @@ object KeiyoushiComicApi {
         parseKomikuList(html, typeFilter)
     }
 
-    private fun parseKomikuList(html: String, fallbackType: ComicType?): List<ComicItem> {
+    internal fun parseKomikuList(html: String, fallbackType: ComicType?): List<ComicItem> {
         val result = ArrayList<ComicItem>()
         val seen = HashSet<String>()
         val blocks = html.split("""<div class="bge">""")
@@ -85,10 +85,8 @@ object KeiyoushiComicApi {
             val descMatch = Regex("""<p>\s*([^<]+?)\s*</p>""").find(block)
             val synopsis = decodeHtml(descMatch?.groupValues?.get(1).orEmpty())
 
-            val genres = buildList {
-                add(comicType.label)
-                if (rawGenre.isNotBlank()) add(rawGenre)
-            }
+            val genres = rawGenre.split(",")
+                .map { it.trim() }.filter { it.isNotBlank() }
 
             val chMatch = Regex("""<span>\s*Chapter\s+(\d+)""", RegexOption.IGNORE_CASE).findAll(block)
                 .mapNotNull { it.groupValues[1].toIntOrNull() }
@@ -101,10 +99,11 @@ object KeiyoushiComicApi {
                     type = comicType,
                     path = fullUrl,
                     coverUrl = cover,
-                    status = "Ongoing",
+                    status = "Unknown",
                     genres = genres,
                     synopsis = synopsis,
-                    estimatedChapters = chMatch
+                    estimatedChapters = chMatch,
+                    isAdult = comicAdultSignal(genres)
                 )
             )
         }
@@ -114,7 +113,9 @@ object KeiyoushiComicApi {
     /** Detail dispatch through the source registry; unknown ids pass through. */
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem {
         val source = ComicSourceRegistry.forComicId(comic.id) ?: return comic
-        if (source.adultOnly && !AgeGate.isAdult()) return comic
+        if (!AgeGate.isAdult() &&
+            (source.adultOnly || comic.isAdult || AgeGate.isAdultItem(comic.id))
+        ) return comic
         return source.fetchDetail(comic)
     }
 
@@ -171,7 +172,7 @@ object KeiyoushiComicApi {
         comic.copy(
             coverUrl = resolvedCover,
             synopsis = synopsis,
-            chapters = chapters
+            chapters = chapters.ifEmpty { comic.chapters }
         )
     }
 

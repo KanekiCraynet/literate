@@ -1,5 +1,6 @@
 package com.literate.novel.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -9,13 +10,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Provider fan-out for one catalog page, extracted from
- * ComicRepository. Source set per type filter, timeouts,
- * interleave order, and the adult sources merging beside the
- * fast ones (age gate checked here, generation guard stays in
- * the repository) are unchanged. A null result means the
- * request was superseded mid-fetch and the caller must drop
- * the page, exactly as the old early return did. Owned by
+ * ComicRepository. Source set per type filter, interleave
+ * order, and the adult sources merging beside the fast ones
+ * (age gate checked here, generation guard stays in the
+ * repository) are unchanged. A null result means the request
+ * was superseded mid-fetch and the caller must drop the page,
+ * exactly as the old early return did. Owned by
  * ComicRepository.
+ *
+ * Every source is time-capped (Webtoons/BacaKomik/KomikIndo
+ * previously had no cap, so one hung source held the whole
+ * catalog) and each completion publishes progressively via
+ * [fetch]'s onProgress: the slowest source no longer blocks
+ * first paint. A source that throws or times out contributes
+ * an empty list instead of failing the page.
  */
 internal class ComicCatalogFetcher(
     private val repoScope: CoroutineScope,
@@ -27,90 +35,192 @@ internal class ComicCatalogFetcher(
         val adultDeferred: Deferred<List<ComicItem>>?
     )
 
+    private fun capped(
+        timeoutMs: Long,
+        fetch: suspend () -> List<ComicItem>
+    ): suspend () -> List<ComicItem> = {
+        withTimeoutOrNull(timeoutMs) { fetch() }.orEmpty()
+    }
+
+    /**
+     * Run [sources] (listed in publish order) concurrently;
+     * after each completion except the last, [onProgress]
+     * receives the gated merge of everything landed so far.
+     * Callback invocations are serialized in completion order.
+     */
+    private suspend fun fetchSources(
+        sources: List<suspend () -> List<ComicItem>>,
+        interleave: Boolean,
+        isCurrent: () -> Boolean,
+        onProgress: (List<ComicItem>) -> Unit
+    ): List<ComicItem> = coroutineScope {
+        val slots = arrayOfNulls<List<ComicItem>>(sources.size)
+        val lock = Any()
+        var completed = 0
+        fun mergeLanded(): List<ComicItem> {
+            val landed = slots.filterNotNull()
+            val merged = if (interleave) {
+                interleaveSources(landed)
+            } else {
+                landed.flatten()
+            }
+            return gateAdultComics(merged, AgeGate.isAdult())
+        }
+        sources.mapIndexed { index, source ->
+            async {
+                val result = try {
+                    source()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    com.literate.novel.core.AppLog
+                        .swallowed("ComicCatalogFetcher", e)
+                    emptyList()
+                }
+                synchronized(lock) {
+                    slots[index] = result
+                    completed++
+                    if (completed < sources.size && isCurrent()) {
+                        onProgress(mergeLanded())
+                    }
+                }
+                result
+            }
+        }.awaitAll()
+        mergeLanded()
+    }
+
     suspend fun fetch(
         typeFilter: ComicType?,
         reset: Boolean,
         pagesToFetch: List<Int>,
         currentPage: Int,
-        isCurrent: () -> Boolean
+        isCurrent: () -> Boolean,
+        onProgress: (List<ComicItem>) -> Unit = {}
     ): Result? {
         // Adult sources run beside the fast ones and merge in
         // when they land: awaiting MangaSusuku (6s cap) and
         // nhentai (4s) before publishing anything kept the whole
         // catalog spinner up for the slowest source.
-        var adultDeferred: kotlinx.coroutines.Deferred<List<ComicItem>>? = null
+        var adultDeferred: Deferred<List<ComicItem>>? = null
+        fun adultSources(page: Int): Deferred<List<ComicItem>> =
+            repoScope.async {
+                val ms = async {
+                    withTimeoutOrNull(6000L) {
+                        MangaSusukuApi.fetchCatalog(page = page)
+                    }.orEmpty()
+                }
+                val nh = async {
+                    withTimeoutOrNull(4000L) {
+                        NHentaiApi.fetchCatalog(page = page)
+                    }.orEmpty()
+                }
+                interleaveSources(listOf(ms.await(), nh.await()))
+            }
+        // BacaKomik pages are one publish slot, fetched in
+        // parallel and concatenated in page order as before.
+        fun bacaKomik(
+            filter: ComicType?
+        ): suspend () -> List<ComicItem> = {
+            coroutineScope {
+                pagesToFetch.map { page ->
+                    async {
+                        withTimeoutOrNull(3000L) {
+                            BacaKomikApi.fetchCatalog(filter, page = page)
+                        }.orEmpty()
+                    }
+                }.awaitAll().flatten()
+            }
+        }
         val fetched = if (typeFilter == ComicType.WEBTOON) {
             val wtPage = if (reset) 1 else rules.catalogSubPage(currentPage)
-            val results = coroutineScope {
-                val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
-                val wt = async { WebtoonsIdApi.fetchCatalog(page = wtPage, query = "") }
-                val km = pagesToFetch.map { p ->
-                    async { BacaKomikApi.fetchCatalog(typeFilter, page = p) }
-                }
-                val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = wtPage) }
-                val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
-                val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(typeFilter, page = wtPage) }.orEmpty() }
-                listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await(), ik.await())
-            }
+            // Publish order = concatenation order, as before.
+            val result = fetchSources(
+                sources = listOf(
+                    capped(2200L) {
+                        ShinigamiApi.fetchCatalog(typeFilter, page = wtPage)
+                    },
+                    capped(3000L) {
+                        WebtoonsIdApi.fetchCatalog(page = wtPage, query = "")
+                    },
+                    bacaKomik(typeFilter),
+                    capped(3000L) {
+                        KomikIndoApi.fetchCatalog(typeFilter, page = wtPage)
+                    },
+                    capped(2500L) {
+                        KiryuuApi.fetchCatalog(typeFilter, page = wtPage)
+                    },
+                    capped(2500L) {
+                        IkiruApi.fetchCatalog(typeFilter, page = wtPage)
+                    }
+                ),
+                interleave = false,
+                isCurrent = isCurrent,
+                onProgress = onProgress
+            )
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
-            results[0] + results[1] + results[2] + results[3] + results[4] + results[5]
+            result
         } else if (typeFilter == null && reset) {
-            if (AgeGate.isAdult()) {
-                adultDeferred = repoScope.async {
-                    val ms = async {
-                        withTimeoutOrNull(6000L) { MangaSusukuApi.fetchCatalog(page = 1) }.orEmpty()
+            if (AgeGate.isAdult()) adultDeferred = adultSources(1)
+            // Publish order = old interleave order.
+            val result = fetchSources(
+                sources = listOf(
+                    capped(2200L) {
+                        ShinigamiApi.fetchCatalog(null, page = 1)
+                    },
+                    capped(3000L) {
+                        KomikIndoApi.fetchCatalog(null, page = 1)
+                    },
+                    capped(2500L) {
+                        KiryuuApi.fetchCatalog(null, page = 1)
+                    },
+                    capped(2500L) {
+                        IkiruApi.fetchCatalog(null, page = 1)
+                    },
+                    bacaKomik(null),
+                    capped(3000L) {
+                        WebtoonsIdApi.fetchCatalog(page = 1, query = "")
                     }
-                    val nh = async {
-                        withTimeoutOrNull(4000L) { NHentaiApi.fetchCatalog(page = 1) }.orEmpty()
-                    }
-                    interleaveSources(listOf(ms.await(), nh.await()))
-                }
-            }
-            val results = coroutineScope {
-                val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(null, page = 1) }.orEmpty() }
-                val wt = async { WebtoonsIdApi.fetchCatalog(page = 1, query = "") }
-                val km = pagesToFetch.map { p ->
-                    async { BacaKomikApi.fetchCatalog(null, page = p) }
-                }
-                val ki = async { KomikIndoApi.fetchCatalog(null, page = 1) }
-                val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(null, page = 1) }.orEmpty() }
-                val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(null, page = 1) }.orEmpty() }
-                listOf(sg.await(), wt.await(), km.awaitAll().flatten(), ki.await(), ky.await(), ik.await())
-            }
+                ),
+                interleave = true,
+                isCurrent = isCurrent,
+                onProgress = onProgress
+            )
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
-            interleaveSources(listOf(results[0], results[3], results[4], results[5], results[2], results[1]))
+            result
         } else {
             val subPage = rules.catalogSubPage(currentPage)
             if ((typeFilter == ComicType.MANGA || typeFilter == null) &&
                 AgeGate.isAdult()
             ) {
-                adultDeferred = repoScope.async {
-                    val ms = async {
-                        withTimeoutOrNull(6000L) {
-                            MangaSusukuApi.fetchCatalog(page = subPage)
-                        }.orEmpty()
-                    }
-                    val nh = async {
-                        withTimeoutOrNull(4000L) {
-                            NHentaiApi.fetchCatalog(page = subPage)
-                        }.orEmpty()
-                    }
-                    interleaveSources(listOf(ms.await(), nh.await()))
-                }
+                adultDeferred = adultSources(subPage)
             }
-            val results = coroutineScope {
-                val sg = async { withTimeoutOrNull(2200L) { ShinigamiApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
-                val ki = async { KomikIndoApi.fetchCatalog(typeFilter, page = subPage) }
-                val ky = async { withTimeoutOrNull(2500L) { KiryuuApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
-                val ik = async { withTimeoutOrNull(2500L) { IkiruApi.fetchCatalog(typeFilter, page = subPage) }.orEmpty() }
-                val km = pagesToFetch.map { p ->
-                    async { BacaKomikApi.fetchCatalog(typeFilter, page = p) }
-                }
-                listOf(sg.await(), ki.await(), ky.await(), ik.await(), km.awaitAll().flatten())
-            }
+            val result = fetchSources(
+                sources = listOf(
+                    capped(2200L) {
+                        ShinigamiApi.fetchCatalog(typeFilter, page = subPage)
+                    },
+                    capped(3000L) {
+                        KomikIndoApi.fetchCatalog(typeFilter, page = subPage)
+                    },
+                    capped(2500L) {
+                        KiryuuApi.fetchCatalog(typeFilter, page = subPage)
+                    },
+                    capped(2500L) {
+                        IkiruApi.fetchCatalog(typeFilter, page = subPage)
+                    },
+                    bacaKomik(typeFilter)
+                ),
+                interleave = true,
+                isCurrent = isCurrent,
+                onProgress = onProgress
+            )
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
-            interleaveSources(results)
+            result
         }
+        // Already gated per publish in fetchSources; the
+        // repository re-gates at publish in case the gate
+        // locked mid-fetch.
         return Result(fetched, adultDeferred)
     }
 

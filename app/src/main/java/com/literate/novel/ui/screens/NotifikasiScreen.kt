@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -220,7 +219,7 @@ fun NotifikasiScreen(
                     .heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
-                    contentColor = Color.Black
+                    contentColor = OnMintPrimary
                 ),
                 shape = RoundedCornerShape(23.dp)
             ) {
@@ -261,7 +260,7 @@ fun NotifikasiScreen(
                         ) {
                             Text(
                                 text = range,
-                                color = if (selected) Color.Black else TextPrimary,
+                                color = if (selected) OnMintPrimary else TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                 modifier = Modifier.padding(12.dp)

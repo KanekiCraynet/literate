@@ -61,7 +61,7 @@ and OAuth `state` are completed after sign-in (see
 Novel sources: `SyosetsuApi`, `KakuyomuApi`, `IndoWebNovelApi`,
 `RanahNovelApi`, `KaoriTranslationApi`, `RueNovelApi`,
 `EnglishNovelProviders` (NovelVibes, LightNovelsAI,
-LightNovelsTranslations), `ScribdApi`, `FlipHtml5Api`. Comic
+LightNovelsTranslations), `ScribdApi`. Comic
 sources: `KeiyoushiComicApi`, `KomikIndoApi`, `BacaKomikApi`,
 `MangaPillApi`, `WebtoonsIdApi`, `WeebCentralApi`,
 `WurmzApi`, `ShinigamiApi`, `MangaSusukuApi`, `KiryuuApi`,

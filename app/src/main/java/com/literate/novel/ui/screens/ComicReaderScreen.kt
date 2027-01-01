@@ -123,7 +123,7 @@ fun ComicReaderScreen(
                         onClick = { viewModel.onRetry() },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MintPrimary,
-                            contentColor = Color.Black
+                            contentColor = OnMintPrimary
                         ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
@@ -499,7 +499,7 @@ fun ComicReaderScreen(
                             onClick = { viewModel.onRetry() },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MintPrimary,
-                                contentColor = Color.Black
+                                contentColor = OnMintPrimary
                             ),
                             shape = RoundedCornerShape(8.dp)
                         ) {

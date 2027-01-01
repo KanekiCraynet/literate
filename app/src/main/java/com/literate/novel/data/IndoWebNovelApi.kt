@@ -102,6 +102,8 @@ internal object IndoWebNovelApi : NovelProvider {
             .put("genres", JSONArray(novel.genres))
             .put("author", novel.author)
             .put("synopsis", novel.synopsis)
+            .put("rating", novel.rating)
+            .put("year", novel.releaseYear)
             .put("adult", novel.isAdult)
             .put("volumeEncoded", novel.volumeEncodedChapters)
             .put("list", chapters)
@@ -155,6 +157,10 @@ internal object IndoWebNovelApi : NovelProvider {
             language = LANG,
             synopsis = json.optString("synopsis"),
             chaptersList = chapters,
+            // Additive fields: older cache entries decode as
+            // 0 instead of failing the version check.
+            rating = json.optDouble("rating", 0.0),
+            releaseYear = json.optInt("year", 0),
             isAdult = json.optBoolean("adult"),
             volumeEncodedChapters =
                 json.optBoolean("volumeEncoded")
@@ -228,10 +234,30 @@ internal object IndoWebNovelApi : NovelProvider {
                     .map { htmlText(it.groupValues[1]) }
                     .filter { it.isNotBlank() }.toList()
             }.orEmpty()
-        val synopsis = Regex("""series-synops">\s*<p>([\s\S]*?)</p>""")
-            .find(html)?.groupValues?.get(1)?.let(::htmlText).orEmpty()
+        // Full synopsis: every <p> in series-synops, not only
+        // the first (266 of 561 chars on the sampled title).
+        val synopsis = scopedHtml(
+            html,
+            Regex("""<div class="series-synops">"""),
+            "div"
+        )?.let { htmlParagraphs(it) }.orEmpty()
         val author = Regex("""Author</b>\s*<span>([^<]+)</span>""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.get(1)?.let(::htmlText).orEmpty()
+        // ratingValue is a 5-star average on sampled titles
+        // despite bestRating=10 theme meta; only a value past
+        // 5 is read as a 10-scale score.
+        val ratingRaw = Regex(
+            """itemprop="ratingValue">([\d.]+)</span>"""
+        ).find(html)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val rating = if (ratingRaw > 5.0) ratingRaw / 2 else ratingRaw
+        val year = Regex("""Published</b>\s*<span>\s*(\d{4})""")
+            .find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val tags = Regex("""Tags</b>\s*<span>([\s\S]*?)</span>""")
+            .find(html)?.groupValues?.get(1)?.let { row ->
+                Regex(""">([^<]+)</a>""").findAll(row)
+                    .map { htmlText(it.groupValues[1]) }
+                    .filter { it.isNotBlank() }.toList()
+            }.orEmpty()
         val chapterLinks = Regex(
             """<a href="(https://indowebnovel\.id/[^"]+)"[^>]*>\s*<span>([\s\S]*?)</span>""",
             RegexOption.IGNORE_CASE
@@ -280,14 +306,29 @@ internal object IndoWebNovelApi : NovelProvider {
                 else -> STATUS_UNKNOWN
             },
             chapters = chapters.size,
-            genres = normalizeGenres(genres),
+            // Filter-vocabulary tags first across genres AND
+            // tags: sorting only the tags left six stated
+            // genres filling the 6-genre cap, so a priority
+            // tag (System/Reincarnation/Mature/...) still
+            // fell off the end.
+            genres = normalizeGenres(
+                (genres + tags).sortedByDescending {
+                    normalizeGenre(it) in setOf(
+                        "System", "Reincarnation", "Isekai",
+                        "Harem", "Mature", "Smut", "Ecchi",
+                        "Adult", "Xianxia", "Post-Apocalyptic"
+                    )
+                }
+            ),
             author = author,
             language = LANG,
             synopsis = synopsis,
             chaptersList = chapters,
+            rating = rating.coerceIn(0.0, 5.0),
+            releaseYear = year,
             // Detail genre carries Mature/Smut even when the
             // catalog card had no adult label (audit 23 Dec).
-            isAdult = hasAdultGenre(genres),
+            isAdult = hasAdultGenre(genres + tags),
             volumeEncodedChapters = numbered.volumeEncoded
         )
     }

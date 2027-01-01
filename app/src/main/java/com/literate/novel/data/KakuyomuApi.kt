@@ -91,7 +91,11 @@ internal object KakuyomuApi : NovelProvider {
         }.orEmpty()
         // LOVE_STORY etc. normalized to the filter vocabulary
         // (Romance), never "Love_story" (audit 23 Dec 2026).
+        // tagLabels are raw Japanese and never matched a
+        // filter; common ones map to the same vocabulary,
+        // unmapped tags drop instead of polluting the chips.
         val genre = normalizeGenre(work.optString("genre"))
+        val mappedTags = tags.flatMap { kakuyomuTagGenres(it) }
         return providerNovel(
             this, id, title,
             coverUrl = work.optString("ogImageUrl"),
@@ -102,20 +106,73 @@ internal object KakuyomuApi : NovelProvider {
             },
             chapters = work.optInt("publicEpisodeCount", chaptersList.size),
             genres = normalizeGenres(
-                listOfNotNull(genre.takeIf { it.isNotBlank() }) + tags
+                listOfNotNull(genre.takeIf { it.isNotBlank() }) +
+                    mappedTags
             ),
             author = author,
             language = LANG,
             synopsis = work.optString("introduction").trim()
                 .ifBlank { work.optString("catchphrase").trim() },
             chaptersList = chaptersList,
+            releaseYear = work.optString("publishedAt")
+                .take(4).toIntOrNull() ?: 0,
             // One age-gate policy (23 Dec 2026): sexual or
             // violent/cruel signals gate the title, same as
             // Syosetsu R15/zankoku. R15 stays gated per owner.
             isAdult = work.optBoolean("isSexual", false) ||
                 work.optBoolean("isViolent", false) ||
-                work.optBoolean("isCruel", false)
+                work.optBoolean("isCruel", false) ||
+                hasAdultGenre(mappedTags)
         )
+    }
+
+    /** Common Kakuyomu tagLabels in the Jelajah filter
+     * vocabulary; empty for tags with no filter equivalent. */
+    internal fun kakuyomuTagGenres(tag: String): List<String> {
+        val mapped = when (tag.trim()) {
+            "異世界転生" -> listOf("Isekai", "Reincarnation")
+            "異世界転移", "異世界" -> listOf("Isekai")
+            "ハーレム", "逆ハーレム" -> listOf("Harem")
+            "ラブコメ" -> listOf("Romance", "Comedy")
+            "恋愛", "悪役令嬢", "婚約破棄", "乙女ゲーム",
+            "百合", "BL", "GL" -> listOf("Romance")
+            "ファンタジー", "魔法", "剣と魔法" -> listOf("Fantasy")
+            "冒険", "ダンジョン", "現代ダンジョン" ->
+                listOf("Adventure")
+            "バトル", "アクション", "無双" -> listOf("Action")
+            "コメディ", "ギャグ" -> listOf("Comedy")
+            "シリアス", "ドラマ" -> listOf("Drama")
+            "ホラー" -> listOf("Horror")
+            "ミステリー", "推理" -> listOf("Mystery")
+            "学園", "学校" -> listOf("School Life")
+            "ほのぼの", "日常", "スローライフ" ->
+                listOf("Slice of Life")
+            "SF", "宇宙" -> listOf("Sci-Fi")
+            "ロボット" -> listOf("Mecha")
+            "歴史", "戦国", "時代劇" -> listOf("Historical")
+            "武侠" -> listOf("Wuxia")
+            "仙侠", "修仙" -> listOf("Xianxia")
+            "チート", "スキル", "ステータス", "レベルアップ",
+            "VRMMO", "MMO" -> listOf("System")
+            "復讐" -> listOf("Tragedy")
+            "ヤンデレ", "心理" -> listOf("Psychological")
+            "超能力", "妖怪", "吸血鬼", "幽霊" ->
+                listOf("Supernatural")
+            "少女" -> listOf("Shoujo")
+            "少年" -> listOf("Shounen")
+            "青年" -> listOf("Seinen")
+            "女性向け" -> listOf("Josei")
+            "スポーツ" -> listOf("Sports")
+            "R15", "成人向け" -> listOf("Mature")
+            "残酷", "残酷な描写あり", "グロ" -> listOf("Dark")
+            "エッチ", "えっち" -> listOf("Ecchi")
+            else -> emptyList()
+        }
+        // 主人公最強（人脈）-style variants share the prefix.
+        return mapped.ifEmpty {
+            if (tag.startsWith("主人公最強")) listOf("Action")
+            else emptyList()
+        }
     }
 
     /**

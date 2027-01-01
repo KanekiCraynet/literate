@@ -1,6 +1,7 @@
 package com.literate.novel.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.literate.novel.data.Novel
 import com.literate.novel.data.displayChapterNumber
+import com.literate.novel.data.readingProgressPercentage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.literate.novel.ui.viewmodel.BerandaViewModel
@@ -29,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.literate.novel.ui.components.NetworkImage
 import com.literate.novel.ui.components.SectionHeader
@@ -60,179 +63,38 @@ fun BerandaScreen(
             .background(BgDark),
         contentPadding = PaddingValues(bottom = 32.dp)
     ) {
-
-        if (spotlightNovel != null) {
-        item(key = "hero_${spotlightNovel.id}") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(275.dp)
-                    .semantics {
-                        contentDescription = "Buka detail ${spotlightNovel.title}"
-                        role = Role.Button
-                    }
-                    .clickable { onNovelClick(spotlightNovel.id) }
-            ) {
-                NetworkImage(
-                    url = spotlightNovel.coverUrl,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
-                    contentScale = ContentScale.Crop,
-                    showPlaceholderText = false,
-                    fallbackTitle = spotlightNovel.title,
-                    highRes = true
+        item {
+            val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+            val (greeting, period) = when (hour) {
+                in 4..10 -> "Selamat pagi," to "pagi"
+                in 11..14 -> "Selamat siang," to "siang"
+                in 15..18 -> "Selamat sore," to "sore"
+                else -> "Selamat malam," to "malam"
+            }
+            Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)) {
+                Text(greeting, color = TextSecondary, fontSize = 13.sp)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    "Mau baca apa $period ini?",
+                    color = TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
                 )
+                Spacer(modifier = Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0x66000000),
-                                    Color(0xD9000000),
-                                    BgDark
-                                )
-                            )
-                        )
+                        .width(28.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MintPrimary)
                 )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .width(106.dp)
-                            .height(154.dp),
-                        shape = RoundedCornerShape(6.dp),
-                        shadowElevation = 10.dp
-                    ) {
-                        NetworkImage(
-                            url = spotlightNovel.coverUrl,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
-                            contentScale = ContentScale.Crop,
-                            fallbackTitle = spotlightNovel.title
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = spotlightNovel.genres.take(3).joinToString(" · "),
-                            color = MintSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = spotlightNovel.title,
-                            color = TextPrimary,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 23.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = spotlightNovel.synopsis,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics(mergeDescendants = true) { role = Role.Button }
-                                    .clickable {
-                                        val ch = spotlightNovel.readingProgress?.currentChapter ?: 1
-                                        onReadChapter(spotlightNovel.id, ch)
-                                    },
-                                color = MintPrimary,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "Mulai Baca",
-                                    color = Color.Black,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 16.dp, vertical = 7.dp)
-                                )
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics(mergeDescendants = true) { role = Role.Button }
-                                    .clickable { onNovelClick(spotlightNovel.id) },
-                                color = ButtonDarkBg,
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "Detail",
-                                    color = TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            // FlowRow, not a horizontal scroll row: a chip cut off at the
-            // viewport edge (e.g. "Mystery" at 50px wide) reads as clipped
-            // and fails the 48dp touch-target check.
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                quickGenres.forEach { genre ->
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Genre $genre"
-                                role = Role.Button
-                            }
-                            .clickable { onGenreClick(genre) },
-                        color = CardDark,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = genre,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 14.dp, vertical = 7.dp)
-                        )
-                    }
-                }
             }
         }
 
         if (readingNovels.isNotEmpty()) {
             item {
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 SectionHeader(
                     title = "Lanjutkan Membaca",
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -247,7 +109,7 @@ fun BerandaScreen(
                         val prog = novel.readingProgress
                         Surface(
                             modifier = Modifier
-                                .width(255.dp)
+                                .width(288.dp)
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = "Lanjutkan membaca ${novel.title}"
                                     role = Role.Button
@@ -256,15 +118,16 @@ fun BerandaScreen(
                                     onReadChapter(novel.id, prog?.currentChapter ?: 1)
                                 },
                             color = CardDark,
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(18.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                         ) {
                             Row(
                                 modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
-                                    modifier = Modifier.size(width = 46.dp, height = 66.dp),
-                                    shape = RoundedCornerShape(6.dp)
+                                    modifier = Modifier.size(width = 52.dp, height = 74.dp),
+                                    shape = RoundedCornerShape(12.dp)
                                 ) {
                                     NetworkImage(
                                         url = novel.coverUrl,
@@ -280,21 +143,24 @@ fun BerandaScreen(
                                         text = novel.title,
                                         modifier = Modifier.clearAndSetSemantics {},
                                         color = TextPrimary,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    val percentage = novel.readingProgressPercentage()
                                     Text(
-                                        text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
+                                        text = "${novel.displayChapterNumber(prog?.currentChapter ?: 1)} dari ${novel.chapters} chapter" +
+                                            (percentage?.let { " · $it%" } ?: ""),
+                                        color = MintSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                     Spacer(modifier = Modifier.height(7.dp))
-                                    if (prog != null) {
+                                    if (percentage != null) {
                                         LinearProgressIndicator(
-                                            progress = { (prog.percentage / 100f).coerceIn(0.03f, 1f) },
+                                            progress = { (percentage / 100f).coerceIn(0.03f, 1f) },
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(3.dp)
@@ -311,11 +177,139 @@ fun BerandaScreen(
             }
         }
 
+        if (spotlightNovel != null) {
+        item(key = "hero_${spotlightNovel.id}") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .heightIn(min = 262.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                    .semantics {
+                        contentDescription = "Buka detail ${spotlightNovel.title}"
+                        role = Role.Button
+                    }
+                    .clickable { onNovelClick(spotlightNovel.id) }
+            ) {
+                NetworkImage(
+                    url = spotlightNovel.coverUrl,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize().clearAndSetSemantics {},
+                    contentScale = ContentScale.Crop,
+                    showPlaceholderText = false,
+                    fallbackTitle = spotlightNovel.title,
+                    highRes = true
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0x66000000),
+                                    Color(0xD9000000),
+                                    BgDark
+                                )
+                            )
+                        )
+                )
+
+                Surface(
+                    color = Color(0xCC0B0E10),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(14.dp)
+                ) {
+                    Text(
+                        text = "✦ NOVEL PILIHAN EDITOR",
+                        // Fixed dark badge surface: keep the bright
+                        // mint in LIGHT too (theme mint is 3.46:1 here).
+                        color = Color(0xFF63E6BE),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    Text(
+                        text = spotlightNovel.title,
+                        color = TextPrimary,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 32.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (spotlightNovel.author.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "oleh ${spotlightNovel.author}",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = listOfNotNull(
+                            spotlightNovel.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+                            spotlightNovel.genres.firstOrNull(),
+                            "${spotlightNovel.chapters} Bab"
+                        ).joinToString("  ·  "),
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        HeroButton("Baca Sekarang →", primary = true) {
+                            onReadChapter(spotlightNovel.id, spotlightNovel.readingProgress?.currentChapter ?: 1)
+                        }
+                        HeroButton("Detail", primary = false) { onNovelClick(spotlightNovel.id) }
+                    }
+                }
+            }
+        }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(22.dp))
+            SectionHeader(
+                title = "Jelajahi Genre",
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            // One compact horizontal row (concept A), not a FlowRow block:
+            // 14 wrapped 48dp chips dominated the first screen. Visual pill
+            // is 34dp; the 48dp wrapper keeps the touch target accessible.
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    GenreChip(label = "✦ Semua", selected = true) { onExploreAllClick() }
+                }
+                items(quickGenres, key = { it }) { genre ->
+                    GenreChip(label = genre, selected = false) { onGenreClick(genre) }
+                }
+            }
+        }
+
         item {
             Spacer(modifier = Modifier.height(24.dp))
             SectionHeader(
-                title = "Novel Pilihan",
-                trailingText = "Lihat semua",
+                title = "Populer Minggu Ini",
+                trailingText = "Lihat Semua",
                 onTrailingClick = onExploreAllClick,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
@@ -397,7 +391,7 @@ private fun CleanBookPosterItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(coverHeight),
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(12.dp),
             color = CardDark
         ) {
             NetworkImage(
@@ -415,9 +409,9 @@ private fun CleanBookPosterItem(
             text = novel.title,
             modifier = Modifier.clearAndSetSemantics {},
             color = TextPrimary,
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            lineHeight = 15.sp,
+            lineHeight = 16.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -429,5 +423,64 @@ private fun CleanBookPosterItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun GenreChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (selected) "Semua genre" else "Genre $label"
+                role = Role.RadioButton
+                this.selected = selected
+            },
+        color = Color.Transparent
+    ) {
+      Box(modifier = Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            color = if (selected) MintPrimary else CardDark,
+            shape = RoundedCornerShape(10.dp),
+            border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = label,
+                color = if (selected) OnMintPrimary else TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+            )
+        }
+      }
+    }
+}
+
+@Composable
+private fun HeroButton(label: String, primary: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = if (primary) MintPrimary else Color(0xCC0B0E10),
+            shape = RoundedCornerShape(11.dp),
+            border = if (primary) null else androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = label,
+                color = if (primary) OnMintPrimary else Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
     }
 }

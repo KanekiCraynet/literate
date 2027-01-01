@@ -28,6 +28,12 @@ object LiterateNotificationManager {
     private const val NOTIF_ID_REMINDER = 1003
     private const val NOTIF_ID_UPDATE = 1004
     private const val PREFS_STATE = "literate_notif_state_v1"
+    private const val MAX_SUMMARY_LINES = 8
+
+    const val EXTRA_TARGET_TYPE = "literate_target_type"
+    const val EXTRA_TARGET_ID = "literate_target_id"
+    const val TARGET_NOVEL = "novel"
+    const val TARGET_COMIC = "comic"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -97,7 +103,22 @@ object LiterateNotificationManager {
         }
     }
 
-    fun showNewChapterNotification(context: Context, title: String, addedCount: Int) {
+    /** One title that gained chapters since the last check. */
+    data class ChapterHit(
+        val title: String,
+        val addedCount: Int,
+        /** "novel" or "comic": which detail screen the tap opens. */
+        val targetType: String,
+        val targetId: String
+    )
+
+    fun showNewChapterNotification(
+        context: Context,
+        title: String,
+        addedCount: Int,
+        targetType: String? = null,
+        targetId: String? = null
+    ) {
         val text = if (addedCount > 1) {
             "$addedCount chapter baru tersedia di $title"
         } else {
@@ -108,11 +129,53 @@ object LiterateNotificationManager {
             channelId = CHANNEL_CHAPTERS,
             notifId = NOTIF_ID_CHAPTER,
             title = "Chapter Baru!",
-            body = text
+            body = text,
+            targetType = targetType,
+            targetId = targetId
         )
     }
 
-    fun showRecommendationNotification(context: Context, novelTitle: String, genre: String?) {
+    /**
+     * One notification for every title that gained chapters in a
+     * single check, instead of one post per title (or only the
+     * first). A single hit keeps the plain wording; several hits
+     * list each title with its added count. The tap opens the
+     * first hit's detail screen.
+     */
+    fun showNewChaptersSummary(context: Context, hits: List<ChapterHit>) {
+        if (hits.isEmpty()) return
+        if (hits.size == 1) {
+            val hit = hits.single()
+            showNewChapterNotification(
+                context, hit.title, hit.addedCount, hit.targetType, hit.targetId
+            )
+            return
+        }
+        val shown = hits.take(MAX_SUMMARY_LINES)
+        val body = buildString {
+            shown.forEach { hit ->
+                append("\u2022 ${hit.title} (+${hit.addedCount} chapter)\n")
+            }
+            val rest = hits.size - shown.size
+            if (rest > 0) append("dan $rest judul lain")
+        }.trimEnd()
+        postNotification(
+            context = context,
+            channelId = CHANNEL_CHAPTERS,
+            notifId = NOTIF_ID_CHAPTER,
+            title = "Chapter Baru di ${hits.size} Judul",
+            body = body,
+            targetType = hits.first().targetType,
+            targetId = hits.first().targetId
+        )
+    }
+
+    fun showRecommendationNotification(
+        context: Context,
+        novelTitle: String,
+        genre: String?,
+        novelId: String? = null
+    ) {
         val body = if (!genre.isNullOrBlank()) {
             "Coba baca \"$novelTitle\" ($genre) — cocok dengan seleramu."
         } else {
@@ -123,11 +186,17 @@ object LiterateNotificationManager {
             channelId = CHANNEL_RECOMMENDATIONS,
             notifId = NOTIF_ID_RECOMMENDATION,
             title = "Rekomendasi Novel Untukmu",
-            body = body
+            body = body,
+            targetType = if (novelId != null) TARGET_NOVEL else null,
+            targetId = novelId
         )
     }
 
-    fun showReadingReminderNotification(context: Context, lastNovelTitle: String?) {
+    fun showReadingReminderNotification(
+        context: Context,
+        lastNovelTitle: String?,
+        lastNovelId: String? = null
+    ) {
         val body = if (!lastNovelTitle.isNullOrBlank()) {
             "Lanjutkan membaca \"$lastNovelTitle\" sebelum terlewat."
         } else {
@@ -138,7 +207,9 @@ object LiterateNotificationManager {
             channelId = CHANNEL_REMINDERS,
             notifId = NOTIF_ID_REMINDER,
             title = "Waktunya Membaca",
-            body = body
+            body = body,
+            targetType = if (lastNovelId != null) TARGET_NOVEL else null,
+            targetId = lastNovelId
         )
     }
 
@@ -167,13 +238,24 @@ object LiterateNotificationManager {
         channelId: String,
         notifId: Int,
         title: String,
-        body: String
+        body: String,
+        targetType: String? = null,
+        targetId: String? = null
     ) {
         ensureChannels(context)
         if (!hasPermission(context)) return
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            // Deep link: MainActivity reads these extras and opens
+            // the matching detail screen (see handleDeepLinkIntent).
+            if (targetType != null && !targetId.isNullOrBlank()) {
+                putExtra(EXTRA_TARGET_TYPE, targetType)
+                putExtra(EXTRA_TARGET_ID, targetId)
+                // Distinct data URI per target so PendingIntents for
+                // different titles never collapse into one another.
+                data = android.net.Uri.parse("literate://detail/$targetType/$targetId")
+            }
         }
         val pi = PendingIntent.getActivity(
             context,

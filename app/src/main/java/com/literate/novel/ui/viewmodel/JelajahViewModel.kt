@@ -60,12 +60,13 @@ internal fun filterJelajahLocal(
                 novel.title.contains(q, ignoreCase = true) ||
                     novel.author.contains(q, ignoreCase = true)
             }
+        // Strict: unknown genre/status must not leak into a
+        // specific filter (user report 1 Jan 2027). Titles with
+        // no stated genre appear under "Semua" only.
         val matchesGenre = selectedGenre == "Semua" ||
-            novel.genres.any { it.equals(selectedGenre, ignoreCase = true) } ||
-            novel.genres.isEmpty() || novel.genres == listOf("Novel")
+            novel.genres.any { it.equals(selectedGenre, ignoreCase = true) }
         val matchesStatus = selectedStatus == "Semua" ||
-            novel.status.equals(selectedStatus, ignoreCase = true) ||
-            novel.status.equals("Unknown", ignoreCase = true)
+            novel.status.equals(selectedStatus, ignoreCase = true)
         matchesQuery && matchesGenre && matchesStatus
     }
 }
@@ -77,21 +78,33 @@ internal fun combineJelajahNovels(
     debouncedQuery: String
 ): List<Novel> {
     val seen = HashSet<String>()
+    // Remote rows arrive already matched by the providers /
+    // RemoteCatalogLoader (query, genre, status). Re-filtering
+    // them by local title score dropped provider matches whose
+    // title is translated, aliased, or matched by author, so
+    // remote rows keep their place; only local rows need the
+    // score threshold. Score still orders the merged list.
     val merged = buildList {
         for (n in filteredLocal) {
             val key = SearchAliasHelper.normalize(n.title)
-            if (key.isNotBlank() && seen.add(key)) add(n)
+            if (key.isNotBlank() && seen.add(key)) add(n to false)
         }
         for (n in remoteNovels) {
             val key = SearchAliasHelper.normalize(n.title)
-            if (key.isNotBlank() && seen.add(key)) add(n)
+            if (key.isNotBlank() && seen.add(key)) add(n to true)
         }
     }
-    if (debouncedQuery.isBlank()) return merged
+    if (debouncedQuery.isBlank()) return merged.map { it.first }
     val aliases = SearchAliasHelper.getCuratedAliases(debouncedQuery)
     return merged
-        .map { n -> n to SearchAliasHelper.scoreTitleMatch(n.title, aliases) }
-        .filter { it.second >= 60 }
+        .map { (n, isRemote) ->
+            Triple(
+                n,
+                SearchAliasHelper.scoreTitleMatch(n.title, aliases),
+                isRemote
+            )
+        }
+        .filter { it.third || it.second >= 60 }
         .sortedByDescending { it.second }
         .map { it.first }
 }

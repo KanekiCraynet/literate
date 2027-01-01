@@ -200,4 +200,50 @@ class ExternalReviewFixTest {
             field.set(DownloadManager, previous)
         }
     }
+
+    @Test
+    fun `volume encoded percentage uses ordinal position`() {
+        fun novel(chapters: List<ChapterItem>) = Novel(
+            id = "vol", title = "Vol", coverUrl = "", rating = 0.0,
+            totalVotes = 0, status = "Ongoing", chapters = 4,
+            genres = emptyList(), author = "", originalLanguage = "",
+            releaseYear = 2026, synopsis = "",
+            chaptersList = chapters,
+            readingProgress = ReadingProgress(
+                currentChapter = 20001, totalChapters = 20002,
+                lastReadText = ""
+            ),
+            volumeEncodedChapters = true
+        )
+        val list = listOf(10001, 10002, 20001, 20002)
+            .map { ChapterItem(number = it, title = "Ch $it") }
+        // Vol 2 Bab 1 is the 3rd of 4, not 20001/20002 = 99%.
+        assertEquals(75, novel(list).readingProgressPercentage())
+        // Without the loaded list the ordinal is unknown: omit.
+        assertEquals(null, novel(emptyList()).readingProgressPercentage())
+    }
+
+    @Test
+    fun `blank custom font save preserves device font`() {
+        val context = androidx.test.core.app.ApplicationProvider
+            .getApplicationContext<android.content.Context>()
+        val prefs = context.getSharedPreferences(
+            "guest_settings_font_test", android.content.Context.MODE_PRIVATE
+        )
+        prefs.edit().clear().commit()
+        val store = GuestSettingsStore { prefs }
+        store.saveAppSettings(
+            AppSettings(
+                customFontName = "MyFont.ttf",
+                customFontPath = "/data/fonts/MyFont.ttf",
+                readerFontStyle = "CUSTOM"
+            )
+        )
+        // Cloud pull from another device carries blanks.
+        store.saveAppSettings(AppSettings(appTheme = "LIGHT"))
+        val loaded = store.loadAppSettings()
+        assertEquals("MyFont.ttf", loaded.customFontName)
+        assertEquals("/data/fonts/MyFont.ttf", loaded.customFontPath)
+        assertEquals("LIGHT", loaded.appTheme)
+    }
 }

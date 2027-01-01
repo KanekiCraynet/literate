@@ -233,6 +233,7 @@ internal fun providerNovel(
     synopsis: String = "",
     chaptersList: List<ChapterItem> = emptyList(),
     rating: Double = 0.0,
+    totalVotes: Int = 0,
     releaseYear: Int = 0,
     isAdult: Boolean = false,
     lockedChapters: List<ChapterItem> = emptyList(),
@@ -244,7 +245,7 @@ internal fun providerNovel(
     title = title,
     coverUrl = coverUrl,
     rating = rating,
-    totalVotes = 0,
+    totalVotes = totalVotes,
     status = status,
     chapters = chapters.coerceAtLeast(chaptersList.size),
     genres = genres.ifEmpty { listOf("Novel") },
@@ -272,7 +273,10 @@ internal const val STATUS_UNKNOWN = "Unknown"
  * LOVE_STORY -> Romance, "Martial-Arts" -> Martial Arts,
  * Japanese Syosetsu keywords mapped by the caller. */
 internal fun normalizeGenre(raw: String): String {
+    // Source tags are messy: "Fantasy.", "Genre : Adventure".
     val clean = raw.trim().replace('_', ' ').replace('-', ' ')
+        .replace(Regex("(?i)^genre\\s*:\\s*"), "")
+        .trim().trimEnd('.', ',')
         .replace(Regex("\\s+"), " ")
     val mapped = when (clean.lowercase()) {
         "love story", "love", "romance" -> "Romance"
@@ -281,7 +285,33 @@ internal fun normalizeGenre(raw: String): String {
         "martial arts" -> "Martial Arts"
         "school life" -> "School Life"
         "different world (isekai)", "isekai" -> "Isekai"
-        "light novel", "web novel", "novel" -> ""
+        "transmigration" -> "Reincarnation"
+        "yuri", "shoujo ai" -> "Romance"
+        "yuri harem", "multiple partners" -> "Harem"
+        "cultivation" -> "Xianxia"
+        "apocalyptic", "post apocalyptic" -> "Post-Apocalyptic"
+        "light novel", "web novel", "novel",
+        // Protagonist descriptors are tags, not genres.
+        "op main lead", "male protagonist",
+        "female protagonist", "male lead", "female lead" -> ""
+        // Indonesian genre labels (Kaori landing posts).
+        "komedi" -> "Comedy"
+        "romantis", "romansa" -> "Romance"
+        "aksi" -> "Action"
+        "fantasi" -> "Fantasy"
+        "misteri" -> "Mystery"
+        "horor" -> "Horror"
+        "petualangan" -> "Adventure"
+        "sejarah" -> "Historical"
+        "kehidupan sekolah", "sekolah" -> "School Life"
+        "bela diri" -> "Martial Arts"
+        "dewasa" -> "Mature"
+        "psikologis" -> "Psychological"
+        "reinkarnasi" -> "Reincarnation"
+        "tragedi" -> "Tragedy"
+        "olahraga" -> "Sports"
+        "fiksi ilmiah" -> "Sci-Fi"
+        "pasca apokaliptik" -> "Post-Apocalyptic"
         else -> clean.split(" ").joinToString(" ") { word ->
             word.lowercase().replaceFirstChar { it.uppercase() }
         }
@@ -292,6 +322,72 @@ internal fun normalizeGenre(raw: String): String {
 internal fun normalizeGenres(raw: List<String>): List<String> =
     raw.map(::normalizeGenre).filter { it.isNotBlank() }
         .distinct().take(6)
+
+/** Metadata a series landing post prints in its body
+ * (RueNovel WP landing, Kaori Blogger landing): author,
+ * genre list, status, year, synopsis. Both sources carry
+ * it; parsers used to drop the landing post unread. */
+internal data class LandingMeta(
+    val author: String = "",
+    val genres: List<String> = emptyList(),
+    val status: String = STATUS_UNKNOWN,
+    val year: Int = 0,
+    val synopsis: String = ""
+)
+
+internal fun parseLandingMeta(rawText: String): LandingMeta {
+    val text = htmlText(rawText)
+    fun field(vararg names: String): String {
+        // Landing meta is often one comma-packed line:
+        // "Penulis: X, genre: A, B, kategori: Light Novel,
+        // status: Ongoing, tahun: 2019, Synopsis..." so a
+        // value ends at the next known key, not only newline.
+        // Some landings drop the separators entirely once the
+        // summary HTML collapses to text ("Author: X Genre:
+        // Fantasy Status: Ongoing Year: 2023"): a known key
+        // after plain whitespace also starts a field and ends
+        // the previous value, instead of the first value
+        // swallowing every field after it.
+        val keys = "penulis|author|artist|genre|genres|" +
+            "kategori|category|type|status|tahun|year|synopsis"
+        val stop = "(?=\\s*(?:,|\\|)?\\s*(?:$keys)" +
+            "\\b[^:\\n]{0,12}:|[\\n|]|$)"
+        for (name in names) {
+            val m = Regex(
+                "(?i)(?:^|[\\n|,\\s])\\s*" + Regex.escape(name) +
+                    "\\s*(?:in coo)?\\s*:\\s*(.+?)" + stop
+            ).find(text)
+            if (m != null) return m.groupValues[1].trim()
+                .trimEnd(',')
+        }
+        return ""
+    }
+    val genreRaw = field("genre", "genres")
+    val genres = normalizeGenres(
+        genreRaw.split(',', '/').map { it.trim() }
+            .filter { it.isNotBlank() }
+    )
+    val statusRaw = field("status").lowercase()
+    val status = when {
+        "ongoing" in statusRaw -> "Ongoing"
+        "completed" in statusRaw || "complete" in statusRaw ||
+            "tamat" in statusRaw || "one-shot" in statusRaw ||
+            "one shot" in statusRaw -> "Completed"
+        else -> STATUS_UNKNOWN
+    }
+    val synopsis = Regex(
+        "(?is)synopsis\\s*:\\s*(.+)"
+    ).find(text)?.groupValues?.get(1)?.trim()
+        ?.take(600).orEmpty()
+    return LandingMeta(
+        author = field("penulis", "author"),
+        genres = genres,
+        status = status,
+        year = field("tahun", "year")
+            .filter { it.isDigit() }.take(4).toIntOrNull() ?: 0,
+        synopsis = synopsis
+    )
+}
 
 /** Adult genre signal shared by catalog/detail parsers. */
 internal fun hasAdultGenre(genres: List<String>): Boolean =

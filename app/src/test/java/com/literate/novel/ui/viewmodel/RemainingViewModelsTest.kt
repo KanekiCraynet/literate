@@ -124,6 +124,29 @@ class RemainingViewModelsTest {
     }
 
     @Test
+    fun jelajahGenreFilterExcludesUnknownGenreAndStatus() {
+        val fantasy = novel("1", genres = listOf("Fantasy"))
+        val unknownGenre = novel("2", genres = emptyList())
+        val placeholderGenre = novel("3", genres = listOf("Novel"))
+        val unknownStatus = novel(
+            "4", genres = listOf("Fantasy"), status = "Unknown"
+        )
+        val all = listOf(fantasy, unknownGenre, placeholderGenre, unknownStatus)
+        assertEquals(
+            listOf(fantasy, unknownStatus),
+            filterJelajahLocal(all, "", "Fantasy", "Semua")
+        )
+        assertEquals(
+            listOf(fantasy),
+            filterJelajahLocal(all, "", "Fantasy", "Ongoing")
+        )
+        assertEquals(
+            all,
+            filterJelajahLocal(all, "", "Semua", "Semua")
+        )
+    }
+
+    @Test
     fun jelajahCombineDedupesByNormalizedTitle() {
         val local = novel("1", title = "Solo Leveling")
         val remoteDupe = novel("2", title = "solo leveling")

@@ -46,6 +46,55 @@ object NovelRepository {
     fun initGuestData() {
         if (guestInitialized) return
         guestInitialized = true
+        loadGuestSnapshot()
+        // Startup snapshot may predate Room hydration (JSON
+        // fallback); re-read once Room state lands so Room, not
+        // the legacy blob, is what the UI keeps. Registered once
+        // here, not in loadGuestSnapshot, so a backup restore
+        // reloading the snapshot cannot stack duplicate listeners.
+        GuestStorage.addRoomHydrationListener {
+            val shelves = GuestStorage.loadBookshelves()
+            val progress = GuestStorage.loadReadingProgress()
+            if (shelves == savedBookshelves && progress == savedProgress) {
+                return@addRoomHydrationListener
+            }
+            savedBookshelves.clear()
+            savedBookshelves.putAll(shelves)
+            savedProgress.clear()
+            savedProgress.putAll(progress)
+            val updater: (Novel) -> Novel = { n ->
+                n.copy(bookshelf = shelves[n.id], readingProgress = progress[n.id])
+            }
+            novels = novels.map(updater)
+            remoteNovels = remoteNovels.map(updater)
+        }
+    }
+
+    /**
+     * Re-read all guest state from [GuestStorage] after an
+     * out-of-band write (backup restore). Shelf/progress are
+     * applied explicitly (including removals) before
+     * [applySavedState], whose keep-existing fallback would
+     * otherwise resurrect a shelf the restore removed.
+     */
+    fun reloadGuestData() {
+        if (!guestInitialized) {
+            initGuestData()
+            return
+        }
+        loadGuestSnapshot()
+        val shelves = GuestStorage.loadBookshelves()
+        val progress = GuestStorage.loadReadingProgress()
+        val updater: (Novel) -> Novel = { n ->
+            applySavedState(
+                n.copy(bookshelf = shelves[n.id], readingProgress = progress[n.id])
+            )
+        }
+        novels = novels.map(updater)
+        remoteNovels = remoteNovels.map(updater)
+    }
+
+    private fun loadGuestSnapshot() {
 
         val (prof, loggedIn, avText, avColor) = GuestStorage.loadProfile()
         userProfile = prof
@@ -69,26 +118,6 @@ object NovelRepository {
         savedProgress.clear()
         savedProgress.putAll(GuestStorage.loadReadingProgress())
 
-        // Startup snapshot above may predate Room hydration (JSON
-        // fallback); re-read once Room state lands so Room, not the
-        // legacy blob, is what the UI keeps.
-        GuestStorage.addRoomHydrationListener {
-            val shelves = GuestStorage.loadBookshelves()
-            val progress = GuestStorage.loadReadingProgress()
-            if (shelves == savedBookshelves && progress == savedProgress) {
-                return@addRoomHydrationListener
-            }
-            savedBookshelves.clear()
-            savedBookshelves.putAll(shelves)
-            savedProgress.clear()
-            savedProgress.putAll(progress)
-            val updater: (Novel) -> Novel = { n ->
-                n.copy(bookshelf = shelves[n.id], readingProgress = progress[n.id])
-            }
-            novels = novels.map(updater)
-            remoteNovels = remoteNovels.map(updater)
-        }
-
         savedReviewsByNovel.clear()
         val loadedReviews = GuestStorage.loadUserReviews()
         for (entry in loadedReviews) {
@@ -104,6 +133,84 @@ object NovelRepository {
         }
 
         novels = novels.map { applySavedState(it) }
+        // Restored/shelved ids that no catalog list carries
+        // still need a row, or the library (which renders
+        // rows, not shelf keys) never shows the restore until
+        // a remote page happens to contain the title.
+        createMissingShelfRows()
+    }
+
+    /**
+     * Materialize placeholder rows for shelf/progress ids
+     * missing from both lists. Detail loading fills real
+     * metadata on open; the placeholder keeps the adult
+     * signal and honest Unknown status meanwhile.
+     */
+    private fun createMissingShelfRows() {
+        val known = novels.map { it.id }.toSet()
+        val missing = (savedBookshelves.keys + savedProgress.keys)
+            .filter {
+                it !in known &&
+                    !it.startsWith("legacy_offline__") &&
+                    NovelProviders.isKnownNovelId(it)
+            }
+        if (missing.isEmpty()) return
+        val rows = missing.map { id ->
+            val remote = remoteNovels.find { it.id == id }
+            val base = remote ?: placeholderNovel(id)
+            applySavedState(
+                base.copy(
+                    bookshelf = savedBookshelves[id],
+                    readingProgress = savedProgress[id]
+                )
+            )
+        }
+        novels = novels + rows
+    }
+
+    private fun placeholderNovel(id: String): Novel {
+        val cleanTitle = id.substringAfter('_', id)
+            .replace('-', ' ').replace('_', ' ').trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { w ->
+                w.replaceFirstChar { c -> c.uppercase() }
+            }
+            .ifBlank { id }
+        return Novel(
+            id = id,
+            title = cleanTitle,
+            coverUrl = "",
+            rating = 0.0,
+            totalVotes = 0,
+            status = STATUS_UNKNOWN,
+            chapters = savedProgress[id]?.totalChapters ?: 0,
+            genres = emptyList(),
+            author = "",
+            originalLanguage = "",
+            releaseYear = 0,
+            synopsis = "",
+            bookshelf = savedBookshelves[id],
+            readingProgress = savedProgress[id],
+            isAdult = AgeGate.isAdultItem(id)
+        )
+    }
+
+    /**
+     * Resolve a notification/deep-link target to a row the
+     * detail screen can open, creating the placeholder when
+     * the title is in no loaded list. False for unknown ids
+     * and for adult titles while the gate is locked.
+     */
+    fun ensureNovelRow(id: String): Boolean {
+        if (!NovelProviders.isKnownNovelId(id)) return false
+        val existing = getNovelById(id)
+        val adult = existing?.isAdult == true ||
+            AgeGate.isAdultItem(id)
+        if (adult && !AgeGate.isAdult()) return false
+        if (existing != null) return true
+        novels = novels + applySavedState(placeholderNovel(id))
+        return true
     }
 
     private fun applySavedState(novel: Novel): Novel {

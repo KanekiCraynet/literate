@@ -90,7 +90,11 @@ internal class ComicSearchEngine(
             rawAll = rawAll + extra
         }
 
-        val sortedResult = rankResults(rawAll, variants, trimmed)
+        // Hide per-title adult results while locked (and
+        // remember their ids) before ranking caps the list.
+        val sortedResult = rankResults(
+            gateAdultComics(rawAll, AgeGate.isAdult()), variants, trimmed
+        )
             ?: return@withContext emptyList()
         withContext(Dispatchers.Main) {
             registerComics(sortedResult)

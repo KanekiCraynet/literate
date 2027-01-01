@@ -293,6 +293,56 @@ class NovelProvidersTest {
     }
 
     @Test
+    fun `landing meta parses rue and kaori genre author status`() {
+        // RueNovel landing: one comma-packed line.
+        val rue = parseLandingMeta(
+            "Penulis: Miyama Suzu, genre: Action, Adventure, " +
+                "Fantasy, Harem, Romance, Shounen, kategori: " +
+                "Light Novel, status: Ongoing, tahun: 2019, " +
+                "Synopsis: Yuusha party membuang Orun."
+        )
+        assertEquals("Miyama Suzu", rue.author)
+        assertEquals(
+            listOf(
+                "Action", "Adventure", "Fantasy", "Harem",
+                "Romance", "Shounen"
+            ),
+            rue.genres
+        )
+        assertEquals("Ongoing", rue.status)
+        assertEquals(2019, rue.year)
+        assertTrue(rue.synopsis.contains("Orun"))
+
+        // Kaori landing: Indonesian genre labels normalized.
+        val kaori = parseLandingMeta(
+            "Genre: Komedi, Romantis, Slice of Life, " +
+                "Supernatural, Aksi\nAuthor: Penulis Kaori\n" +
+                "Type: Light Novel\n" +
+                "Status In COO: Volume 5 (Ongoing)\n" +
+                "Year: 2023"
+        )
+        assertEquals(
+            listOf(
+                "Comedy", "Romance", "Slice of Life",
+                "Supernatural", "Action"
+            ),
+            kaori.genres
+        )
+        assertEquals("Penulis Kaori", kaori.author)
+        assertEquals("Ongoing", kaori.status)
+        assertEquals(2023, kaori.year)
+
+        val tags = RueNovelApi.parseTagNames(
+            """[{"id":7,"name":"Fantasy"},
+                {"id":8,"name":"Ecchi"}]"""
+        )
+        assertEquals("Fantasy", tags[7])
+        assertTrue(
+            hasAdultGenre(normalizeGenres(listOf(tags[8]!!)))
+        )
+    }
+
+    @Test
     fun `nested div and illustrations survive chapter parsing`() {
         val content = KaoriTranslationApi.parseContent(
             """<div class="post-body entry-content">

@@ -20,6 +20,7 @@ import com.literate.novel.ui.theme.ButtonDarkBg
 import com.literate.novel.ui.theme.CyanAccent
 import com.literate.novel.ui.theme.InputBg
 import com.literate.novel.ui.theme.MintPrimary
+import com.literate.novel.ui.theme.OnMintPrimary
 import com.literate.novel.ui.theme.TextMuted
 import com.literate.novel.ui.theme.TextPrimary
 
@@ -139,7 +140,7 @@ fun AppUpdateCard(
                     ) {
                         Text(
                             text = "Pasang Update",
-                            color = Color.Black,
+                            color = OnMintPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -169,7 +170,7 @@ fun AppUpdateCard(
                     ) {
                         Text(
                             text = "Update ke v${update.versionName}",
-                            color = Color.Black,
+                            color = OnMintPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )

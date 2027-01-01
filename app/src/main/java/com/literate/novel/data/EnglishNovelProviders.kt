@@ -136,44 +136,111 @@ internal abstract class WpCategoryNovelProvider(
         return parseCategories(raw) to rawCount
     }
 
-    /** Cover + genres from the category HTML series block.
-     * featured_media=0 on every sampled NovelVibes/LNAI post,
-     * so REST never had a cover; the category page does
-     * (audit 23 Dec 2026). Cached like every provider GET. */
+    /** Series-page metadata: cover, genres, author, synopsis,
+     * status, year. featured_media=0 on every sampled
+     * NovelVibes/LNAI post and category description is empty,
+     * so REST never had any of it. The /category/ archive has
+     * no series block either: its first imgseries is the
+     * sidebar Popular list, so the old parse handed every
+     * title Popular #1's cover/genres/adult flag (verified
+     * live 1 Jan 2027). The /series/{slug}/ page (same slug
+     * as the category on both sites) carries sertoinfo with
+     * all of it. Cached like every provider GET. */
     internal data class CategoryMeta(
         val coverUrl: String,
-        val genres: List<String>
+        val genres: List<String>,
+        val author: String = "",
+        val synopsis: String = "",
+        val status: String = STATUS_UNKNOWN,
+        val year: Int = 0,
+        val isAdult: Boolean = false
     )
 
     private suspend fun fetchCategoryMeta(slug: String): CategoryMeta {
         if (slug.isBlank()) return CategoryMeta("", emptyList())
         val html = providerGet(
-            "${prefix}catmeta_$slug", "$base/category/$slug/",
-            hosts, htmlValidator("imgseries", "/genre/")
+            "${prefix}seriesmeta_$slug", "$base/series/$slug/",
+            hosts, htmlValidator("class=\"sertoinfo\"")
         ) ?: return CategoryMeta("", emptyList())
         return parseCategoryMeta(html)
     }
 
     internal fun parseCategoryMeta(html: String): CategoryMeta {
-        val start = html.indexOf("imgseries")
-        val block = if (start >= 0) {
-            html.substring(
-                start, (start + 6000).coerceAtMost(html.length)
+        // Class attribute, not bare name: the theme CSS also
+        // contains .sertoinfo, far above the real block.
+        val infoStart = html.indexOf("class=\"sertoinfo\"")
+        if (infoStart < 0) {
+            // Legacy imgseries block shape (pre-series-page
+            // fixtures); live category archives must never be
+            // fed here, their imgseries is the sidebar.
+            val start = html.indexOf("imgseries")
+            val block = if (start >= 0) {
+                html.substring(
+                    start, (start + 6000).coerceAtMost(html.length)
+                )
+            } else html
+            val cover = Regex("""<img[^>]+src="([^"]+)"""")
+                .findAll(block).map { it.groupValues[1] }
+                .firstOrNull {
+                    it.contains("/uploads/") &&
+                        !it.contains("logo", true) &&
+                        !it.contains("loading", true)
+                }.orEmpty()
+            val genres = Regex(
+                """href="[^"]*/genre/[^"/]+/"[^>]*>([^<]+)</a>"""
+            ).findAll(block).map { htmlText(it.groupValues[1]) }
+                .filter { it.isNotBlank() }.distinct().toList()
+            return CategoryMeta(
+                absoluteUrl(base, cover), normalizeGenres(genres),
+                isAdult = hasAdultGenre(genres)
             )
-        } else html
-        val cover = Regex("""<img[^>]+src="([^"]+)"""")
-            .findAll(block).map { it.groupValues[1] }
-            .firstOrNull {
-                it.contains("/uploads/") &&
-                    !it.contains("logo", true) &&
-                    !it.contains("loading", true)
-            }.orEmpty()
-        val genres = Regex(
-            """href="[^"]*/genre/[^"/]+/"[^>]*>([^<]+)</a>"""
-        ).findAll(block).map { htmlText(it.groupValues[1]) }
+        }
+        // Scope to the series header: the sidebar Popular list
+        // further down carries other titles' genres/covers.
+        val block = html.substring(
+            (infoStart - 3000).coerceAtLeast(0),
+            (infoStart + 9000).coerceAtMost(html.length)
+        )
+        val cover = Regex(
+            """<img[^>]+src="([^"]+)"[^>]*attachment-post-thumbnail"""
+        ).find(block)?.groupValues?.get(1)
+            ?: Regex("""<meta property="og:image" content="([^"]+)"""")
+                .find(html)?.groupValues?.get(1).orEmpty()
+        val statusText = Regex(
+            """sertostat">\s*<span[^>]*>([^<]+)</span>"""
+        ).find(block)?.groupValues?.get(1)?.trim().orEmpty()
+        fun serField(name: String): String = Regex(
+            """sername">$name</span><span class="serval">""" +
+                """(?:<a[^>]*>)?([^<]+)"""
+        ).find(block)?.groupValues?.get(1)
+            ?.let(::htmlText).orEmpty()
+        val synopsis = scopedHtml(
+            block,
+            Regex("""<div[^>]*class="sersys entry-content"[^>]*>"""),
+            "div"
+        )?.let { htmlParagraphs(it) }.orEmpty()
+        val genreBlock = Regex(
+            """sertogenre">([\s\S]*?)</div>"""
+        ).find(block)?.groupValues?.get(1).orEmpty()
+        val genres = Regex(""">([^<]+)</a>""")
+            .findAll(genreBlock).map { htmlText(it.groupValues[1]) }
             .filter { it.isNotBlank() }.distinct().toList()
         return CategoryMeta(
-            absoluteUrl(base, cover), normalizeGenres(genres)
+            coverUrl = absoluteUrl(base, cover),
+            genres = normalizeGenres(genres),
+            author = serField("Author"),
+            synopsis = synopsis,
+            status = when {
+                statusText.equals("Ongoing", true) -> "Ongoing"
+                statusText.equals("Completed", true) -> "Completed"
+                statusText.equals("Hiatus", true) -> "Hiatus"
+                else -> STATUS_UNKNOWN
+            },
+            year = serField("Released")
+                .filter { it.isDigit() }.take(4).toIntOrNull() ?: 0,
+            // Adult check on the raw list: the 6-genre cap can
+            // push Mature out of the displayed genres.
+            isAdult = hasAdultGenre(genres)
         )
     }
 
@@ -202,10 +269,14 @@ internal abstract class WpCategoryNovelProvider(
         return providerNovel(
             this, id.toString(), name,
             coverUrl = meta.coverUrl,
+            status = meta.status,
             chapters = obj.optInt("count", 0),
             genres = meta.genres,
+            author = meta.author,
             language = lang,
-            isAdult = hasAdultGenre(meta.genres)
+            synopsis = meta.synopsis,
+            releaseYear = meta.year,
+            isAdult = meta.isAdult || hasAdultGenre(meta.genres)
         )
     }
 
@@ -250,12 +321,16 @@ internal abstract class WpCategoryNovelProvider(
         // confirmation page); a full page beyond that means the
         // list is unconfirmed, not complete.
         while (page <= 101) {
+            // categories carries the status/adult signal: posts
+            // also sit in ongoing/completed/hiatus/mature
+            // categories, which the old _fields dropped, so
+            // status stayed Unknown and mature titles ungated.
             val url = "$base/wp-json/wp/v2/posts?categories=$categoryId" +
                 "&per_page=100&page=$page&orderby=date&order=asc" +
-                "&_fields=id,slug,title,link,featured_media" +
+                "&_fields=id,slug,title,link,featured_media,categories" +
                 detailExtraFields
             val result = providerGetResult(
-                "${prefix}detail_v2_${categoryId}_$page", url, hosts,
+                "${prefix}detail_v3_${categoryId}_$page", url, hosts,
                 jsonArrayValidator()
             )
             val raw = result.body
@@ -277,6 +352,25 @@ internal abstract class WpCategoryNovelProvider(
         }
         if (page > 101) return null
         val meta = fetchCategoryMeta(category.optString("slug"))
+        val (postStatus, postAdult) = statusFromCategories(
+            posts, fetchStatusCategories()
+        )
+        // Series-page meta + post categories fill what the
+        // category-only base novel never had; post status is
+        // the fresher signal, series page is the fallback.
+        val enriched = baseNovel.copy(
+            coverUrl = meta.coverUrl.ifBlank { baseNovel.coverUrl },
+            status = if (postStatus != STATUS_UNKNOWN) {
+                postStatus
+            } else meta.status,
+            genres = meta.genres.ifEmpty { baseNovel.genres },
+            author = meta.author.ifBlank { baseNovel.author },
+            synopsis = meta.synopsis.ifBlank { baseNovel.synopsis },
+            releaseYear = if (meta.year > 0) meta.year
+            else baseNovel.releaseYear,
+            isAdult = baseNovel.isAdult || meta.isAdult ||
+                postAdult || hasAdultGenre(meta.genres)
+        )
         val readable = visiblePostsWithNumbers(posts)
         val lockedPosts = posts.filter {
             it.slug.isNotBlank() && it.title.isNotBlank() &&
@@ -314,17 +408,10 @@ internal abstract class WpCategoryNovelProvider(
             )
         }
         if (chapters.isEmpty() && lockedChapters.isEmpty()) {
-            return baseNovel.copy(
-                coverUrl = meta.coverUrl.ifBlank { baseNovel.coverUrl },
-                genres = meta.genres.ifEmpty { baseNovel.genres },
-                isAdult = baseNovel.isAdult ||
-                    hasAdultGenre(meta.genres)
-            )
+            return enriched
         }
-        return baseNovel.copy(
-            coverUrl = cover.ifBlank { meta.coverUrl },
-            genres = meta.genres.ifEmpty { baseNovel.genres },
-            isAdult = baseNovel.isAdult || hasAdultGenre(meta.genres),
+        return enriched.copy(
+            coverUrl = cover.ifBlank { enriched.coverUrl },
             // Detail count = readable chapters; catalog count
             // included premium posts (866 vs 478 readable).
             chapters = chapters.size,
@@ -384,13 +471,66 @@ internal abstract class WpCategoryNovelProvider(
             ) null else (i + 1) to post
         }
 
+    /** Ids of the status/adult categories (ongoing, completed,
+     * hiatus, mature), one small cached lookup shared by every
+     * detail. Empty when the site has none of them; the
+     * series-page status then carries the detail. */
+    private suspend fun fetchStatusCategories(): Map<Int, String> {
+        val url = "$base/wp-json/wp/v2/categories" +
+            "?slug=ongoing,completed,hiatus,mature" +
+            "&_fields=id,slug"
+        val raw = providerGet(
+            "${prefix}statuscats", url, hosts, jsonArrayValidator()
+        ) ?: return emptyMap()
+        return parseStatusCategories(raw)
+    }
+
+    internal fun parseStatusCategories(
+        raw: String
+    ): Map<Int, String> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull()
+            ?: return emptyMap()
+        val out = HashMap<Int, String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optInt("id", 0)
+            val slug = obj.optString("slug")
+            if (id > 0 && slug.isNotBlank()) out[id] = slug
+        }
+        return out
+    }
+
+    /** (status, isAdult) from posts' category ids. Status
+     * comes from the newest post carrying one (posts arrive
+     * oldest-first; a finished series' early posts may still
+     * say ongoing). Any mature post gates the title. */
+    internal fun statusFromCategories(
+        posts: List<EnPost>,
+        slugById: Map<Int, String>
+    ): Pair<String, Boolean> {
+        var status = STATUS_UNKNOWN
+        var adult = false
+        for (post in posts) {
+            for (id in post.categories) {
+                when (slugById[id]) {
+                    "ongoing" -> status = "Ongoing"
+                    "completed" -> status = "Completed"
+                    "hiatus" -> status = "Hiatus"
+                    "mature" -> adult = true
+                }
+            }
+        }
+        return status to adult
+    }
+
     internal data class EnPost(
         val id: Int,
         val slug: String,
         val title: String,
         val link: String,
         val featuredMedia: Int,
-        val premiumBody: Boolean = false
+        val premiumBody: Boolean = false,
+        val categories: List<Int> = emptyList()
     )
 
     internal fun parsePosts(raw: String): List<EnPost> {
@@ -410,12 +550,18 @@ internal abstract class WpCategoryNovelProvider(
             val title = htmlText(
                 obj.optJSONObject("title")?.optString("rendered").orEmpty()
             )
+            val categories = obj.optJSONArray("categories")
+                ?.let { arr ->
+                    (0 until arr.length()).map { arr.optInt(it, 0) }
+                        .filter { it > 0 }
+                }.orEmpty()
             out.add(
                 EnPost(
                     obj.optInt("id", 0),
                     slug, title, obj.optString("link"),
                     obj.optInt("featured_media", 0),
-                    premiumBody = premium
+                    premiumBody = premium,
+                    categories = categories
                 )
             )
         }
@@ -730,12 +876,56 @@ internal object LightNovelsTranslationsApi : NovelProvider {
         }
         val chapters = all.filterNot { it.locked }
         val lockedChapters = all.filter { it.locked }
+        // Detail header carries status, tags, author, full
+        // synopsis and rating (verified live 1 Jan 2027); the
+        // old parse dropped all of it, so detail overwrote
+        // catalog metadata with Unknown/[Novel]/generic and
+        // cleared the adult gate.
+        val statusText = Regex("""novel_status">([^<]+)</div>""")
+            .find(html)?.groupValues?.get(1)?.trim().orEmpty()
+        val tags = Regex("""novel_tags_list">([\s\S]*?)</div>\s*</div>""")
+            .find(html)?.groupValues?.get(1)?.let { row ->
+                Regex("""<span>([^<]+)</span>""").findAll(row)
+                    .map { htmlText(it.groupValues[1]) }
+                    .filter { it.isNotBlank() }.toList()
+            }.orEmpty()
+        val author = Regex(
+            """<li><span>Author:</span>\s*([^<]+)</li>"""
+        ).find(html)?.groupValues?.get(1)
+            ?.let(::htmlText).orEmpty()
+        val synopsis = scopedHtml(
+            html,
+            Regex("""<div[^>]*class="novel_text"[^>]*>"""),
+            "div"
+        )?.substringBefore("<div class=\"alternate_titles\"")
+            ?.let { htmlParagraphs(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: Regex(
+                """<meta property="og:description" content="([^"]+)""""
+            ).find(html)?.groupValues?.get(1)
+                ?.let(::htmlText).orEmpty()
+        val rating = Regex("""lnt-rating-average">([\d.]+)\s*/\s*5""")
+            .find(html)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val votes = Regex("""lnt-rating-count">(\d+)\s*ratings?""")
+            .find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         return providerNovel(
             this, slug, title,
             coverUrl = absoluteUrl(BASE, cover),
+            status = when {
+                statusText.equals("Ongoing", true) -> "Ongoing"
+                statusText.equals("Completed", true) -> "Completed"
+                statusText.equals("Hiatus", true) -> "Hiatus"
+                else -> STATUS_UNKNOWN
+            },
             chapters = chapters.size,
+            genres = normalizeGenres(tags),
+            author = author,
             language = LANG,
+            synopsis = synopsis,
             chaptersList = chapters,
+            rating = rating.coerceIn(0.0, 5.0),
+            totalVotes = votes,
+            isAdult = hasAdultGenre(tags),
             lockedChapters = lockedChapters,
             chapterNote = if (lockedChapters.isNotEmpty()) {
                 "Chapter ${lockedChapters.minOf { it.number }}-" +

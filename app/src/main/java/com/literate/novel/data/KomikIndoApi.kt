@@ -64,7 +64,10 @@ object KomikIndoApi {
             null -> "$API_BASE/latest/$safePage"
         }
         val json = cachedJson("sanka_komikindo_$url", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
-        parseList(json, typeFilter, status, genre)
+        // genre/status are NOT echoed onto items: the list payload
+        // states neither, so filtering happens in ComicRepository
+        // over real fields from sources that carry them.
+        parseList(json, typeFilter)
     }
 
     suspend fun searchComics(
@@ -80,11 +83,9 @@ object KomikIndoApi {
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }
 
-    private fun parseList(
+    internal fun parseList(
         json: JSONObject,
-        fallbackType: ComicType?,
-        statusHint: String = "Semua",
-        genreHint: String = "Semua"
+        fallbackType: ComicType?
     ): List<ComicItem> {
         // latest/search return "komikList", type returns "data".
         val array: JSONArray = json.optJSONArray("komikList")
@@ -111,15 +112,8 @@ object KomikIndoApi {
                     type = comicType,
                     path = "$SITE_BASE/komik/$slug/",
                     coverUrl = item.optString("image").ifBlank { item.optString("img") },
-                    status = when (statusHint) {
-                        "Tamat", "Completed" -> "Completed"
-                        else -> "Ongoing"
-                    },
-                    genres = if (genreHint != "Semua" && genreHint.isNotBlank()) {
-                        listOf(genreHint)
-                    } else {
-                        emptyList()
-                    },
+                    status = "Unknown",
+                    genres = emptyList(),
                     synopsis = ""
                 )
             )
@@ -178,12 +172,18 @@ object KomikIndoApi {
             )
         }
 
+        val resolvedGenres = parsedGenres.ifEmpty { comic.genres }
         comic.copy(
             coverUrl = data.optString("image").takeIf { it.startsWith("http") } ?: comic.coverUrl,
             status = resolvedStatus,
-            genres = parsedGenres.ifEmpty { comic.genres },
-            synopsis = data.optString("description").replace(Regex("\\s+"), " ").trim(),
-            chapters = chapters.ifEmpty { comic.chapters }
+            genres = resolvedGenres,
+            synopsis = data.optString("description").replace(Regex("\\s+"), " ").trim()
+                .ifBlank { comic.synopsis },
+            chapters = chapters.ifEmpty { comic.chapters },
+            isAdult = comic.isAdult || comicAdultSignal(resolvedGenres),
+            author = detail?.optString("author")?.trim().orEmpty()
+                .ifBlank { data.optString("author").trim() }
+                .ifBlank { comic.author }
         )
     }
 

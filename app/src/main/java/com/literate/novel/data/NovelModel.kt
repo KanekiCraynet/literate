@@ -63,6 +63,23 @@ data class ReadingProgress(
         } else 0
 }
 
+/**
+ * Reading percentage for display, or null when it cannot be
+ * known honestly. Volume-encoded keys (vol*10000+chapter)
+ * against an encoded total read ~99% from chapter 1 of any
+ * volume past the first, so those need the ordinal position
+ * in the loaded chapter list; without the list (catalog card
+ * after restart) the percentage is omitted, not faked.
+ */
+fun Novel.readingProgressPercentage(): Int? {
+    val prog = readingProgress ?: return null
+    if (!volumeEncodedChapters) return prog.percentage
+    if (chaptersList.isEmpty()) return null
+    val reached = chaptersList.count { it.number <= prog.currentChapter }
+    return ((reached.toFloat() / chaptersList.size) * 100).toInt()
+        .coerceIn(0, 100)
+}
+
 /** Human chapter label for a progress key: volume-encoded
  * keys read "Vol 12 Bab 8", duplicate-offset keys read as
  * their source number. */

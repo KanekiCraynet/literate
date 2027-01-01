@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
@@ -98,7 +100,12 @@ if (uiState.showSettingsDialog) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = isSelected }
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                        contentDescription = "Tema latar ${mode.label}"
+                                    }
                                     .clickable { viewModel.onThemeSelected(mode.name) },
                                 color = mode.bg,
                                 shape = RoundedCornerShape(8.dp),
@@ -107,8 +114,16 @@ if (uiState.showSettingsDialog) {
                                     color = if (isSelected) MintPrimary else CardBorder
                                 )
                             ) {
+                                // fillMaxWidth+min-height, not
+                                // fillMaxHeight: a bounded parent
+                                // (dialog/LazyColumn) would let
+                                // the box claim its full height
+                                // and stretch the chip.
                                 Box(
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -140,13 +155,21 @@ if (uiState.showSettingsDialog) {
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Perkecil ukuran huruf"
+                                }
                                 .clickable { viewModel.onFontSizeDecrease() },
                             color = InputBg,
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, CardBorder)
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text("A -", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -155,13 +178,21 @@ if (uiState.showSettingsDialog) {
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "Perbesar ukuran huruf"
+                                }
                                 .clickable { viewModel.onFontSizeIncrease() },
                             color = InputBg,
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, CardBorder)
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text("A +", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -182,18 +213,26 @@ if (uiState.showSettingsDialog) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = isSelected }
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                        contentDescription = "Jenis huruf $label"
+                                    }
                                     .clickable { viewModel.onSerifFontSelected(isSerif) },
                                 color = if (isSelected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (isSelected) Color.Black else TextPrimary,
+                                        color = if (isSelected) OnMintPrimary else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = if (isSerif) FontFamily.Serif else FontFamily.SansSerif
@@ -216,18 +255,26 @@ if (uiState.showSettingsDialog) {
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .semantics(mergeDescendants = true) { role = Role.RadioButton; selected = isSelected }
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.RadioButton
+                                        selected = isSelected
+                                        contentDescription = "Spasi baris $label"
+                                    }
                                     .clickable { viewModel.onLineHeightSelected(mult) },
                                 color = if (isSelected) MintPrimary else InputBg,
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = label,
-                                        color = if (isSelected) Color.Black else TextPrimary,
+                                        color = if (isSelected) OnMintPrimary else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -239,7 +286,10 @@ if (uiState.showSettingsDialog) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { viewModel.onSettingsDialogDismissed() }) {
+            TextButton(
+                onClick = { viewModel.onSettingsDialogDismissed() },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold)
             }
         }
@@ -309,6 +359,13 @@ if (uiState.showChapterListDialog) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        selected = isCurrent
+                                        contentDescription =
+                                            ch.title + if (isCurrent) ", chapter saat ini" else ""
+                                    }
                                     .clickable {
                                         viewModel.onChapterSelected(ch.number)
                                     },
@@ -333,6 +390,11 @@ if (uiState.showChapterListDialog) {
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription = "Muat chapter berikutnya"
+                                    }
                                     .clickable {
                                         viewModel.onLoadMoreChaptersClick()
                                     },
@@ -340,7 +402,10 @@ if (uiState.showChapterListDialog) {
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -357,7 +422,10 @@ if (uiState.showChapterListDialog) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { viewModel.onChapterListDialogDismissed() }) {
+            TextButton(
+                onClick = { viewModel.onChapterListDialogDismissed() },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Tutup", color = CyanAccent)
             }
         }
@@ -429,7 +497,15 @@ if (uiState.showWordReplaceDialog) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { viewModel.onWordWholeWordChange(!wholeWordOnly) },
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = wholeWordOnly,
+                            role = Role.Switch,
+                            onValueChange = viewModel::onWordWholeWordChange
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Cocokkan kata utuh saja"
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -438,13 +514,22 @@ if (uiState.showWordReplaceDialog) {
                         color = TextSecondary,
                         fontSize = 12.sp
                     )
+                    // Decorative: the row is the one switch control.
                     Switch(
-                        modifier = Modifier.semantics { contentDescription = "Cocokkan kata utuh saja" },
+                        modifier = Modifier.clearAndSetSemantics {},
                         checked = wholeWordOnly,
-                        onCheckedChange = viewModel::onWordWholeWordChange,
+                        onCheckedChange = null,
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.Black,
-                            checkedTrackColor = MintPrimary
+                            checkedThumbColor = OnMintPrimary,
+                            checkedTrackColor = MintPrimary,
+                            // Null callback (row owns the toggle)
+                            // renders with disabled colors; map
+                            // them back to the active palette.
+                            disabledCheckedThumbColor = OnMintPrimary,
+                            disabledCheckedTrackColor = MintPrimary,
+                            disabledUncheckedThumbColor = TextMuted,
+                            disabledUncheckedTrackColor = InputBg,
+                            disabledUncheckedBorderColor = CardBorder
                         )
                     )
                 }
@@ -452,10 +537,12 @@ if (uiState.showWordReplaceDialog) {
                 Button(
                     onClick = { viewModel.onAddWordRuleClick() },
                     enabled = fromWord.isNotBlank() && toWord.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
-                        contentColor = Color.Black,
+                        contentColor = OnMintPrimary,
                         disabledContainerColor = ButtonDarkBg,
                         disabledContentColor = TextMuted
                     ),
@@ -504,11 +591,11 @@ if (uiState.showWordReplaceDialog) {
                                         onClick = {
                                             viewModel.onRemoveWordRuleClick(index)
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "Hapus",
+                                            contentDescription = "Hapus aturan \"${rule.from}\"",
                                             tint = TextMuted,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -521,7 +608,10 @@ if (uiState.showWordReplaceDialog) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { viewModel.onWordReplaceDialogDismissed() }) {
+            TextButton(
+                onClick = { viewModel.onWordReplaceDialogDismissed() },
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text("Selesai", color = MintPrimary, fontWeight = FontWeight.Bold)
             }
         }

@@ -2,6 +2,7 @@ package com.literate.novel.ui.components
 
 import com.literate.novel.data.imageRefererFor
 import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
@@ -23,10 +25,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +37,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -46,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.literate.novel.core.AppLog
 
 @Composable
@@ -100,14 +106,6 @@ fun SystemBarIconContrastEffect(lightBars: Boolean) {
 }
 
 
-private val bookCoverPalettes = listOf(
-    listOf(Color(0xFF1E293B), Color(0xFF0F172A)),
-    listOf(Color(0xFF2E1065), Color(0xFF0F0A1E)),
-    listOf(Color(0xFF134E4A), Color(0xFF081C1B)),
-    listOf(Color(0xFF3B1D2E), Color(0xFF140A10)),
-    listOf(Color(0xFF1E1B4B), Color(0xFF0B0A1D)),
-    listOf(Color(0xFF27272A), Color(0xFF09090B))
-)
 
 
 @Composable
@@ -275,27 +273,41 @@ fun NetworkImage(
     val currentBmp = bitmap
     if (currentBmp != null) {
         if (highRes && contentScale != ContentScale.Crop && currentBmp.height > 2048 && currentBmp.width > 0) {
-            val sliceBitmaps = remember(currentBmp) {
-                val maxSliceH = 2048
-                val list = ArrayList<androidx.compose.ui.graphics.ImageBitmap>()
+            // Tall page: draw 2048px-high source rects of the one
+            // decoded bitmap (GPU texture limit) instead of
+            // Bitmap.createBitmap slice copies, which duplicated
+            // the whole page in RAM on top of the cached original.
+            val imageBitmap = remember(currentBmp) { currentBmp.asImageBitmap() }
+            val sliceTops = remember(currentBmp) {
+                val tops = ArrayList<Int>()
                 var y = 0
-                while (y < currentBmp.height) {
-                    val h = (currentBmp.height - y).coerceAtMost(maxSliceH)
-                    list.add(Bitmap.createBitmap(currentBmp, 0, y, currentBmp.width, h).asImageBitmap())
-                    y += h
-                }
-                list
+                while (y < currentBmp.height) { tops.add(y); y += 2048 }
+                tops
             }
-            Column(modifier = modifier) {
-                sliceBitmaps.forEachIndexed { idx, sliceBmp ->
-                    Image(
-                        bitmap = sliceBmp,
-                        contentDescription = if (idx == 0) contentDescription else null,
+            Column(
+                modifier = modifier.semantics {
+                    if (contentDescription != null) {
+                        this.contentDescription = contentDescription
+                    }
+                }
+            ) {
+                sliceTops.forEach { top ->
+                    val sliceH = (currentBmp.height - top).coerceAtMost(2048)
+                    Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(sliceBmp.width.toFloat() / sliceBmp.height.toFloat()),
-                        contentScale = ContentScale.FillBounds
-                    )
+                            .aspectRatio(currentBmp.width.toFloat() / sliceH.toFloat())
+                    ) {
+                        drawImage(
+                            image = imageBitmap,
+                            srcOffset = IntOffset(0, top),
+                            srcSize = IntSize(currentBmp.width, sliceH),
+                            dstSize = IntSize(
+                                size.width.roundToInt().coerceAtLeast(1),
+                                size.height.roundToInt().coerceAtLeast(1)
+                            )
+                        )
+                    }
                 }
             }
         } else {
@@ -315,7 +327,7 @@ fun NetworkImage(
     } else {
         val placeholderModifier = if (highRes && contentScale != ContentScale.Crop) modifier.height(320.dp) else modifier
         Box(
-            modifier = placeholderModifier.background(Color(0xFF141820)),
+            modifier = placeholderModifier.background(CardDarkSecondary),
             contentAlignment = Alignment.Center
         ) {
             if (isLoading) {
@@ -333,8 +345,9 @@ fun NetworkImage(
                 ) {
                     Text(
                         text = fallbackTitle,
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 10.sp,
+                        color = TextPrimary.copy(alpha = 0.85f),
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 11.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 3,
@@ -366,43 +379,72 @@ fun LiterateTopBar(
             // Top + sides: status bar and display cutout (landscape
             // large screens); bottom inset is the bottom bar's job.
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onMenuClick) {
-            Icon(
-                imageVector = Icons.Default.Menu,
-                contentDescription = "Menu",
-                tint = TextPrimary,
-                modifier = Modifier.size(24.dp)
-            )
+        // Logo mark doubles as the menu button (concept A header).
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Menu"
+                }
+                .clickable(onClick = onMenuClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(color = MintPrimary, shape = RoundedCornerShape(11.dp), modifier = Modifier.size(36.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = LiterateIcons.MenuBook,
+                        contentDescription = null,
+                        tint = OnMintPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(4.dp))
 
-        Surface(
-            color = MintPrimary,
-            shape = RoundedCornerShape(4.dp)
-        ) {
+        Column {
             Text(
-                text = "LITERATE",
-                color = Color.Black,
-                fontWeight = FontWeight.Black,
-                fontSize = 14.sp,
-                letterSpacing = 1.sp,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                text = "Literate",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                letterSpacing = (-0.2).sp
+            )
+            Text(
+                text = "Midnight Library",
+                color = MintPrimary,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp
             )
         }
 
         Spacer(modifier = Modifier.weight(1f))
 
-        IconButton(onClick = onSearchClick) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = "Search",
-                tint = TextPrimary,
-                modifier = Modifier.size(21.dp)
-            )
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Search"
+                }
+                .clickable(onClick = onSearchClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(color = CardDark, shape = CircleShape, modifier = Modifier.size(36.dp), border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
 
         if (isLoggedIn) {
@@ -445,33 +487,39 @@ fun LiterateTopBar(
         } else {
             TextButton(
                 onClick = onSignInClick,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = "Sign in",
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(2.dp))
 
-            Surface(
+            // Compact visual pill (36dp) inside a 48dp touch target.
+            Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .semantics(mergeDescendants = true) { role = Role.Button }
                     .clickable(onClick = onSignUpClick),
-                color = MintPrimary,
-                shape = RoundedCornerShape(6.dp)
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Sign up",
-                    color = Color.Black,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                )
+                Surface(color = MintPrimary, shape = RoundedCornerShape(11.dp)) {
+                    Text(
+                        text = "Sign up",
+                        color = OnMintPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                    )
+                }
             }
         }
     }
@@ -523,22 +571,10 @@ fun LiterateBottomBar(
             val indicatorWidth = 36.dp
             val indicatorOffset = (slotWidth * effectivePos) + (slotWidth - indicatorWidth) / 2f
 
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .padding(top = 4.dp)
-                    .width(indicatorWidth)
-                    .height(3.dp)
-                    .background(
-                        Brush.horizontalGradient(listOf(CyanAccent, MintPrimary)),
-                        RoundedCornerShape(50)
-                    )
-            )
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 7.dp),
+                    .padding(top = 6.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabItems.forEachIndexed { idx, (tab, label, icons) ->
@@ -566,7 +602,7 @@ private fun BottomNavItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val activeColor = androidx.compose.ui.graphics.lerp(TextMuted, CyanAccent, selectionFraction)
+    val activeColor = androidx.compose.ui.graphics.lerp(TextMuted, MintPrimary, selectionFraction)
     val isSelected = selectionFraction >= 0.5f
     Column(
         modifier = modifier
@@ -580,12 +616,21 @@ private fun BottomNavItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = if (isSelected) selectedIcon else unselectedIcon,
-            contentDescription = label,
-            tint = activeColor,
-            modifier = Modifier.size(22.dp)
-        )
+        Box(
+            modifier = Modifier
+                .width(52.dp)
+                .height(28.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MintPrimary.copy(alpha = 0.18f * selectionFraction)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                contentDescription = label,
+                tint = activeColor,
+                modifier = Modifier.size(21.dp)
+            )
+        }
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
@@ -609,16 +654,28 @@ fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            color = TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .background(MintPrimary, RoundedCornerShape(2.dp))
+            )
+            Spacer(modifier = Modifier.width(9.dp))
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp
+            )
+        }
         if (trailingText != null && onTrailingClick != null) {
             Text(
                 text = trailingText,
-                color = MintSecondary,
+                // CyanAccent, not MintPrimary: mint on the LIGHT
+                // background is below 4.5:1 (CodeAnt review).
+                color = CyanAccent,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier
@@ -652,7 +709,7 @@ fun StarDisplay(
             Icon(
                 imageVector = if (filled) LiterateIcons.StarRounded else LiterateIcons.StarBorder,
                 contentDescription = null,
-                tint = if (filled) GoldStar else Color(0xFF3F3F4E),
+                tint = if (filled) GoldStar else TextMuted,
                 modifier = Modifier.size(starSize)
             )
         }
@@ -680,4 +737,133 @@ fun RatingPill(
             fontWeight = FontWeight.SemiBold
         )
     }
+}
+
+/**
+ * Midnight Library chip: compact visual pill (~34dp) inside a
+ * 48dp touch target, same pattern as Beranda's genre row.
+ * Tall 48dp filled blocks dominated the tab screens; the pill
+ * keeps hierarchy while the wrapper keeps accessibility.
+ */
+@Composable
+fun MidnightChip(
+    label: String,
+    selected: Boolean,
+    contentDescription: String,
+    role: Role = Role.RadioButton,
+    stateDescription: String? = null,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {
+                this.contentDescription = contentDescription
+                this.role = role
+                if (role == Role.RadioButton || role == Role.Tab) {
+                    this.selected = selected
+                }
+                if (stateDescription != null) {
+                    this.stateDescription = stateDescription
+                }
+            }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = if (selected) MintPrimary else CardDark,
+            shape = RoundedCornerShape(10.dp),
+            border = if (selected) null else
+                androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        ) {
+            Text(
+                text = label,
+                color = if (selected) OnMintPrimary else TextSecondary,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+            )
+        }
+    }
+}
+
+/** Serif tab title + mint rule, matching Beranda's greeting hierarchy. */
+@Composable
+fun TabScreenTitle(title: String, subtitle: String? = null) {
+    Text(
+        text = title,
+        color = TextPrimary,
+        fontFamily = FontFamily.Serif,
+        fontSize = 26.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Box(
+        modifier = Modifier
+            .width(28.dp)
+            .height(3.dp)
+            .background(MintPrimary, RoundedCornerShape(2.dp))
+    )
+    if (subtitle != null) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(text = subtitle, color = TextSecondary, fontSize = 13.sp)
+    }
+}
+
+/** One search-field style for Novel/Komik/Global search. */
+@Composable
+fun MidnightSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = {
+            Text(
+                text = placeholder,
+                color = TextMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = contentDescription,
+                tint = MintPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        trailingIcon = if (value.isNotEmpty()) {
+            {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Hapus pencarian",
+                        tint = TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        } else null,
+        modifier = modifier,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = InputBg,
+            unfocusedContainerColor = CardDark,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+            focusedBorderColor = MintPrimary,
+            unfocusedBorderColor = CardBorder,
+            cursorColor = MintPrimary
+        ),
+        shape = RoundedCornerShape(14.dp),
+        singleLine = true
+    )
 }

@@ -29,6 +29,52 @@ data class LoadedChapter(
 )
 
 /**
+ * Detail replaces the catalog row, but a parser that leaves a
+ * field at its default (Unknown status/author, placeholder
+ * genre/synopsis, zero rating/year, isAdult=false) must not
+ * erase catalog metadata or the adult gate (provider audit
+ * 1 Jan 2027: LightNovelsTranslations detail did exactly that).
+ */
+internal fun mergeNovelDetail(catalog: Novel, detail: Novel): Novel {
+    fun placeholderGenres(g: List<String>) =
+        g.isEmpty() || g.all { it == "Novel" || it == "Light Novel" }
+    fun genericSynopsis(s: String) = s.isBlank() ||
+        (s.startsWith("Novel dari ") &&
+            s.endsWith("dibaca langsung dari sumbernya."))
+    return detail.copy(
+        title = detail.title.ifBlank { catalog.title },
+        coverUrl = detail.coverUrl.ifBlank { catalog.coverUrl },
+        rating = if (detail.rating > 0) detail.rating else catalog.rating,
+        totalVotes = if (detail.totalVotes > 0) {
+            detail.totalVotes
+        } else catalog.totalVotes,
+        status = if (detail.status.isBlank() ||
+            detail.status == "Unknown"
+        ) catalog.status else detail.status,
+        chapters = if (detail.chapters > 0) {
+            detail.chapters
+        } else catalog.chapters,
+        genres = if (placeholderGenres(detail.genres) &&
+            !placeholderGenres(catalog.genres)
+        ) catalog.genres else detail.genres,
+        author = if (detail.author.isBlank() ||
+            detail.author == "Unknown"
+        ) catalog.author else detail.author,
+        originalLanguage = detail.originalLanguage
+            .ifBlank { catalog.originalLanguage },
+        releaseYear = if (detail.releaseYear > 0) {
+            detail.releaseYear
+        } else catalog.releaseYear,
+        synopsis = if (genericSynopsis(detail.synopsis) &&
+            !genericSynopsis(catalog.synopsis)
+        ) catalog.synopsis else detail.synopsis,
+        originalTitle = detail.originalTitle
+            .ifBlank { catalog.originalTitle },
+        isAdult = detail.isAdult || catalog.isAdult
+    )
+}
+
+/**
  * Chapter list and content loading extracted verbatim from
  * [NovelRepository]: provider dispatch by id and by exact
  * allowlisted host, Syosetsu paging, in-flight dedupe. The novel
@@ -140,7 +186,9 @@ internal class ChapterLoader(
                         }.getOrNull()
                     }
                     withContext(Dispatchers.Main) {
-                        if (detail != null && detail.isAdult) {
+                        if (detail != null &&
+                            (detail.isAdult || target.isAdult)
+                        ) {
                             AgeGate.rememberAdultItems(
                                 listOf(novelId)
                             )
@@ -156,7 +204,15 @@ internal class ChapterLoader(
                             // the entry, install no chapters.
                             val marker: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
-                                    n.copy(isAdult = true)
+                                    // Drop retained chapter rows:
+                                    // titles/URLs loaded before the
+                                    // adult signal arrived must not
+                                    // stay reachable while locked.
+                                    n.copy(
+                                        isAdult = true,
+                                        chaptersList = emptyList(),
+                                        lockedChapters = emptyList()
+                                    )
                                 } else n
                             }
                             novels = novels.map(marker)
@@ -174,13 +230,7 @@ internal class ChapterLoader(
                             val updater: (Novel) -> Novel = { n ->
                                 if (n.id == novelId) {
                                     applySavedState(
-                                        detail.copy(
-                                            coverUrl = detail.coverUrl
-                                                .ifBlank { n.coverUrl },
-                                            rating = if (detail.rating > 0) {
-                                                detail.rating
-                                            } else n.rating
-                                        )
+                                        mergeNovelDetail(n, detail)
                                     )
                                 } else n
                             }
@@ -334,6 +384,12 @@ internal class ChapterLoader(
         return target.chaptersList.isNotEmpty()
     }
 
+    /** Locked gate + adult signal on this title. */
+    private fun gateBlocks(novelId: String): Boolean =
+        !AgeGate.isAdult() &&
+            (AgeGate.isAdultItem(novelId) ||
+                getNovelById(novelId)?.isAdult == true)
+
     suspend fun loadChapterContent(
         novelId: String,
         chapter: ChapterItem,
@@ -341,10 +397,7 @@ internal class ChapterLoader(
     ): LoadedChapter {
         // Locked gate never serves adult chapter bodies, even
         // from a stale library entry.
-        if (!AgeGate.isAdult() &&
-            (AgeGate.isAdultItem(novelId) ||
-                getNovelById(novelId)?.isAdult == true)
-        ) return LoadedChapter(null)
+        if (gateBlocks(novelId)) return LoadedChapter(null)
         val autoTranslate = appSettings.autoTranslateId
         // Source URL in the key: same ordinal can name a
         // different source chapter after a catalog shift, and a
@@ -360,14 +413,18 @@ internal class ChapterLoader(
                         loadChapterContentInternal(
                             novelId, chapter, autoTranslate
                         ) { partial ->
-                            // Fan out to every foreground caller
-                            // that joined, not only the creator.
-                            val subscribers = synchronized(
-                                created.partialSubscribers
-                            ) {
-                                created.partialSubscribers.toList()
+                            // No partial text after a mid-load
+                            // gate lock either. Fan out to every
+                            // foreground caller that joined, not
+                            // only the creator.
+                            if (!gateBlocks(novelId)) {
+                                val subscribers = synchronized(
+                                    created.partialSubscribers
+                                ) {
+                                    created.partialSubscribers.toList()
+                                }
+                                subscribers.forEach { it(partial) }
                             }
-                            subscribers.forEach { it(partial) }
                         }
                     }
                     created.deferred.invokeOnCompletion {
@@ -382,7 +439,16 @@ internal class ChapterLoader(
             // Awaiting a shared load: cancelling this caller
             // (leaving the reader) does not cancel the load other
             // callers still need.
-            return inflight.deferred.await()
+            val loaded = inflight.deferred.await()
+            // The gate may have locked (logout) or the adult
+            // signal may have landed while the load ran: the
+            // entry check alone would still hand the body to
+            // this caller.
+            return if (gateBlocks(novelId)) {
+                LoadedChapter(null)
+            } else {
+                loaded
+            }
         } finally {
             if (onPartial != null) {
                 inflight.partialSubscribers -= onPartial
@@ -413,6 +479,7 @@ internal class ChapterLoader(
         autoTranslate: Boolean,
         onPartial: ((String) -> Unit)? = null
     ): LoadedChapter = withContext(Dispatchers.IO) {
+        if (gateBlocks(novelId)) return@withContext LoadedChapter(null)
         // Provider fetch + HTML parse + translation never run on
         // the caller's thread: ReaderViewModel calls from the
         // main thread, and parsing a large chapter page there
@@ -519,6 +586,59 @@ internal class ChapterLoader(
         fetchAndTranslate(novelId, chapter, autoTranslate, onPartial)
     }
 
+    /**
+     * Parsed chapter-body disk cache (raw source text, before
+     * translation, so toggling Auto Translate reuses it and the
+     * translation cache stays keyed by source hash). Providers
+     * cache raw HTML, but every reopen still re-parsed it and
+     * Scribd/uncached providers refetched. Key carries the
+     * source URL hash: a catalog shift that renumbers chapters
+     * can never serve the previous chapter under a new ordinal.
+     * Fresh for the LiterateCache API TTL (24h); on fetch
+     * failure the stale entry serves up to its 7d bound, then
+     * evicts on read. Adult titles are never cached: the API
+     * cache's adult-write block only recognises comic adult
+     * keys, so a novel adult body could be written back after
+     * a gate-lock purge. Downloads are untouched (separate,
+     * user-owned store checked before this path).
+     */
+    private suspend fun cachedChapterBody(
+        novelId: String,
+        chapter: ChapterItem,
+        extUrl: String,
+        fetch: suspend () -> String?
+    ): String? {
+        val cacheable = !AgeGate.isAdultItem(novelId) &&
+            getNovelById(novelId)?.isAdult != true
+        val key = "novel_chapter_v1_" + LiterateCache.sha256Hex(
+            "$novelId#${chapter.number}#$extUrl"
+        )
+        if (cacheable) {
+            LiterateCache.getCachedApiResponse(key)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+        }
+        val fresh = fetch()?.takeIf { it.isNotBlank() }
+        if (fresh != null) {
+            // Cap entry size: the API disk cache has no total
+            // trim, one pathological body must not bloat it.
+            if (cacheable && fresh.length <= MAX_CACHED_CHAPTER_CHARS) {
+                LiterateCache.putCachedApiResponse(key, fresh)
+            }
+            return fresh
+        }
+        if (cacheable) {
+            return LiterateCache.getCachedApiResponse(
+                key, allowExpired = true
+            )?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    private companion object {
+        const val MAX_CACHED_CHAPTER_CHARS = 1024 * 1024
+    }
+
     private suspend fun fetchAndTranslate(
         novelId: String,
         chapter: ChapterItem,
@@ -528,8 +648,10 @@ internal class ChapterLoader(
         val extUrl = chapter.externalUrl?.takeIf { it.isNotBlank() }
             ?: return LoadedChapter(null)
         if (extUrl.startsWith("scribd://")) {
-            val body = withTimeoutOrNull(20000L) {
-                ScribdApi.fetchChapterContent(extUrl)
+            val body = cachedChapterBody(novelId, chapter, extUrl) {
+                withTimeoutOrNull(20000L) {
+                    ScribdApi.fetchChapterContent(extUrl)
+                }
             }
             if (body.isNullOrBlank()) return LoadedChapter(null)
             if (extUrl.startsWith("scribd://888585392/") &&
@@ -564,14 +686,16 @@ internal class ChapterLoader(
         if (provider == null && !isSyosetsu) {
             return LoadedChapter(null)
         }
-        val raw = withTimeoutOrNull(30000L) {
-            runCatching {
-                if (isSyosetsu) {
-                    SyosetsuApi.fetchChapterContent(extUrl)
-                } else {
-                    provider!!.fetchContent(extUrl)
-                }
-            }.getOrNull()
+        val raw = cachedChapterBody(novelId, chapter, extUrl) {
+            withTimeoutOrNull(30000L) {
+                runCatching {
+                    if (isSyosetsu) {
+                        SyosetsuApi.fetchChapterContent(extUrl)
+                    } else {
+                        provider!!.fetchContent(extUrl)
+                    }
+                }.getOrNull()
+            }
         }
         if (raw.isNullOrBlank()) return LoadedChapter(null)
         if (!needsTranslation(novelId, chapter) || !autoTranslate) {

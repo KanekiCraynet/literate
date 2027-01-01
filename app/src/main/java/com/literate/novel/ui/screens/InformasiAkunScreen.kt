@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -229,7 +228,7 @@ fun InformasiAkunScreen(
                     .height(48.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MintPrimary,
-                    contentColor = Color.Black
+                    contentColor = OnMintPrimary
                 ),
                 shape = RoundedCornerShape(23.dp)
             ) {
@@ -274,7 +273,7 @@ fun InformasiAkunScreen(
                         ) {
                             Text(
                                 text = label,
-                                color = if (selected) Color.Black else TextPrimary,
+                                color = if (selected) OnMintPrimary else TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
@@ -363,7 +362,7 @@ fun InformasiAkunScreen(
                                 Box(modifier = Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
                                     Text(
                                         text = label,
-                                        color = if (selected) Color.Black else TextPrimary,
+                                        color = if (selected) OnMintPrimary else TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                                     )
@@ -410,7 +409,7 @@ private fun SettingToggleCard(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.Black,
+                    checkedThumbColor = OnMintPrimary,
                     checkedTrackColor = MintPrimary,
                     uncheckedThumbColor = TextMuted,
                     uncheckedTrackColor = InputBg

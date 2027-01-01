@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,7 +39,10 @@ import com.literate.novel.data.ComicType
 import com.literate.novel.data.DownloadManager
 import com.literate.novel.ui.components.LiterateIcons
 import com.literate.novel.ui.components.NetworkImage
+import com.literate.novel.ui.components.MidnightChip
+import com.literate.novel.ui.components.MidnightSearchField
 import com.literate.novel.ui.components.SectionHeader
+import com.literate.novel.ui.components.TabScreenTitle
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.DetailKomikViewModel
 import com.literate.novel.ui.viewmodel.KomikViewModel
@@ -87,45 +91,19 @@ fun KomikScreen(
             .padding(horizontal = 16.dp)
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Komik",
-            color = TextPrimary,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold
+        TabScreenTitle(
+            title = "Komik",
+            subtitle = "Manga, manhwa, dan webtoon dalam satu rak."
         )
         Spacer(modifier = Modifier.height(14.dp))
-
-        OutlinedTextField(
+        MidnightSearchField(
             value = searchQuery,
             onValueChange = { viewModel.onSearchQueryChange(it) },
-            placeholder = {
-                Text(
-                    text = "Cari manga, manhwa, atau webtoon...",
-                    color = TextMuted,
-                    fontSize = 13.sp
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Cari Komik",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(20.dp)
-                )
-            },
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = CardDark,
-                unfocusedContainerColor = CardDark,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-                focusedBorderColor = Color.Transparent,
-                unfocusedBorderColor = Color.Transparent
-            ),
-            shape = RoundedCornerShape(8.dp),
-            singleLine = true
+            placeholder = "Cari manga, manhwa, atau webtoon...",
+            contentDescription = "Cari Komik",
+            modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -141,11 +119,9 @@ fun KomikScreen(
         ) {
 
         item {
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val options: List<Pair<ComicType?, String>> = listOf(
                     null to "Semua",
@@ -153,71 +129,30 @@ fun KomikScreen(
                     ComicType.MANHWA to "Manhwa",
                     ComicType.WEBTOON to "Webtoon"
                 )
-                options.forEach { (typeVal, label) ->
-                    val selected = selectedType == typeVal
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Tipe $label"
-                                role = Role.RadioButton
-                                this.selected = selected
-                            }
-                            .clickable {
-                            viewModel.onTypeSelected(typeVal)
-                        },
-                        color = if (selected) MintPrimary else CardDark,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color.Black else TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 13.dp, vertical = 7.dp)
-                        )
-                    }
+                items(options, key = { it.second }) { (typeVal, label) ->
+                    MidnightChip(
+                        label = label,
+                        selected = selectedType == typeVal,
+                        contentDescription = "Tipe $label"
+                    ) { viewModel.onTypeSelected(typeVal) }
                 }
-
-                val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "Filter"
-                            role = Role.Button
-                        }
-                        .clickable { viewModel.onFiltersToggle() },
-                    color = if (hasActiveFilter || showFilters) MintSecondary.copy(alpha = 0.2f) else CardDark,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = LiterateIcons.Tune,
-                            contentDescription = "Filter",
-                            tint = if (hasActiveFilter || showFilters) MintPrimary else TextSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = buildString {
-                                append("Filter")
-                                if (hasActiveFilter) {
-                                    val parts = listOfNotNull(
-                                        selectedStatus.takeIf { it != "Semua" },
-                                        selectedGenre.takeIf { it != "Semua" }
-                                    )
-                                    append(" (${parts.joinToString(" · ")})")
-                                }
-                            },
-                            color = if (hasActiveFilter || showFilters) MintPrimary else TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                item {
+                    val hasActiveFilter = selectedStatus != "Semua" || selectedGenre != "Semua"
+                    MidnightChip(
+                        label = buildString {
+                            append("Filter")
+                            if (hasActiveFilter) {
+                                val parts = listOfNotNull(
+                                    selectedStatus.takeIf { it != "Semua" },
+                                    selectedGenre.takeIf { it != "Semua" }
+                                )
+                                append(" (${parts.joinToString(" · ")})")
+                            }
+                        },
+                        selected = hasActiveFilter || showFilters,
+                        contentDescription = "Filter",
+                        role = Role.Button
+                    ) { viewModel.onFiltersToggle() }
                 }
             }
 
@@ -226,7 +161,8 @@ fun KomikScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = CardDark,
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -235,7 +171,7 @@ fun KomikScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Status",
+                                text = "STATUS",
                                 color = TextSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -256,33 +192,17 @@ fun KomikScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             statusOptions.forEach { st ->
-                                val selected = selectedStatus == st
-                                Surface(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .semantics(mergeDescendants = true) {
-                                            contentDescription = "Status $st"
-                                            role = Role.RadioButton
-                                            this.selected = selected
-                                        }
-                                        .clickable { viewModel.onStatusSelected(st) },
-                                    color = if (selected) MintPrimary else ButtonDarkBg,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = st,
-                                        color = if (selected) Color.Black else TextPrimary,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
+                                MidnightChip(
+                                    label = st,
+                                    selected = selectedStatus == st,
+                                    contentDescription = "Status $st"
+                                ) { viewModel.onStatusSelected(st) }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Genre",
+                            text = "GENRE",
                             color = TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
@@ -295,27 +215,11 @@ fun KomikScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             genreOptions.forEach { g ->
-                                val selected = selectedGenre == g
-                                Surface(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .semantics(mergeDescendants = true) {
-                                            contentDescription = "Genre $g"
-                                            role = Role.RadioButton
-                                            this.selected = selected
-                                        }
-                                        .clickable { viewModel.onGenreSelected(g) },
-                                    color = if (selected) MintPrimary else ButtonDarkBg,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = g,
-                                        color = if (selected) Color.Black else TextPrimary,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.heightIn(min = 48.dp).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
+                                MidnightChip(
+                                    label = g,
+                                    selected = selectedGenre == g,
+                                    contentDescription = "Genre $g"
+                                ) { viewModel.onGenreSelected(g) }
                             }
                         }
                     }
@@ -667,7 +571,7 @@ fun ComicDetailScreen(
                         .height(44.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MintPrimary,
-                        contentColor = Color.Black,
+                        contentColor = OnMintPrimary,
                         disabledContainerColor = ButtonDarkBg,
                         disabledContentColor = TextMuted
                     ),
