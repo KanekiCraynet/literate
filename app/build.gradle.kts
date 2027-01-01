@@ -437,3 +437,92 @@ tasks.register<JacocoCoverageVerification>("jacocoDebugCoverageVerification") {
         }
     }
 }
+
+// Rust HTML-to-text core (native/htmltext). Built from source here,
+// never checked in as a binary: the provenance gate pins every .so
+// in jniLibs, and a checked-in Rust binary could not be reviewed.
+// A machine without cargo still builds the app; RustHtml then
+// falls back to the Kotlin implementation at runtime. When cargo
+// is present a failed Rust build fails the build, so a release can
+// never silently ship the slow path. -PnoRustHtml skips explicitly.
+val rustHtmlOut = layout.buildDirectory.dir("generated/rustJniLibs")
+val buildRustHtml by tasks.registering {
+    val crateDir = rootProject.layout.projectDirectory.dir("native/htmltext")
+    inputs.dir(crateDir.dir("src"))
+    inputs.file(crateDir.file("Cargo.toml"))
+    inputs.file(crateDir.file("Cargo.lock"))
+    outputs.dir(rustHtmlOut)
+    doLast {
+        val outDir = rustHtmlOut.get().asFile
+        outDir.deleteRecursively()
+        if (project.hasProperty("noRustHtml")) {
+            logger.lifecycle("Rust HTML core skipped (-PnoRustHtml); Kotlin fallback ships.")
+            return@doLast
+        }
+        val cargo = listOf("cargo", "${System.getProperty("user.home")}/.cargo/bin/cargo")
+            .firstOrNull { name ->
+                runCatching {
+                    ProcessBuilder(name, "--version").redirectErrorStream(true)
+                        .start().waitFor() == 0
+                }.getOrDefault(false)
+            }
+        if (cargo == null) {
+            logger.warn(
+                "cargo not found: Rust HTML core not built, Kotlin fallback ships. " +
+                    "Install Rust (https://rustup.rs) for the fast path."
+            )
+            return@doLast
+        }
+        val ndkDir = android.ndkDirectory
+        val llvmBin = File(ndkDir, "toolchains/llvm/prebuilt/linux-x86_64/bin")
+        // ABI -> (rust target, NDK clang wrapper for minSdk 24)
+        val targets = mapOf(
+            "armeabi-v7a" to ("armv7-linux-androideabi" to "armv7a-linux-androideabi24-clang"),
+            "arm64-v8a" to ("aarch64-linux-android" to "aarch64-linux-android24-clang")
+        )
+        fun run(vararg command: String, env: Map<String, String> = emptyMap()) {
+            val process = ProcessBuilder(*command)
+                .directory(crateDir.asFile)
+                .redirectErrorStream(true)
+                .apply { environment().putAll(env) }
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) {
+                "Rust HTML core build failed: ${command.joinToString(" ")}\n$output"
+            }
+        }
+        val rustup = File(File(cargo).parentFile ?: File("."), "rustup").path
+        if (File(rustup).exists()) {
+            run(rustup, "target", "add", *targets.values.map { it.first }.toTypedArray())
+        }
+        for ((abi, targetAndClang) in targets) {
+            val (target, clang) = targetAndClang
+            val linker = File(llvmBin, clang)
+            check(linker.exists()) { "NDK clang wrapper missing: $linker" }
+            run(
+                cargo, "build", "--release", "--locked", "--target", target,
+                env = mapOf(
+                    "CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER" to linker.path,
+                    // 16 KB page alignment, same as the VoxNexus shim.
+                    "RUSTFLAGS" to "-C link-arg=-Wl,-z,max-page-size=16384"
+                )
+            )
+            val built = File(
+                crateDir.asFile,
+                "target/$target/release/libliterate_html.so"
+            )
+            val dest = File(outDir, "$abi/libliterate_html.so")
+            dest.parentFile.mkdirs()
+            built.copyTo(dest, overwrite = true)
+            logger.lifecycle("Rust HTML core: $abi (${dest.length()} bytes)")
+        }
+    }
+}
+android.sourceSets.getByName("main") {
+    jniLibs.srcDir(rustHtmlOut)
+}
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("NativeLibs")) {
+        dependsOn(buildRustHtml)
+    }
+}

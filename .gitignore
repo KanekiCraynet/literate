@@ -22,3 +22,4 @@ test-pc.ps1
 # Jazzer generated corpus and fuzz module build output
 .cifuzz-corpus/
 /fuzz/build
+native/htmltext/target/

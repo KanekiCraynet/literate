@@ -184,8 +184,12 @@ internal fun decodeEntities(raw: String): String {
     return out.replace("&amp;", "&")
 }
 
-/** Visible text of an HTML fragment, whitespace collapsed. */
-internal fun htmlText(fragment: String): String = decodeEntities(
+/** Visible text of an HTML fragment, whitespace collapsed.
+ * Rust core when packaged, Kotlin fallback otherwise. */
+internal fun htmlText(fragment: String): String =
+    RustHtml.htmlText(fragment) ?: htmlTextKotlin(fragment)
+
+internal fun htmlTextKotlin(fragment: String): String = decodeEntities(
     fragment
         .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
@@ -200,7 +204,10 @@ internal fun htmlText(fragment: String): String = decodeEntities(
 /** Paragraphs of a chapter body fragment, blank spacers dropped.
  * Illustrations keep their place as [[IMG:url]] entries, the
  * format the reader already renders. */
-internal fun htmlParagraphs(fragment: String): String {
+internal fun htmlParagraphs(fragment: String): String =
+    RustHtml.htmlParagraphs(fragment) ?: htmlParagraphsKotlin(fragment)
+
+internal fun htmlParagraphsKotlin(fragment: String): String {
     val scoped = fragment
         .replace(Regex("""<script[\s\S]*?</script>""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""<style[\s\S]*?</style>""", RegexOption.IGNORE_CASE), " ")
@@ -218,14 +225,14 @@ internal fun htmlParagraphs(fragment: String): String {
         val inner = m.groupValues[1]
         val innerImg = Regex("""<img[^>]+src="([^"]+)"[^>]*>""", RegexOption.IGNORE_CASE)
             .find(inner)?.groupValues?.get(1)
-        val text = htmlText(inner)
+        val text = htmlTextKotlin(inner)
         if (text.isNotBlank()) blocks.add(text)
         if (!innerImg.isNullOrBlank()) {
             blocks.add("[[IMG:${decodeEntities(innerImg)}]]")
         }
     }
     if (blocks.isNotEmpty()) return blocks.joinToString("\n\n")
-    return htmlText(scoped)
+    return htmlTextKotlin(scoped)
 }
 
 /** Inner HTML of the first element whose opening tag matches
