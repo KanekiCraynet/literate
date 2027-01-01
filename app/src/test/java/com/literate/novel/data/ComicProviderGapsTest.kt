@@ -286,4 +286,92 @@ class ComicProviderGapsTest {
         assertTrue(ms[0].isAdult)
         assertEquals("Unknown", ms[0].status)
     }
+
+    @Test
+    fun `mangasusuku direct list keeps real slug status chapter`() {
+        val html = """
+            <div class="bs"><div class="bsx"> <a href="https://mangasusuku.com/komik/set-it/" title="Set It!">
+            <div class="limit"><img src="https://x/set.webp"/></div>
+            <div class="bigor"><div class="tt">Set It!</div>
+            <div class="adds"><div class="epxs">Chapter 128</div></div></div></a></div></div>
+            <div class="bs"><div class="bsx"> <a href="https://mangasusuku.com/komik/done-one/" title="Done One">
+            <div class="limit"><span class="status Completed">Completed</span>
+            <img src="https://x/done.jpg"/></div>
+            <div class="adds"><div class="epxs">Chapter 46 End</div></div></a></div></div>
+        """.trimIndent()
+        val rows = MangaSusukuApi.parseDirectList(html)
+        assertEquals(2, rows.size)
+        assertEquals("ms_set-it", rows[0].id)
+        assertEquals(128, rows[0].estimatedChapters)
+        assertEquals("Unknown", rows[0].status)
+        assertEquals("Completed", rows[1].status)
+        assertTrue(rows.all { it.isAdult })
+    }
+
+    @Test
+    fun `mangasusuku direct detail parses metadata and chapters`() {
+        val comic = ComicItem(
+            id = "ms_set-it", title = "Set It!", type = ComicType.MANGA,
+            path = "https://mangasusuku.com/komik/set-it/",
+            coverUrl = "", status = "Unknown",
+            genres = listOf("18+"), isAdult = true
+        )
+        val html = """
+            <meta property="og:image" content="https://x/set.webp"/>
+            <h1 class="entry-title" itemprop="name">Set It!</h1>
+            <div class="entry-content entry-content-single" itemprop="description"><p>Sinopsis &amp; cerita.</p></div>
+            <table class="infotable"><tbody>
+            <tr><td>Status</td><td>Ongoing</td></tr>
+            <tr><td>Type</td><td>Manhwa</td></tr>
+            <tr><td>Author</td><td>Kim Mundo</td></tr>
+            <tr><td>Artist</td><td>Kim Zeta</td></tr>
+            </tbody></table>
+            <div class="seriestugenre">
+            <a href="https://mangasusuku.com/genres/adult/" rel="tag">Adult</a>
+            <a href="https://mangasusuku.com/genres/drama/" rel="tag">Drama</a></div>
+            <div id="chapterlist"><ul class="clstyle">
+            <li data-num="128"><div class="chbox"><div class="eph-num">
+            <a href="https://mangasusuku.com/set-it-chapter-128/">
+            <span class="chapternum">Chapter 128</span>
+            <span class="chapterdate">January 1, 2027</span></a></div></div></li>
+            <li data-num="127"><div class="chbox"><div class="eph-num">
+            <a href="https://mangasusuku.com/set-it-chapter-127/">
+            <span class="chapternum">Chapter 127</span></a></div></div></li>
+            </ul></div>
+        """.trimIndent()
+        val detail = MangaSusukuApi.parseDirectDetail(html, comic)
+        assertEquals(ComicType.MANHWA, detail?.type)
+        assertEquals("Ongoing", detail?.status)
+        assertEquals("Kim Mundo", detail?.author)
+        assertEquals(listOf("18+", "Adult", "Drama"), detail?.genres)
+        assertEquals("Sinopsis & cerita.", detail?.synopsis)
+        assertEquals(128, detail?.estimatedChapters)
+        assertEquals(
+            listOf("ms_ch_set-it-chapter-127", "ms_ch_set-it-chapter-128"),
+            detail?.chapters?.map { it.path }
+        )
+        // Wrong-work detail is rejected, caller falls back to Sanka.
+        assertEquals(
+            null,
+            MangaSusukuApi.parseDirectDetail(
+                html.replace("Set It!", "Other Series"), comic
+            )
+        )
+    }
+
+    @Test
+    fun `mangasusuku direct chapter pages parse reader payload`() {
+        val html = """ts_reader.run({"sources":[{"images":["https:\/\/cdn.example\/00.jpg","https:\/\/cdn.example\/01.jpg"]}]})"""
+        assertEquals(
+            listOf(
+                "https://cdn.example/00.jpg",
+                "https://cdn.example/01.jpg"
+            ),
+            MangaSusukuApi.parseDirectChapterPages(html)
+        )
+        assertEquals(
+            emptyList<String>(),
+            MangaSusukuApi.parseDirectChapterPages("<html></html>")
+        )
+    }
 }

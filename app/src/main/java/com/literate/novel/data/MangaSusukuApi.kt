@@ -9,11 +9,12 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
- * MangaSusuku (18+) via the Sanka Vollerei REST API. Only the endpoints
- * the app needs: latest, search, detail, chapter. Sanka's list items
- * carry no slug, so the slug is derived from the title (verified against
- * the detail endpoint). Requests go from the user's device; responses
- * are cached locally under Sanka's per-IP rate limit.
+ * MangaSusuku (18+) hybrid: catalog, search, and detail come direct
+ * from mangasusuku.com (real slugs, status, type, genres, author,
+ * freshest chapters); Sanka Vollerei REST is the fallback when the
+ * site markup/fetch fails, and for chapter pages when the direct
+ * reader payload is empty. Verified live 2 Jan 2027: Sanka detail
+ * lagged direct by chapters and dropped genres/info.
  */
 object MangaSusukuApi {
     private const val API_BASE = "https://www.sankavollerei.web.id/comic/mangasusuku"
@@ -73,11 +74,77 @@ object MangaSusukuApi {
         return runCatching { JSONObject(raw) }.getOrNull()
     }
 
+    private fun cachedHtml(
+        cacheKey: String,
+        url: String,
+        marker: String
+    ): String? = LiterateCache.cachedApiResponse(
+        cacheKey, { it.contains(marker) }
+    ) { ResilientHttp.getText(url, siteHosts).body }
+
+    internal fun decodeHtml(raw: String): String {
+        var out = raw.replace(Regex("<[^>]+>"), " ")
+        out = out.replace("&amp;", "&").replace("&quot;", "\"")
+            .replace("&#039;", "'").replace("&apos;", "'")
+            .replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+        out = Regex("&#(\d+);").replace(out) {
+            it.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+        }
+        return out.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /** Direct catalog/search cards (`bsx`): real slug, cover,
+     * completed badge, latest chapter. Type/genres live on detail. */
+    internal fun parseDirectList(html: String): List<ComicItem> {
+        val result = ArrayList<ComicItem>()
+        val seen = HashSet<String>()
+        val card = Regex(
+            """class="bsx">\s*<a href="https?://(?:www\.)?mangasusuku\.com/komik/([^/"]+)/" title="([^"]*)"([\s\S]*?)(?=class="bsx">|</div></div></div><div class="pagination|$)"""
+        )
+        for (m in card.findAll(html)) {
+            val slug = m.groupValues[1].trim()
+            val title = ComicRepository.cleanComicTitle(
+                decodeHtml(m.groupValues[2])
+            )
+            if (slug.isBlank() || title.isBlank() || !seen.add(slug)) continue
+            val block = m.groupValues[3]
+            val cover = Regex("""<img[^>]+(?:data-src|src)="([^"]+)"""")
+                .find(block)?.groupValues?.get(1).orEmpty()
+            val chapter = Regex("""class="epxs">([^<]+)""")
+                .find(block)?.groupValues?.get(1).orEmpty()
+            val chapterNum = Regex("""(\d+)""").find(chapter)
+                ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            result.add(
+                ComicItem(
+                    id = "ms_$slug",
+                    title = title,
+                    type = ComicType.MANGA,
+                    path = "https://mangasusuku.com/komik/$slug/",
+                    coverUrl = cover,
+                    status = if (block.contains("status Completed"))
+                        "Completed" else "Unknown",
+                    genres = listOf("18+"),
+                    synopsis = "",
+                    estimatedChapters = chapterNum,
+                    isAdult = true
+                )
+            )
+        }
+        return result
+    }
+
     private fun slugify(title: String): String = title.lowercase()
         .replace(Regex("[^a-z0-9]+"), "-")
         .trim('-')
 
     suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
+        val directUrl = "https://mangasusuku.com/komik/" +
+            "?order=update&page=${page.coerceAtLeast(1)}"
+        val direct = cachedHtml(
+            "mangasusuku_direct_catalog_$directUrl", directUrl, "bsx"
+        )?.let { parseDirectList(it) }.orEmpty()
+        if (direct.isNotEmpty()) return@withContext direct
         val url = "$API_BASE/latest/${page.coerceAtLeast(1)}"
         val json = cachedJson("sanka_mangasusuku_$url", url, { ProviderPayload.isSankaArray(it, "mangaList") }) ?: return@withContext emptyList()
         parseList(json.optJSONArray("mangaList"))
@@ -87,6 +154,12 @@ object MangaSusukuApi {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
+        val directUrl = "https://mangasusuku.com/?s=" +
+            URLEncoder.encode(trimmed, "UTF-8")
+        val direct = cachedHtml(
+            "mangasusuku_direct_search_$directUrl", directUrl, "bsx"
+        )?.let { parseDirectList(it) }.orEmpty()
+        if (direct.isNotEmpty()) return@withContext direct
         val url = "$API_BASE/search/$enc/1"
         val json = cachedJson("sanka_mangasusuku_search_$enc", url, { ProviderPayload.isSankaArray(it, "results") }) ?: return@withContext emptyList()
         parseList(json.optJSONArray("results"))
@@ -122,9 +195,118 @@ object MangaSusukuApi {
         return result
     }
 
+
+    /** Direct detail: infotable status/type/author/artist, genre
+     * links, synopsis, full chapter list with real chapter slugs.
+     * Null when identity does not match [comic]. */
+    internal fun parseDirectDetail(
+        html: String,
+        comic: ComicItem
+    ): ComicItem? {
+        val title = Regex(
+            """<h1 class="entry-title"[^>]*>([\s\S]*?)</h1>"""
+        ).find(html)?.groupValues?.get(1)?.let { decodeHtml(it) }
+            .orEmpty()
+        if (title.isBlank()) return null
+        val trusted = listOf(comic.title) +
+            SearchAliasHelper.getCuratedAliases(comic.title)
+        val identityOk = ComicRepository.pickChapterSourceMatch(
+            comic.title, trusted, listOf(comic.copy(title = title))
+        ) != null
+        if (!identityOk) return null
+
+        fun info(label: String): String = Regex(
+            """<td>$label</td>\s*<td>([\s\S]*?)</td>"""
+        ).find(html)?.groupValues?.get(1)?.let { decodeHtml(it) }
+            .orEmpty()
+        val status = when {
+            info("Status").contains("Completed", true) ||
+                info("Status").contains("Tamat", true) -> "Completed"
+            info("Status").contains("Ongoing", true) ||
+                info("Status").contains("Berjalan", true) -> "Ongoing"
+            else -> comic.status
+        }
+        val type = when (info("Type").lowercase()) {
+            "manhwa" -> ComicType.MANHWA
+            "webtoon" -> ComicType.WEBTOON
+            "manga", "doujinshi" -> ComicType.MANGA
+            else -> comic.type
+        }
+        val genres = ArrayList<String>()
+        genres.add("18+")
+        Regex("""mangasusuku\.com/genres/[^"]+"[^>]*>([^<]+)</a>""")
+            .findAll(html).forEach {
+                val name = decodeHtml(it.groupValues[1])
+                if (name.isNotBlank() && name !in genres) genres.add(name)
+            }
+        val synopsis = Regex(
+            """entry-content entry-content-single"[^>]*>([\s\S]*?)</div>"""
+        ).find(html)?.groupValues?.get(1)?.let { decodeHtml(it) }
+            .orEmpty()
+        val cover = Regex(
+            """property="og:image" content="([^"]+)""""
+        ).find(html)?.groupValues?.get(1).orEmpty()
+        val chapters = ArrayList<ComicChapter>()
+        val seenChapters = HashSet<String>()
+        Regex(
+            """<li data-num="([\d.]+)">[\s\S]*?<a href="https?://(?:www\.)?mangasusuku\.com/([^/"]+)/">\s*<span class="chapternum">([^<]+)</span>"""
+        ).findAll(html).forEach { m ->
+            val chSlug = m.groupValues[2].trim()
+            if (chSlug.isBlank() || !seenChapters.add(chSlug)) {
+                return@forEach
+            }
+            chapters.add(
+                ComicChapter(
+                    number = m.groupValues[1].toDoubleOrNull()
+                        ?.toInt() ?: (chapters.size + 1),
+                    title = decodeHtml(m.groupValues[3]),
+                    path = "ms_ch_$chSlug"
+                )
+            )
+        }
+        chapters.sortBy { it.number }
+        val author = info("Author").takeIf {
+            it.isNotBlank() && !it.equals("Unknown", true)
+        } ?: info("Artist").takeIf {
+            it.isNotBlank() && !it.equals("Unknown", true)
+        } ?: comic.author
+        return comic.copy(
+            type = type,
+            coverUrl = cover.ifBlank { comic.coverUrl },
+            status = status,
+            genres = if (genres.size > 1) genres else comic.genres,
+            synopsis = synopsis.ifBlank { comic.synopsis },
+            chapters = chapters.ifEmpty { comic.chapters },
+            estimatedChapters = maxOf(
+                comic.estimatedChapters,
+                chapters.maxOfOrNull { it.number } ?: 0
+            ),
+            isAdult = true,
+            author = author
+        )
+    }
+
+    /** Direct reader images from the ts_reader payload. */
+    internal fun parseDirectChapterPages(html: String): List<String> {
+        val images = Regex(""""images":\[([^\]]+)\]""")
+            .find(html)?.groupValues?.get(1).orEmpty()
+        return Regex(""""(https?:[^"]+)"""").findAll(images)
+            .map { it.groupValues[1].replace("\\/", "/") }
+            .filter { it.startsWith("http") }
+            .distinct().toList()
+    }
+
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
         val slug = comic.id.removePrefix("ms_").takeIf { it.isNotBlank() && it != comic.id }
             ?: return@withContext comic
+        val directUrl = "https://mangasusuku.com/komik/$slug/"
+        val direct = cachedHtml(
+            "mangasusuku_direct_detail_$slug", directUrl, "chapterlist"
+        )?.let { parseDirectDetail(it, comic) }
+        if (direct != null && direct.chapters.isNotEmpty()) {
+            lastDetailError = null
+            return@withContext direct
+        }
         var url = "$API_BASE/detail/$slug"
         var json = cachedJson("sanka_mangasusuku_detail_$slug", url, { ProviderPayload.isSankaArray(it, "chapters") })
         if (json == null) {
@@ -221,6 +403,11 @@ object MangaSusukuApi {
     suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
         val slug = chapterPath.removePrefix("ms_ch_").trim().trim('/')
         if (slug.isBlank()) return@withContext emptyList()
+        val directUrl = "https://mangasusuku.com/$slug/"
+        val direct = cachedHtml(
+            "mangasusuku_direct_pages_$slug", directUrl, "readerarea"
+        )?.let { parseDirectChapterPages(it) }.orEmpty()
+        if (direct.isNotEmpty()) return@withContext direct
         val url = "$API_BASE/chapter/$slug"
         val json = cachedJson("sanka_mangasusuku_pages_$slug", url, { ProviderPayload.isSankaArray(it, "images") })
             ?: return@withContext emptyList()
