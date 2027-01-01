@@ -482,10 +482,18 @@ val buildRustHtml by tasks.registering {
                 "Rust HTML core build failed: ${command.joinToString(" ")}\n$output"
             }
         }
-        val rustup = File(File(cargo).parentFile ?: File("."), "rustup").path
-        if (File(rustup).exists()) {
-            run(rustup, "target", "add", *targets.values.map { it.first }.toTypedArray())
+        val rustup = listOf("rustup", "${System.getProperty("user.home")}/.cargo/bin/rustup")
+            .firstOrNull { name ->
+                runCatching {
+                    ProcessBuilder(name, "--version").redirectErrorStream(true)
+                        .start().waitFor() == 0
+                }.getOrDefault(false)
+            }
+        check(rustup != null) {
+            "rustup not found: cannot install the Android Rust targets " +
+                "the HTML core needs. Install Rust via https://rustup.rs."
         }
+        run(rustup, "target", "add", *targets.values.map { it.first }.toTypedArray())
         for ((abi, targetAndClang) in targets) {
             val (target, clang) = targetAndClang
             val linker = File(llvmBin, clang)
