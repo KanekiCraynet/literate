@@ -186,8 +186,10 @@ internal fun decodeEntities(raw: String): String {
 
 /** Visible text of an HTML fragment, whitespace collapsed.
  * Rust core when packaged, Kotlin fallback otherwise. */
+private val rustHtml = RustHtml()
+
 internal fun htmlText(fragment: String): String =
-    RustHtml.htmlText(fragment) ?: htmlTextKotlin(fragment)
+    rustHtml.htmlText(fragment) ?: htmlTextKotlin(fragment)
 
 internal fun htmlTextKotlin(fragment: String): String = decodeEntities(
     fragment
@@ -205,7 +207,7 @@ internal fun htmlTextKotlin(fragment: String): String = decodeEntities(
  * Illustrations keep their place as [[IMG:url]] entries, the
  * format the reader already renders. */
 internal fun htmlParagraphs(fragment: String): String =
-    RustHtml.htmlParagraphs(fragment) ?: htmlParagraphsKotlin(fragment)
+    rustHtml.htmlParagraphs(fragment) ?: htmlParagraphsKotlin(fragment)
 
 internal fun htmlParagraphsKotlin(fragment: String): String {
     val scoped = fragment

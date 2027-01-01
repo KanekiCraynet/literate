@@ -11,10 +11,8 @@ package com.literate.novel.data
  * without cargo, or an ABI we do not ship), every call falls back
  * to the Kotlin implementation, which stays the parity oracle.
  */
-internal object RustHtml {
-    private val loaded: Boolean = runCatching {
-        System.loadLibrary("literate_html")
-    }.isSuccess
+internal class RustHtml {
+    private val loaded: Boolean = loadLibrary()
 
     fun htmlText(fragment: String): String? = convert(fragment, ::htmlTextNative)
 
@@ -34,4 +32,12 @@ internal object RustHtml {
     private external fun htmlTextNative(fragment: ByteArray): ByteArray?
 
     private external fun htmlParagraphsNative(fragment: ByteArray): ByteArray?
+
+    private companion object {
+        // loadLibrary is idempotent; every instance shares the
+        // same loaded library and native method table.
+        fun loadLibrary(): Boolean = runCatching {
+            System.loadLibrary("literate_html")
+        }.isSuccess
+    }
 }
