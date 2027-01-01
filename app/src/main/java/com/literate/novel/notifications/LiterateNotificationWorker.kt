@@ -9,7 +9,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.literate.novel.data.AgeGate
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.GuestStorage
 import com.literate.novel.data.IndoWebNovelApi
@@ -109,10 +108,9 @@ class LiterateNotificationWorker(
         if (NovelRepository.novels.isEmpty()) {
             NovelRepository.initGuestData()
         }
-        // Comic detail lookup needs the age gate and the bookmarked
-        // metas ComicRepository seeds its lookup from; a worker may
+        // Comic detail lookup needs the bookmarked metas
+        // ComicRepository seeds its lookup from; a worker may
         // be the first code running in this process.
-        AgeGate.init(context)
         val pool = (NovelRepository.novels + NovelRepository.remoteNovels)
             .distinctBy { it.id }.associateBy { it.id }
         val comicMetas = GuestStorage.loadBookmarkedComicMetas()
@@ -148,13 +146,6 @@ class LiterateNotificationWorker(
         known: com.literate.novel.data.Novel?,
         statePrefs: android.content.SharedPreferences
     ): LiterateNotificationManager.ChapterHit? {
-        // Locked gate: adult titles never reach a notification.
-        // The comic path already gates through loadDetailIfNeeded;
-        // the novel path fetched detail directly, so a shelved
-        // adult novel leaked its title/count while locked.
-        if (!AgeGate.isAdult() &&
-            (known?.isAdult == true || AgeGate.isAdultItem(novelId))
-        ) return null
         var title = known?.title
         var latestCount = known?.chapters ?: 0
         val provider = NovelProviders.byId(novelId)
@@ -169,10 +160,6 @@ class LiterateNotificationWorker(
                 }.getOrNull()
             }
             if (detail != null) {
-                if (detail.isAdult) {
-                    AgeGate.rememberAdultItems(listOf(novelId))
-                    if (!AgeGate.isAdult()) return null
-                }
                 if (title.isNullOrBlank()) title = detail.title
                 if (detail.chapters > latestCount) {
                     latestCount = detail.chapters
@@ -196,9 +183,7 @@ class LiterateNotificationWorker(
         statePrefs: android.content.SharedPreferences
     ): LiterateNotificationManager.ChapterHit? {
         // loadDetailIfNeeded resolves through ComicRepository's
-        // lookup (seeded from bookmarked metas) and returns null
-        // for gated adult titles while locked, so locked titles
-        // never leak into a notification.
+        // lookup (seeded from bookmarked metas).
         if (meta != null) ComicRepository.registerComics(listOf(meta))
         val detail = withTimeoutOrNull(CHECK_TIMEOUT_MS) {
             runCatching { ComicRepository.loadDetailIfNeeded(comicId) }
@@ -247,7 +232,6 @@ class LiterateNotificationWorker(
     }
 
     private suspend fun handleRecommendation(context: Context) {
-        AgeGate.init(context)
         if (NovelRepository.novels.isEmpty()) {
             NovelRepository.initGuestData()
         }
@@ -259,20 +243,11 @@ class LiterateNotificationWorker(
         val candidates = (NovelRepository.remoteNovels + NovelRepository.novels)
             .distinctBy { it.id }
             .filter { it.id !in shelves && it.id !in progress }
-            .filter {
-                AgeGate.isAdult() ||
-                    (!it.isAdult && !AgeGate.isAdultItem(it.id))
-            }
             .ifEmpty {
                 withTimeoutOrNull(8000L) {
                     runCatching { IndoWebNovelApi.fetchCatalog(1, "").novels }
                         .getOrDefault(emptyList())
                 }.orEmpty()
-                    .filter {
-                        AgeGate.isAdult() ||
-                            (!it.isAdult &&
-                                !AgeGate.isAdultItem(it.id))
-                    }
             }
 
         val picked = candidates.firstOrNull { n ->
@@ -291,22 +266,16 @@ class LiterateNotificationWorker(
         if (NovelRepository.novels.isEmpty()) {
             NovelRepository.initGuestData()
         }
-        AgeGate.init(context)
         val progress = GuestStorage.loadReadingProgress()
         val lastEntry = progress.entries.maxByOrNull { it.value.currentChapter }
         val pool = (NovelRepository.novels + NovelRepository.remoteNovels).distinctBy { it.id }
         val lastNovel = lastEntry?.let { entry ->
             pool.firstOrNull { it.id == entry.key }
         }
-        // Locked gate: neither the adult title nor a deep link
-        // into it leaves in the reminder.
-        val gated = lastEntry != null && !AgeGate.isAdult() &&
-            (lastNovel?.isAdult == true ||
-                AgeGate.isAdultItem(lastEntry.key))
         LiterateNotificationManager.showReadingReminderNotification(
             context,
-            if (gated) null else lastNovel?.title,
-            if (gated) null else lastEntry?.key
+            lastNovel?.title,
+            lastEntry?.key
         )
     }
 

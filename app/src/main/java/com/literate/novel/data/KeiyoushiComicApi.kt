@@ -113,9 +113,6 @@ object KeiyoushiComicApi {
     /** Detail dispatch through the source registry; unknown ids pass through. */
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem {
         val source = ComicSourceRegistry.forComicId(comic.id) ?: return comic
-        if (!AgeGate.isAdult() &&
-            (source.adultOnly || comic.isAdult || AgeGate.isAdultItem(comic.id))
-        ) return comic
         return source.fetchDetail(comic)
     }
 
@@ -188,7 +185,6 @@ object KeiyoushiComicApi {
             } else {
                 emptyList()
             }
-        if (source.adultOnly && !AgeGate.isAdult()) return emptyList()
         return source.fetchChapterPages(chapterPath)
     }
 

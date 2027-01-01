@@ -135,12 +135,11 @@ object SyosetsuApi {
                         synopsis = story.ifBlank {
                             "Web/Light Novel Jepang dari Syosetsu ($totalCh chapter, otomatis diterjemahkan ke Bahasa Indonesia saat dibaca)."
                         },
-                        // One age-gate policy (23 Dec 2026):
-                        // R15 stays gated per owner decision,
-                        // cruel depiction (iszankoku) gates like
-                        // Kakuyomu isViolent. isbl/isgl are
-                        // romance genres without a rating and
-                        // do not gate on their own.
+                        // Adult flag (23 Dec 2026 audit): R15
+                        // and cruel depiction (iszankoku) mark
+                        // the title, like Kakuyomu isViolent.
+                        // isbl/isgl are romance genres without
+                        // a rating and do not mark it alone.
                         isAdult = obj.optInt("isr15", 0) == 1 ||
                             obj.optInt("iszankoku", 0) == 1
                     )

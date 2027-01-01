@@ -100,40 +100,37 @@ class CatalogPaginationTest {
     }
 
     @Test
-    fun `unlocking age gate changes catalog key so ttl cannot reuse locked catalog`() {
-        val locked = ComicRepository.catalogKey(null, "", "Semua", "Semua", false)
-        val unlocked = ComicRepository.catalogKey(null, "", "Semua", "Semua", true)
-        assertTrue(locked != unlocked)
+    fun `catalog key distinguishes filters for ttl reuse`() {
+        val all = ComicRepository.catalogKey(null, "", "Semua", "Semua")
+        val manga = ComicRepository.catalogKey(
+            ComicType.MANGA, "", "Semua", "Semua"
+        )
+        assertTrue(all != manga)
         val now = 10_000_000L
-        // Locked catalog succeeded a minute ago; after unlock the
-        // same screen must refetch instead of reusing it.
         assertFalse(
             ComicRepository.shouldReuseCatalog(
-                unlocked, locked, true, now - 60_000L, now
+                manga, all, true, now - 60_000L, now
             )
         )
         assertTrue(
             ComicRepository.shouldReuseCatalog(
-                unlocked, unlocked, true, now - 60_000L, now
+                all, all, true, now - 60_000L, now
             )
         )
     }
 
     @Test
-    fun `adult catalog merge applies only to its own generation while unlocked`() {
+    fun `adult catalog merge applies only to its own generation`() {
         assertTrue(
-            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "k", true)
+            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "k")
         )
-        // Superseded by a newer reset, a different key, or re-locked
-        // while the slow sources were still fetching.
+        // Superseded by a newer reset or a different key while
+        // the slow sources were still fetching.
         assertFalse(
-            ComicRepository.shouldApplyAdultCatalog(3, 4, "k", "k", true)
-        )
-        assertFalse(
-            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "other", true)
+            ComicRepository.shouldApplyAdultCatalog(3, 4, "k", "k")
         )
         assertFalse(
-            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "k", false)
+            ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "other")
         )
         // Appending adult items dedupes against the fast list.
         val merge = ComicRepository.mergeCatalogPage(

@@ -25,7 +25,7 @@ interface ComicSource {
     /** Exact hosts whose chapter URLs belong to this source. */
     val allowedHosts: Set<String>
 
-    /** Adult sources stay behind the age gate. */
+    /** Whole-source adult catalog (metadata only). */
     val adultOnly: Boolean
 
     /** Search ranking weight; higher wins ties. */

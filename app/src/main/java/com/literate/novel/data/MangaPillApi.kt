@@ -39,8 +39,8 @@ data class ComicItem(
     val synopsis: String = "",
     val chapters: List<ComicChapter> = emptyList(),
     val estimatedChapters: Int = 0,
-    /** Per-title 18+ signal (adult genre/tag); whole-source
-     * adult ids are gated separately by [AgeGate.isAdultItem]. */
+    /** Per-title 18+ signal (adult genre/tag, or a whole-source
+     * adult id prefix). Metadata only; nothing hides on it. */
     val isAdult: Boolean = false,
     val author: String = ""
 )
@@ -66,27 +66,15 @@ internal fun ComicItem.normalizedComic(): ComicItem {
     val cleanGenres = genres.filterNot { genre ->
         ComicType.entries.any { it.label.equals(genre.trim(), ignoreCase = true) }
     }
-    val adult = isAdult || comicAdultSignal(cleanGenres)
+    val adult = isAdult || isAdultSourceId(id) ||
+        comicAdultSignal(cleanGenres)
     return if (cleanGenres == genres && adult == isAdult) this
     else copy(genres = cleanGenres, isAdult = adult)
 }
 
-/**
- * Central per-title adult gate for catalog/search ingestion:
- * normalize, remember adult ids so shelves/offline entries stay
- * gated, and hide adult items while the gate is locked.
- */
-internal fun gateAdultComics(
-    items: List<ComicItem>,
-    adultUnlocked: Boolean
-): List<ComicItem> {
-    val normalized = items.map { it.normalizedComic() }
-    AgeGate.rememberAdultItems(
-        normalized.filter { it.isAdult }.map { it.id }
-    )
-    return if (adultUnlocked) normalized
-    else normalized.filterNot { it.isAdult || AgeGate.isAdultItem(it.id) }
-}
+/** Ingestion normalization for catalog/search rows. */
+internal fun normalizeComics(items: List<ComicItem>): List<ComicItem> =
+    items.map { it.normalizedComic() }
 
 /** Honest genre/status filter over real source fields only:
  * unknown genre/status never matches a specific filter. */

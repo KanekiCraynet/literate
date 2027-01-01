@@ -153,14 +153,6 @@ object GuestBackup {
         GuestStorage.saveCollectionOrder(snapshot.collectionOrder)
         GuestStorage.saveProfileMusic(snapshot.profileMusic)
         GuestStorage.saveSavedMusicTracks(snapshot.savedMusicTracks)
-        // Restored adult titles keep their gate signal on this
-        // device even before any catalog row re-states it.
-        AgeGate.rememberAdultItems(
-            snapshot.comicMetas.filter { it.isAdult }.map { it.id } +
-                (snapshot.novelShelves.keys +
-                    snapshot.comicShelves.keys)
-                    .filter { AgeGate.isAdultItem(it) }
-        )
         // In-memory repositories read GuestStorage once at startup;
         // refresh them so the restore is visible without a restart.
         NovelRepository.reloadGuestData()
@@ -474,10 +466,10 @@ object GuestBackup {
                 genres = genres,
                 estimatedChapters = c.reqInt("estimatedChapters", 0)
                     .coerceAtLeast(0),
-                // A file that omits or clears the flag must not
-                // ungate an adult source/genre on restore.
+                // Derive the adult metadata flag from the
+                // source prefix/genre too, not only the file.
                 isAdult = c.reqBool("isAdult", false) ||
-                    AgeGate.isAdultItem(id) ||
+                    isAdultSourceId(id) ||
                     hasAdultGenre(genres),
                 author = c.str("author")
             )

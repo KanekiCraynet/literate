@@ -15,7 +15,7 @@ import com.literate.novel.data.ReaderScrollPosition
  * Compose snapshot state in the legacy repository; reading them
  * through these seam methods during composition subscribes the
  * caller exactly as the direct reads did, so recomposition
- * behaviour (including the age-gate unlock re-read) is unchanged.
+ * behaviour is unchanged.
  * No per-comic state is held here: every call is keyed by comic
  * id, so the Activity-scoped instance cannot leak one comic's
  * detail into another's screen. Defaults are the strangler

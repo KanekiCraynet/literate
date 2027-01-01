@@ -27,7 +27,7 @@ class CatalogCacheTest {
     fun `store then load preserves order and fields`() = runBlocking {
         val dao = dao()
         CatalogCache.storeTo(dao, "ALL||Semua|Semua", listOf(item("ky_a", "A"), item("ik_b", "B")))
-        val loaded = CatalogCache.loadFrom(dao, "ALL||Semua|Semua", adult = false)
+        val loaded = CatalogCache.loadFrom(dao, "ALL||Semua|Semua")
         assertEquals(listOf("ky_a", "ik_b"), loaded.map { it.id })
         assertEquals(listOf("Manhwa", "Action"), loaded[0].genres)
         assertEquals(42, loaded[0].estimatedChapters)
@@ -35,50 +35,16 @@ class CatalogCacheTest {
     }
 
     @Test
-    fun `adult rows filtered on read when locked`() = runBlocking {
+    fun `adult rows stored and loaded like any other`() = runBlocking {
         val dao = dao()
         CatalogCache.storeTo(
             dao, "ALL||Semua|Semua",
             listOf(item("ky_a", "A"), item("ms_x", "X"), item("nh_y", "Y"))
         )
-        assertEquals(
-            listOf("ky_a"),
-            CatalogCache.loadFrom(dao, "ALL||Semua|Semua", adult = false).map { it.id }
-        )
-        assertEquals(3, CatalogCache.loadFrom(dao, "ALL||Semua|Semua", adult = true).size)
-    }
-
-    @Test
-    fun `purge adult deletes nh and ms rows, keeps the rest`() = runBlocking {
-        val dao = dao()
-        CatalogCache.storeTo(
-            dao, "k1",
-            listOf(item("ky_a", "A"), item("ms_x", "X"), item("nh_y", "Y"))
-        )
-        CatalogCache.storeTo(dao, "k2", listOf(item("nh_z", "Z"), item("ik_b", "B")))
-        CatalogCache.purgeAdultFrom(dao)
-        assertEquals(
-            listOf("ky_a"),
-            CatalogCache.loadFrom(dao, "k1", adult = true).map { it.id }
-        )
-        assertEquals(
-            listOf("ik_b"),
-            CatalogCache.loadFrom(dao, "k2", adult = true).map { it.id }
-        )
-    }
-
-    @Test
-    fun `store while locked drops adult rows from in-flight fetch`() = runBlocking {
-        val dao = dao()
-        CatalogCache.storeTo(
-            dao, "k1",
-            listOf(item("ky_a", "A"), item("ms_x", "X"), item("nh_y", "Y")),
-            adultAllowed = false
-        )
-        assertEquals(
-            listOf("ky_a"),
-            CatalogCache.loadFrom(dao, "k1", adult = true).map { it.id }
-        )
+        val loaded = CatalogCache.loadFrom(dao, "ALL||Semua|Semua")
+        assertEquals(listOf("ky_a", "ms_x", "nh_y"), loaded.map { it.id })
+        // Adult metadata flag re-derived from the source prefix.
+        assertEquals(listOf(false, true, true), loaded.map { it.isAdult })
     }
 
     @Test
@@ -87,10 +53,10 @@ class CatalogCacheTest {
         CatalogCache.storeTo(dao, "k1", listOf(item("ky_a", "A"), item("ky_b", "B")))
         CatalogCache.storeTo(dao, "k2", listOf(item("ik_c", "C")))
         CatalogCache.storeTo(dao, "k1", listOf(item("ky_b", "B2")))
-        val k1 = CatalogCache.loadFrom(dao, "k1", adult = true)
+        val k1 = CatalogCache.loadFrom(dao, "k1")
         assertEquals(1, k1.size)
         assertEquals("B2", k1[0].title)
-        assertEquals(1, CatalogCache.loadFrom(dao, "k2", adult = true).size)
-        assertTrue(CatalogCache.loadFrom(dao, "missing", adult = true).isEmpty())
+        assertEquals(1, CatalogCache.loadFrom(dao, "k2").size)
+        assertTrue(CatalogCache.loadFrom(dao, "missing").isEmpty())
     }
 }

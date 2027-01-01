@@ -379,12 +379,7 @@ fun ComicDetailScreen(
     BackHandler(onBack = onBackClick)
     val viewModel: DetailKomikViewModel = viewModel()
 
-    // Read before the not-found early return: an adult detail
-    // opened while locked returns null from getComicById, and
-    // without this read the locked page never observes the
-    // unlock, so it stays not-found after the gate opens.
-    val gateVersion = com.literate.novel.data.AgeGate.gateVersion
-    LaunchedEffect(comicId, gateVersion) {
+    LaunchedEffect(comicId) {
         viewModel.loadDetailIfNeeded(comicId)
     }
 

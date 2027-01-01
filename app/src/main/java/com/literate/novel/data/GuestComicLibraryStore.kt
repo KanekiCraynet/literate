@@ -50,10 +50,8 @@ class GuestComicLibraryStore(
                     put("coverUrl", c.coverUrl)
                     put("status", c.status)
                     // Genres/adult/author must survive the meta
-                    // round-trip: dropping isAdult here meant a
-                    // backup export (and every restart) lost the
-                    // per-title gate signal for adult comics
-                    // whose id carries no adult prefix.
+                    // round-trip so the adult metadata flag and
+                    // author are not lost on reload.
                     put("genres", JSONArray(c.genres))
                     put("isAdult", c.isAdult)
                     put("author", c.author)
@@ -96,9 +94,9 @@ class GuestComicLibraryStore(
                         estimatedChapters = obj.optInt("estimatedChapters", 0),
                         // Derive from id/genres too: a legacy
                         // meta written before isAdult persisted
-                        // must not resurrect as ungated.
+                        // keeps its adult metadata flag.
                         isAdult = obj.optBoolean("isAdult", false) ||
-                            AgeGate.isAdultItem(id) ||
+                            isAdultSourceId(id) ||
                             hasAdultGenre(genres),
                         author = obj.optString("author", "")
                     )

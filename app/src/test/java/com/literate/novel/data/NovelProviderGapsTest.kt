@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
  * Regression for the 1 Jan 2027 novel-provider metadata gaps:
  * detail parsers dropped status/author/synopsis/rating/genres
  * the source pages carry, so detail overwrote catalog metadata
- * and cleared adult gates. Fixtures mirror the live structures
+ * and cleared adult flags. Fixtures mirror the live structures
  * verified that day.
  */
 @RunWith(RobolectricTestRunner::class)

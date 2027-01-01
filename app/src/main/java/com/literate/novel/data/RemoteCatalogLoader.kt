@@ -41,9 +41,7 @@ internal class RemoteCatalogLoader(
         reset: Boolean = false,
         forceReload: Boolean = false
     ) {
-        // Gate version in the reuse key: results filtered while
-        // locked must not answer after unlock (PR #146 review).
-        val key = "$search|$genre|$status|gate:${AgeGate.gateVersion}"
+        val key = "$search|$genre|$status"
         if (reset) {
             if (!forceReload && key == lastQueryKey && remoteNovels.isNotEmpty()) {
                 isLoadingRemote = false
@@ -104,21 +102,11 @@ internal class RemoteCatalogLoader(
                 lastQueryKey = ""
             }
             val syoNovels = pages.second.orEmpty()
-            // Age gate: per-title adult signals and whole-gated
-            // providers (LightNovelsAI) never enter the catalog
-            // while locked (23 Dec 2026 audit).
-            AgeGate.rememberAdultItems(
-                (providerPages.flatMap { it.novels } + syoNovels)
-                    .filter { it.isAdult }.map { it.id }
-            )
-            val mergedRemote = (providerPages.flatMap { it.novels } +
-                syoNovels).filter {
-                AgeGate.isAdult() || (!it.isAdult &&
-                    !AgeGate.isAdultItem(it.id))
-            }
+            val mergedRemote =
+                providerPages.flatMap { it.novels } + syoNovels
             if (mergedRemote.isEmpty()) {
-                // An all-adult page while locked must not end
-                // pagination: later pages may hold open titles.
+                // An empty page must not end pagination: later
+                // pages may hold titles.
                 currentRemotePage = nextPage
                 hasMoreRemote = providerPages.any { it.hasNext } ||
                     (!isSearch && syoNovels.isNotEmpty())

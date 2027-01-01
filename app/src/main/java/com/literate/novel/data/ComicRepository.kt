@@ -40,7 +40,7 @@ object ComicRepository {
     private var catalogGeneration = 0
     // Consecutive genre/status pages with no visible match;
     // caps load-more when a filter matches nothing (or only
-    // gated adult titles) instead of paging forever.
+    // non-matching titles) instead of paging forever.
     private var filterEmptyPages = 0
 
     /** Filtered-catalog pages scanned per load call. */
@@ -108,9 +108,6 @@ object ComicRepository {
 
     fun updateComicBookshelf(comic: ComicItem, shelf: BookshelfType?) {
         val normalized = comic.normalizedComic()
-        if (normalized.isAdult) {
-            AgeGate.rememberAdultItems(listOf(normalized.id))
-        }
         comicLookup[normalized.id] = normalized
         val next = comicBookshelves.toMutableMap()
         if (shelf == null) {
@@ -173,24 +170,16 @@ object ComicRepository {
 
     fun getBookmarkedComics(shelf: BookshelfType): List<ComicItem> {
         val ids = comicBookshelves.filterValues { it == shelf }.keys
-            .filter {
-                AgeGate.isAdult() ||
-                    (!AgeGate.isAdultItem(it) &&
-                        comicLookup[it]?.normalizedComic()?.isAdult != true)
-            }
         return ids.mapNotNull { getComicById(it) }
     }
 
     fun clearLocalCollections() {
         comicBookshelves = emptyMap()
         comicLookup.clear()
-        // Account change: adult items and their loaded chapters must not
-        // survive into the guest/next account, and the catalog must not
+        // Account change: loaded chapters must not survive into
+        // the guest/next account, and the catalog must not
         // early-return as fresh with the previous account's list.
-        comics = comics.filterNot {
-            it.normalizedComic().isAdult || AgeGate.isAdultItem(it.id)
-        }
-            .map { it.copy(chapters = emptyList()) }
+        comics = comics.map { it.copy(chapters = emptyList()) }
         lastCatalogAtMs = 0L
         lastQueryKey = ""
         catalogGeneration++
@@ -205,9 +194,8 @@ object ComicRepository {
     }
 
     fun applyCloudCollections(items: List<ComicItem>, shelves: Map<String, BookshelfType>) {
-        val visibleItems = gateAdultComics(items, AgeGate.isAdult())
-        val visibleShelves = if (AgeGate.isAdult()) shelves
-            else shelves.filterKeys { !AgeGate.isAdultItem(it) }
+        val visibleItems = normalizeComics(items)
+        val visibleShelves = shelves
         val shelfMetas = ArrayList<ComicItem>()
         for (raw in visibleItems) {
             val c = raw.copy(title = cleanComicTitle(raw.title).ifBlank { raw.title })
@@ -233,23 +221,12 @@ object ComicRepository {
     private val detailErrors = mutableStateMapOf<String, String>()
     fun detailError(comicId: String): String? = detailErrors[comicId]
 
-    fun getComicById(id: String): ComicItem? {
-        val item = (comics.find { it.id == id } ?: comicLookup[id])
-            ?.normalizedComic() ?: return null
-        if (!AgeGate.isAdult() &&
-            (item.isAdult || AgeGate.isAdultItem(id))
-        ) {
-            if (item.isAdult) AgeGate.rememberAdultItems(listOf(id))
-            return null
-        }
-        return item
-    }
+    fun getComicById(id: String): ComicItem? =
+        (comics.find { it.id == id } ?: comicLookup[id])
+            ?.normalizedComic()
 
     fun registerComics(items: List<ComicItem>) {
         val normalized = items.map { it.normalizedComic() }
-        AgeGate.rememberAdultItems(
-            normalized.filter { it.isAdult }.map { it.id }
-        )
         for (c in normalized) comicLookup[c.id] = c
     }
 
@@ -257,13 +234,9 @@ object ComicRepository {
      * Seed the lookup so a notification/deep-link target can
      * open its detail screen even when no catalog page has
      * loaded it this process: bookmarked meta first, then the
-     * progress entry. False when nothing local knows the id
-     * or the title is adult while the gate is locked.
+     * progress entry. False when nothing local knows the id.
      */
     fun seedComicForDetail(comicId: String): Boolean {
-        if (AgeGate.isAdultItem(comicId) && !AgeGate.isAdult()) {
-            return false
-        }
         if (getComicById(comicId) != null) return true
         GuestStorage.loadBookmarkedComicMetas()
             .firstOrNull { it.id == comicId }
@@ -326,21 +299,19 @@ object ComicRepository {
         typeFilter: ComicType?,
         query: String,
         genre: String,
-        status: String,
-        adultUnlocked: Boolean
+        status: String
     ): String = catalogRules.catalogKey(
-        typeFilter, query, genre, status, adultUnlocked
+        typeFilter, query, genre, status
     )
 
     internal fun shouldApplyAdultCatalog(
         capturedGeneration: Int,
         currentGeneration: Int,
         capturedKey: String,
-        currentKey: String,
-        adultUnlocked: Boolean
+        currentKey: String
     ): Boolean = catalogRules.shouldApplyAdultCatalog(
         capturedGeneration, currentGeneration,
-        capturedKey, currentKey, adultUnlocked
+        capturedKey, currentKey
     )
 
     internal val DETAIL_TTL_MS: Long
@@ -373,7 +344,7 @@ object ComicRepository {
         reset: Boolean = true,
         forceRefresh: Boolean = false
     ) {
-        val key = catalogKey(typeFilter, query, genre, status, AgeGate.isAdult())
+        val key = catalogKey(typeFilter, query, genre, status)
         if (reset) {
             if (!forceRefresh && shouldReuseCatalog(
                     key, lastQueryKey, comics.isNotEmpty(),
@@ -405,9 +376,7 @@ object ComicRepository {
         }
         try {
             if (cacheable) {
-                val cached = gateAdultComics(
-                    CatalogCache.load(key), AgeGate.isAdult()
-                )
+                val cached = normalizeComics(CatalogCache.load(key))
                 if (myReq == activeReqId && cached.isNotEmpty()) {
                     registerComics(cached)
                     comics = cached
@@ -418,9 +387,7 @@ object ComicRepository {
                     hasMoreCatalog = false
                     return
                 }
-                val ranked = gateAdultComics(
-                    searchComicsRanked(query, typeFilter), AgeGate.isAdult()
-                )
+                val ranked = normalizeComics(searchComicsRanked(query, typeFilter))
                 if (myReq != activeReqId) return
                 comics = ranked
                 hasMoreCatalog = false
@@ -462,7 +429,7 @@ object ComicRepository {
                     }
                     if (myReq != activeReqId) return
                     scanned++
-                    val fetched = gateAdultComics(raw, AgeGate.isAdult())
+                    val fetched = normalizeComics(raw)
                         .filter { matchesComicFilter(it, genre, status) }
                     val merge = mergeCatalogPage(comics, fetched, reset)
                     registerComics(merge.items)
@@ -522,11 +489,9 @@ object ComicRepository {
                     // so a partial never shrinks cached rows
                     // already on screen during a reset.
                     if (myReq == activeReqId) {
-                        val gated = gateAdultComics(
-                            partial, AgeGate.isAdult()
-                        )
+                        val normalized = normalizeComics(partial)
                         val merge = mergeCatalogPage(
-                            comics, gated, reset
+                            comics, normalized, reset
                         )
                         if (merge.items.size > comics.size) {
                             registerComics(merge.items)
@@ -535,9 +500,7 @@ object ComicRepository {
                     }
                 }
             ) ?: return
-            val fetched = gateAdultComics(
-                fetchResult.fetched, AgeGate.isAdult()
-            )
+            val fetched = normalizeComics(fetchResult.fetched)
             val adultDeferred = fetchResult.adultDeferred
             if (fetched.isNotEmpty()) {
                 val merge = mergeCatalogPage(comics, fetched, reset)
@@ -571,17 +534,15 @@ object ComicRepository {
                         AppLog.swallowed("ComicRepository", e)
                         emptyList()
                     }
-                    val gatedAdult = gateAdultComics(
-                        adultItems, AgeGate.isAdult()
-                    )
-                    if (gatedAdult.isEmpty()) return@launch
+                    val adultNormalized = normalizeComics(adultItems)
+                    if (adultNormalized.isEmpty()) return@launch
                     catalogMutex.withLock {
                         if (!shouldApplyAdultCatalog(
                                 capturedGeneration, catalogGeneration,
-                                key, lastQueryKey, AgeGate.isAdult()
+                                key, lastQueryKey
                             )
                         ) return@withLock
-                        val merge = mergeCatalogPage(comics, gatedAdult, reset = false)
+                        val merge = mergeCatalogPage(comics, adultNormalized, reset = false)
                         if (merge.items.size == comics.size) return@withLock
                         registerComics(merge.items)
                         comics = merge.items
@@ -675,8 +636,6 @@ object ComicRepository {
         chapterResolver.partNumbers(title)
 
     suspend fun loadDetailIfNeeded(comicId: String): ComicItem? {
-        if (AgeGate.isAdultItem(comicId) && !AgeGate.isAdult()) return null
-        // getComicById also blocks per-title adult items.
         val current = getComicById(comicId) ?: return null
         // Chapters used to be final once loaded: a series that
         // gained chapters never showed them until the process died.
@@ -733,16 +692,6 @@ object ComicRepository {
                 genres = loaded.normalizedComic().genres
                     .ifEmpty { current.genres }
             )
-            if (loaded.isAdult) {
-                AgeGate.rememberAdultItems(listOf(comicId))
-                if (!AgeGate.isAdult()) {
-                    // Detail revealed an adult title while locked:
-                    // drop it from the visible catalog, block it.
-                    comics = comics.filterNot { it.id == comicId }
-                    return null
-                }
-            }
-
             // A refresh that came back with fewer chapters (partial
             // provider answer, source down) must not shrink the
             // known list; keep the longer one and retry next TTL.

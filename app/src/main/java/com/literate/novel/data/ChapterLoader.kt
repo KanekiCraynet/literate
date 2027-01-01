@@ -32,7 +32,7 @@ data class LoadedChapter(
  * Detail replaces the catalog row, but a parser that leaves a
  * field at its default (Unknown status/author, placeholder
  * genre/synopsis, zero rating/year, isAdult=false) must not
- * erase catalog metadata or the adult gate (provider audit
+ * erase catalog metadata (provider audit
  * 1 Jan 2027: LightNovelsTranslations detail did exactly that).
  */
 internal fun mergeNovelDetail(catalog: Novel, detail: Novel): Novel {
@@ -146,25 +146,6 @@ internal class ChapterLoader(
         loadNextPage: Boolean = false
     ): Boolean {
         val target = getNovelById(novelId) ?: return false
-        // Locked gate: adult-signalled titles and whole-gated
-        // providers do not load detail/chapters.
-        if (!AgeGate.isAdult() &&
-            (target.isAdult || AgeGate.isAdultItem(novelId))
-        ) {
-            // Honest gate state, not a silent empty list that
-            // reads as a provider failure (Mushoku, 30 Dec 2026).
-            chapterLoadErrors[novelId] =
-                "Judul ini berating 18+. Verifikasi tanggal " +
-                "lahir di Profil untuk membuka daftar chapter."
-            return false
-        }
-        // Gate allows access now: a retained 18+ error from the
-        // locked period is stale on every return path below
-        // (cached chapters, in-flight job, bundled preset list),
-        // not only on a fresh fetch.
-        if (chapterLoadErrors[novelId]?.contains("18+") == true) {
-            chapterLoadErrors.remove(novelId)
-        }
         val provider = NovelProviders.byId(novelId)
         if (provider != null) {
             if (target.chaptersList.isNotEmpty() && !loadNextPage) {
@@ -187,38 +168,6 @@ internal class ChapterLoader(
                     }
                     withContext(Dispatchers.Main) {
                         if (detail != null &&
-                            (detail.isAdult || target.isAdult)
-                        ) {
-                            AgeGate.rememberAdultItems(
-                                listOf(novelId)
-                            )
-                        }
-                        if (detail != null && !AgeGate.isAdult() &&
-                            detail.isAdult
-                        ) {
-                            chapterLoadErrors[novelId] =
-                                "Judul ini berating 18+. Verifikasi tanggal " +
-                                "lahir di Profil untuk membuka daftar chapter."
-                            // Adult signal only visible in detail
-                            // (e.g. RanahNovel Mature genre): mark
-                            // the entry, install no chapters.
-                            val marker: (Novel) -> Novel = { n ->
-                                if (n.id == novelId) {
-                                    // Drop retained chapter rows:
-                                    // titles/URLs loaded before the
-                                    // adult signal arrived must not
-                                    // stay reachable while locked.
-                                    n.copy(
-                                        isAdult = true,
-                                        chaptersList = emptyList(),
-                                        lockedChapters = emptyList()
-                                    )
-                                } else n
-                            }
-                            novels = novels.map(marker)
-                            remoteNovels = remoteNovels.map(marker)
-                            false
-                        } else if (detail != null &&
                             detail.chaptersList.isNotEmpty()
                         ) {
                             chapterLoadErrors.remove(novelId)
@@ -384,20 +333,11 @@ internal class ChapterLoader(
         return target.chaptersList.isNotEmpty()
     }
 
-    /** Locked gate + adult signal on this title. */
-    private fun gateBlocks(novelId: String): Boolean =
-        !AgeGate.isAdult() &&
-            (AgeGate.isAdultItem(novelId) ||
-                getNovelById(novelId)?.isAdult == true)
-
     suspend fun loadChapterContent(
         novelId: String,
         chapter: ChapterItem,
         onPartial: ((String) -> Unit)? = null
     ): LoadedChapter {
-        // Locked gate never serves adult chapter bodies, even
-        // from a stale library entry.
-        if (gateBlocks(novelId)) return LoadedChapter(null)
         val autoTranslate = appSettings.autoTranslateId
         // Source URL in the key: same ordinal can name a
         // different source chapter after a catalog shift, and a
@@ -413,18 +353,14 @@ internal class ChapterLoader(
                         loadChapterContentInternal(
                             novelId, chapter, autoTranslate
                         ) { partial ->
-                            // No partial text after a mid-load
-                            // gate lock either. Fan out to every
-                            // foreground caller that joined, not
-                            // only the creator.
-                            if (!gateBlocks(novelId)) {
-                                val subscribers = synchronized(
-                                    created.partialSubscribers
-                                ) {
-                                    created.partialSubscribers.toList()
-                                }
-                                subscribers.forEach { it(partial) }
+                            // Fan out to every foreground caller
+                            // that joined, not only the creator.
+                            val subscribers = synchronized(
+                                created.partialSubscribers
+                            ) {
+                                created.partialSubscribers.toList()
                             }
+                            subscribers.forEach { it(partial) }
                         }
                     }
                     created.deferred.invokeOnCompletion {
@@ -439,16 +375,7 @@ internal class ChapterLoader(
             // Awaiting a shared load: cancelling this caller
             // (leaving the reader) does not cancel the load other
             // callers still need.
-            val loaded = inflight.deferred.await()
-            // The gate may have locked (logout) or the adult
-            // signal may have landed while the load ran: the
-            // entry check alone would still hand the body to
-            // this caller.
-            return if (gateBlocks(novelId)) {
-                LoadedChapter(null)
-            } else {
-                loaded
-            }
+            return inflight.deferred.await()
         } finally {
             if (onPartial != null) {
                 inflight.partialSubscribers -= onPartial
@@ -596,10 +523,7 @@ internal class ChapterLoader(
      * can never serve the previous chapter under a new ordinal.
      * Fresh for the LiterateCache API TTL (24h); on fetch
      * failure the stale entry serves up to its 7d bound, then
-     * evicts on read. Adult titles are never cached: the API
-     * cache's adult-write block only recognises comic adult
-     * keys, so a novel adult body could be written back after
-     * a gate-lock purge. Downloads are untouched (separate,
+     * evicts on read. Downloads are untouched (separate,
      * user-owned store checked before this path).
      */
     private suspend fun cachedChapterBody(
@@ -608,31 +532,24 @@ internal class ChapterLoader(
         extUrl: String,
         fetch: suspend () -> String?
     ): String? {
-        val cacheable = !AgeGate.isAdultItem(novelId) &&
-            getNovelById(novelId)?.isAdult != true
         val key = "novel_chapter_v1_" + LiterateCache.sha256Hex(
             "$novelId#${chapter.number}#$extUrl"
         )
-        if (cacheable) {
-            LiterateCache.getCachedApiResponse(key)
-                ?.takeIf { it.isNotBlank() }
-                ?.let { return it }
-        }
+        LiterateCache.getCachedApiResponse(key)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
         val fresh = fetch()?.takeIf { it.isNotBlank() }
         if (fresh != null) {
             // Cap entry size: the API disk cache has no total
             // trim, one pathological body must not bloat it.
-            if (cacheable && fresh.length <= MAX_CACHED_CHAPTER_CHARS) {
+            if (fresh.length <= MAX_CACHED_CHAPTER_CHARS) {
                 LiterateCache.putCachedApiResponse(key, fresh)
             }
             return fresh
         }
-        if (cacheable) {
-            return LiterateCache.getCachedApiResponse(
-                key, allowExpired = true
-            )?.takeIf { it.isNotBlank() }
-        }
-        return null
+        return LiterateCache.getCachedApiResponse(
+            key, allowExpired = true
+        )?.takeIf { it.isNotBlank() }
     }
 
     private companion object {

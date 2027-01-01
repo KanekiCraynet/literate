@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Detail defaults must not erase catalog metadata/adult gate. */
+/** Detail defaults must not erase catalog metadata/adult flag. */
 class ChapterLoaderMergeTest {
     private fun novel(
         status: String, genres: List<String>, author: String,

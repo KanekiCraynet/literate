@@ -43,19 +43,17 @@ class ComicProviderGapsTest {
     }
 
     @Test
-    fun `gate hides per-title adult items while locked only`() {
+    fun `normalize keeps per-title adult items and derives flag`() {
         val items = listOf(
             item(id = "ky_a", genres = listOf("Action")),
             item(id = "ky_b", genres = listOf("Mature")),
             item(id = "nh_c", genres = listOf("18+"))
         )
-        assertEquals(
-            listOf("ky_a"),
-            gateAdultComics(items, adultUnlocked = false).map { it.id }
-        )
-        val unlocked = gateAdultComics(items, adultUnlocked = true)
-        assertEquals(3, unlocked.size)
-        assertTrue(unlocked[1].isAdult)
+        val normalized = normalizeComics(items)
+        assertEquals(listOf("ky_a", "ky_b", "nh_c"), normalized.map { it.id })
+        assertFalse(normalized[0].isAdult)
+        assertTrue(normalized[1].isAdult)
+        assertTrue(normalized[2].isAdult)
     }
 
     @Test

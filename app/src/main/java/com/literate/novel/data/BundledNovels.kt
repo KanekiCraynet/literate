@@ -28,10 +28,8 @@ internal val bundledInitialNovels: List<Novel> = listOf(
         isWeeklyPopular = false,
         weeklyRank = null,
         // Syosetsu API: isr15=1, iszankoku=1 (verified
-        // 30 Dec 2026). R15 stays gated, so the bundled row
-        // must carry the flag the remote row carries;
-        // without it guests saw a title whose chapter list
-        // and content the gate silently refused.
+        // 30 Dec 2026); bundled row carries the same adult
+        // flag the remote row carries.
         isAdult = true
     ),
     Novel(

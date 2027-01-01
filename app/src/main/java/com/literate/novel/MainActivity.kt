@@ -79,7 +79,6 @@ class MainActivity : ComponentActivity() {
         // "Startup".
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
-        com.literate.novel.data.AgeGate.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
         applyAppTheme(NovelRepository.appSettings.appTheme)
@@ -266,10 +265,9 @@ fun LiterateApp(
         onConsumeDeepLink()
         // Resolve the target before opening: an id in no loaded
         // list used to open a detail screen with nothing to
-        // render, an unknown type fell through to the novel
-        // screen, and an adult target opened while the gate
-        // was locked. Unresolvable targets stay on the
-        // current screen.
+        // render and an unknown type fell through to the novel
+        // screen. Unresolvable targets stay on the current
+        // screen.
         val resolved = when (type) {
             com.literate.novel.notifications.LiterateNotificationManager.TARGET_COMIC ->
                 ComicRepository.seedComicForDetail(id)

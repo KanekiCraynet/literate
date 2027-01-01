@@ -198,9 +198,9 @@ class CollaboratorExtractionTest {
     @Test
     fun `catalog rules keep adult generation guard`() {
         val rules = ComicCatalogRules()
-        assertTrue(rules.shouldApplyAdultCatalog(3, 3, "k", "k", adultUnlocked = true))
-        assertFalse(rules.shouldApplyAdultCatalog(2, 3, "k", "k", adultUnlocked = true))
-        assertFalse(rules.shouldApplyAdultCatalog(3, 3, "k", "k", adultUnlocked = false))
+        assertTrue(rules.shouldApplyAdultCatalog(3, 3, "k", "k"))
+        assertFalse(rules.shouldApplyAdultCatalog(2, 3, "k", "k"))
+        assertFalse(rules.shouldApplyAdultCatalog(3, 3, "k", "other"))
         assertEquals(6L * 60 * 60 * 1000, rules.DETAIL_TTL_MS)
     }
 }

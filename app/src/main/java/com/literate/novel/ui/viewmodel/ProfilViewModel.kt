@@ -5,7 +5,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.literate.novel.data.AgeGate
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
@@ -47,7 +46,7 @@ import com.literate.novel.core.AppLog
  * and SAF access), and the music player's live playback state,
  * which is snapshot state the UI reads directly. Everything the
  * screen itself owned — collection management, music picker and
- * lyrics, age verification — is state here.
+ * lyrics — is state here.
  */
 data class ProfilData(
     val isLoggedIn: Boolean = false,
@@ -116,10 +115,7 @@ data class ProfilUiState(
     val selectedCollectionKeys: Set<String> = emptySet(),
     val isDraggingCollection: Boolean = false,
     val lyrics: List<LyricLine> = emptyList(),
-    val trackBpm: Float = 95f,
-    val birthDate: String? = null,
-    val showDatePicker: Boolean = false,
-    val confirmedAdult: Boolean = false
+    val trackBpm: Float = 95f
 ) {
     fun orderedCollectionKeys(orderKeys: List<String>): List<String> {
         val itemMap = data.collectionItemMap
@@ -204,16 +200,10 @@ class ProfilViewModel(
             )
         },
     private val retrySync: () -> Unit = { SupabaseSync.retrySync() },
-    private val clearSyncError: () -> Unit = { SupabaseSync.clearSyncError() },
-    private val loadBirthDate: () -> String? = { AgeGate.birthDate() },
-    private val isAdult: () -> Boolean = { AgeGate.isAdult() },
-    private val setBirthDate: (Long) -> Boolean = { AgeGate.setBirthDate(it) },
-    private val syncBirthDate: (String) -> Unit = { SupabaseSync.syncBirthDate(it) }
+    private val clearSyncError: () -> Unit = { SupabaseSync.clearSyncError() }
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(
-        ProfilUiState(birthDate = loadBirthDate())
-    )
+    private val _uiState = MutableStateFlow(ProfilUiState())
     val uiState: StateFlow<ProfilUiState> = _uiState.asStateFlow()
 
     /**
@@ -308,10 +298,7 @@ class ProfilViewModel(
                 selectedCollectionKeys = emptySet(),
                 isDraggingCollection = false,
                 lyrics = emptyList(),
-                trackBpm = 95f,
-                birthDate = loadBirthDate(),
-                showDatePicker = false,
-                confirmedAdult = false
+                trackBpm = 95f
             )
         }
     }
@@ -336,8 +323,6 @@ class ProfilViewModel(
             }
         }
     }
-
-    fun isAdultVerified(): Boolean = isAdult()
 
     // --- music -------------------------------------------------
     fun onMusicPickerShown() =
@@ -365,25 +350,6 @@ class ProfilViewModel(
     // --- sync error --------------------------------------------
     fun onRetrySync() = retrySync()
     fun onDismissSyncError() = clearSyncError()
-
-    // --- age verification --------------------------------------
-    fun onConfirmedAdultChange(confirmed: Boolean) =
-        _uiState.update { it.copy(confirmedAdult = confirmed) }
-
-    fun onDatePickerShown() =
-        _uiState.update { it.copy(showDatePicker = true) }
-
-    fun onDatePickerDismissed() =
-        _uiState.update { it.copy(showDatePicker = false) }
-
-    fun onBirthDateSelected(millis: Long?) {
-        if (millis != null && setBirthDate(millis)) {
-            val saved = loadBirthDate()
-            _uiState.update { it.copy(birthDate = saved) }
-            saved?.let { syncBirthDate(it) }
-        }
-        _uiState.update { it.copy(showDatePicker = false) }
-    }
 
     // --- collection management ---------------------------------
     fun onToggleManaging() {

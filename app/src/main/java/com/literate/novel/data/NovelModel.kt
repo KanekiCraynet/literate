@@ -97,6 +97,13 @@ enum class BookshelfType(val label: String) {
     DNF("Did Not Finish")
 }
 
+/** Whole-source adult id prefixes (nhentai, MangaSusuku,
+ * LightNovelsAI): the isAdult metadata signal for rows whose
+ * source states no per-title genre. */
+internal fun isAdultSourceId(id: String): Boolean =
+    id.startsWith("nh_") || id.startsWith("ms_") ||
+        id.startsWith("lnai_")
+
 @Immutable
 data class Novel(
     val id: String,
@@ -120,8 +127,8 @@ data class Novel(
     val originalTitle: String = "",
     /** Per-title adult signal from the source (23 Dec 2026 audit):
      * Kakuyomu isSexual, Syosetsu isr15, IndoWebNovel adult label,
-     * RanahNovel Mature/Smut genre. LightNovelsAI is gated whole
-     * by prefix in AgeGate instead. */
+     * RanahNovel Mature/Smut genre, LightNovelsAI whole-source.
+     * Metadata only; nothing hides or blocks on it. */
     val isAdult: Boolean = false,
     /** Source-locked chapters (premium/VIP/wait), display only. */
     val lockedChapters: List<ChapterItem> = emptyList(),

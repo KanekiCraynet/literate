@@ -324,7 +324,7 @@ internal abstract class WpCategoryNovelProvider(
             // categories carries the status/adult signal: posts
             // also sit in ongoing/completed/hiatus/mature
             // categories, which the old _fields dropped, so
-            // status stayed Unknown and mature titles ungated.
+            // status stayed Unknown and mature titles unflagged.
             val url = "$base/wp-json/wp/v2/posts?categories=$categoryId" +
                 "&per_page=100&page=$page&orderby=date&order=asc" +
                 "&_fields=id,slug,title,link,featured_media,categories" +
@@ -503,7 +503,7 @@ internal abstract class WpCategoryNovelProvider(
     /** (status, isAdult) from posts' category ids. Status
      * comes from the newest post carrying one (posts arrive
      * oldest-first; a finished series' early posts may still
-     * say ongoing). Any mature post gates the title. */
+     * say ongoing). Any mature post flags the title adult. */
     internal fun statusFromCategories(
         posts: List<EnPost>,
         slugById: Map<Int, String>
@@ -880,7 +880,7 @@ internal object LightNovelsTranslationsApi : NovelProvider {
         // synopsis and rating (verified live 1 Jan 2027); the
         // old parse dropped all of it, so detail overwrote
         // catalog metadata with Unknown/[Novel]/generic and
-        // cleared the adult gate.
+        // carried the adult flag.
         val statusText = Regex("""novel_status">([^<]+)</div>""")
             .find(html)?.groupValues?.get(1)?.trim().orEmpty()
         val tags = Regex("""novel_tags_list">([\s\S]*?)</div>\s*</div>""")

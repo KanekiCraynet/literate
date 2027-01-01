@@ -116,9 +116,9 @@ internal object KakuyomuApi : NovelProvider {
             chaptersList = chaptersList,
             releaseYear = work.optString("publishedAt")
                 .take(4).toIntOrNull() ?: 0,
-            // One age-gate policy (23 Dec 2026): sexual or
-            // violent/cruel signals gate the title, same as
-            // Syosetsu R15/zankoku. R15 stays gated per owner.
+            // Adult flag (23 Dec 2026 audit): sexual or
+            // violent/cruel signals mark the title, same as
+            // Syosetsu R15/zankoku.
             isAdult = work.optBoolean("isSexual", false) ||
                 work.optBoolean("isViolent", false) ||
                 work.optBoolean("isCruel", false) ||

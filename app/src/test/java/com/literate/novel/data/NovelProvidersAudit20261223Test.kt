@@ -344,10 +344,8 @@ class NovelProvidersAudit20261223Test {
     }
 
     @Test
-    fun `adult item prefixes include novel providers`() {
-        assertTrue(AgeGate.isAdultItem("lnai_62"))
-        // Per-title adult ids persist through rememberAdultItems;
-        // prefix-only checks stay whole-gated providers.
-        assertFalse(AgeGate.isAdultItem("kk_123"))
+    fun `adult source prefixes include novel providers`() {
+        assertTrue(isAdultSourceId("lnai_62"))
+        assertFalse(isAdultSourceId("kk_123"))
     }
 }

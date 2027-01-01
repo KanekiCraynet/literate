@@ -12,8 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Provider fan-out for one catalog page, extracted from
  * ComicRepository. Source set per type filter, interleave
  * order, and the adult sources merging beside the fast ones
- * (age gate checked here, generation guard stays in the
- * repository) are unchanged. A null result means the request
+ * (generation guard stays in the repository) are unchanged. A null result means the request
  * was superseded mid-fetch and the caller must drop the page,
  * exactly as the old early return did. Owned by
  * ComicRepository.
@@ -45,7 +44,7 @@ internal class ComicCatalogFetcher(
     /**
      * Run [sources] (listed in publish order) concurrently;
      * after each completion except the last, [onProgress]
-     * receives the gated merge of everything landed so far.
+     * receives the normalized merge of everything landed so far.
      * Callback invocations are serialized in completion order.
      */
     private suspend fun fetchSources(
@@ -64,7 +63,7 @@ internal class ComicCatalogFetcher(
             } else {
                 landed.flatten()
             }
-            return gateAdultComics(merged, AgeGate.isAdult())
+            return normalizeComics(merged)
         }
         sources.mapIndexed { index, source ->
             async {
@@ -161,7 +160,7 @@ internal class ComicCatalogFetcher(
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
             result
         } else if (typeFilter == null && reset) {
-            if (AgeGate.isAdult()) adultDeferred = adultSources(1)
+            adultDeferred = adultSources(1)
             // Publish order = old interleave order.
             val result = fetchSources(
                 sources = listOf(
@@ -190,9 +189,7 @@ internal class ComicCatalogFetcher(
             result
         } else {
             val subPage = rules.catalogSubPage(currentPage)
-            if ((typeFilter == ComicType.MANGA || typeFilter == null) &&
-                AgeGate.isAdult()
-            ) {
+            if (typeFilter == ComicType.MANGA || typeFilter == null) {
                 adultDeferred = adultSources(subPage)
             }
             val result = fetchSources(
@@ -218,9 +215,6 @@ internal class ComicCatalogFetcher(
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
             result
         }
-        // Already gated per publish in fetchSources; the
-        // repository re-gates at publish in case the gate
-        // locked mid-fetch.
         return Result(fetched, adultDeferred)
     }
 

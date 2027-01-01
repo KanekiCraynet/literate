@@ -5,7 +5,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Cloud reading-progress merge for comics, extracted from
- * ComicRepository. Per-item merge rules, age-gate filtering,
+ * ComicRepository. Per-item merge rules,
  * source-chapter-number identity resolution, and the Shinigami
  * metadata backfill are unchanged; repository state is reached
  * only through the constructor callbacks. Owned by
@@ -52,15 +52,13 @@ internal class ComicCloudProgressMerger(
     private val resolvingMetaIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
     fun applyCloudReadingProgress(rawEntries: List<GuestStorage.ComicProgressEntry>) {
-        val entries = if (AgeGate.isAdult()) rawEntries
-            else rawEntries.filterNot { AgeGate.isAdultItem(it.comicId) }
+        val entries = rawEntries
         val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
         // Per-item merge, never wholesale replace (21 Dec 2026
         // review): a cloud row applies only when it is at least as
         // new as the local entry and no local write/delete for the
         // item is still in flight. Local-only progress (guest
-        // reading, adult items filtered out above while locked,
-        // a push that has not landed) survives the pull.
+        // reading, a push that has not landed) survives the pull.
         val pendingPushIds = SupabaseSync.pendingProgressPushIds("comic")
         val pendingDeleteIds = SupabaseSync.pendingProgressDeleteIds("comic")
         val cloudWinners = entries.filter { entry ->

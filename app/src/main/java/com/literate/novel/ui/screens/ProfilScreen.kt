@@ -16,7 +16,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
@@ -67,7 +66,6 @@ import com.literate.novel.ui.components.SectionHeader
 import com.literate.novel.ui.theme.*
 import com.literate.novel.ui.viewmodel.ProfilViewModel
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -566,106 +564,6 @@ fun ProfilScreen(
                     Spacer(modifier = Modifier.height(22.dp))
                 }
             }
-        }
-
-        item {
-            val birthDate = uiState.birthDate
-            val showDatePicker = uiState.showDatePicker
-            val confirmedAdult = uiState.confirmedAdult
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                SectionHeader(title = "Verifikasi Umur 18+")
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = when {
-                        birthDate == null ->
-                            "Sumber 18+ disembunyikan sampai tanggal lahirmu terverifikasi."
-                        viewModel.isAdultVerified() ->
-                            "Terverifikasi 18+. Sumber dewasa tampil di katalog."
-                        else ->
-                            "Umur di bawah 18. Sumber dewasa tetap disembunyikan."
-                    },
-                    color = TextMuted,
-                    fontSize = 12.sp
-                )
-                if (birthDate == null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .toggleable(
-                                value = confirmedAdult,
-                                role = Role.Checkbox,
-                                onValueChange = { viewModel.onConfirmedAdultChange(it) }
-                            )
-                    ) {
-                        // Decorative: the row is the one
-                        // toggleable control carrying the label.
-                        // A null callback makes Material3 use
-                        // disabled colors, so map those back to
-                        // the active palette.
-                        Checkbox(
-                            checked = confirmedAdult,
-                            onCheckedChange = null,
-                            modifier = Modifier.clearAndSetSemantics {},
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = MintPrimary,
-                                checkmarkColor = BgDark,
-                                uncheckedColor = TextMuted,
-                                disabledCheckedColor = MintPrimary,
-                                disabledUncheckedColor = TextMuted
-                            )
-                        )
-                        Text(
-                            text = "Saya menyatakan sudah berusia 18 tahun atau lebih",
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics(mergeDescendants = true) { role = Role.Button }
-                            .clickable(enabled = confirmedAdult) { viewModel.onDatePickerShown() },
-                        color = if (confirmedAdult) CardDark else CardDark.copy(alpha = 0.4f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
-                    ) {
-                        Text(
-                            text = "Isi tanggal lahir",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                    Text(
-                        text = "Tanggal lahir terkunci setelah disimpan.",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-            }
-            @OptIn(ExperimentalMaterial3Api::class)
-            if (showDatePicker) {
-                val pickerState = rememberDatePickerState()
-                DatePickerDialog(
-                    onDismissRequest = { viewModel.onDatePickerDismissed() },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            viewModel.onBirthDateSelected(pickerState.selectedDateMillis)
-                        }) { Text("Simpan") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { viewModel.onDatePickerDismissed() }) { Text("Batal") }
-                    }
-                ) {
-                    DatePicker(state = pickerState)
-                }
-            }
-            Spacer(modifier = Modifier.height(22.dp))
         }
 
         item {

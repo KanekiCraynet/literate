@@ -18,19 +18,8 @@ object NovelRepository {
     )
         private set
 
-    /**
-     * Local rows a locked gate may see. Remote adult rows never
-     * enter the catalog while locked; bundled adult rows (the
-     * R15 Syosetsu titles) must follow the same rule instead of
-     * rendering a detail page whose chapters the gate refuses.
-     * Reads gateVersion so snapshotFlow callers reload on unlock.
-     */
-    fun visibleLocalNovels(): List<Novel> {
-        AgeGate.gateVersion
-        return if (AgeGate.isAdult()) novels else novels.filter {
-            !it.isAdult && !AgeGate.isAdultItem(it.id)
-        }
-    }
+    /** Local catalog rows (bundled + shelved placeholders). */
+    fun localNovels(): List<Novel> = novels
 
     private val savedBookshelves = mutableMapOf<String, BookshelfType>()
     private val removedLegacyOffline = mutableSetOf<String>()
@@ -192,23 +181,18 @@ object NovelRepository {
             synopsis = "",
             bookshelf = savedBookshelves[id],
             readingProgress = savedProgress[id],
-            isAdult = AgeGate.isAdultItem(id)
+            isAdult = isAdultSourceId(id)
         )
     }
 
     /**
      * Resolve a notification/deep-link target to a row the
      * detail screen can open, creating the placeholder when
-     * the title is in no loaded list. False for unknown ids
-     * and for adult titles while the gate is locked.
+     * the title is in no loaded list. False for unknown ids.
      */
     fun ensureNovelRow(id: String): Boolean {
         if (!NovelProviders.isKnownNovelId(id)) return false
-        val existing = getNovelById(id)
-        val adult = existing?.isAdult == true ||
-            AgeGate.isAdultItem(id)
-        if (adult && !AgeGate.isAdult()) return false
-        if (existing != null) return true
+        if (getNovelById(id) != null) return true
         novels = novels + applySavedState(placeholderNovel(id))
         return true
     }
@@ -829,10 +813,7 @@ object NovelRepository {
         val known = knownNovels.keys
         val legacy = DownloadManager.downloadedNovelChapters.entries
             .filter { (id, _) ->
-                id in known && DownloadManager.isEnglishNovelId(id) &&
-                    (AgeGate.isAdult() ||
-                        (!knownNovels.getValue(id).isAdult &&
-                            !AgeGate.isAdultItem(id)))
+                id in known && DownloadManager.isEnglishNovelId(id)
             }
             .mapNotNull { (id, chapters) ->
                 val base = knownNovels.getValue(id)
@@ -887,8 +868,7 @@ object NovelRepository {
             }
         return legacy + DownloadManager.downloadedNovelChapters.entries
             .filter { (id, chapters) ->
-                id !in known && chapters.isNotEmpty() &&
-                    (AgeGate.isAdult() || !AgeGate.isAdultItem(id))
+                id !in known && chapters.isNotEmpty()
             }
             .map { (id, chapters) ->
                 Novel(
@@ -917,7 +897,7 @@ object NovelRepository {
                         )
                     },
                     readingProgress = savedProgress[id],
-                    isAdult = AgeGate.isAdultItem(id),
+                    isAdult = isAdultSourceId(id),
                     bookshelf = savedBookshelves[id]
                         ?: BookshelfType.WANT_TO_READ
                 )

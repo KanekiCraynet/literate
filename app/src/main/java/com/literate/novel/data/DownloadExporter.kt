@@ -35,7 +35,7 @@ class DownloadExporter(
     var isRetryingExport by mutableStateOf(false)
         private set
 
-    /** DownloadManager reports adult-export blocks through here. */
+    /** DownloadManager reports export blocks through here. */
     fun reportExportError(message: String?) {
         exportError = message
     }
@@ -123,9 +123,6 @@ class DownloadExporter(
                             ?.forEach { export("novels/${novelDir.name}/${it.name}", it) }
                     }
                 File(root, "comics").listFiles()?.filter { it.isDirectory }
-                    // Adult downloads are never copied out to
-                    // the user's folder (see adultExportBlocked).
-                    ?.filter { !AgeGate.isAdultItem(it.name) }
                     ?.forEach { comicDir ->
                         comicDir.listFiles()
                             ?.filter { it.isDirectory && !DownloadManager.isTempChapterDirName(it.name) }
@@ -168,27 +165,7 @@ class DownloadExporter(
      * written under a unique name. The exported name/MIME follow
      * the real bytes (see [SafExport]).
      */
-    /**
-     * Adult downloads never export to the user's SAF folder,
-     * locked or unlocked. A copy in a user folder sits outside
-     * the age gate: after logout/lock it stayed readable in any
-     * file manager while the internal copy was access-locked
-     * (21 Dec 2026 re-check). Adult chapters live only in
-     * internal storage, where the gate controls access; the
-     * export retry and the per-file check here share this rule.
-     * Copies exported by older versions cannot be told apart
-     * from the user's own files and are not deleted.
-     */
-    internal fun adultExportBlocked(relativePath: String): Boolean {
-        val parts = relativePath.split('/')
-        return parts.size >= 2 && parts[0] == "comics" &&
-            AgeGate.isAdultItem(parts[1])
-    }
-
     fun exportToUserFolder(relativePath: String, source: File): ExportOutcome {
-        if (adultExportBlocked(relativePath)) {
-            return ExportOutcome.SKIPPED
-        }
         val ctx = contextProvider() ?: return ExportOutcome.SKIPPED
         val tree = exportTreeUri() ?: return ExportOutcome.SKIPPED
         return try {

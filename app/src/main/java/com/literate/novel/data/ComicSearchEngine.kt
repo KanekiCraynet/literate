@@ -11,8 +11,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Ranked comic search across providers, extracted from
  * ComicRepository. Stateless apart from the register callback
  * that publishes results into the repository lookup; provider
- * fan-out, timeouts, age-gate filtering of adult sources, and
- * ranking are unchanged. Owned by ComicRepository.
+ * fan-out, timeouts, adult sources, and ranking are unchanged.
+ * Owned by ComicRepository.
  */
 internal class ComicSearchEngine(
     private val registerComics: (List<ComicItem>) -> Unit
@@ -90,10 +90,8 @@ internal class ComicSearchEngine(
             rawAll = rawAll + extra
         }
 
-        // Hide per-title adult results while locked (and
-        // remember their ids) before ranking caps the list.
         val sortedResult = rankResults(
-            gateAdultComics(rawAll, AgeGate.isAdult()), variants, trimmed
+            normalizeComics(rawAll), variants, trimmed
         )
             ?: return@withContext emptyList()
         withContext(Dispatchers.Main) {
@@ -111,7 +109,7 @@ internal class ComicSearchEngine(
         )
 
     /**
-     * Adult sources only run unlocked. A generic adult query
+     * A generic adult query
      * ("18+", "hentai") is not a searchable title/tag at either
      * source, so it browses their catalog instead of searching
      * the literal text and returning near-nothing.
@@ -120,7 +118,6 @@ internal class ComicSearchEngine(
         query: String,
         susuku: Boolean
     ): List<ComicItem> {
-        if (!AgeGate.isAdult()) return emptyList()
         val generic = isGenericAdultQuery(query)
         return if (susuku) {
             withTimeoutOrNull(8000L) {

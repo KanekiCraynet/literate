@@ -20,7 +20,6 @@ internal class CloudPullSync(
     private val recordSyncSuccess: (String) -> Unit,
     private val recordSyncHttpError: (String, Int, String) -> Unit,
     private val recordSyncException: (String, Exception) -> Unit,
-    private val syncBirthDate: (String) -> Unit,
     private val downloadMediaToLocal: (String, String) -> String,
     private val collectionsSnapshot: () -> String,
     private val setCollectionsSnapshot: (String) -> Unit,
@@ -56,12 +55,6 @@ internal class CloudPullSync(
                                 if (g.isNotBlank()) add(g)
                             }
                         }
-                    }
-                    val serverBirthDate = obj.optString("birth_date", "").trim()
-                    if (serverBirthDate.isNotBlank() && serverBirthDate != "null") {
-                        AgeGate.applyServerBirthDate(serverBirthDate, uid)
-                    } else {
-                        AgeGate.bindGuestToAccount(uid)?.let { syncBirthDate(it) }
                     }
                     val cloudUsername = obj.optString("username", "").trim()
                     val usernameUpdatedAtRaw = obj.optString("username_updated_at", "").trim()

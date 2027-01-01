@@ -17,7 +17,7 @@ import java.io.File
  * extracted from DownloadManager (1,189 LOC god object, review
  * 23 Dec 2026). A plain class, not a new singleton: DownloadManager
  * owns the one instance and delegates, so every existing call site,
- * work key, on-disk layout, and the adult age-gate lock stay
+ * work key and on-disk layout stay
  * identical. Shared state (downloaded/active maps, exporter, work
  * queue) is passed in, never duplicated.
  */
@@ -35,22 +35,9 @@ internal class ComicDownloadStore(
         get() = downloadsRootProvider()
     private val chapterFiles = DownloadChapterFiles()
 
-    /**
-     * Adult downloads are kept on disk across logout (they are
-     * user data, re-downloading costs data) but access is locked
-     * while the age gate is locked: not reported as downloaded,
-     * pages not served, export retry skips them. Unlocking the
-     * gate restores access without a re-download.
-     */
-    internal fun adultDownloadLocked(
-        comicId: String,
-        adultUnlocked: Boolean
-    ): Boolean = AgeGate.isAdultItem(comicId) && !adultUnlocked
-
     fun isComicChapterDownloaded(comicId: String, chapterKey: String): Boolean =
-        !adultDownloadLocked(comicId, AgeGate.isAdult()) &&
-            downloadedComicChapters[safeKey(comicId)]
-                ?.contains(safeKey(chapterKey)) == true
+        downloadedComicChapters[safeKey(comicId)]
+            ?.contains(safeKey(chapterKey)) == true
 
     fun isComicChapterDownloading(comicId: String, chapterKey: String): Boolean =
         activeDownloads[comicWorkKey(comicId, chapterKey)] == true
@@ -65,7 +52,6 @@ internal class ComicDownloadStore(
         chapterFiles.manifestPageNames(dir)
 
     fun getDownloadedComicPages(comicId: String, chapterKey: String): List<String>? {
-        if (adultDownloadLocked(comicId, AgeGate.isAdult())) return null
         val root = downloadsRoot ?: return null
         val dir = File(root, "comics/${safeKey(comicId)}/${safeKey(chapterKey)}")
         val names = manifestPageNames(dir) ?: return null
@@ -174,14 +160,9 @@ internal class ComicDownloadStore(
         val dlKey = comicWorkKey(comicId, chapter.path)
         withContext(Dispatchers.Main) { activeDownloads[dlKey] = true }
         onProgress(0, 0)
-        // No source route / locked adult source cannot heal by
-        // retrying; fail permanently before spending data.
+        // No source route cannot heal by retrying; fail
+        // permanently before spending data.
         val source = ComicSourceRegistry.forChapterPath(chapter.path)
-        if ((AgeGate.isAdultItem(comicId) || source?.adultOnly == true) &&
-            !AgeGate.isAdult()
-        ) {
-            return DownloadManager.DownloadOutcome.PERMANENT_FAILURE
-        }
         if (source == null && !chapter.path.startsWith("/")) {
             return DownloadManager.DownloadOutcome.PERMANENT_FAILURE
         }
@@ -364,17 +345,6 @@ internal class ComicDownloadStore(
                     }
                     if (exportTotal > 0) {
                         exporter.reportExport(exportFailed, exportTotal)
-                    } else if (AgeGate.isAdultItem(comicId) &&
-                        exporter.exportTreeUri() != null
-                    ) {
-                        // Not silent: the chapter is in the app
-                        // only, by policy, not by a failed copy.
-                        exporter.reportExportError(
-                            "Chapter dewasa hanya " +
-                                "tersimpan di aplikasi, tidak disalin " +
-                                "ke folder download, supaya tetap di " +
-                                "dalam gerbang usia."
-                        )
                     }
                     DownloadManager.DownloadOutcome.SUCCESS
                 } finally {
