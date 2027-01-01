@@ -24,11 +24,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
@@ -264,7 +262,6 @@ fun AuthDialog(
                                 capitalization = KeyboardCapitalization.Words,
                                 imeAction = ImeAction.Next
                             ),
-                            autofillContentType = ContentType.PersonFirstName,
                             modifier = Modifier.weight(1f)
                         )
                         AuthInputField(
@@ -276,7 +273,6 @@ fun AuthDialog(
                                 capitalization = KeyboardCapitalization.Words,
                                 imeAction = ImeAction.Next
                             ),
-                            autofillContentType = ContentType.PersonLastName,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -301,7 +297,6 @@ fun AuthDialog(
                             autoCorrectEnabled = false,
                             imeAction = ImeAction.Next
                         ),
-                        autofillContentType = ContentType.Username,
                         trailingIcon = {
                             UsernameCheckTrailingIcon(
                                 isChecking = isCheckingUsername,
@@ -344,11 +339,6 @@ fun AuthDialog(
                         autoCorrectEnabled = false,
                         imeAction = if (forgotPasswordMode) ImeAction.Done else ImeAction.Next
                     ),
-                    autofillContentType = if (signUpMode || forgotPasswordMode) {
-                        ContentType.EmailAddress
-                    } else {
-                        ContentType.Username
-                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -367,11 +357,6 @@ fun AuthDialog(
                             autoCorrectEnabled = false,
                             imeAction = ImeAction.Done
                         ),
-                        autofillContentType = if (signUpMode) {
-                            ContentType.NewPassword
-                        } else {
-                            ContentType.Password
-                        },
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             Box(
@@ -894,7 +879,6 @@ fun PostLoginUsernameDialog(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next
                     ),
-                    autofillContentType = ContentType.PersonFullName,
                     modifier = Modifier.fillMaxWidth()
                 )
                 AuthInputField(
@@ -916,7 +900,6 @@ fun PostLoginUsernameDialog(
                         autoCorrectEnabled = false,
                         imeAction = ImeAction.Done
                     ),
-                    autofillContentType = ContentType.Username,
                     trailingIcon = {
                         UsernameCheckTrailingIcon(
                             isChecking = isChecking,
@@ -974,7 +957,6 @@ private fun AuthInputField(
     errorText: String? = null,
     isError: Boolean = errorText != null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    autofillContentType: ContentType? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: @Composable (() -> Unit)? = null
 ) {
@@ -1014,9 +996,6 @@ private fun AuthInputField(
         singleLine = true,
         shape = MaterialTheme.shapes.medium,
         modifier = modifier.semantics {
-            if (autofillContentType != null) {
-                contentType = autofillContentType
-            }
             if (isError && errorText != null) {
                 error(errorText)
             }
