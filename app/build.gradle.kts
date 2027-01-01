@@ -515,13 +515,29 @@ val buildRustHtml by tasks.registering {
             built.copyTo(dest, overwrite = true)
             logger.lifecycle("Rust HTML core: $abi (${dest.length()} bytes)")
         }
+        // Host build so JVM unit tests exercise the real Rust path
+        // (provider parser tests call htmlText/htmlParagraphs).
+        run(cargo, "build", "--release", "--locked")
+        val hostLib = File(crateDir.asFile, "target/release/libliterate_html.so")
+        val hostDest = File(outDir.parentFile, "rustHost/libliterate_html.so")
+        hostDest.parentFile.mkdirs()
+        hostLib.copyTo(hostDest, overwrite = true)
     }
 }
 android.sourceSets.getByName("main") {
     jniLibs.srcDir(rustHtmlOut)
 }
 tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("NativeLibs")) {
+    if (name.startsWith("merge") &&
+        (name.endsWith("NativeLibs") || name.endsWith("JniLibFolders"))
+    ) {
         dependsOn(buildRustHtml)
+    }
+    if (this is Test) {
+        dependsOn(buildRustHtml)
+        systemProperty(
+            "java.library.path",
+            layout.buildDirectory.dir("generated/rustHost").get().asFile.absolutePath
+        )
     }
 }

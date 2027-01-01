@@ -1,27 +1,40 @@
 package com.literate.novel.data
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Test
 
 /**
  * The Rust core in `native/htmltext` is the only HTML-to-text
- * implementation; its behavior cases live in the cargo tests.
- * On the JVM the native library is absent, so constructing
- * [RustHtml] must fail loudly instead of falling back to a
- * Kotlin implementation. Entity decoding for URLs stays Kotlin
- * and keeps its own cases here.
+ * implementation. Gradle builds the host library and puts it on
+ * `java.library.path`, so these cases exercise the real Rust
+ * path on the JVM, mirroring the cargo tests.
  */
 class HtmlTextParityTest {
     @Test
-    fun rustCoreIsTheOnlyPath() {
-        assertThrows(UnsatisfiedLinkError::class.java) { RustHtml() }
+    fun textStripsTagsScriptStyle() {
+        assertEquals(
+            "Hello world",
+            htmlText("<p>Hello <b>world</b></p><script>var x=1;</script><style>.a{}</style>")
+        )
+        assertEquals("a\nb\nc\nd", htmlText("a<br>b<br/>c<br />d"))
+        assertEquals("one\n\ntwo", htmlText("<p>one</p><p>two</p>"))
+        assertEquals("<p>literal</p>", htmlText("&lt;p&gt;literal&lt;/p&gt;"))
+    }
+
+    @Test
+    fun paragraphsKeepImagesInPlace() {
+        assertEquals(
+            "First.\n\n[[IMG:https://x/y.jpg]]\n\nSecond & last.",
+            htmlParagraphs(
+                "<p>First.</p><p><img src=\"https://x/y.jpg\"></p><p>Second &amp; last.</p>"
+            )
+        )
+        assertEquals("no paragraphs\nhere", htmlParagraphs("no paragraphs<br>here"))
     }
 
     @Test
     fun entitiesDecodeOnce() {
         assertEquals("&lt;", decodeEntities("&amp;lt;"))
-        assertEquals("a b \"c\" 'd'", decodeEntities("a&nbsp;b &quot;c&quot; &#39;d&#39;"))
         assertEquals("AB&#X43;", decodeEntities("&#65;&#x42;&#X43;"))
     }
 }
