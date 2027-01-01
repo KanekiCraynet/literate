@@ -12,7 +12,7 @@ class ComicSourceRegistryTest {
             "sg_1" to "shinigami", "ki_1" to "komikindo", "bk_1" to "bacakomik",
             "ky_1" to "kiryuu", "ik_1" to "ikiru", "wz_1" to "wurmz", "km_1" to "komiku",
             "wt_1" to "webtoons-id", "wc_1" to "weebcentral", "mp_1" to "mangapill",
-            "ms_1" to "mangasusuku", "nh_1" to "nhentai"
+            "ms_1" to "mangasusuku", "nh_1" to "nhentai", "dd_1" to "doujindesu"
         )
         for ((comicId, sourceId) in expected) {
             assertEquals(sourceId, ComicSourceRegistry.forComicId(comicId)?.id)
@@ -25,7 +25,7 @@ class ComicSourceRegistryTest {
         val prefixes = ComicSourceRegistry.sources.map { it.idPrefix }
         assertEquals(prefixes.size, prefixes.toSet().size)
         assertEquals(
-            setOf("mangasusuku", "nhentai"),
+            setOf("mangasusuku", "nhentai", "doujindesu"),
             ComicSourceRegistry.sources.filter { it.adultOnly }.map { it.id }.toSet()
         )
     }
@@ -35,6 +35,7 @@ class ComicSourceRegistryTest {
         assertEquals("shinigami", ComicSourceRegistry.forChapterPath("sg_ch_1")?.id)
         assertEquals("mangasusuku", ComicSourceRegistry.forChapterPath("ms_ch_1")?.id)
         assertEquals("nhentai", ComicSourceRegistry.forChapterPath("nh_ch_1")?.id)
+        assertEquals("doujindesu", ComicSourceRegistry.forChapterPath("dd_ch_1")?.id)
         assertEquals(
             "mangapill",
             ComicSourceRegistry.forChapterPath("mp_ch_/chapters/1")?.id
@@ -83,8 +84,9 @@ class ComicSourceRegistryTest {
         assertEquals(18, ComicSourceRegistry.priorityFor("wc_1"))
         assertEquals(16, ComicSourceRegistry.priorityFor("ms_1"))
         assertEquals(14, ComicSourceRegistry.priorityFor("nh_1"))
+        assertEquals(15, ComicSourceRegistry.priorityFor("dd_1"))
         assertEquals(12, ComicSourceRegistry.priorityFor("bk_1"))
         assertEquals(12, ComicSourceRegistry.priorityFor("unknown_1"))
-        assertEquals(12, ComicSourceRegistry.sources.size)
+        assertEquals(13, ComicSourceRegistry.sources.size)
     }
 }
