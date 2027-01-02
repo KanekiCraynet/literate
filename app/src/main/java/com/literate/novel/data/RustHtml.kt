@@ -14,7 +14,7 @@ package com.literate.novel.data
  */
 internal class RustHtml {
     init {
-        System.loadLibrary("literate_html")
+        RustNativeLibrary.load()
     }
 
     fun htmlText(fragment: String): String = convert(fragment, ::htmlTextNative)

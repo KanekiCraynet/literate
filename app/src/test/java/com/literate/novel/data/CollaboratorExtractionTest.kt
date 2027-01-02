@@ -296,20 +296,20 @@ class CollaboratorExtractionTest {
 
     @Test
     fun `genre score ignores substring and abbreviation hits`() {
-        val engine = ComicSearchEngine { }
+        val rust = RustSearch()
         val reaction = item("ki_1", "Quiet", genres = listOf("Reaction"))
-        assertEquals(0, engine.genreScore(reaction, listOf("action")))
+        assertEquals(0, rust.genreScore(reaction.genres, listOf("action")))
         val year = item("ki_2", "Quiet", genres = listOf("2018"))
-        assertEquals(0, engine.genreScore(year, listOf("18")))
+        assertEquals(0, rust.genreScore(year.genres, listOf("18")))
         val slice = item(
             "ki_3", "Quiet", genres = listOf("Slice of Life")
         )
-        assertEquals(0, engine.genreScore(slice, listOf("sl")))
+        assertEquals(0, rust.genreScore(slice.genres, listOf("sl")))
         assertEquals(
-            560, engine.genreScore(slice, listOf("slice"))
+            560, rust.genreScore(slice.genres, listOf("slice"))
         )
         assertEquals(
-            640, engine.genreScore(slice, listOf("slice of life"))
+            640, rust.genreScore(slice.genres, listOf("slice of life"))
         )
     }
 

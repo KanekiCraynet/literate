@@ -12,6 +12,8 @@
 //! surrogate. Provider HTML carrying such an entity is already
 //! malformed, and leaving the text visible beats corrupting it.
 
+pub mod search;
+
 /// Decode the small entity set the providers actually emit.
 /// `&amp;` decodes in the same left-to-right pass, so `&amp;lt;`
 /// becomes `&lt;`, never `<` — matching the Kotlin order where the
@@ -478,6 +480,7 @@ mod jni_bridge {
     //! GetByteArrayRegion 200, SetByteArrayRegion 208, counting the
     //! four reserved slots). Returning null on any failure makes
     //! the Kotlin side throw; there is no fallback.
+    use super::search::search_call;
     use super::{decode_entities, html_paragraphs, html_text};
     use std::ffi::c_void;
 
@@ -546,5 +549,14 @@ mod jni_bridge {
         input: JObject,
     ) -> JObject {
         unsafe { convert(env, input, html_paragraphs) }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_literate_novel_data_RustSearch_searchCallNative(
+        env: JNIEnv,
+        _this: JObject,
+        input: JObject,
+    ) -> JObject {
+        unsafe { convert(env, input, search_call) }
     }
 }
