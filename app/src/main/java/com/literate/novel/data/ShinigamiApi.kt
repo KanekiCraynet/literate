@@ -24,7 +24,8 @@ object ShinigamiApi {
     suspend fun fetchCatalog(
         typeFilter: ComicType? = null,
         page: Int = 1,
-        query: String = ""
+        query: String = "",
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val sb = StringBuilder("$API_BASE/manga/list?page=${page.coerceAtLeast(1)}&page_size=24&sort=latest")
         if (query.isNotBlank()) {
@@ -40,7 +41,7 @@ object ShinigamiApi {
         val url = sb.toString()
         val cacheKey = "shinigami_list_$url"
         val json = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isJsonArrayField(it, "data") }) { httpGet(url) }
-            ?: return@withContext emptyList()
+            ?: return@withContext providerFailure("Shinigami", failOnError)
 
         parseMangaList(json, typeFilter)
     }
@@ -48,8 +49,12 @@ object ShinigamiApi {
     suspend fun searchComics(
         query: String,
         typeFilter: ComicType? = null,
-        page: Int = 1
-    ): List<ComicItem> = fetchCatalog(typeFilter = typeFilter, page = page, query = query)
+        page: Int = 1,
+        failOnError: Boolean = false
+    ): List<ComicItem> = fetchCatalog(
+        typeFilter = typeFilter, page = page, query = query,
+        failOnError = failOnError
+    )
 
     internal fun parseMangaList(json: String, fallbackType: ComicType?): List<ComicItem> {
         return try {

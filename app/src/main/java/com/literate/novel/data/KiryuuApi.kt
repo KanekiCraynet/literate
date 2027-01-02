@@ -74,26 +74,28 @@ object KiryuuApi {
 
     suspend fun fetchCatalog(
         typeFilter: ComicType?,
-        page: Int = 1
+        page: Int = 1,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
         val typeParam = typeTermId(typeFilter)?.let { "&manga-type=$it" }.orEmpty()
         val url = "$API/manga?orderby=modified&order=desc&per_page=24&page=$safePage" +
             "$typeParam&_embed=wp:featuredmedia,wp:term" +
             "&_fields=slug,title,_links,_embedded"
-        val text = cachedText("kiryuu_catalog_$url", url, ProviderPayload::isJsonArray) ?: return@withContext emptyList()
+        val text = cachedText("kiryuu_catalog_$url", url, ProviderPayload::isJsonArray) ?: return@withContext providerFailure("Kiryuu", failOnError)
         parseMangaList(text, typeFilter)
     }
 
     suspend fun searchComics(
         query: String,
-        typeFilter: ComicType? = null
+        typeFilter: ComicType? = null,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         val typeParam = typeTermId(typeFilter)?.let { "&manga-type=$it" }.orEmpty()
         val url = "$API/manga?search=$enc&per_page=24$typeParam" +
             "&_embed=wp:featuredmedia,wp:term&_fields=slug,title,_links,_embedded"
-        val text = cachedText("kiryuu_search_$url", url, ProviderPayload::isJsonArray) ?: return@withContext emptyList()
+        val text = cachedText("kiryuu_search_$url", url, ProviderPayload::isJsonArray) ?: return@withContext providerFailure("Kiryuu", failOnError)
         parseMangaList(text, typeFilter)
     }
 

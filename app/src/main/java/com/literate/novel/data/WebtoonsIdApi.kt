@@ -32,7 +32,8 @@ object WebtoonsIdApi {
 
     suspend fun fetchCatalog(
         page: Int = 1,
-        query: String = ""
+        query: String = "",
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         if (query.isNotBlank()) {
             if (page > 1) return@withContext emptyList()
@@ -40,14 +41,14 @@ object WebtoonsIdApi {
             val url = "$WEB_BASE/id/search?keyword=$enc"
             val cacheKey = "keiyoushi_webtoons_id_search_$enc"
             val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "webtoons") }) { httpGet(url, mobile = false) }
-                ?: return@withContext emptyList()
+                ?: return@withContext providerFailure("WebtoonsId", failOnError)
             return@withContext parseWebtoonsCards(html)
         }
 
         val url = "$WEB_BASE/id/originals"
         val cacheKey = "keiyoushi_webtoons_id_originals"
         val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "webtoons") }) { httpGet(url, mobile = false) }
-            ?: return@withContext emptyList()
+            ?: return@withContext providerFailure("WebtoonsId", failOnError)
 
         val all = parseWebtoonsCards(html)
         val pageSize = 30

@@ -390,7 +390,7 @@ WorkManager sync, then navigation and OkHttp/Coil.
   in `AppOverlayContent`/`GlobalSearchOverlay`). Delegation keeps
   every existing call site, prefs key, JSON shape, work key,
   identical.
-- **Singleton budget.** 52 top-level `object` declarations
+- **Singleton budget.** 53 top-level `object` declarations
   remain: stateless
   provider APIs, the legacy
   repositories/storage ViewModels still reach through default
@@ -402,7 +402,7 @@ WorkManager sync, then navigation and OkHttp/Coil.
   `ApkAssetSelector`, `UpdatePolicy`) became plain classes
   owned by their callers in the third pass, and
   `scripts/architecture_metrics.py --check`
-  enforces an exact ratchet budget of 54 in CI, so a new collaborator
+  enforces an exact ratchet budget of 53 in CI, so a new collaborator
   must be a plain class and converting a remaining object
   lowers the budget in the same PR. The baseline
   profile is still a hand-written seed (see Startup above),

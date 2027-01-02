@@ -20,7 +20,8 @@ object WurmzApi {
 
     suspend fun fetchCatalog(
         typeFilter: ComicType?,
-        page: Int = 1
+        page: Int = 1,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val typeParam = when (typeFilter) {
             ComicType.MANGA -> "type=manga"
@@ -36,14 +37,15 @@ object WurmzApi {
         }
         val cacheKey = "keiyoushi_wurmz_$url"
         val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "comic-card", "wurmz") }) { httpGet(url) }
-            ?: return@withContext emptyList()
+            ?: return@withContext providerFailure("Wurmz", failOnError)
 
         parseWurmzCards(html, typeFilter)
     }
 
     suspend fun searchComics(
         query: String,
-        typeFilter: ComicType? = null
+        typeFilter: ComicType? = null,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
@@ -51,7 +53,7 @@ object WurmzApi {
         val url = "$BASE_URL/search?q=$enc"
         val cacheKey = "keiyoushi_wurmz_search_$enc"
         val html = LiterateCache.cachedApiResponse(cacheKey, { ProviderPayload.isHtml(it, "comic-card", "wurmz") }) { httpGet(url) }
-            ?: return@withContext emptyList()
+            ?: return@withContext providerFailure("Wurmz", failOnError)
 
         val parsed = parseWurmzCards(html, typeFilter)
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }

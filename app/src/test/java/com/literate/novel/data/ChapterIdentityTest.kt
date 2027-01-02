@@ -163,14 +163,22 @@ class ChapterIdentityTest {
                 positional, 1, isPosition = false
             )?.title
         )
-        // MangaSusuku keeps its legacy permutation identities.
+        // MangaSusuku saved identities are the historical
+        // sanitized rank, not raw provider numbers sorted by
+        // volume: saved 1 selects Vol 2 Chapter 1.
         val legacy = ComicRepository.sanitizeChapters(rows("ms_ch_"))
         assertEquals(
             listOf("Vol 2 Chapter 1", "Vol 2 Chapter 1.5", "Vol 1 Chapter 2"),
             legacy.map { it.title }
         )
-        assertEquals(listOf(3, 2, 1), legacy.map { it.number })
+        assertEquals(listOf(1, 2, 3), legacy.map { it.number })
         assertEquals(listOf(1, 2, 3), legacy.map { it.position })
+        assertEquals(
+            "Vol 2 Chapter 1",
+            ComicRepository.resolveResumeChapter(
+                legacy, 1, isPosition = false
+            )?.title
+        )
     }
 
     // CodeRabbit PR #153: adding a decimal chapter on refresh

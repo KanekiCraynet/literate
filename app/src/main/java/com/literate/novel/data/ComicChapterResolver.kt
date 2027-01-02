@@ -67,8 +67,27 @@ internal class ComicChapterResolver {
                 ch.copy(number = num!!.toInt(), position = idx + 1)
             }
         } else if (legacyPermutation) {
+            // Retained numbers may be raw provider numbers
+            // (sorted by the first title number, e.g. volume).
+            // Saved identities are the historical sanitized
+            // rank: stable chapter-keyword order over that raw
+            // provider order. This keeps 37 b = 1, 37 a = 2
+            // and makes saved 1 select Vol 2 Chapter 1, not
+            // Vol 1 Chapter 2.
+            val historicalIdentity = HashMap<String, Int>()
+            list.sortedBy { it.number }
+                .sortedBy {
+                    chapterNum(it.title) ?: Double.MAX_VALUE
+                }
+                .forEachIndexed { idx, ch ->
+                    historicalIdentity[ch.path] = idx + 1
+                }
             keyed.mapIndexed { idx, (ch, _) ->
-                ch.copy(position = idx + 1)
+                ch.copy(
+                    number = historicalIdentity[ch.path]
+                        ?: ch.number,
+                    position = idx + 1
+                )
             }
         } else {
             keyed.mapIndexed { idx, (ch, _) ->

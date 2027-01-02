@@ -315,6 +315,24 @@ class ComicProviderGapsTest {
             "https://mangasusuku.com/komik/affair-agency/",
             affair[0].path
         )
+        // Non-Latin titles derive a blank slug; the site slug
+        // keeps their IDs unique instead of colliding on ms_.
+        val nonLatin = MangaSusukuApi.parseDirectList(
+            """<div class="bsx"> <a href="https://mangasusuku.com/komik/nihon-one/" title="日本"><div class="epxs">Chapter 1</div></a></div>
+               <div class="bsx"> <a href="https://mangasusuku.com/komik/hanguk-two/" title="한국"><div class="epxs">Chapter 2</div></a></div>"""
+        )
+        assertEquals(
+            listOf("ms_nihon-one", "ms_hanguk-two"),
+            nonLatin.map { it.id }
+        )
+        // Numeric entities decode as code points, including
+        // supplementary planes; invalid values drop safely.
+        assertEquals(
+            "A \uD83D\uDE00 \u00A9",
+            MangaSusukuApi.decodeHtml(
+                "A &#128512; &#169; &#999999999; &#55296;"
+            )
+        )
     }
 
     @Test
@@ -431,6 +449,29 @@ class ComicProviderGapsTest {
         )
         assertEquals(listOf(2, 1, 3), sanitized.map { it.number })
         assertEquals(listOf(1, 2, 3), sanitized.map { it.position })
+        // Volume-prefixed labels: display by chapter number,
+        // saved identity is the historical sanitized rank
+        // (1 = Vol 2 Chapter 1), on both routes.
+        val volume = MangaSusukuApi.parseSankaChapters(
+            org.json.JSONArray(
+                """[{"slug":"vol2-ch1","title":"Vol 2 Chapter 1"},
+                    {"slug":"vol2-ch15","title":"Vol 2 Chapter 1.5"},
+                    {"slug":"vol1-ch2","title":"Vol 1 Chapter 2"}]"""
+            )
+        )
+        assertEquals(
+            listOf(
+                "Vol 2 Chapter 1", "Vol 2 Chapter 1.5",
+                "Vol 1 Chapter 2"
+            ),
+            volume.map { it.title }
+        )
+        assertEquals(listOf(1, 2, 3), volume.map { it.number })
+        assertEquals(
+            listOf(1, 2, 3),
+            ComicRepository.sanitizeChapters(volume)
+                .map { it.number }
+        )
         val decimal = detail(
             """
             <li data-num="1.5"><a href="https://mangasusuku.com/secret-class-chapter-1-5/">

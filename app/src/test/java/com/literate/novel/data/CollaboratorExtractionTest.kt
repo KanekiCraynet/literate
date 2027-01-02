@@ -10,6 +10,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,6 +45,80 @@ class CollaboratorExtractionTest {
 
     private fun chapter(number: Int) =
         ComicChapter(number = number, title = "Chapter $number", path = "ch$number")
+
+    @Test
+    fun `provider failure is partial only for search callers`() {
+        // Catalog contract stays empty-list; search opt-in
+        // throws so bounded() marks the outcome partial and
+        // the empty result is never cached as complete.
+        assertEquals(
+            emptyList<ComicItem>(),
+            providerFailure("Shinigami", failOnError = false)
+        )
+        assertThrows(IllegalStateException::class.java) {
+            providerFailure("Shinigami", failOnError = true)
+        }
+        val engine = ComicSearchEngine { }
+        val partial = AtomicBoolean(false)
+        val rows = runBlocking {
+            engine.bounded(partial, 1_000L) {
+                providerFailure("MangaSusuku", failOnError = true)
+            }
+        }
+        assertTrue(rows.isEmpty())
+        assertTrue(partial.get())
+        val complete = AtomicBoolean(false)
+        runBlocking {
+            engine.bounded(complete, 1_000L) { emptyList() }
+        }
+        assertFalse(complete.get())
+    }
+
+    @Test
+    fun `mangasusuku direct stall reserves sanka fallback`() {
+        val sankaRow = item("ms_sanka", "Sanka Row")
+        val started = System.nanoTime()
+        val rows = runBlocking {
+            MangaSusukuApi.directThenSanka(
+                directBudgetMs = 50L,
+                failOnError = true,
+                direct = {
+                    Thread.sleep(2_000L)
+                    listOf(item("ms_direct", "Direct Row"))
+                },
+                sanka = { listOf(sankaRow) }
+            )
+        }
+        val elapsedMs =
+            (System.nanoTime() - started) / 1_000_000L
+        assertEquals(listOf(sankaRow), rows)
+        assertTrue("elapsed ${elapsedMs}ms", elapsedMs < 1_000L)
+        // Both stages successful-empty stays complete; a
+        // failed stage beside an empty one is partial.
+        assertEquals(
+            emptyList<ComicItem>(),
+            runBlocking {
+                MangaSusukuApi.directThenSanka(
+                    50L, true, { emptyList() }, { emptyList() }
+                )
+            }
+        )
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                MangaSusukuApi.directThenSanka(
+                    50L, true, { null }, { emptyList() }
+                )
+            }
+        }
+        assertEquals(
+            emptyList<ComicItem>(),
+            runBlocking {
+                MangaSusukuApi.directThenSanka(
+                    50L, false, { null }, { null }
+                )
+            }
+        )
+    }
 
     @Test
     fun `search ranking dedupes by id and drops low scores`() {

@@ -59,7 +59,8 @@ object BacaKomikApi {
         typeFilter: ComicType?,
         page: Int = 1,
         genre: String = "Semua",
-        status: String = "Semua"
+        status: String = "Semua",
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
         val url = when (typeFilter) {
@@ -68,7 +69,7 @@ object BacaKomikApi {
             ComicType.WEBTOON -> "$API_BASE/type/Manhua/$safePage"
             null -> "$API_BASE/latest/$safePage"
         }
-        val json = cachedJson("sanka_bacakomik_$url", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_bacakomik_$url", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext providerFailure("BacaKomik", failOnError)
         // genre/status are not echoed onto items (list states
         // neither); ComicRepository filters on real fields.
         parseList(json, typeFilter)
@@ -76,13 +77,14 @@ object BacaKomikApi {
 
     suspend fun searchComics(
         query: String,
-        typeFilter: ComicType? = null
+        typeFilter: ComicType? = null,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_bacakomik_search_$enc", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_bacakomik_search_$enc", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext providerFailure("BacaKomik", failOnError)
         val parsed = parseList(json, typeFilter)
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }

@@ -2,8 +2,12 @@ package com.literate.novel.data
 
 import com.literate.novel.core.network.FetchResult
 import com.literate.novel.core.network.ResilientHttp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -89,7 +93,15 @@ object MangaSusukuApi {
             .replace("&lt;", "<").replace("&gt;", ">")
             .replace("&nbsp;", " ")
         out = Regex("&#(\\d+);").replace(out) {
-            it.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+            val codePoint = it.groupValues[1].toIntOrNull()
+            if (codePoint != null &&
+                Character.isValidCodePoint(codePoint) &&
+                codePoint !in 0xD800..0xDFFF
+            ) {
+                String(Character.toChars(codePoint))
+            } else {
+                ""
+            }
         }
         return out.replace(Regex("\\s+"), " ").trim()
     }
@@ -120,7 +132,7 @@ object MangaSusukuApi {
                     // Stable ID from title (pre-direct parser); real
                     // site slug lives in path for fetching, so
                     // bookmarks/progress keep resolving.
-                    id = "ms_${slugify(title)}",
+                    id = "ms_${slugify(title).ifBlank { slug }}",
                     title = title,
                     type = ComicType.MANGA,
                     path = "https://mangasusuku.com/komik/$slug/",
@@ -163,8 +175,15 @@ object MangaSusukuApi {
             ?: Double.MAX_VALUE) to tie
     }
 
+    /** Number attached to a chapter keyword, not a volume prefix. */
+    internal fun chapterKeywordValue(title: String): Double? =
+        Regex(
+            """(?i)\b(?:chapter|ch|episode|ep)\.?\s*(\d+(?:\.\d+)?)"""
+        ).find(title)?.groupValues?.get(1)?.toDoubleOrNull()
+
     /**
-     * Display order is value, then suffix (37 a before 37 b).
+     * Display order is chapter value, then suffix (37 a
+     * before 37 b).
      * Identity decision (2 Jan 2027): no silent migration.
      * Saved progress keys on [ComicChapter.number] with no
      * chapter path, and pre-direct Sanka assigned positional
@@ -179,22 +198,43 @@ object MangaSusukuApi {
     internal fun orderSusukuChapters(
         rows: List<SusukuChapterRow>
     ): List<ComicChapter> {
+        fun displayValue(row: SusukuChapterRow): Double =
+            chapterKeywordValue(row.chapter.title) ?: row.value
+        // Historical pipeline: provider sorted by the first
+        // number in the title (the volume in "Vol 2 Chapter 1")
+        // and numbered 1..N; sanitizeChapters then stable-sorted
+        // that list by the chapter-keyword number and, for an
+        // ambiguous list of 3+, renumbered in that order. Saved
+        // identities are that sanitized rank, not the raw
+        // provider number. Short lists were never renumbered,
+        // so they keep the raw provider identity. Equal chapter
+        // values keep provider order, preserving 37 b = 1,
+        // 37 a = 2 while display order is a before b.
+        val providerOrder = rows.sortedBy {
+            chapterValueAndSuffix(it.chapter.title).first
+        }
         val legacyIdentity = HashMap<String, Int>()
-        rows.sortedBy { it.value }.forEachIndexed { idx, row ->
+        val identityOrder = if (rows.size >= 3) {
+            providerOrder.sortedBy { displayValue(it) }
+        } else {
+            providerOrder
+        }
+        identityOrder.forEachIndexed { idx, row ->
             legacyIdentity[row.chapter.path] = idx + 1
         }
         val usableLabels = rows.size >= 3 &&
             rows.all {
-                it.value > 0 &&
-                    it.value == it.value.toInt().toDouble()
+                displayValue(it) > 0 &&
+                    displayValue(it) ==
+                    displayValue(it).toInt().toDouble()
             } &&
-            rows.map { it.value }.distinct().size == rows.size
+            rows.map { displayValue(it) }.distinct().size == rows.size
         return rows.sortedWith(
-            compareBy<SusukuChapterRow> { it.value }
+            compareBy<SusukuChapterRow> { displayValue(it) }
                 .thenBy { it.suffixRank }
         ).map { row ->
             if (usableLabels) {
-                row.chapter.copy(number = row.value.toInt())
+                row.chapter.copy(number = displayValue(row).toInt())
             } else {
                 row.chapter.copy(
                     number = legacyIdentity[row.chapter.path] ?: 0
@@ -203,31 +243,100 @@ object MangaSusukuApi {
         }
     }
 
-    suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
-        val directUrl = "https://mangasusuku.com/komik/" +
-            "?order=update&page=${page.coerceAtLeast(1)}"
-        val direct = cachedHtml(
-            "mangasusuku_direct_catalog_$directUrl", directUrl, "bsx"
-        )?.let { parseDirectList(it) }.orEmpty()
-        if (direct.isNotEmpty()) return@withContext direct
-        val url = "$API_BASE/latest/${page.coerceAtLeast(1)}"
-        val json = cachedJson("sanka_mangasusuku_$url", url, { ProviderPayload.isSankaArray(it, "mangaList") }) ?: return@withContext emptyList()
-        parseList(json.optJSONArray("mangaList"))
+    /**
+     * Direct stage with a reserved Sanka fallback. The direct
+     * request blocks on synchronous HTTP (9 s connect, 14 s
+     * read, retries), so awaiting it inline let one stalled
+     * request eat the whole search budget and abandon
+     * MangaSusuku before a cached Sanka response could answer.
+     * Run it detached, abandon the await at [directBudgetMs],
+     * and always leave the caller time for Sanka. A null list
+     * is a failed stage; an empty list is a successful
+     * no-match. Both stages failing (or one failing beside a
+     * successful empty) is partial for search callers.
+     */
+    internal suspend fun directThenSanka(
+        directBudgetMs: Long,
+        failOnError: Boolean,
+        direct: () -> List<ComicItem>?,
+        sanka: () -> List<ComicItem>?
+    ): List<ComicItem> {
+        val deferred = CoroutineScope(Dispatchers.IO).async {
+            runCatching { direct() }.getOrNull()
+        }
+        val directRows = try {
+            withTimeoutOrNull(directBudgetMs) { deferred.await() }
+        } catch (e: CancellationException) {
+            deferred.cancel()
+            throw e
+        } finally {
+            // Never join: blocking HTTP ignores cancellation.
+            deferred.cancel()
+        }
+        if (!directRows.isNullOrEmpty()) return directRows
+        val sankaRows = runCatching { sanka() }.getOrNull()
+        if (!sankaRows.isNullOrEmpty()) return sankaRows
+        if (directRows != null && sankaRows != null) {
+            return emptyList()
+        }
+        return providerFailure("MangaSusuku", failOnError)
     }
 
-    suspend fun searchComics(query: String): List<ComicItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchCatalog(
+        page: Int = 1,
+        failOnError: Boolean = false
+    ): List<ComicItem> = withContext(Dispatchers.IO) {
+        val directUrl = "https://mangasusuku.com/komik/" +
+            "?order=update&page=${page.coerceAtLeast(1)}"
+        val url = "$API_BASE/latest/${page.coerceAtLeast(1)}"
+        // Catalog cap is 6 s in ComicCatalogFetcher; reserve
+        // the second half for Sanka.
+        directThenSanka(
+            directBudgetMs = 3000L,
+            failOnError = failOnError,
+            direct = {
+                cachedHtml(
+                    "mangasusuku_direct_catalog_$directUrl",
+                    directUrl, "bsx"
+                )?.let { parseDirectList(it) }
+            },
+            sanka = {
+                cachedJson(
+                    "sanka_mangasusuku_$url", url,
+                    { ProviderPayload.isSankaArray(it, "mangaList") }
+                )?.let { parseList(it.optJSONArray("mangaList")) }
+            }
+        )
+    }
+
+    suspend fun searchComics(
+        query: String,
+        failOnError: Boolean = false
+    ): List<ComicItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val directUrl = "https://mangasusuku.com/?s=" +
             URLEncoder.encode(trimmed, "UTF-8")
-        val direct = cachedHtml(
-            "mangasusuku_direct_search_$directUrl", directUrl, "bsx"
-        )?.let { parseDirectList(it) }.orEmpty()
-        if (direct.isNotEmpty()) return@withContext direct
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_mangasusuku_search_$enc", url, { ProviderPayload.isSankaArray(it, "results") }) ?: return@withContext emptyList()
-        parseList(json.optJSONArray("results"))
+        // Search cap is 2.8 s in ComicSearchEngine; reserve
+        // the second half for Sanka.
+        directThenSanka(
+            directBudgetMs = 1400L,
+            failOnError = failOnError,
+            direct = {
+                cachedHtml(
+                    "mangasusuku_direct_search_$directUrl",
+                    directUrl, "bsx"
+                )?.let { parseDirectList(it) }
+            },
+            sanka = {
+                cachedJson(
+                    "sanka_mangasusuku_search_$enc", url,
+                    { ProviderPayload.isSankaArray(it, "results") }
+                )?.let { parseList(it.optJSONArray("results")) }
+            }
+        )
     }
 
     internal fun parseList(array: JSONArray?): List<ComicItem> {

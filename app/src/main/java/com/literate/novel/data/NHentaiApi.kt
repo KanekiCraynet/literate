@@ -80,18 +80,24 @@ object NHentaiApi {
         return true
     }
 
-    suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchCatalog(
+        page: Int = 1,
+        failOnError: Boolean = false
+    ): List<ComicItem> = withContext(Dispatchers.IO) {
         val url = "$API_BASE/galleries?page=${page.coerceAtLeast(1)}"
-        val json = cachedJson("nhentai_$url", url) { ProviderPayload.isJsonArrayField(it, "result") } ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_$url", url) { ProviderPayload.isJsonArrayField(it, "result") } ?: return@withContext providerFailure("NHentai", failOnError)
         parseList(json.optJSONArray("result"))
     }
 
-    suspend fun searchComics(query: String): List<ComicItem> = withContext(Dispatchers.IO) {
+    suspend fun searchComics(
+        query: String,
+        failOnError: Boolean = false
+    ): List<ComicItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8")
         val url = "$API_BASE/search?query=$enc&page=1"
-        val json = cachedJson("nhentai_search_$enc", url) { ProviderPayload.isJsonArrayField(it, "result") } ?: return@withContext emptyList()
+        val json = cachedJson("nhentai_search_$enc", url) { ProviderPayload.isJsonArrayField(it, "result") } ?: return@withContext providerFailure("NHentai", failOnError)
         parseList(json.optJSONArray("result"))
     }
 
