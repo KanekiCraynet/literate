@@ -132,6 +132,32 @@ class CatalogPaginationTest {
         assertFalse(
             ComicRepository.shouldApplyAdultCatalog(3, 3, "k", "other")
         )
+        // Adult completeness alone never stamps a reset fresh:
+        // ordinary sources must have landed too.
+        assertTrue(
+            ComicRepository.shouldStampAdultCatalog(
+                reset = true, adultComplete = true,
+                ordinaryFetched = true
+            )
+        )
+        assertFalse(
+            ComicRepository.shouldStampAdultCatalog(
+                reset = true, adultComplete = true,
+                ordinaryFetched = false
+            )
+        )
+        assertFalse(
+            ComicRepository.shouldStampAdultCatalog(
+                reset = true, adultComplete = false,
+                ordinaryFetched = true
+            )
+        )
+        assertFalse(
+            ComicRepository.shouldStampAdultCatalog(
+                reset = false, adultComplete = true,
+                ordinaryFetched = true
+            )
+        )
         // Appending adult items dedupes against the fast list.
         val merge = ComicRepository.mergeCatalogPage(
             listOf(item("a")), listOf(item("a"), item("nh_1")), reset = false

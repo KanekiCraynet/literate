@@ -87,6 +87,18 @@ internal class ComicCatalogRules {
     ): Boolean =
         capturedGeneration == currentGeneration && capturedKey == currentKey
 
+    /**
+     * Adult rows may stamp/cache a reset fresh only when the
+     * ordinary sources also landed: adult completeness alone
+     * would cache an adult-only catalog missing every ordinary
+     * source for the TTL.
+     */
+    internal fun shouldStampAdultCatalog(
+        reset: Boolean,
+        adultComplete: Boolean,
+        ordinaryFetched: Boolean
+    ): Boolean = reset && adultComplete && ordinaryFetched
+
     /** Detail chapters refresh after this long instead of never. */
     val DETAIL_TTL_MS = 6L * 60 * 60 * 1000
 

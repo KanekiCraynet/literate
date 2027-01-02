@@ -325,6 +325,14 @@ object ComicRepository {
         capturedKey, currentKey
     )
 
+    internal fun shouldStampAdultCatalog(
+        reset: Boolean,
+        adultComplete: Boolean,
+        ordinaryFetched: Boolean
+    ): Boolean = catalogRules.shouldStampAdultCatalog(
+        reset, adultComplete, ordinaryFetched
+    )
+
     internal val DETAIL_TTL_MS: Long
         get() = catalogRules.DETAIL_TTL_MS
 
@@ -538,6 +546,7 @@ object ComicRepository {
                 hasMoreCatalog = false
             }
             val adultJob = adultDeferred
+            val ordinaryFetched = fetched.isNotEmpty()
             if (adultJob != null && myReq == activeReqId) {
                 val capturedGeneration = catalogGeneration
                 repoScope.launch {
@@ -597,13 +606,20 @@ object ComicRepository {
                         // next append reaches later adult pages.
                         hasMoreCatalog = true
                         currentPage = maxOf(currentPage, pagesToFetch.last())
-                        if (reset && adultResult.complete) {
+                        if (catalogRules.shouldStampAdultCatalog(
+                                reset, adultResult.complete,
+                                ordinaryFetched
+                            )
+                        ) {
                             lastCatalogAtMs = System.currentTimeMillis()
                             if (cacheable) CatalogCache.store(key, merge.items)
-                        } else if (!adultResult.complete) {
-                            // Incomplete reset or load-more: the
-                            // missing source's page was skipped, so
-                            // freshness must not survive either way.
+                        } else if (!adultResult.complete ||
+                            (reset && !ordinaryFetched)
+                        ) {
+                            // Incomplete adult result (reset or
+                            // load-more) or an adult-only reset:
+                            // a source page was skipped, so
+                            // freshness must not survive.
                             lastCatalogAtMs = 0L
                         }
                     }
