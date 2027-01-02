@@ -136,11 +136,18 @@ class RustSearchParityTest {
         assertTrue(
             RustSearch().rankBatch(emptyList(), emptyList(), listOf("x")).isEmpty()
         )
-        // Partial match on the primary variant keeps its bonus:
-        // 1 of 2 words matched = 60 + 40.
+        // Partial-word fallback carries no primary bonus
+        // (Kotlin parity): 1 of 2 words matched = 60, and a
+        // weak 2-of-5 match stays below the 60 cutoff at 48.
         assertEquals(
-            100,
+            60,
             SearchAliasHelper.scoreTitleMatch("Alpha Beta", listOf("alpha gamma"))
+        )
+        assertEquals(
+            48,
+            SearchAliasHelper.scoreTitleMatch(
+                "Mother", listOf("the beginning after the end")
+            )
         )
     }
 }

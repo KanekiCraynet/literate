@@ -500,7 +500,7 @@ pub fn score_title_match(title: &str, variants: &[String]) -> i32 {
             if matched == 0 {
                 0
             } else {
-                (matched as i32 * 120) / (var_words.len().max(1) as i32) + bonus
+                (matched as i32 * 120) / (var_words.len().max(1) as i32)
             }
         };
         if score > best {
@@ -807,6 +807,16 @@ mod tests {
         );
         assert_eq!(score_title_match("Attack on Titan", &variants(&["aot"])), 760);
         assert_eq!(score_title_match("Nothing Alike", &variants(&["solo leveling"])), 0);
+        // Partial-word fallback carries no primary bonus (Kotlin
+        // parity): 2 of 5 words = 48, below the 60 cutoff.
+        assert_eq!(
+            score_title_match("Mother", &variants(&["the beginning after the end"])),
+            48
+        );
+        assert_eq!(
+            score_title_match("Alpha Beta", &variants(&["alpha gamma"])),
+            60
+        );
     }
 
     #[test]
