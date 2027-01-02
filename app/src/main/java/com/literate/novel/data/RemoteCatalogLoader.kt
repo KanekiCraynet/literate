@@ -124,8 +124,14 @@ internal class RemoteCatalogLoader(
             val existingByNorm = remoteNovels
                 .associateBy { dedupeKey(it) }
                 .toMutableMap()
-            val existingLocalTitles = novels
-                .map { dedupeKey(it) }.toSet()
+            // Only local rows eligible under the active
+            // query/genre/status may suppress a remote row: a
+            // placeholder-genre local copy is excluded by the
+            // strict filter, so its refreshed remote twin must
+            // survive (PR #152 review).
+            val existingLocalTitles = eligibleLocalTitles(
+                novels, query, genre, status
+            ).map { dedupeKey(it) }.toSet()
             for (n in mergedRemote) {
                 val normKey = dedupeKey(n)
                 // Strict filter (user report 1 Jan 2027):
@@ -156,5 +162,33 @@ internal class RemoteCatalogLoader(
                 isLoadingRemote = false
             }
         }
+    }
+}
+
+/** Local rows that pass the same strict filter the UI applies. */
+internal fun eligibleLocalTitles(
+    novels: List<Novel>,
+    query: String,
+    genre: String,
+    status: String
+): List<Novel> {
+    val aliases = SearchAliasHelper.getCuratedAliases(query)
+    return novels.filter { novel ->
+        // Rendered local rows must also clear combine's
+        // title-score gate: an author-only match is dropped
+        // there, so it must not suppress the remote twin.
+        val matchesQuery = query.isBlank() || (
+            aliases.any { q ->
+                novel.title.contains(q, ignoreCase = true) ||
+                    novel.author.contains(q, ignoreCase = true)
+            } && SearchAliasHelper.scoreTitleMatch(
+                novel.title, aliases
+            ) >= 60
+        )
+        val matchesGenre = genre == "Semua" ||
+            novel.genres.any { it.equals(genre, ignoreCase = true) }
+        val matchesStatus = status == "Semua" ||
+            novel.status.equals(status, ignoreCase = true)
+        matchesQuery && matchesGenre && matchesStatus
     }
 }

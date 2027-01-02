@@ -147,4 +147,68 @@ class ExternalReviewFix2Test {
         assertTrue(NovelRepository.ensureNovelRow("lnai_999999"))
         assertFalse(NovelRepository.ensureNovelRow("ng_removed"))
     }
+
+    @Test
+    fun `restored MONO font is not overridden by serif default`() {
+        val ctx = ApplicationProvider
+            .getApplicationContext<Context>()
+        val prefs = ctx.getSharedPreferences(
+            "pr152-font", Context.MODE_PRIVATE
+        )
+        prefs.edit().clear()
+            .putString("app_reader_font_style", "MONO").commit()
+        val store = GuestSettingsStore { prefs }
+        assertFalse(store.loadReaderPrefs().useSerifFont)
+        prefs.edit().clear()
+            .putString("app_reader_font_style", "SANS").commit()
+        assertFalse(store.loadReaderPrefs().useSerifFont)
+        // No saved choice at all: serif default stays.
+        prefs.edit().clear().commit()
+        assertTrue(store.loadReaderPrefs().useSerifFont)
+        // Explicit reader-dialog choice still wins.
+        prefs.edit()
+            .putString("app_reader_font_style", "MONO")
+            .putBoolean("reader_serif", true).commit()
+        assertTrue(store.loadReaderPrefs().useSerifFont)
+    }
+
+    @Test
+    fun `placeholder local copy does not suppress remote row`() {
+        fun novel(id: String, genres: List<String>) = Novel(
+            id = id, title = "Judul Sama", coverUrl = "",
+            rating = 0.0, totalVotes = 0, status = "Ongoing",
+            chapters = 10, genres = genres, author = "Author",
+            originalLanguage = "id", releaseYear = 2024,
+            synopsis = ""
+        )
+        val placeholder = novel("local", listOf("Novel"))
+        val eligible = novel("local2", listOf("Fantasy"))
+        assertTrue(
+            eligibleLocalTitles(
+                listOf(placeholder), "", "Fantasy", "Semua"
+            ).isEmpty()
+        )
+        // Author-only local match is dropped by the render
+        // score gate, so it is not eligible to suppress.
+        assertTrue(
+            eligibleLocalTitles(
+                listOf(eligible), "Author", "Fantasy", "Semua"
+            ).isEmpty()
+        )
+        assertEquals(
+            listOf(eligible),
+            eligibleLocalTitles(
+                listOf(eligible), "", "Fantasy", "Semua"
+            )
+        )
+        // UI merge: ineligible local must not claim the title
+        // key and discard its remote twin.
+        val remoteTwin = novel("remote", listOf("Fantasy"))
+        assertEquals(
+            listOf(remoteTwin),
+            combineJelajahNovels(
+                listOf(eligible), listOf(remoteTwin), "Author"
+            )
+        )
+    }
 }
