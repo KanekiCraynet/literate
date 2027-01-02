@@ -62,8 +62,14 @@ class DoujinDesuApiTest {
         assertEquals("Ongoing", item.status)
         assertTrue(item.isAdult)
         assertTrue("Yuri" in item.genres)
-        assertEquals(listOf(1, 2), item.chapters.map { it.number })
-        assertEquals("dd_ch_ch-1", item.chapters.first().path)
+        // List rows carry only the latest chapters upstream, so
+        // they must not attach a partial chapter list; detail
+        // parsing attaches the full list.
+        assertEquals(emptyList<ComicChapter>(), item.chapters)
+        assertEquals(12, item.estimatedChapters)
+        val detail = DoujinDesuApi.parseItem(row, includeChapters = true)
+        assertEquals(listOf(1, 2), detail?.chapters?.map { it.number })
+        assertEquals("dd_ch_ch-1", detail?.chapters?.first()?.path)
     }
 
     @Test
@@ -85,7 +91,11 @@ class DoujinDesuApiTest {
         assertEquals("Artis", item.author)
         assertEquals("Unknown", item.status)
         assertEquals(listOf("18+", "Yuri"), item.genres)
-        assertEquals(listOf("Chapter 1"), item.chapters.map { it.title })
+        assertEquals(
+            listOf("Chapter 1"),
+            DoujinDesuApi.parseItem(row, includeChapters = true)
+                ?.chapters?.map { it.title }
+        )
     }
 
     @Test

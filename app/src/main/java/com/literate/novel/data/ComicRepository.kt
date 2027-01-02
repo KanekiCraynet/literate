@@ -559,7 +559,7 @@ object ComicRepository {
                     // cache store so same-key re-entry retries the
                     // missing source instead of reusing this page.
                     suspend fun clearStampIfIncomplete() {
-                        if (adultResult.complete || !reset) return
+                        if (adultResult.complete) return
                         catalogMutex.withLock {
                             if (shouldApplyAdultCatalog(
                                     capturedGeneration,
@@ -583,7 +583,7 @@ object ComicRepository {
                         ) return@withLock
                         val merge = mergeCatalogPage(comics, adultNormalized, reset = false)
                         if (merge.items.size == comics.size) {
-                            if (!adultResult.complete && reset) {
+                            if (!adultResult.complete) {
                                 lastCatalogAtMs = 0L
                             }
                             return@withLock
@@ -600,7 +600,10 @@ object ComicRepository {
                         if (reset && adultResult.complete) {
                             lastCatalogAtMs = System.currentTimeMillis()
                             if (cacheable) CatalogCache.store(key, merge.items)
-                        } else if (reset) {
+                        } else if (!adultResult.complete) {
+                            // Incomplete reset or load-more: the
+                            // missing source's page was skipped, so
+                            // freshness must not survive either way.
                             lastCatalogAtMs = 0L
                         }
                     }

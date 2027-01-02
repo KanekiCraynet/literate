@@ -230,7 +230,18 @@ object DoujinDesuApi {
         }
     }
 
-    internal fun parseItem(item: JSONObject): ComicItem? {
+    /**
+     * List rows carry only the latest few chapters (live check:
+     * chapter_count=98, list chapters 98/97/96, detail has all
+     * 98): attaching them made resume treat a partial list as
+     * complete and open/save the wrong chapter. Chapters attach
+     * only from the detail payload; list rows stay empty so the
+     * reader/detail loader fetches the full list.
+     */
+    internal fun parseItem(
+        item: JSONObject,
+        includeChapters: Boolean = false
+    ): ComicItem? {
         val slug = item.stringOrEmpty("slug").trim()
         val title = ComicRepository.cleanComicTitle(
             item.stringOrEmpty("title")
@@ -256,7 +267,11 @@ object DoujinDesuApi {
             synopsis = item.stringOrEmpty("description")
                 .replace(Regex("<[^>]+>"), " ")
                 .replace(Regex("\\s+"), " ").trim(),
-            chapters = parseChapters(item),
+            chapters = if (includeChapters) {
+                parseChapters(item)
+            } else {
+                emptyList()
+            },
             estimatedChapters = item.optInt("chapter_count", 0),
             isAdult = true,
             author = item.stringOrEmpty("author").trim()
@@ -297,7 +312,8 @@ object DoujinDesuApi {
             val url = "$API_BASE/manga/$slug"
             val json = cachedObject("doujindesu_detail_$slug", url)
                 ?: return@withContext comic
-            val parsed = parseItem(json) ?: return@withContext comic
+            val parsed = parseItem(json, includeChapters = true)
+                ?: return@withContext comic
             comic.copy(
                 coverUrl = parsed.coverUrl.ifBlank { comic.coverUrl },
                 status = parsed.status,
