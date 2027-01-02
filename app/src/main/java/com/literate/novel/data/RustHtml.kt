@@ -14,27 +14,7 @@ package com.literate.novel.data
  */
 internal class RustHtml {
     init {
-        loadNativeLibrary()
-    }
-
-    companion object {
-        @Volatile
-        private var loaded = false
-
-        // One .so for both cores. JVM tests load it from two
-        // classloaders (plain + Robolectric sandbox); the second
-        // loadLibrary throws "already loaded" although the
-        // native symbols are present. Any other failure throws.
-        @Synchronized
-        fun loadNativeLibrary() {
-            if (loaded) return
-            try {
-                System.loadLibrary("literate_html")
-            } catch (e: UnsatisfiedLinkError) {
-                if (e.message?.contains("already loaded") != true) throw e
-            }
-            loaded = true
-        }
+        RustNativeLibrary.load()
     }
 
     fun htmlText(fragment: String): String = convert(fragment, ::htmlTextNative)
