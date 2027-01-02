@@ -412,31 +412,31 @@ pub fn search_call(input: &str) -> String {
             //  per item: title, genreCount, genres...]
             // Out per item: score, genreScore, groupKey.
             let mut at = 0;
-            let mut take = |rest: &[String]| -> Option<usize> {
-                let value = rest.get(at)?.parse().ok()?;
-                at += 1;
-                Some(value)
-            };
-            let Some(variant_count) = take(rest) else {
+            let Some(variant_count) = rest.get(at).and_then(|v| v.parse::<usize>().ok()) else {
                 return String::new();
             };
+            at += 1;
             if rest.len() < at + variant_count {
                 return String::new();
             }
             let variants = &rest[at..at + variant_count];
             at += variant_count;
-            let Some(item_count) = take(rest) else {
+            let Some(item_count) = rest.get(at).and_then(|v| v.parse::<usize>().ok()) else {
                 return String::new();
             };
+            at += 1;
             let mut out = Vec::with_capacity(item_count * 3);
             for _ in 0..item_count {
                 let Some(title) = rest.get(at) else {
                     return String::new();
                 };
                 at += 1;
-                let Some(genre_count) = take(rest) else {
+                let Some(genre_count) =
+                    rest.get(at).and_then(|v| v.parse::<usize>().ok())
+                else {
                     return String::new();
                 };
+                at += 1;
                 if rest.len() < at + genre_count {
                     return String::new();
                 }
