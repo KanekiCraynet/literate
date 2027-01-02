@@ -74,6 +74,68 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// Unicode `Case_Ignorable`, approximated without a Unicode
+/// tables dependency: the exact punctuation exceptions
+/// (apostrophes, full stop, colon, middle dot and their
+/// fullwidth/vertical forms) plus the common format (Cf),
+/// modifier-letter/symbol (Lm/Sk) and combining-mark (Mn/Me)
+/// ranges. A mark outside these ranges breaks the sigma
+/// context instead of being skipped; that only changes the
+/// sigma form next to such a mark, never word boundaries.
+fn is_case_ignorable(ch: char) -> bool {
+    matches!(ch,
+        // Punctuation exceptions (Word_Break MidLetter /
+        // MidNumLet / Single_Quote). Comma, semicolon, hyphen
+        // and quotes like " are not ignorable and break it.
+        '\'' | '.' | ':' | '\u{00b7}' | '\u{0387}' | '\u{055f}'
+        | '\u{05f4}' | '\u{2018}' | '\u{2019}' | '\u{2024}'
+        | '\u{2027}' | '\u{fe13}' | '\u{fe52}' | '\u{fe55}'
+        | '\u{ff07}' | '\u{ff0e}' | '\u{ff1a}'
+        // Format characters (Cf).
+        | '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}'
+        | '\u{06dd}' | '\u{070f}' | '\u{180e}'
+        | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
+        | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0001}' | '\u{e0020}'..='\u{e007f}'
+        // Modifier letters / symbols (Lm/Sk).
+        | '^' | '`' | '\u{00a8}' | '\u{00af}' | '\u{00b4}'
+        | '\u{00b8}' | '\u{02b0}'..='\u{02ff}' | '\u{037a}'
+        | '\u{0384}'..='\u{0385}' | '\u{0640}'
+        | '\u{06e5}'..='\u{06e6}' | '\u{07f4}'..='\u{07f5}'
+        | '\u{10fc}' | '\u{1d2c}'..='\u{1d6a}' | '\u{1d78}'
+        | '\u{1d9b}'..='\u{1dbf}' | '\u{1fbd}'
+        | '\u{1fbf}'..='\u{1fc1}' | '\u{1fcd}'..='\u{1fcf}'
+        | '\u{1fdd}'..='\u{1fdf}' | '\u{1fed}'..='\u{1fef}'
+        | '\u{1ffd}'..='\u{1ffe}' | '\u{2071}' | '\u{207f}'
+        | '\u{2090}'..='\u{209c}' | '\u{2c7c}'..='\u{2c7d}'
+        | '\u{a700}'..='\u{a71f}' | '\u{a788}'
+        | '\u{fb1e}' | '\u{ff3e}' | '\u{ff40}' | '\u{ffe3}'
+        // Combining marks (Mn/Me): the diacritical, enclosing,
+        // half-mark and variation-selector blocks, plus the
+        // Hebrew/Arabic/Syriac mark ranges.
+        | '\u{0300}'..='\u{036f}' | '\u{0483}'..='\u{0489}'
+        | '\u{0591}'..='\u{05bd}' | '\u{05bf}'
+        | '\u{05c1}'..='\u{05c2}' | '\u{05c4}'..='\u{05c5}' | '\u{05c7}'
+        | '\u{0610}'..='\u{061a}' | '\u{064b}'..='\u{065f}'
+        | '\u{0670}' | '\u{06d6}'..='\u{06dc}'
+        | '\u{06df}'..='\u{06e4}' | '\u{06e7}'..='\u{06e8}'
+        | '\u{06ea}'..='\u{06ed}' | '\u{0711}'
+        | '\u{0730}'..='\u{074a}' | '\u{07a6}'..='\u{07b0}'
+        | '\u{07eb}'..='\u{07f3}' | '\u{0816}'..='\u{0828}'
+        | '\u{0859}'..='\u{085b}' | '\u{08d3}'..='\u{08e1}'
+        | '\u{08e3}'..='\u{0902}' | '\u{1ab0}'..='\u{1ac0}'
+        | '\u{1dc0}'..='\u{1df5}' | '\u{1dfc}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20f0}' | '\u{2cef}'..='\u{2cf1}'
+        | '\u{2de0}'..='\u{2dff}' | '\u{302a}'..='\u{302d}'
+        | '\u{3099}'..='\u{309a}' | '\u{a66f}'..='\u{a672}'
+        | '\u{a674}'..='\u{a67d}' | '\u{a69e}'..='\u{a69f}'
+        | '\u{a6f0}'..='\u{a6f1}' | '\u{fe00}'..='\u{fe0f}'
+        | '\u{fe20}'..='\u{fe2f}' | '\u{e0100}'..='\u{e01ef}'
+    )
+}
+
 /// Lowercase, keep letters/numbers, everything else becomes a
 /// space, collapse spaces, trim. Kotlin:
 /// `lowercase().replace([^\p{L}\p{N}\s], " ").replace(\s+, " ").trim()`
@@ -81,12 +143,25 @@ pub fn normalize(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let chars: Vec<char> = raw.chars().collect();
     for (i, ch) in chars.iter().enumerate() {
-        // JVM whole-string lowercase applies the Greek final
-        // sigma rule; char::to_lowercase does not.
+        // JVM whole-string lowercase applies the Unicode
+        // Final_Sigma rule; char::to_lowercase does not.
+        // Sigma is final (ς) only when a cased letter precedes
+        // it and no cased letter follows, in both directions
+        // skipping case-ignorable characters (apostrophes,
+        // combining marks, ...). An uncased letter such as 中
+        // does not count as cased and breaks the context.
         if *ch == '\u{03a3}' {
-            let prev_letter = i > 0 && chars[i - 1].is_alphabetic();
-            let next_letter = chars.get(i + 1).is_some_and(|c| c.is_alphabetic());
-            out.push(if prev_letter && !next_letter {
+            let is_cased = |c: &char| c.is_lowercase() || c.is_uppercase();
+            let prev_cased = chars[..i]
+                .iter()
+                .rev()
+                .find(|c| !is_case_ignorable(**c))
+                .is_some_and(is_cased);
+            let next_cased = chars[i + 1..]
+                .iter()
+                .find(|c| !is_case_ignorable(**c))
+                .is_some_and(is_cased);
+            out.push(if prev_cased && !next_cased {
                 '\u{03c2}'
             } else {
                 '\u{03c3}'
@@ -489,6 +564,46 @@ mod tests {
         assert_eq!(normalize("!!!"), "");
         assert_eq!(normalize("Pokémon"), "pokémon");
         assert_eq!(normalize("\u{039f}\u{03a3}"), "\u{03bf}\u{03c2}");
+    }
+
+    #[test]
+    fn normalize_final_sigma_across_case_ignorables() {
+        // CodeRabbit pair: the apostrophe is case-ignorable, so
+        // the following Τ keeps sigma medial in both forms.
+        assert_eq!(normalize("ΑΣ'ΤΟ"), "ασ το");
+        assert_eq!(normalize("ΑΣ'ΤΟ"), normalize("ασ'το"));
+        assert_eq!(normalize("ΑΣ\u{2019}ΤΟ"), normalize("ασ\u{2019}το"));
+        // Case-ignorable before sigma: Α still counts as the
+        // preceding cased letter, so sigma is final.
+        assert_eq!(normalize("Α'Σ"), "α ς");
+        assert_eq!(normalize("Α'Σ"), normalize("α'ς"));
+        assert_eq!(normalize("Α''Σ"), "α ς");
+        // Cased letter after an ignorable keeps sigma medial.
+        assert_eq!(normalize("ΟΣ'Α"), "οσ α");
+        assert_eq!(normalize("ΟΣ'Α"), normalize("οσ'α"));
+        // Preceding letter must be cased, not merely alphabetic.
+        assert_eq!(normalize("中Σ"), "中σ");
+        assert_eq!(normalize("中Σ"), normalize("中σ"));
+        assert_eq!(normalize("中'Σ"), "中 σ");
+        assert_eq!(normalize("'Σ"), "σ");
+        assert_eq!(normalize("Σ"), "σ");
+        // Uncased letter after an ignorable does not block the
+        // final form.
+        assert_eq!(normalize("ΑΣ'中"), "ας 中");
+        // Combining marks and modifier letters are ignorable
+        // in both directions.
+        assert_eq!(normalize("ΑΣ\u{0301}ΤΟ"), "ασ το");
+        assert_eq!(normalize("Α\u{0301}Σ"), "α ς");
+        assert_eq!(normalize("ΑΣ\u{02b9}ΤΟ"), "ασ\u{02b9}το");
+        assert_eq!(normalize("ΑΣ\u{200d}ΤΟ"), "ασ το");
+        // Full stop / colon are ignorable; comma and space
+        // break the context and sigma stays final.
+        assert_eq!(normalize("ΑΣ.ΤΟ"), "ασ το");
+        assert_eq!(normalize("ΑΣ:ΤΟ"), "ασ το");
+        assert_eq!(normalize("ΑΣ,ΤΟ"), "ας το");
+        assert_eq!(normalize("ΑΣ ΤΟ"), "ας το");
+        assert_eq!(normalize("ΑΣ"), "ας");
+        assert_eq!(normalize("ΑΣΑ"), "ασα");
     }
 
     #[test]
