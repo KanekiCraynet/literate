@@ -1,7 +1,11 @@
 package com.literate.novel.data
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -247,4 +251,49 @@ class CollaboratorExtractionTest {
         assertFalse(rules.shouldApplyAdultCatalog(3, 3, "k", "other"))
         assertEquals(6L * 60 * 60 * 1000, rules.DETAIL_TTL_MS)
     }
+
+    @Test
+    fun `alias fallback starts while adult source still hangs`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            val adultGate = CompletableDeferred<List<ComicItem>>()
+            val fallbackStarted = CompletableDeferred<Unit>()
+            val merged = async {
+                engine.collectWithAliasFallback(
+                    ordinary = listOf(async { emptyList() }),
+                    adult = listOf(adultGate)
+                ) {
+                    fallbackStarted.complete(Unit)
+                    listOf(item("wz_9", "Alternate Title"))
+                }
+            }
+            // Deterministic: fallback must begin before the
+            // hanging adult request is released; waiting for
+            // it first starved the fallback out of the
+            // global-search budget.
+            withTimeout(5_000) { fallbackStarted.await() }
+            adultGate.complete(listOf(item("nh_9", "Adult Row")))
+            assertEquals(
+                listOf("nh_9", "wz_9"),
+                withTimeout(5_000) { merged.await() }.map { it.id }
+            )
+        }
+
+    @Test
+    fun `alias fallback skipped when ordinary providers match`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            var fallbackRan = false
+            val merged = engine.collectWithAliasFallback(
+                ordinary = listOf(
+                    async { listOf(item("sg_9", "Matched")) }
+                ),
+                adult = emptyList()
+            ) {
+                fallbackRan = true
+                emptyList()
+            }
+            assertFalse(fallbackRan)
+            assertEquals(listOf("sg_9"), merged.map { it.id })
+        }
 }

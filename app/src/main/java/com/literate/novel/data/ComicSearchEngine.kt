@@ -1,6 +1,7 @@
 package com.literate.novel.data
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -46,35 +47,49 @@ internal class ComicSearchEngine(
         var variants = SearchAliasHelper.getCuratedAliases(trimmed)
         val primaryQuery = variants.firstOrNull() ?: trimmed
 
-        var rawAll = coroutineScope {
+        // Shared deadline inside the global-search caller's
+        // 3.2 s limit: the alias fallback must not start only
+        // after a slow adult source has eaten the budget.
+        val deadlineNanos = System.nanoTime() + 3_000_000_000L
+        fun remainingMs(): Long =
+            ((deadlineNanos - System.nanoTime()) / 1_000_000L)
+                .coerceAtLeast(0L)
+
+        val rawAll = coroutineScope {
             val isUmineko = primaryQuery.contains("umineko", ignoreCase = true) ||
                 trimmed.contains("umineko", ignoreCase = true)
-            val tasks = when {
+            // Ordinary providers first, slow adult sources
+            // (boundedAdult, up to 2.8 s) second: the alias
+            // fallback starts as soon as the ordinary set
+            // comes back empty, while adult requests still run.
+            val (ordinary, adult) = when {
                 isUmineko -> listOf(
                     async { bounded(partial, 2500L) { ShinigamiApi.searchComics("Umineko", typeFilter, page = 1) } },
                     async { bounded(partial, 2500L) { KomikIndoApi.searchComics("Umineko", typeFilter) } },
                     async { bounded(partial, 2500L) { BacaKomikApi.searchComics("Umineko", typeFilter) } },
                     async { bounded(partial, 2000L) { WurmzApi.searchComics("Umineko", typeFilter) } },
-                )
+                ) to emptyList()
                 typeFilter == ComicType.WEBTOON -> listOf(
                     async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) } },
                     async { bounded(partial, 1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) } },
                     async { bounded(partial, 1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) } },
                     async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } }
-                )
+                ) to emptyList()
                 typeFilter == ComicType.MANHWA -> listOf(
                     async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) } },
                     async { bounded(partial, 1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) } },
                     async { bounded(partial, 1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) } },
                     async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } },
-                    async { bounded(partial, 1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) } }
+                ) to listOf(
                     async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
                     async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) } },
                     async { bounded(partial, 1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) } },
                     async { bounded(partial, 1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) } },
-                    async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } }
+                ) to listOf(
                     async { adultSourceResults(primaryQuery, susuku = true, partial) },
                     async { adultSourceResults(primaryQuery, susuku = false, partial) },
                     async { doujinDesuResults(primaryQuery, typeFilter, partial) }
@@ -86,33 +101,41 @@ internal class ComicSearchEngine(
                     async { bounded(partial, 1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) } },
                     async { bounded(partial, 1800L) { BacaKomikApi.searchComics(primaryQuery, null) } },
                     async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, null) } },
-                    async { bounded(partial, 1800L) { IkiruApi.searchComics(primaryQuery, null) } },
+                    async { bounded(partial, 1800L) { IkiruApi.searchComics(primaryQuery, null) } }
+                ) to listOf(
                     async { adultSourceResults(primaryQuery, susuku = true, partial) },
                     async { adultSourceResults(primaryQuery, susuku = false, partial) },
                     async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
             }
-            tasks.awaitAll().flatten()
-        }
-
-        if (rawAll.isEmpty()) {
-            val resolved = withTimeoutOrNull(1000L) {
-                SearchAliasHelper.resolveComicAliases(trimmed)
-            }
-            if (resolved == null) partial.set(true)
-            variants = resolved ?: variants
-            val altQuery = variants.getOrNull(1)
-            val extra = coroutineScope {
-                val tasks = buildList {
-                    if (altQuery != null) {
-                        add(async { bounded(partial, 1200L) { WurmzApi.searchComics(altQuery, typeFilter) } })
-                        add(async { bounded(partial, 1200L) { KomikIndoApi.searchComics(altQuery, typeFilter) } })
-                        add(async { bounded(partial, 1200L) { BacaKomikApi.searchComics(altQuery, typeFilter) } })
+            collectWithAliasFallback(ordinary, adult) {
+                // Bounded by what is left of the shared
+                // deadline, so a hanging adult source cannot
+                // starve alias resolution + alternate-title
+                // search out of the caller's budget.
+                val resolveBudget = minOf(1000L, remainingMs() / 2)
+                val resolved = if (resolveBudget > 0) {
+                    withTimeoutOrNull(resolveBudget) {
+                        SearchAliasHelper.resolveComicAliases(trimmed)
+                    }
+                } else null
+                if (resolved == null) partial.set(true)
+                variants = resolved ?: variants
+                val altQuery = variants.getOrNull(1)
+                val altBudget = minOf(1200L, remainingMs())
+                if (altQuery == null || altBudget <= 0) {
+                    if (altQuery != null) partial.set(true)
+                    emptyList()
+                } else {
+                    coroutineScope {
+                        listOf(
+                            async { bounded(partial, altBudget) { WurmzApi.searchComics(altQuery, typeFilter) } },
+                            async { bounded(partial, altBudget) { KomikIndoApi.searchComics(altQuery, typeFilter) } },
+                            async { bounded(partial, altBudget) { BacaKomikApi.searchComics(altQuery, typeFilter) } }
+                        ).awaitAll().flatten()
                     }
                 }
-                tasks.awaitAll().flatten()
             }
-            rawAll = rawAll + extra
         }
 
         val sortedResult = rankResults(
@@ -143,14 +166,29 @@ internal class ComicSearchEngine(
      * the literal text and returning near-nothing.
      */
     /**
-     * Adult providers block on synchronous HTTP, which
-     * coroutine cancellation cannot interrupt: a plain
-     * withTimeoutOrNull still waits for the blocking call
-     * and completed provider results never return inside
-     * the global-search budget. Run detached and abandon
-     * the await at the deadline; the abandoned request
-     * ends under its own HTTP call timeout.
+     * Merge ordinary + slow adult provider results, starting
+     * the alias fallback as soon as the ordinary set returns
+     * empty instead of after every adult request finishes:
+     * waiting for a hanging adult source (up to 2.8 s) left
+     * no room for alias resolution inside the global-search
+     * caller's 3.2 s limit, so an alternate-title match was
+     * discarded with the timeout. The fallback runs beside
+     * the adult requests and both sets merge.
      */
+    internal suspend fun collectWithAliasFallback(
+        ordinary: List<Deferred<List<ComicItem>>>,
+        adult: List<Deferred<List<ComicItem>>>,
+        fallback: suspend () -> List<ComicItem>
+    ): List<ComicItem> = coroutineScope {
+        val ordinaryResults = ordinary.awaitAll().flatten()
+        val fallbackDeferred = if (ordinaryResults.isEmpty()) {
+            async { fallback() }
+        } else null
+        val adultResults = adult.awaitAll().flatten()
+        ordinaryResults + adultResults +
+            (fallbackDeferred?.await().orEmpty())
+    }
+
     /** Bounded provider call: a timeout is partial, never a
      * genuine empty result, so callers must not cache it as
      * complete. */
@@ -164,6 +202,15 @@ internal class ComicSearchEngine(
         return result.orEmpty()
     }
 
+    /**
+     * Adult providers block on synchronous HTTP, which
+     * coroutine cancellation cannot interrupt: a plain
+     * withTimeoutOrNull still waits for the blocking call
+     * and completed provider results never return inside
+     * the global-search budget. Run detached and abandon
+     * the await at the deadline; the abandoned request
+     * ends under its own HTTP call timeout.
+     */
     private suspend fun boundedAdult(
         partial: AtomicBoolean,
         block: suspend () -> List<ComicItem>
