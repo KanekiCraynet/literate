@@ -256,9 +256,9 @@ object NovelRepository {
 
     private val remoteCatalog = RemoteCatalogLoader(
         applySavedState = { applySavedState(it) },
-        // Visible rows only: a gate-hidden local copy must
-        // not suppress its remote twin in the loader.
-        novelsProvider = { visibleLocalNovels() }
+        // Full local catalog; the loader itself restricts
+        // dedupe to rows eligible under the active filters.
+        novelsProvider = { novels }
     )
     private val chapterLoader = ChapterLoader(
         repoScope = repoScope,
