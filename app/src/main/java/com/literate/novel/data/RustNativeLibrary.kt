@@ -1,7 +1,6 @@
 package com.literate.novel.data
 
 import java.io.File
-import java.nio.file.Files
 
 /**
  * Loads the shared Rust `.so` (HTML + search cores) once per
@@ -38,8 +37,7 @@ internal object RustNativeLibrary {
             .flatMap { dir -> names.asSequence().map { File(dir, it) } }
             .firstOrNull { it.isFile }
             ?: throw cause
-        val copy = Files.createTempFile("literate_html-", source.extension)
-            .toFile()
+        val copy = File.createTempFile("literate_html-", ".${source.extension}")
         source.copyTo(copy, overwrite = true)
         System.load(copy.absolutePath)
     }
