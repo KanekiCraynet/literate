@@ -327,9 +327,7 @@ object NovelRepository {
     }
     private val favoriteGenres = FavoriteGenreTracker(
         repoScope = repoScope,
-        // Visible rows only: a gate-hidden local copy must
-        // not suppress its remote twin in the loader.
-        novelsProvider = { visibleLocalNovels() },
+        novelsProvider = { novels },
         remoteNovelsProvider = { remoteNovels },
         userProfileProvider = { userProfile },
         userProfileSetter = { userProfile = it },
