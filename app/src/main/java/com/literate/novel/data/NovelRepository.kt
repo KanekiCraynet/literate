@@ -272,7 +272,9 @@ object NovelRepository {
 
     private val remoteCatalog = RemoteCatalogLoader(
         applySavedState = { applySavedState(it) },
-        novelsProvider = { novels }
+        // Visible rows only: a gate-hidden local copy must
+        // not suppress its remote twin in the loader.
+        novelsProvider = { visibleLocalNovels() }
     )
     private val chapterLoader = ChapterLoader(
         repoScope = repoScope,
@@ -281,7 +283,9 @@ object NovelRepository {
         reconcileOngoingShelfOnChapterUpdate = { novelId, total ->
             reconcileOngoingShelfOnChapterUpdate(novelId, total)
         },
-        novelsProvider = { novels },
+        // Visible rows only: a gate-hidden local copy must
+        // not suppress its remote twin in the loader.
+        novelsProvider = { visibleLocalNovels() },
         novelsSetter = { novels = it },
         remoteNovelsProvider = { remoteNovels },
         remoteNovelsSetter = { remoteNovels = it },
@@ -323,7 +327,9 @@ object NovelRepository {
     }
     private val favoriteGenres = FavoriteGenreTracker(
         repoScope = repoScope,
-        novelsProvider = { novels },
+        // Visible rows only: a gate-hidden local copy must
+        // not suppress its remote twin in the loader.
+        novelsProvider = { visibleLocalNovels() },
         remoteNovelsProvider = { remoteNovels },
         userProfileProvider = { userProfile },
         userProfileSetter = { userProfile = it },

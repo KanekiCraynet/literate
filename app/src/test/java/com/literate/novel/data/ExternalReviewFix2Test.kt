@@ -194,6 +194,9 @@ class ExternalReviewFix2Test {
             .putString("app_reader_font_style", "MONO").commit()
         val store = GuestSettingsStore { prefs }
         assertFalse(store.loadReaderPrefs().useSerifFont)
+        prefs.edit().clear()
+            .putString("app_reader_font_style", "SANS").commit()
+        assertFalse(store.loadReaderPrefs().useSerifFont)
         // No saved choice at all: serif default stays.
         prefs.edit().clear().commit()
         assertTrue(store.loadReaderPrefs().useSerifFont)
@@ -218,6 +221,13 @@ class ExternalReviewFix2Test {
         assertTrue(
             eligibleLocalTitles(
                 listOf(placeholder), "", "Fantasy", "Semua"
+            ).isEmpty()
+        )
+        // Author-only local match is dropped by the render
+        // score gate, so it is not eligible to suppress.
+        assertTrue(
+            eligibleLocalTitles(
+                listOf(eligible), "Author", "Fantasy", "Semua"
             ).isEmpty()
         )
         assertEquals(

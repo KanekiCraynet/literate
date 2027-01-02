@@ -186,10 +186,13 @@ internal fun eligibleLocalTitles(
 ): List<Novel> {
     val aliases = SearchAliasHelper.getCuratedAliases(query)
     return novels.filter { novel ->
-        val matchesQuery = query.isBlank() || aliases.any { q ->
-            novel.title.contains(q, ignoreCase = true) ||
-                novel.author.contains(q, ignoreCase = true)
-        }
+        // Rendered local rows must also clear combine's
+        // title-score gate: an author-only match is dropped
+        // there, so it must not suppress the remote twin.
+        val matchesQuery = query.isBlank() ||
+            SearchAliasHelper.scoreTitleMatch(
+                novel.title, aliases
+            ) >= 60
         val matchesGenre = genre == "Semua" ||
             novel.genres.any { it.equals(genre, ignoreCase = true) }
         val matchesStatus = status == "Semua" ||
