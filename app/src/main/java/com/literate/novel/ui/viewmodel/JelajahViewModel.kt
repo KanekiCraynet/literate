@@ -84,8 +84,18 @@ internal fun combineJelajahNovels(
     // title is translated, aliased, or matched by author, so
     // remote rows keep their place; only local rows need the
     // score threshold. Score still orders the merged list.
+    val aliases = if (debouncedQuery.isBlank()) emptyList()
+        else SearchAliasHelper.getCuratedAliases(debouncedQuery)
     val merged = buildList {
         for (n in filteredLocal) {
+            // Score gate before dedupe: an ineligible local
+            // row (author-only match) must not claim the
+            // title key and discard its remote twin.
+            if (aliases.isNotEmpty() &&
+                SearchAliasHelper.scoreTitleMatch(
+                    n.title, aliases
+                ) < 60
+            ) continue
             val key = SearchAliasHelper.normalize(n.title)
             if (key.isNotBlank() && seen.add(key)) add(n to false)
         }
@@ -95,7 +105,6 @@ internal fun combineJelajahNovels(
         }
     }
     if (debouncedQuery.isBlank()) return merged.map { it.first }
-    val aliases = SearchAliasHelper.getCuratedAliases(debouncedQuery)
     return merged
         .map { (n, isRemote) ->
             Triple(

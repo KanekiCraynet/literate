@@ -272,7 +272,9 @@ object NovelRepository {
 
     private val remoteCatalog = RemoteCatalogLoader(
         applySavedState = { applySavedState(it) },
-        novelsProvider = { novels }
+        // Visible rows only: a gate-hidden local copy must
+        // not suppress its remote twin in the loader.
+        novelsProvider = { visibleLocalNovels() }
     )
     private val chapterLoader = ChapterLoader(
         repoScope = repoScope,
@@ -281,6 +283,8 @@ object NovelRepository {
         reconcileOngoingShelfOnChapterUpdate = { novelId, total ->
             reconcileOngoingShelfOnChapterUpdate(novelId, total)
         },
+        // Complete catalog: ChapterLoader writes this list
+        // back, so a gate-filtered view would truncate it.
         novelsProvider = { novels },
         novelsSetter = { novels = it },
         remoteNovelsProvider = { remoteNovels },
