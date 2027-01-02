@@ -236,5 +236,14 @@ class ExternalReviewFix2Test {
                 listOf(eligible), "", "Fantasy", "Semua"
             )
         )
+        // UI merge: ineligible local must not claim the title
+        // key and discard its remote twin.
+        val remoteTwin = novel("remote", listOf("Fantasy"))
+        assertEquals(
+            listOf(remoteTwin),
+            combineJelajahNovels(
+                listOf(eligible), listOf(remoteTwin), "Author"
+            )
+        )
     }
 }
