@@ -20,6 +20,18 @@ class RustSearchParityTest {
     fun normalizeAndKeys() {
         assertEquals("re zero kara hajimeru", SearchAliasHelper.normalize("  Re:Zero  Kara-Hajimeru! "))
         assertEquals("", SearchAliasHelper.normalize("!!!"))
+        // Final sigma across the case-ignorable apostrophe:
+        // uppercase and lowercase forms must agree.
+        assertEquals("ασ το", SearchAliasHelper.normalize("ΑΣ'ΤΟ"))
+        assertEquals(
+            SearchAliasHelper.normalize("ασ'το"),
+            SearchAliasHelper.normalize("ΑΣ'ΤΟ")
+        )
+        assertEquals("α ς", SearchAliasHelper.normalize("Α'Σ"))
+        assertEquals("οσ α", SearchAliasHelper.normalize("ΟΣ'Α"))
+        assertEquals("中σ", SearchAliasHelper.normalize("中Σ"))
+        // Combining marks are not \p{L}/\p{N} and become spaces.
+        assertEquals("a b", SearchAliasHelper.normalize("a\u0345b"))
         assertEquals("ore dake level up na ken", SearchAliasHelper.canonicalKey("Solo Leveling"))
         assertEquals(
             "heroe episode 12",

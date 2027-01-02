@@ -3,7 +3,9 @@
 //! The Kotlin version compiled several regexes per call and
 //! re-normalized all 36 curated alias groups per title
 //! (measured 44 ms/300 titles on a server JVM for group keys
-//! alone). Semantics are preserved exactly; see the tests.
+//! alone). Semantics are preserved; see the tests. The one
+//! approximation is the `Case_Ignorable` range set in
+//! `is_case_ignorable` (no Unicode tables dependency).
 //! No Kotlin fallback: a failed load throws, like RustHtml.
 
 use std::collections::HashSet;
@@ -112,10 +114,20 @@ fn is_case_ignorable(ch: char) -> bool {
         | '\u{2090}'..='\u{209c}' | '\u{2c7c}'..='\u{2c7d}'
         | '\u{a700}'..='\u{a71f}' | '\u{a788}'
         | '\u{fb1e}' | '\u{ff3e}' | '\u{ff40}' | '\u{ffe3}'
-        // Combining marks (Mn/Me): the diacritical, enclosing,
-        // half-mark and variation-selector blocks, plus the
-        // Hebrew/Arabic/Syriac mark ranges.
-        | '\u{0300}'..='\u{036f}' | '\u{0483}'..='\u{0489}'
+    ) || is_combining_mark(ch)
+}
+
+/// Combining marks (Mn/Me), approximated like
+/// `is_case_ignorable`: the diacritical, enclosing, half-mark
+/// and variation-selector blocks, plus the Hebrew/Arabic/
+/// Syriac mark ranges. Kotlin's `\p{L}`/`\p{N}` normalize
+/// pattern excludes marks, but Rust `is_alphanumeric` keeps
+/// the Other_Alphabetic ones (e.g. U+0345), so normalize
+/// drops these explicitly. Modifier letters (Lm) are `\p{L}`
+/// and stay.
+fn is_combining_mark(ch: char) -> bool {
+    matches!(ch,
+        '\u{0300}'..='\u{036f}' | '\u{0483}'..='\u{0489}'
         | '\u{0591}'..='\u{05bd}' | '\u{05bf}'
         | '\u{05c1}'..='\u{05c2}' | '\u{05c4}'..='\u{05c5}' | '\u{05c7}'
         | '\u{0610}'..='\u{061a}' | '\u{064b}'..='\u{065f}'
@@ -169,7 +181,7 @@ pub fn normalize(raw: &str) -> String {
             continue;
         }
         for ch in ch.to_lowercase() {
-        if ch.is_alphanumeric() {
+        if ch.is_alphanumeric() && !is_combining_mark(ch) {
             out.push(ch);
         } else if !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
@@ -604,6 +616,18 @@ mod tests {
         assert_eq!(normalize("ΑΣ ΤΟ"), "ας το");
         assert_eq!(normalize("ΑΣ"), "ας");
         assert_eq!(normalize("ΑΣΑ"), "ασα");
+    }
+
+    #[test]
+    fn normalize_drops_combining_marks_like_kotlin() {
+        // U+0345 is Other_Alphabetic, so is_alphanumeric keeps
+        // it, but Kotlin's \p{L}/\p{N} pattern excludes marks.
+        assert_eq!(normalize("a\u{0345}b"), "a b");
+        assert_eq!(normalize("a\u{0345}b"), normalize("a b"));
+        assert_eq!(canonical_key("a\u{0345}b"), canonical_key("a b"));
+        assert_eq!(score_title_match("a\u{0345}b", &variants(&["a b"])), 1040);
+        // Modifier letters are \p{L} and stay.
+        assert_eq!(normalize("a\u{02b9}b"), "a\u{02b9}b");
     }
 
     #[test]
