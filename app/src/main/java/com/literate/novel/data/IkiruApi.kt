@@ -73,23 +73,25 @@ object IkiruApi {
 
     suspend fun fetchCatalog(
         typeFilter: ComicType?,
-        page: Int = 1
+        page: Int = 1,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
         val url = "$BASE/advanced-search?sort=latest&page=$safePage${typeParam(typeFilter)}"
         val html = cachedText("ikiru_catalog_$url", url, "advanced-search")
-            ?: return@withContext emptyList()
+            ?: return@withContext providerFailure("Ikiru", failOnError)
         parseCards(html, typeFilter)
     }
 
     suspend fun searchComics(
         query: String,
-        typeFilter: ComicType? = null
+        typeFilter: ComicType? = null,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val enc = URLEncoder.encode(query.trim(), "UTF-8")
         val url = "$BASE/advanced-search?q=$enc${typeParam(typeFilter)}"
         val html = cachedText("ikiru_search_$url", url, "advanced-search")
-            ?: return@withContext emptyList()
+            ?: return@withContext providerFailure("Ikiru", failOnError)
         parseCards(html, typeFilter)
     }
 

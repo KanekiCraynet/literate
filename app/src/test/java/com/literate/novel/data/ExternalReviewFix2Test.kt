@@ -9,8 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.util.Calendar
-import java.util.TimeZone
 
 /** Regression tests for the external-review findings batch. */
 @RunWith(RobolectricTestRunner::class)
@@ -79,34 +77,6 @@ class ExternalReviewFix2Test {
     }
 
     @Test
-    fun `age gate lock covers another owners date`() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = ctx.getSharedPreferences(
-            "literate_age_gate", Context.MODE_PRIVATE
-        )
-        prefs.edit().clear().commit()
-        AgeGate.init(ctx)
-        // A date locked by another identity is invisible to
-        // birthDate() but must still block setBirthDate.
-        prefs.edit()
-            .putString("birth_date", "2015-01-01")
-            .putString("birth_date_owner", "someone-else")
-            .commit()
-        val adult = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-            .apply { add(Calendar.YEAR, -30) }.timeInMillis
-        assertFalse(AgeGate.setBirthDate(adult))
-        assertFalse(AgeGate.isAdult())
-        // Impossible/future server dates never become the lock.
-        assertFalse(
-            AgeGate.applyServerBirthDate("2000-02-31", "user-a")
-        )
-        assertFalse(
-            AgeGate.applyServerBirthDate("2999-01-01", "user-a")
-        )
-        prefs.edit().clear().commit()
-    }
-
-    @Test
     fun `progressive publish does not strand pagination`() {
         val rules = ComicCatalogRules()
         fun comic(id: String) = ComicItem(
@@ -166,20 +136,15 @@ class ExternalReviewFix2Test {
     }
 
     @Test
-    fun `ensure novel row resolves unknown and refuses gated`() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        AgeGate.init(ctx)
-        ctx.getSharedPreferences(
-            "literate_age_gate", Context.MODE_PRIVATE
-        ).edit().clear().commit()
+    fun `ensure novel row resolves known ids including adult sources`() {
         assertTrue(
             NovelRepository.ensureNovelRow("rue_deep-link-target")
         )
         assertTrue(
             NovelRepository.getNovelById("rue_deep-link-target") != null
         )
-        // Whole-gated provider while locked: no row, no open.
-        assertFalse(NovelRepository.ensureNovelRow("lnai_999999"))
+        // Whole-source adult provider resolves like any other.
+        assertTrue(NovelRepository.ensureNovelRow("lnai_999999"))
         assertFalse(NovelRepository.ensureNovelRow("ng_removed"))
     }
 

@@ -3,7 +3,6 @@ package com.literate.novel.ui.viewmodel
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.literate.novel.data.AgeGate
 import com.literate.novel.data.BookshelfType
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
@@ -69,13 +68,6 @@ internal fun orderedSavedKeys(
  * across local and remote catalogs, comics from every shelf plus
  * reading progress, the finished section reads the local catalog
  * only, and saved comics precede saved novels in the grid map.
- *
- * Adult (nh_/ms_) entries are dropped here, fail-closed, unless
- * [adultUnlocked]: reading progress is persisted raw, so a locked
- * gate must not surface its cover/title in Lanjutkan Membaca (or
- * the saved grid / collection count) just because it was read
- * while unlocked. Filtering in the builder, not only at the call
- * site, keeps every caller honest.
  */
 internal fun buildPerpustakaanData(
     novels: List<Novel>,
@@ -84,23 +76,12 @@ internal fun buildPerpustakaanData(
     bookmarkedComics: List<ComicItem>,
     comicProgress: List<GuestStorage.ComicProgressEntry>,
     progressComics: List<ComicItem>,
-    savedOrderKeys: List<String>,
-    adultUnlocked: Boolean = false
+    savedOrderKeys: List<String>
 ): PerpustakaanData {
-    val visibleProgress = if (adultUnlocked) comicProgress
-        else comicProgress.filterNot { AgeGate.isAdultItem(it.comicId) }
-    val visibleBookmarked = if (adultUnlocked) bookmarkedComics
-        else bookmarkedComics.filterNot { AgeGate.isAdultItem(it.id) }
-    val visibleProgressComics = if (adultUnlocked) progressComics
-        else progressComics.filterNot { AgeGate.isAdultItem(it.id) }
     val allNovels = (novels + remoteNovels).distinctBy { it.id }
-        .filter {
-            adultUnlocked ||
-                (!it.isAdult && !AgeGate.isAdultItem(it.id))
-        }
     val bookmarkedNovels = allNovels
         .filter { it.bookshelf != null || it.readingProgress != null }
-    val allComics = (visibleBookmarked + visibleProgressComics)
+    val allComics = (bookmarkedComics + progressComics)
         .distinctBy { it.id }
     val savedNovels = bookmarkedNovels
         .filter { it.bookshelf == BookshelfType.WANT_TO_READ }
@@ -142,18 +123,15 @@ internal fun buildPerpustakaanData(
             it.bookshelf == BookshelfType.CURRENTLY_READING ||
                 (it.bookshelf == null && it.readingProgress != null)
         },
-        comicProgress = visibleProgress,
+        comicProgress = comicProgress,
         savedItemMap = itemMap,
         savedOrderKeys = savedOrderKeys,
         orderedKeys = orderedSavedKeys(itemMap.keys, savedOrderKeys),
         collectionCount = bookmarkedNovels.size + allComics.size,
         savedCount = savedNovels.size + savedComics.size,
-        // Local catalog only, same adult predicate as allNovels:
-        // a READ adult title must not surface while locked.
-        finishedNovel = novels.filter {
-            adultUnlocked ||
-                (!it.isAdult && !AgeGate.isAdultItem(it.id))
-        }.firstOrNull { it.bookshelf == BookshelfType.READ }
+        // Local catalog only.
+        finishedNovel = novels
+            .firstOrNull { it.bookshelf == BookshelfType.READ }
     )
 }
 
@@ -168,11 +146,7 @@ data class PerpustakaanUiState(
 
 class PerpustakaanViewModel(
     private val loadLibrary: () -> PerpustakaanData = {
-        val adultUnlocked = AgeGate.isAdult()
-        // Filter before ensureComicRegistered: registering a locked
-        // adult entry would seed the lookup with its title/cover.
         val progress = GuestStorage.loadAllComicProgress()
-            .filter { adultUnlocked || !AgeGate.isAdultItem(it.comicId) }
         buildPerpustakaanData(
             novels = NovelRepository.novels +
                 NovelRepository.offlineDownloadNovels(),
@@ -185,8 +159,7 @@ class PerpustakaanViewModel(
                 ComicRepository.ensureComicRegistered(entry)
                 ComicRepository.getComicById(entry.comicId)
             },
-            savedOrderKeys = GuestStorage.loadSavedOrder(),
-            adultUnlocked = adultUnlocked
+            savedOrderKeys = GuestStorage.loadSavedOrder()
         )
     },
     private val refreshCollections: () -> Unit =
@@ -215,10 +188,7 @@ class PerpustakaanViewModel(
                 .downloadedNovelChapters.toMap(),
             ComicRepository.comicBookshelves,
             GuestStorage.capDropNotice,
-            SupabaseSync.collectionOrderVersion,
-            // Logout/login/unlock must reload even when no
-            // collection changed (adult covers after lock).
-            AgeGate.gateVersion
+            SupabaseSync.collectionOrderVersion
         )
     }.map { }
 ) : ViewModel() {

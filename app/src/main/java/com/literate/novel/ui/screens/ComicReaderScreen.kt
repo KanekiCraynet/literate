@@ -64,26 +64,37 @@ fun ComicReaderScreen(
     onBackClick: () -> Unit,
     // True when initialChapterNumber is an unresolved cloud
     // position, not a provider identity (see ComicProgressEntry).
-    initialChapterIsPosition: Boolean = false
+    initialChapterIsPosition: Boolean = false,
+    // Stored chapter path for resume; wins over identity/position
+    // when a provider refresh renumbered chapters.
+    initialChapterPath: String = ""
 ) {
     // Keyed per target like Reader: a different comic/entry
     // chapter gets its own ViewModel; chapter changes inside one
     // visit stay in this instance. See ComicReaderViewModel.
     val viewModel: ComicReaderViewModel = viewModel(
-        key = "comic_reader_${comicId}_${initialChapterNumber}_$initialChapterIsPosition",
+        key = "comic_reader_${comicId}_${initialChapterNumber}_" +
+            "${initialChapterIsPosition}_$initialChapterPath",
         factory = viewModelFactory {
             initializer {
                 ComicReaderViewModel(
-                    comicId, initialChapterNumber, initialChapterIsPosition
+                    comicId, initialChapterNumber, initialChapterIsPosition,
+                    initialChapterPath = initialChapterPath
                 )
             }
         }
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LaunchedEffect(comicId, initialChapterNumber, initialChapterIsPosition) {
+    LaunchedEffect(
+        comicId, initialChapterNumber, initialChapterIsPosition,
+        initialChapterPath
+    ) {
         viewModel.onEntry()
     }
-    DisposableEffect(comicId, initialChapterNumber, initialChapterIsPosition) {
+    DisposableEffect(
+        comicId, initialChapterNumber, initialChapterIsPosition,
+        initialChapterPath
+    ) {
         onDispose { viewModel.onLeave() }
     }
 

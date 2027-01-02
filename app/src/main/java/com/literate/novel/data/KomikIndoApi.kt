@@ -54,7 +54,8 @@ object KomikIndoApi {
         typeFilter: ComicType?,
         page: Int = 1,
         genre: String = "Semua",
-        status: String = "Semua"
+        status: String = "Semua",
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val safePage = page.coerceAtLeast(1)
         val url = when (typeFilter) {
@@ -63,7 +64,7 @@ object KomikIndoApi {
             ComicType.WEBTOON -> "$API_BASE/type/Manhua/$safePage"
             null -> "$API_BASE/latest/$safePage"
         }
-        val json = cachedJson("sanka_komikindo_$url", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_komikindo_$url", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext providerFailure("KomikIndo", failOnError)
         // genre/status are NOT echoed onto items: the list payload
         // states neither, so filtering happens in ComicRepository
         // over real fields from sources that carry them.
@@ -72,13 +73,14 @@ object KomikIndoApi {
 
     suspend fun searchComics(
         query: String,
-        typeFilter: ComicType? = null
+        typeFilter: ComicType? = null,
+        failOnError: Boolean = false
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8").replace("+", "%20")
         val url = "$API_BASE/search/$enc/1"
-        val json = cachedJson("sanka_komikindo_search_$enc", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext emptyList()
+        val json = cachedJson("sanka_komikindo_search_$enc", url, { ProviderPayload.isSankaArray(it, "komikList", "data") }) ?: return@withContext providerFailure("KomikIndo", failOnError)
         val parsed = parseList(json, typeFilter)
         if (typeFilter == null) parsed else parsed.filter { it.type == typeFilter }
     }

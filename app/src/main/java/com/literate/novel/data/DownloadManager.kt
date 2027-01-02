@@ -30,8 +30,8 @@ object DownloadManager {
     /**
      * Why a download body ended. The worker retries only
      * [TRANSIENT_FAILURE] (network, 5xx, write error); a
-     * [PERMANENT_FAILURE] (no source route, adult source locked,
-     * page 404/410) fails at once instead of re-downloading the
+     * [PERMANENT_FAILURE] (no source route, page 404/410)
+     * fails at once instead of re-downloading the
      * whole chapter three times on metered data.
      */
     enum class DownloadOutcome {
@@ -125,9 +125,6 @@ object DownloadManager {
     fun setExportTree(uri: Uri): Boolean = exporter.setExportTree(uri)
 
     suspend fun retryExports(): Boolean = exporter.retryExports()
-
-    internal fun adultExportBlocked(relativePath: String): Boolean =
-        exporter.adultExportBlocked(relativePath)
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -907,8 +904,8 @@ object DownloadManager {
         novelId.removePrefix("legacy_offline__")
 
     // Comic downloads, extracted to ComicDownloadStore (plain
-    // class, not a singleton); delegation keeps call sites and
-    // the adult age-gate lock identical.
+    // class, not a singleton); delegation keeps call sites
+    // identical.
     private val comicStore = ComicDownloadStore(
         downloadsRootProvider = { downloadsRoot },
         downloadedComicChapters = downloadedComicChapters,
@@ -920,11 +917,6 @@ object DownloadManager {
             enqueueWithPayload(key, payload)
         }
     )
-
-    internal fun adultDownloadLocked(
-        comicId: String,
-        adultUnlocked: Boolean
-    ): Boolean = comicStore.adultDownloadLocked(comicId, adultUnlocked)
 
     fun isComicChapterDownloaded(comicId: String, chapterKey: String): Boolean =
         comicStore.isComicChapterDownloaded(comicId, chapterKey)

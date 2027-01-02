@@ -267,7 +267,7 @@ Synchronous main-thread work before the first frame is kept to
 what the first frame renders from: `GuestStorage.init` +
 `NovelRepository.initGuestData` (preference snapshot: theme,
 profile, shelves) and context-only inits (`LiterateCache`,
-`DownloadManager`, `AgeGate`, `ResilientHttp`) that queue their
+`DownloadManager`, `ResilientHttp`) that queue their
 disk work on background scopes. Notification alarm re-arming and
 the realtime sync loop start after the first frame is posted
 (`window.decorView.post` in `MainActivity`); the VoxNexus model
@@ -389,20 +389,20 @@ WorkManager sync, then navigation and OkHttp/Coil.
   drawer in `AppDrawerContent`, global-search/detail overlays
   in `AppOverlayContent`/`GlobalSearchOverlay`). Delegation keeps
   every existing call site, prefs key, JSON shape, work key,
-  and the adult age-gate lock identical.
-- **Singleton budget.** 54 top-level `object` declarations
+  identical.
+- **Singleton budget.** 53 top-level `object` declarations
   remain: stateless
   provider APIs, the legacy
   repositories/storage ViewModels still reach through default
   seams, and infra/util singletons (`ResilientHttp`,
-  `LiterateCache`, `AgeGate`, ...). Ten stateless utils
+  `LiterateCache`, ...). Ten stateless utils
   (`ComicChapterResolver`, `CatalogWindow`, `SyncBackoff`,
   `PullPagination`, `PullFieldCaps`, `SyncPayloads`,
   `DownloadChapterFiles`, `ChapterNumberMigration`,
   `ApkAssetSelector`, `UpdatePolicy`) became plain classes
   owned by their callers in the third pass, and
   `scripts/architecture_metrics.py --check`
-  enforces an exact ratchet budget of 54 in CI, so a new collaborator
+  enforces an exact ratchet budget of 53 in CI, so a new collaborator
   must be a plain class and converting a remaining object
   lowers the budget in the same PR. The baseline
   profile is still a hand-written seed (see Startup above),

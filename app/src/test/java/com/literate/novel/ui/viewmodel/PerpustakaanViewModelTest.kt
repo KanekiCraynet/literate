@@ -139,8 +139,8 @@ class PerpustakaanViewModelTest {
     }
 
     @Test
-    fun `locked age gate hides adult progress and saved comics`() {
-        fun data(adultUnlocked: Boolean) = buildPerpustakaanData(
+    fun `adult progress and saved comics stay visible`() {
+        val data = buildPerpustakaanData(
             novels = listOf(
                 novel(
                     "syo_n9669bk", BookshelfType.WANT_TO_READ,
@@ -159,25 +159,15 @@ class PerpustakaanViewModelTest {
                 progressEntry("nh_1"), progressEntry("ms_2"), progressEntry("y")
             ),
             progressComics = listOf(comic("nh_1"), comic("ms_2"), comic("y")),
-            savedOrderKeys = listOf("c_nh_1", "c_x"),
-            adultUnlocked = adultUnlocked
+            savedOrderKeys = listOf("c_nh_1", "c_x")
         )
-        val locked = data(adultUnlocked = false)
-        assertEquals(listOf("y"), locked.comicProgress.map { it.comicId })
-        assertEquals(listOf("c_x"), locked.savedItemMap.keys.toList())
-        assertEquals(listOf("c_x"), locked.orderedKeys)
-        assertEquals(2, locked.collectionCount) // x + y only
-        assertEquals(1, locked.savedCount)
-
-        val unlocked = data(adultUnlocked = true)
         assertEquals(
             listOf("nh_1", "ms_2", "y"),
-            unlocked.comicProgress.map { it.comicId }
+            data.comicProgress.map { it.comicId }
         )
-        assertEquals(6, unlocked.collectionCount)
-        assertEquals(4, unlocked.savedCount)
-        assertNull(locked.finishedNovel)
-        assertEquals("adult_read", unlocked.finishedNovel?.id)
+        assertEquals(6, data.collectionCount)
+        assertEquals(4, data.savedCount)
+        assertEquals("adult_read", data.finishedNovel?.id)
     }
 
     @Test

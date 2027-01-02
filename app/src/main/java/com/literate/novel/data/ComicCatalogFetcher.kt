@@ -12,8 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Provider fan-out for one catalog page, extracted from
  * ComicRepository. Source set per type filter, interleave
  * order, and the adult sources merging beside the fast ones
- * (age gate checked here, generation guard stays in the
- * repository) are unchanged. A null result means the request
+ * (generation guard stays in the repository) are unchanged. A null result means the request
  * was superseded mid-fetch and the caller must drop the page,
  * exactly as the old early return did. Owned by
  * ComicRepository.
@@ -32,7 +31,18 @@ internal class ComicCatalogFetcher(
 
     internal class Result(
         val fetched: List<ComicItem>,
-        val adultDeferred: Deferred<List<ComicItem>>?
+        val adultDeferred: Deferred<AdultResult>?
+    )
+
+    /**
+     * Adult rows plus whether every adult source answered: a
+     * failed/timed-out source is an empty shelf for display, but
+     * the catalog must stay eligible for retry instead of being
+     * stamped fresh and cached without that source.
+     */
+    internal class AdultResult(
+        val items: List<ComicItem>,
+        val complete: Boolean
     )
 
     private fun capped(
@@ -45,7 +55,7 @@ internal class ComicCatalogFetcher(
     /**
      * Run [sources] (listed in publish order) concurrently;
      * after each completion except the last, [onProgress]
-     * receives the gated merge of everything landed so far.
+     * receives the normalized merge of everything landed so far.
      * Callback invocations are serialized in completion order.
      */
     private suspend fun fetchSources(
@@ -64,7 +74,7 @@ internal class ComicCatalogFetcher(
             } else {
                 landed.flatten()
             }
-            return gateAdultComics(merged, AgeGate.isAdult())
+            return normalizeComics(merged)
         }
         sources.mapIndexed { index, source ->
             async {
@@ -102,20 +112,68 @@ internal class ComicCatalogFetcher(
         // when they land: awaiting MangaSusuku (6s cap) and
         // nhentai (4s) before publishing anything kept the whole
         // catalog spinner up for the slowest source.
-        var adultDeferred: Deferred<List<ComicItem>>? = null
-        fun adultSources(page: Int): Deferred<List<ComicItem>> =
+        var adultDeferred: Deferred<AdultResult>? = null
+        fun adultSources(
+            page: Int,
+            typeFilter: ComicType? = null
+        ): Deferred<AdultResult> =
             repoScope.async {
+                // MangaSusuku/nhentai are manga shelves;
+                // DoujinDesu also carries manhwa, so a
+                // Manhwa catalog fetches DoujinDesu only.
+                // Each source reports rows to completeness: a
+                // timeout/failure is an empty shelf for display
+                // but leaves the catalog incomplete for retry.
                 val ms = async {
-                    withTimeoutOrNull(6000L) {
-                        MangaSusukuApi.fetchCatalog(page = page)
-                    }.orEmpty()
+                    if (typeFilter == ComicType.MANHWA) {
+                        emptyList<ComicItem>() to true
+                    } else {
+                        withTimeoutOrNull(6000L) {
+                            MangaSusukuApi.fetchCatalog(page = page)
+                        }?.let { it to true }
+                            ?: (emptyList<ComicItem>() to false)
+                    }
                 }
                 val nh = async {
-                    withTimeoutOrNull(4000L) {
-                        NHentaiApi.fetchCatalog(page = page)
-                    }.orEmpty()
+                    if (typeFilter == ComicType.MANHWA) {
+                        emptyList<ComicItem>() to true
+                    } else {
+                        withTimeoutOrNull(4000L) {
+                            NHentaiApi.fetchCatalog(page = page)
+                        }?.let { it to true }
+                            ?: (emptyList<ComicItem>() to false)
+                    }
                 }
-                interleaveSources(listOf(ms.await(), nh.await()))
+                val dd = async {
+                    // DoujinDesu throws on transport/parse failure
+                    // (search must mark it partial); in the catalog
+                    // that failure is just an empty shelf and must
+                    // not drop the adult rows that did land.
+                    try {
+                        withTimeoutOrNull(5000L) {
+                            DoujinDesuApi.filterByType(
+                                DoujinDesuApi.fetchCatalog(
+                                    typeFilter, page = page
+                                ),
+                                typeFilter
+                            )
+                        }?.let { it to true }
+                            ?: (emptyList<ComicItem>() to false)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        com.literate.novel.core.AppLog
+                            .swallowed("ComicCatalogFetcher", e)
+                        emptyList<ComicItem>() to false
+                    }
+                }
+                val (msRows, msComplete) = ms.await()
+                val (nhRows, nhComplete) = nh.await()
+                val (ddRows, ddComplete) = dd.await()
+                AdultResult(
+                    interleaveSources(listOf(msRows, nhRows, ddRows)),
+                    msComplete && nhComplete && ddComplete
+                )
             }
         // BacaKomik pages are one publish slot, fetched in
         // parallel and concatenated in page order as before.
@@ -161,7 +219,7 @@ internal class ComicCatalogFetcher(
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
             result
         } else if (typeFilter == null && reset) {
-            if (AgeGate.isAdult()) adultDeferred = adultSources(1)
+            adultDeferred = adultSources(1)
             // Publish order = old interleave order.
             val result = fetchSources(
                 sources = listOf(
@@ -190,10 +248,10 @@ internal class ComicCatalogFetcher(
             result
         } else {
             val subPage = rules.catalogSubPage(currentPage)
-            if ((typeFilter == ComicType.MANGA || typeFilter == null) &&
-                AgeGate.isAdult()
+            if (typeFilter == ComicType.MANGA ||
+                typeFilter == ComicType.MANHWA || typeFilter == null
             ) {
-                adultDeferred = adultSources(subPage)
+                adultDeferred = adultSources(subPage, typeFilter)
             }
             val result = fetchSources(
                 sources = listOf(
@@ -218,9 +276,6 @@ internal class ComicCatalogFetcher(
             if (!isCurrent()) { adultDeferred?.cancel(); return null }
             result
         }
-        // Already gated per publish in fetchSources; the
-        // repository re-gates at publish in case the gate
-        // locked mid-fetch.
         return Result(fetched, adultDeferred)
     }
 

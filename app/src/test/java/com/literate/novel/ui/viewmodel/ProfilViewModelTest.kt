@@ -52,8 +52,6 @@ class ProfilViewModelTest {
         val savedOrders = mutableListOf<List<String>>()
         val removedNovels = mutableListOf<String>()
         var music: ProfileMusicTrack? = null
-        var birthDate: String? = null
-        var syncedBirthDate: String? = null
     }
 
     private fun data(
@@ -84,11 +82,7 @@ class ProfilViewModelTest {
         setProfileMusic = { fake.music = it },
         loadLyrics = { listOf(LyricLine(1f, "halo")) to 120f },
         retrySync = {},
-        clearSyncError = {},
-        loadBirthDate = { fake.birthDate },
-        isAdult = { fake.birthDate != null },
-        setBirthDate = { fake.birthDate = "2000-01-01"; true },
-        syncBirthDate = { fake.syncedBirthDate = it }
+        clearSyncError = {}
     )
 
     @Test
@@ -160,18 +154,4 @@ class ProfilViewModelTest {
         assertNull(vm.uiState.value.trimmingTrack)
     }
 
-    @Test
-    fun `birth date selection saves and syncs`() {
-        val fake = Fake()
-        val vm = viewModel(fake)
-        vm.onActiveTabChange(true)
-        vm.onConfirmedAdultChange(true)
-        vm.onDatePickerShown()
-        assertTrue(vm.uiState.value.showDatePicker)
-        vm.onBirthDateSelected(946684800000L)
-        assertEquals("2000-01-01", vm.uiState.value.birthDate)
-        assertEquals("2000-01-01", fake.syncedBirthDate)
-        assertFalse(vm.uiState.value.showDatePicker)
-        assertTrue(vm.isAdultVerified())
-    }
 }

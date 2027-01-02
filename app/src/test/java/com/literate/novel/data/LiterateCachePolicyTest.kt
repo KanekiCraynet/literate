@@ -12,11 +12,9 @@ import java.io.File
 import java.nio.file.Files
 
 /**
- * Cache policy guards: TTL classes, the stale-if-error bound, and
- * the adult-key classification the age-gate purge relies on. A
- * regression here either hides new chapters for a day, serves a
- * dead provider forever, or leaks adult cache entries past a
- * gate lock.
+ * Cache policy guards: TTL classes and the stale-if-error
+ * bound. A regression here either hides new chapters for a day
+ * or serves a dead provider forever.
  */
 @RunWith(RobolectricTestRunner::class)
 class LiterateCachePolicyTest {
@@ -86,32 +84,6 @@ class LiterateCachePolicyTest {
     fun `negative age from a clock rollback counts as fresh`() {
         assertTrue(
             LiterateCache.apiCacheServable(-60_000L, allowExpired = false)
-        )
-    }
-
-    @Test
-    fun `adult api keys are exactly the gated providers`() {
-        assertTrue(LiterateCache.isAdultApiCacheKey("nhentai_detail_1"))
-        assertTrue(
-            LiterateCache.isAdultApiCacheKey("sanka_mangasusuku_detail_1")
-        )
-        assertFalse(LiterateCache.isAdultApiCacheKey("sanka_komiku_detail_1"))
-        assertFalse(LiterateCache.isAdultApiCacheKey("syo_pop_1_10"))
-        // Prefix match only: a title slug containing the word must
-        // not purge or block a non-adult entry.
-        assertFalse(LiterateCache.isAdultApiCacheKey("komiku_nhentai_parody"))
-    }
-
-    @Test
-    fun `adult image keys match gated hosts anywhere in the url`() {
-        assertTrue(
-            LiterateCache.isAdultImageKey("https://t.nhentai.net/galleries/1/cover.jpg")
-        )
-        assertTrue(
-            LiterateCache.isAdultImageKey("https://cdn.example/mangasusuku/cover.jpg")
-        )
-        assertFalse(
-            LiterateCache.isAdultImageKey("https://cdn.example/komiku/cover.jpg")
         )
     }
 

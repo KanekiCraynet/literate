@@ -45,11 +45,9 @@ class ChapterDownloadWorker(
         // process (queue resumed after a kill), before MainActivity
         // ever ran its init sequence. Mirror the pieces the
         // download bodies depend on: cache dirs, download root +
-        // SAF export prefs, guest settings (auto-translate), and
-        // the age gate adult comic sources check.
+        // SAF export prefs and guest settings (auto-translate).
         LiterateCache.init(applicationContext)
         DownloadManager.init(applicationContext)
-        AgeGate.init(applicationContext)
         GuestStorage.init(applicationContext)
         NovelRepository.initGuestData()
 

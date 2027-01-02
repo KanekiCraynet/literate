@@ -22,7 +22,7 @@ import java.io.File
  * Regression for the second large-file split (review 23 Dec 2026):
  * ComicDownloadStore out of DownloadManager and
  * GuestShelfProgressStore out of GuestStorage. Both are plain
- * classes; delegation must keep the adult age-gate lock, manifest
+ * classes; delegation must keep manifest
  * all-or-nothing rule, prefs keys, dirty generations, and mirror
  * queueing exactly as before.
  */
@@ -40,14 +40,6 @@ class LargeFileSplitTest {
         context.getSharedPreferences(
             "split_test_prefs", Context.MODE_PRIVATE
         ).edit().clear().commit()
-        // isComicChapterDownloaded reads the global AgeGate, so
-        // establish a locked gate instead of inheriting whatever
-        // a previous test in this fork persisted.
-        context.getSharedPreferences(
-            "literate_age_gate", Context.MODE_PRIVATE
-        ).edit().clear().commit()
-        AgeGate.init(context)
-        assertFalse(AgeGate.isAdult())
     }
 
     private fun comicStore(
@@ -70,21 +62,16 @@ class LargeFileSplitTest {
     )
 
     @Test
-    fun `adult comic stays locked while age gate is locked`() {
-        val store = comicStore(tmp.root)
-        assertTrue(store.adultDownloadLocked("nh_123", false))
-        assertFalse(store.adultDownloadLocked("nh_123", true))
-        assertFalse(store.adultDownloadLocked("ky_a", false))
-        // Even a downloaded adult chapter is not reported/served
-        // while locked (R15 gate is not bypassed by the split).
+    fun `downloaded adult comic is reported like any other`() {
         val downloaded = mutableStateMapOf(
             "nh_123" to setOf("nh_ch_123")
         )
-        val locked = comicStore(tmp.root, downloaded)
-        assertFalse(
-            locked.isComicChapterDownloaded("nh_123", "nh_ch_123")
+        val store = comicStore(tmp.root, downloaded)
+        assertTrue(
+            store.isComicChapterDownloaded("nh_123", "nh_ch_123")
         )
-        assertNull(locked.getDownloadedComicPages("nh_123", "nh_ch_123"))
+        // No page files on disk: all-or-nothing still applies.
+        assertNull(store.getDownloadedComicPages("nh_123", "nh_ch_123"))
     }
 
     @Test

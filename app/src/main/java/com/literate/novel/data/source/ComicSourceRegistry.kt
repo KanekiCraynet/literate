@@ -1,6 +1,7 @@
 package com.literate.novel.data.source
 
 import com.literate.novel.data.BacaKomikApi
+import com.literate.novel.data.DoujinDesuApi
 import com.literate.novel.data.KeiyoushiComicApi
 import com.literate.novel.data.IkiruApi
 import com.literate.novel.data.KiryuuApi
@@ -106,6 +107,13 @@ object ComicSourceRegistry {
             adultOnly = true, priority = 16,
             detail = MangaSusukuApi::fetchComicDetail,
             chapterPages = MangaSusukuApi::fetchChapterPages
+        ),
+        ComicSourceAdapter(
+            id = "doujindesu", displayName = "DoujinDesu", idPrefix = "dd_",
+            chapterPathPrefix = "dd_ch_", allowedHosts = DoujinDesuApi.ALLOWED_HOSTS,
+            adultOnly = true, priority = 15,
+            detail = DoujinDesuApi::fetchComicDetail,
+            chapterPages = DoujinDesuApi::fetchChapterPages
         ),
         ComicSourceAdapter(
             id = "nhentai", displayName = "nhentai", idPrefix = "nh_",

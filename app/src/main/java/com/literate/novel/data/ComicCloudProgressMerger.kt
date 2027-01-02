@@ -5,7 +5,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Cloud reading-progress merge for comics, extracted from
- * ComicRepository. Per-item merge rules, age-gate filtering,
+ * ComicRepository. Per-item merge rules,
  * source-chapter-number identity resolution, and the Shinigami
  * metadata backfill are unchanged; repository state is reached
  * only through the constructor callbacks. Owned by
@@ -51,16 +51,42 @@ internal class ComicCloudProgressMerger(
 
     private val resolvingMetaIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
+    /**
+     * Cloud rows carry no chapter path: an equal-timestamp echo
+     * retaining the local identity must not wipe the stored path
+     * that path-first resume relies on. A different resolved
+     * chapter takes its own path.
+     */
+    internal fun mergedChapterPath(
+        entry: GuestStorage.ComicProgressEntry,
+        prev: GuestStorage.ComicProgressEntry?,
+        identity: Int,
+        cloudPosition: Int,
+        resolved: Boolean,
+        chapters: List<ComicChapter>
+    ): String = when {
+        entry.chapterPath.isNotBlank() &&
+            entry.currentChapter == identity -> entry.chapterPath
+        // Only an equal-timestamp echo retains the local path: a
+        // newer cloud row may name a different chapter under the
+        // same identity/position after a provider renumbering,
+        // and path-first resume would open the older chapter.
+        prev != null && identity > 0 &&
+            entry.updatedAt == prev.updatedAt &&
+            identity == prev.currentChapter &&
+            prev.effectivePosition == cloudPosition -> prev.chapterPath
+        resolved -> chapters.getOrNull(cloudPosition - 1)?.path.orEmpty()
+        else -> ""
+    }
+
     fun applyCloudReadingProgress(rawEntries: List<GuestStorage.ComicProgressEntry>) {
-        val entries = if (AgeGate.isAdult()) rawEntries
-            else rawEntries.filterNot { AgeGate.isAdultItem(it.comicId) }
+        val entries = rawEntries
         val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
         // Per-item merge, never wholesale replace (21 Dec 2026
         // review): a cloud row applies only when it is at least as
         // new as the local entry and no local write/delete for the
         // item is still in flight. Local-only progress (guest
-        // reading, adult items filtered out above while locked,
-        // a push that has not landed) survives the pull.
+        // reading, a push that has not landed) survives the pull.
         val pendingPushIds = SupabaseSync.pendingProgressPushIds("comic")
         val pendingDeleteIds = SupabaseSync.pendingProgressDeleteIds("comic")
         val cloudWinners = entries.filter { entry ->
@@ -102,13 +128,18 @@ internal class ComicCloudProgressMerger(
             val (identity, resolved) = chapterResolver.cloudProgressIdentity(
                 prev, mem?.chapters.orEmpty(), cloudPosition
             )
+            val chapterPath = mergedChapterPath(
+                entry, prev, identity, cloudPosition, resolved,
+                mem?.chapters.orEmpty()
+            )
             val fixed = entry.copy(
                 title = cleanTitle,
                 coverUrl = cover,
                 path = path,
                 currentChapter = identity,
                 currentPosition = cloudPosition,
-                identityResolved = resolved
+                identityResolved = resolved,
+                chapterPath = chapterPath
             )
             ensureComicRegistered(fixed)
             fixed

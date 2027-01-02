@@ -126,23 +126,52 @@ object SearchAliasHelper {
         return sigInitials.length >= 2 && (sigInitials == normQ || sigInitials.startsWith(normQ))
     }
 
-    suspend fun resolveComicAliases(query: String): List<String> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext emptyList()
-        val variants = LinkedHashSet<String>()
-        variants.addAll(getCuratedAliases(trimmed))
+    /** Alias variants plus whether the AniList fetch answered;
+     * a failed fetch (e.g. 503, uncached) is partial, while a
+     * successful fetch with no aliases stays complete. */
+    data class AliasResolution(
+        val variants: List<String>,
+        val complete: Boolean
+    )
 
-        if (trimmed.length >= 3) {
-            val cacheKey = "anilist_manga_alias_${normalize(trimmed)}"
-            val jsonRaw = LiterateCache.cachedApiResponse(
-                cacheKey, { ProviderPayload.isJsonObjectField(it, "data") }
-            ) { fetchAniListMangaTitles(trimmed) }
-            if (!jsonRaw.isNullOrBlank()) {
-                parseAniListTitles(jsonRaw).forEach { variants.add(it) }
-            }
+    internal fun aliasResolutionFrom(
+        query: String,
+        jsonRaw: String?,
+        fetchAttempted: Boolean
+    ): AliasResolution {
+        val variants = LinkedHashSet<String>()
+        variants.addAll(getCuratedAliases(query.trim()))
+        if (!jsonRaw.isNullOrBlank()) {
+            parseAniListTitles(jsonRaw).forEach { variants.add(it) }
         }
-        variants.take(4)
+        // cachedApiResponse only returns validated payloads
+        // (fresh or stale), so a non-null body means the fetch
+        // answered; null after an attempt is the failure case.
+        val complete = !fetchAttempted || !jsonRaw.isNullOrBlank()
+        return AliasResolution(variants.take(4), complete)
     }
+
+    suspend fun resolveComicAliasesOutcome(
+        query: String
+    ): AliasResolution = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            return@withContext AliasResolution(emptyList(), true)
+        }
+        if (trimmed.length < 3) {
+            return@withContext aliasResolutionFrom(
+                trimmed, null, fetchAttempted = false
+            )
+        }
+        val cacheKey = "anilist_manga_alias_${normalize(trimmed)}"
+        val jsonRaw = LiterateCache.cachedApiResponse(
+            cacheKey, { ProviderPayload.isJsonObjectField(it, "data") }
+        ) { fetchAniListMangaTitles(trimmed) }
+        aliasResolutionFrom(trimmed, jsonRaw, fetchAttempted = true)
+    }
+
+    suspend fun resolveComicAliases(query: String): List<String> =
+        resolveComicAliasesOutcome(query).variants
 
     suspend fun fetchAniListSynopsis(title: String): String? = withContext(Dispatchers.IO) {
         val trimmed = title.trim()

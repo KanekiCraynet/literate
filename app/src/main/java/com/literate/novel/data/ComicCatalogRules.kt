@@ -1,10 +1,10 @@
 package com.literate.novel.data
 
 /**
- * Pure catalog pagination/TTL/age-gate merge rules, extracted
+ * Pure catalog pagination/TTL/merge rules, extracted
  * from ComicRepository. No state, no I/O: the same inputs give
  * the same merge/reuse decision, so pagination stops, catalog
- * TTL reuse, and the adult-generation guard stay unit-testable
+ * TTL reuse, and the adult-merge generation guard stay unit-testable
  * without the repository singleton. Owned by ComicRepository.
  */
 internal class ComicCatalogRules {
@@ -69,31 +69,35 @@ internal class ComicCatalogRules {
     ): Boolean = key == lastKey && hasItems &&
         nowMs - lastSuccessAtMs <= 30 * 60 * 1000L
 
-    /**
-     * Catalog identity includes the age-gate state: unlocking used
-     * to leave the locked catalog "fresh" for the rest of its
-     * 30-minute TTL, so adult sources never appeared until a manual
-     * refresh. A different key also keeps the adult catalog cache
-     * separate from the locked one.
-     */
+    /** Catalog identity for TTL reuse and the disk cache. */
     internal fun catalogKey(
         typeFilter: ComicType?,
         query: String,
         genre: String,
-        status: String,
-        adultUnlocked: Boolean
-    ): String = "${typeFilter?.name ?: "ALL"}|${query.trim()}|$genre|$status" +
-        "|adult=$adultUnlocked"
+        status: String
+    ): String = "${typeFilter?.name ?: "ALL"}|${query.trim()}|$genre|$status"
 
-    /** Adult merge applies only to the catalog generation that asked. */
+    /** Adult-source merge applies only to the catalog generation
+     * that asked for it. */
     internal fun shouldApplyAdultCatalog(
         capturedGeneration: Int,
         currentGeneration: Int,
         capturedKey: String,
-        currentKey: String,
-        adultUnlocked: Boolean
-    ): Boolean = adultUnlocked &&
+        currentKey: String
+    ): Boolean =
         capturedGeneration == currentGeneration && capturedKey == currentKey
+
+    /**
+     * Adult rows may stamp/cache a reset fresh only when the
+     * ordinary sources also landed: adult completeness alone
+     * would cache an adult-only catalog missing every ordinary
+     * source for the TTL.
+     */
+    internal fun shouldStampAdultCatalog(
+        reset: Boolean,
+        adultComplete: Boolean,
+        ordinaryFetched: Boolean
+    ): Boolean = reset && adultComplete && ordinaryFetched
 
     /** Detail chapters refresh after this long instead of never. */
     val DETAIL_TTL_MS = 6L * 60 * 60 * 1000

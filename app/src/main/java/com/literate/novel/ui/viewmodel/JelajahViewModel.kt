@@ -134,7 +134,7 @@ class JelajahViewModel(
     },
     private val catalogChanges: Flow<JelajahCatalogSnapshot> = snapshotFlow {
         JelajahCatalogSnapshot(
-            novels = NovelRepository.visibleLocalNovels(),
+            novels = NovelRepository.localNovels(),
             remoteNovels = NovelRepository.remoteNovels,
             isLoadingRemote = NovelRepository.isLoadingRemote,
             remoteError = NovelRepository.remoteError,

@@ -211,7 +211,7 @@ internal object IndoWebNovelApi : NovelProvider {
                 chapters = latest,
                 language = LANG,
                 // Card carries an adult/18+ label on some titles
-                // (verified live 23 Dec 2026); gate those.
+                // (verified live 23 Dec 2026); flag those.
                 isAdult = Regex(
                     """adult|18\+""", RegexOption.IGNORE_CASE
                 ).containsMatchIn(m.groupValues[3])

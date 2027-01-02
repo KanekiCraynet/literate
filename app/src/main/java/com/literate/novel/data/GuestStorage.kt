@@ -720,7 +720,14 @@ object GuestStorage {
          * list has not loaded yet: [currentChapter] must not be read
          * as an identity (position 3 of [3, 7, 9] is chapter 9).
          */
-        val identityResolved: Boolean = true
+        val identityResolved: Boolean = true,
+        /**
+         * Path of the chapter read, "" on legacy/cloud rows.
+         * Resume resolves by path first: a provider adding a
+         * decimal/duplicate chapter can renumber identities,
+         * but the path still names the same chapter.
+         */
+        val chapterPath: String = ""
     ) {
         /** Position for percent/completion; legacy rows were positional. */
         val effectivePosition: Int
@@ -736,7 +743,16 @@ object GuestStorage {
             get() = if (resumeIsPosition) effectivePosition else currentChapter
 
         val displayChapter: Int
-            get() = resumeChapterOrPosition
+            get() = if (
+                !resumeIsPosition &&
+                currentChapter >= DoujinDesuApi.SYNTHETIC_IDENTITY_BASE
+            ) {
+                // Synthetic decimal/duplicate identity is not a
+                // chapter label; show the position instead.
+                effectivePosition
+            } else {
+                resumeChapterOrPosition
+            }
     }
 
     fun saveComicProgressEntry(entry: ComicProgressEntry) =

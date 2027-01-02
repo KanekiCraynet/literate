@@ -28,7 +28,7 @@ TEST = ROOT / "app/src/test"
 # facades), the legacy repositories/storage the ViewModels still
 # reach through default seams (ComicRepository, NovelRepository,
 # GuestStorage, SupabaseSync, DownloadManager), and infra/util
-# singletons (ResilientHttp, LiterateCache, AgeGate, AppLog,
+# singletons (ResilientHttp, LiterateCache, AppLog,
 # ...). New code must be a plain class owned by its caller (see
 # ComicDownloadStore, GuestShelfProgressStore,
 # ReaderSettingsController). The check is exact, not a ceiling:

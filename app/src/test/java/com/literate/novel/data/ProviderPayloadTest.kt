@@ -283,7 +283,6 @@ class ProviderPayloadTest {
                 .set(LiterateCache, null)
         }
         LiterateCache.init(context)
-        LiterateCache.onGateUnlocked()
         fun cacheFile(key: String): java.io.File {
             val md5 = java.security.MessageDigest.getInstance("MD5")
                 .digest(key.toByteArray(Charsets.UTF_8))

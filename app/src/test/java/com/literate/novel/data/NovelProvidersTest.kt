@@ -611,10 +611,10 @@ class NovelProvidersTest {
     }
 
     @Test
-    fun `age gate and known id rules`() {
-        assertTrue(AgeGate.isAdultItem("lnai_82"))
-        assertTrue(AgeGate.isAdultItem("nh_1"))
-        assertFalse(AgeGate.isAdultItem("nv_600"))
+    fun `adult source prefix and known id rules`() {
+        assertTrue(isAdultSourceId("lnai_82"))
+        assertTrue(isAdultSourceId("nh_1"))
+        assertFalse(isAdultSourceId("nv_600"))
         assertFalse(NovelProviders.isKnownNovelId("ng_my-bini"))
         assertTrue(NovelProviders.isKnownNovelId("lnai_82"))
         assertTrue(NovelProviders.isKnownNovelId("syo_n2710db"))

@@ -3,7 +3,6 @@ package com.literate.novel.ui.viewmodel
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.literate.novel.data.AgeGate
 import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicRepository
 import com.literate.novel.data.CATALOG_PAGE_SIZE
@@ -76,9 +75,6 @@ class KomikViewModel(
             isLoadingMore = ComicRepository.isLoadingMore,
             hasMoreCatalog = ComicRepository.hasMoreCatalog
         )
-    },
-    private val gateChanges: Flow<Int> = snapshotFlow {
-        AgeGate.gateVersion
     }
 ) : ViewModel() {
     private val catalogWindow = CatalogWindow()
@@ -99,25 +95,6 @@ class KomikViewModel(
         // The pre-ViewModel LaunchedEffect loaded on first
         // composition; creation is the equivalent entry point.
         scheduleLoad()
-        // Unlock/lock while the catalog screen is open must
-        // reload by itself: the catalog key carries the gate
-        // state, but nothing re-ran the load, so adult sources
-        // stayed missing (or visible) until a manual refresh
-        // (21 Dec 2026 re-check). The initial emission is the
-        // state scheduleLoad already covers.
-        viewModelScope.launch {
-            var initial = true
-            gateChanges.collect {
-                if (initial) {
-                    initial = false
-                } else {
-                    _uiState.update {
-                        it.copy(visibleLimit = CATALOG_PAGE_SIZE)
-                    }
-                    scheduleLoad()
-                }
-            }
-        }
     }
 
     fun onSearchQueryChange(query: String) {

@@ -348,7 +348,6 @@ object SupabaseSync {
         recordSyncSuccess = { recordSyncSuccess(it) },
         recordSyncHttpError = { op, code, body -> recordSyncHttpError(op, code, body) },
         recordSyncException = { op, e -> recordSyncException(op, e) },
-        syncBirthDate = { syncBirthDate(it) },
         downloadMediaToLocal = { url, prefix -> downloadMediaToLocal(url, prefix) },
         collectionsSnapshot = { lastCollectionsSnapshot },
         setCollectionsSnapshot = { lastCollectionsSnapshot = it },
@@ -377,14 +376,6 @@ object SupabaseSync {
         val saved = GuestStorage.saveSupabaseSession(accessToken, refreshToken, userId)
         if (saved && previousUid != userId) {
             clearAccountSyncState()
-            // Switching accounts without logout locks the gate
-            // (birth date owner mismatch) until the new account's
-            // date loads; adult caches from the old account go
-            // now. Guest -> account keeps them: a guest unlock
-            // may still bind to the account.
-            if (previousUid.isNotBlank() && !AgeGate.isAdult()) {
-                AgeGate.purgeAdultCaches()
-            }
         }
         return saved
     }
@@ -394,26 +385,6 @@ object SupabaseSync {
 
     val hasSession: Boolean
         get() = isConfigured && currentAccessToken().isNotBlank() && currentUserId().isNotBlank()
-
-    /** Mirror the locked birth date to the profile row; server trigger locks it. */
-    fun syncBirthDate(isoDate: String) {
-        if (!hasSession) return
-        val generation = failedWrites.register("Sinkron tanggal lahir") { syncBirthDate(isoDate) }
-        scope.launch {
-            try {
-                val (code, body) = requestJson(
-                    method = "PATCH",
-                    url = "$baseUrl/rest/v1/profiles?user_id=eq.${currentUserId()}",
-                    bearer = currentAccessToken(),
-                    prefer = "return=minimal",
-                    body = JSONObject().put("birth_date", isoDate).toString()
-                )
-                recordSyncResult("Sinkron tanggal lahir", code, body, generation = generation)
-            } catch (e: Exception) {
-                recordSyncException("Sinkron tanggal lahir", e, generation = generation)
-            }
-        }
-    }
 
     // Auth flows live in SupabaseAuthClient; these delegates keep
     // the public SupabaseSync API unchanged.
@@ -704,7 +675,6 @@ object SupabaseSync {
     fun signOut() {
         val token = currentAccessToken()
         clearAccountSyncState()
-        AgeGate.clearOnLogout()
         GuestStorage.clearSupabaseSession()
         if (!isConfigured || token.isBlank()) return
         scope.launch {

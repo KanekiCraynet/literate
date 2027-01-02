@@ -134,4 +134,135 @@ class ChapterIdentityTest {
         assertFalse(prev.resumeIsPosition)
         assertEquals(9, prev.resumeChapterOrPosition)
     }
+
+    // CodeRabbit PR #153: a 1..N permutation is only a legacy
+    // identity contract for MangaSusuku (ms_ch_ paths).
+    // Keiyoushi/KomikIndo sort volume-prefixed labels by volume
+    // before numbering, so preserving their numbers retargets
+    // saved progress; they keep positional renumbering in
+    // chapter-label order.
+    @Test
+    fun `volume prefixed decimal labels renumber positionally outside mangasusuku`() {
+        fun rows(prefix: String) = listOf(
+            ComicChapter(1, "Vol 1 Chapter 2", "${prefix}vol1-ch2"),
+            ComicChapter(2, "Vol 2 Chapter 1.5", "${prefix}vol2-ch15"),
+            ComicChapter(3, "Vol 2 Chapter 1", "${prefix}vol2-ch1")
+        )
+        val positional = ComicRepository.sanitizeChapters(
+            rows("https://komikindo.example/")
+        )
+        assertEquals(
+            listOf("Vol 2 Chapter 1", "Vol 2 Chapter 1.5", "Vol 1 Chapter 2"),
+            positional.map { it.title }
+        )
+        assertEquals(listOf(1, 2, 3), positional.map { it.number })
+        // Saved identity 1 still selects the historical chapter.
+        assertEquals(
+            "Vol 2 Chapter 1",
+            ComicRepository.resolveResumeChapter(
+                positional, 1, isPosition = false
+            )?.title
+        )
+        // MangaSusuku saved identities are the historical
+        // sanitized rank, not raw provider numbers sorted by
+        // volume: saved 1 selects Vol 2 Chapter 1.
+        val legacy = ComicRepository.sanitizeChapters(rows("ms_ch_"))
+        assertEquals(
+            listOf("Vol 2 Chapter 1", "Vol 2 Chapter 1.5", "Vol 1 Chapter 2"),
+            legacy.map { it.title }
+        )
+        assertEquals(listOf(1, 2, 3), legacy.map { it.number })
+        assertEquals(listOf(1, 2, 3), legacy.map { it.position })
+        assertEquals(
+            "Vol 2 Chapter 1",
+            ComicRepository.resolveResumeChapter(
+                legacy, 1, isPosition = false
+            )?.title
+        )
+    }
+
+    // CodeRabbit PR #153: adding a decimal chapter on refresh
+    // must not renumber existing DoujinDesu chapters; resume of
+    // saved chapter 11 opens chapter 11, by identity and by the
+    // stored chapter path.
+    @Test
+    fun `doujin refresh adding decimal keeps saved chapter identity`() {
+        fun chapters(vararg values: Double) =
+            ComicRepository.sanitizeChapters(
+                DoujinDesuApi.orderChapters(
+                    values.map { value ->
+                        val label = if (value == value.toInt().toDouble()) {
+                            value.toInt().toString()
+                        } else {
+                            value.toString()
+                        }
+                        value to ComicChapter(
+                            value.toInt(), "Chapter $label", "dd_ch_$label"
+                        )
+                    }
+                )
+            )
+        val before = chapters(10.0, 11.0, 12.0)
+        assertEquals(listOf(10, 11, 12), before.map { it.number })
+        val after = chapters(10.0, 11.0, 12.0, 12.5)
+        assertEquals(
+            listOf("Chapter 10", "Chapter 11", "Chapter 12", "Chapter 12.5"),
+            after.map { it.title }
+        )
+        assertEquals(listOf(10, 11, 12), after.take(3).map { it.number })
+        assertEquals(after.size, after.map { it.number }.distinct().size)
+        assertEquals(listOf(1, 2, 3, 4), after.map { it.position })
+        // Pre-fix saved progress (identity only, no path).
+        assertEquals(
+            "Chapter 11",
+            ComicRepository.resolveResumeChapter(
+                after, 11, isPosition = false
+            )?.title
+        )
+        // Stored path wins even if the identity was renumbered.
+        assertEquals(
+            "Chapter 11",
+            ComicRepository.resolveResumeChapter(
+                after, 2, isPosition = false, chapterPath = "dd_ch_11"
+            )?.title
+        )
+        // A duplicate chapter number also leaves 11 untouched.
+        val duplicated = ComicRepository.sanitizeChapters(
+            DoujinDesuApi.orderChapters(
+                listOf(
+                    10.0 to ComicChapter(10, "Chapter 10", "dd_ch_10"),
+                    11.0 to ComicChapter(11, "Chapter 11", "dd_ch_11"),
+                    11.0 to ComicChapter(11, "Chapter 11", "dd_ch_11b"),
+                    12.0 to ComicChapter(12, "Chapter 12", "dd_ch_12")
+                )
+            )
+        )
+        assertEquals(
+            "dd_ch_11",
+            ComicRepository.resolveResumeChapter(
+                duplicated, 11, isPosition = false
+            )?.path
+        )
+        assertEquals(
+            duplicated.size,
+            duplicated.map { it.number }.distinct().size
+        )
+    }
+
+    @Test
+    fun `doujin provider order survives numberless titles`() {
+        val chapters = ComicRepository.sanitizeChapters(
+            listOf(
+                ComicChapter(1, "Prolog", "dd_ch_1"),
+                ComicChapter(2, "Chapter 2", "dd_ch_2"),
+                ComicChapter(3, "Chapter 3", "dd_ch_3")
+            )
+        )
+        assertEquals(
+            listOf("Prolog", "Chapter 2", "Chapter 3"),
+            chapters.map { it.title }
+        )
+        assertEquals(listOf(1, 2, 3), chapters.map { it.number })
+        assertEquals(listOf(1, 2, 3), chapters.map { it.position })
+    }
 }

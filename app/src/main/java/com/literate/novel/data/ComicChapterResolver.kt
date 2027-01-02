@@ -20,6 +20,22 @@ internal class ComicChapterResolver {
         if (list.size < 3) {
             return list.mapIndexed { idx, ch -> ch.copy(position = idx + 1) }
         }
+        // DoujinDesu (dd_ch_ paths) assigns stable identities and
+        // provider order itself (numeric chapter_number order;
+        // titles are independent, e.g. "Prolog" for chapter 1).
+        // Preserve both: title-based sorting below would move a
+        // numberless title last and renumbering would break saved
+        // identity when a decimal/duplicate chapter appears.
+        if (list.all { it.path.startsWith("dd_ch_") } &&
+            list.map { it.number }.let { numbers ->
+                numbers.distinct().size == numbers.size &&
+                    numbers.all { it > 0 }
+            }
+        ) {
+            return list.mapIndexed { idx, ch ->
+                ch.copy(position = idx + 1)
+            }
+        }
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
             .sortedBy { it.second ?: Double.MAX_VALUE }
         // Keep the provider's real chapter numbers when they parse
@@ -32,9 +48,46 @@ internal class ComicChapterResolver {
         val usable = parsed.size == keyed.size &&
             parsed.distinct().size == parsed.size &&
             parsed.all { it == it.toInt().toDouble() && it >= 0 }
+        // Ambiguous titles (37 a / 37 b) with provider numbers
+        // forming a 1..N permutation carry legacy identities
+        // that may differ from display position only under the
+        // MangaSusuku identity contract (ms_ch_ paths, saved
+        // resume). A bare permutation proves nothing for other
+        // providers: Keiyoushi/KomikIndo sort volume-prefixed
+        // labels by volume before numbering 1..N, so preserving
+        // those numbers would silently retarget saved progress
+        // to a different chapter. They keep the historical
+        // positional renumbering in chapter-label order.
+        val legacyPermutation =
+            keyed.all { it.first.path.startsWith("ms_ch_") } &&
+                keyed.map { it.first.number }.sorted() ==
+                (1..keyed.size).toList()
         return if (usable) {
             keyed.mapIndexed { idx, (ch, num) ->
                 ch.copy(number = num!!.toInt(), position = idx + 1)
+            }
+        } else if (legacyPermutation) {
+            // Retained numbers may be raw provider numbers
+            // (sorted by the first title number, e.g. volume).
+            // Saved identities are the historical sanitized
+            // rank: stable chapter-keyword order over that raw
+            // provider order. This keeps 37 b = 1, 37 a = 2
+            // and makes saved 1 select Vol 2 Chapter 1, not
+            // Vol 1 Chapter 2.
+            val historicalIdentity = HashMap<String, Int>()
+            list.sortedBy { it.number }
+                .sortedBy {
+                    chapterNum(it.title) ?: Double.MAX_VALUE
+                }
+                .forEachIndexed { idx, ch ->
+                    historicalIdentity[ch.path] = idx + 1
+                }
+            keyed.mapIndexed { idx, (ch, _) ->
+                ch.copy(
+                    number = historicalIdentity[ch.path]
+                        ?: ch.number,
+                    position = idx + 1
+                )
             }
         } else {
             keyed.mapIndexed { idx, (ch, _) ->
@@ -75,13 +128,20 @@ internal class ComicChapterResolver {
     /**
      * Resume resolve with the kind known: an unresolved cloud
      * position must resolve by position only, never identity-first.
+     * A stored chapter path wins over both: identities can be
+     * renumbered when a provider adds a decimal/duplicate chapter,
+     * but the path still names the chapter that was read. A path
+     * that no longer exists falls back to identity/position.
      */
     internal fun resolveResumeChapter(
         chapters: List<ComicChapter>,
         chapterOrPosition: Int,
-        isPosition: Boolean
+        isPosition: Boolean,
+        chapterPath: String = ""
     ): ComicChapter? =
-        if (isPosition) {
+        chapters.firstOrNull {
+            chapterPath.isNotBlank() && it.path == chapterPath
+        } ?: if (isPosition) {
             chapters.getOrNull(chapterOrPosition - 1) ?: chapters.firstOrNull()
         } else {
             resolveComicChapter(chapters, chapterOrPosition)
