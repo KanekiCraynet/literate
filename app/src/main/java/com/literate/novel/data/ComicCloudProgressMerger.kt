@@ -51,6 +51,29 @@ internal class ComicCloudProgressMerger(
 
     private val resolvingMetaIds = java.util.Collections.synchronizedSet(HashSet<String>())
 
+    /**
+     * Cloud rows carry no chapter path: an equal-timestamp echo
+     * retaining the local identity must not wipe the stored path
+     * that path-first resume relies on. A different resolved
+     * chapter takes its own path.
+     */
+    internal fun mergedChapterPath(
+        entry: GuestStorage.ComicProgressEntry,
+        prev: GuestStorage.ComicProgressEntry?,
+        identity: Int,
+        cloudPosition: Int,
+        resolved: Boolean,
+        chapters: List<ComicChapter>
+    ): String = when {
+        entry.chapterPath.isNotBlank() &&
+            entry.currentChapter == identity -> entry.chapterPath
+        prev != null && identity > 0 &&
+            identity == prev.currentChapter &&
+            prev.effectivePosition == cloudPosition -> prev.chapterPath
+        resolved -> chapters.getOrNull(cloudPosition - 1)?.path.orEmpty()
+        else -> ""
+    }
+
     fun applyCloudReadingProgress(rawEntries: List<GuestStorage.ComicProgressEntry>) {
         val entries = rawEntries
         val existingById = GuestStorage.loadAllComicProgress().associateBy { it.comicId }
@@ -100,13 +123,18 @@ internal class ComicCloudProgressMerger(
             val (identity, resolved) = chapterResolver.cloudProgressIdentity(
                 prev, mem?.chapters.orEmpty(), cloudPosition
             )
+            val chapterPath = mergedChapterPath(
+                entry, prev, identity, cloudPosition, resolved,
+                mem?.chapters.orEmpty()
+            )
             val fixed = entry.copy(
                 title = cleanTitle,
                 coverUrl = cover,
                 path = path,
                 currentChapter = identity,
                 currentPosition = cloudPosition,
-                identityResolved = resolved
+                identityResolved = resolved,
+                chapterPath = chapterPath
             )
             ensureComicRegistered(fixed)
             fixed

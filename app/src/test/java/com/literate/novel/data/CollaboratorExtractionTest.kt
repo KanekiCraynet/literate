@@ -207,6 +207,48 @@ class CollaboratorExtractionTest {
     }
 
     @Test
+    fun `cloud echo preserves stored chapter path`() {
+        val merger = ComicCloudProgressMerger(
+            repoScope = CoroutineScope(Dispatchers.Unconfined),
+            chapterResolver = ComicChapterResolver(),
+            getComicById = { null },
+            ensureComicRegistered = { },
+            updateLookup = { _, _ -> }
+        )
+        val prev = GuestStorage.ComicProgressEntry(
+            comicId = "dd_x", title = "X", coverUrl = "",
+            currentChapter = 11, currentPosition = 2,
+            totalChapters = 3, path = "", updatedAt = 100L,
+            chapterPath = "dd_ch_11"
+        )
+        // Cloud echo: position only, no chapter path.
+        val echo = prev.copy(
+            currentChapter = 0, identityResolved = false,
+            chapterPath = ""
+        )
+        assertEquals(
+            "dd_ch_11",
+            merger.mergedChapterPath(
+                echo, prev, identity = 11, cloudPosition = 2,
+                resolved = true, chapters = emptyList()
+            )
+        )
+        // A different resolved chapter takes its own path.
+        assertEquals(
+            "dd_ch_12",
+            merger.mergedChapterPath(
+                echo, prev, identity = 12, cloudPosition = 3,
+                resolved = true,
+                chapters = listOf(
+                    ComicChapter(10, "Chapter 10", "dd_ch_10"),
+                    ComicChapter(11, "Chapter 11", "dd_ch_11"),
+                    ComicChapter(12, "Chapter 12", "dd_ch_12")
+                )
+            )
+        )
+    }
+
+    @Test
     fun `catalog fetcher interleaves sources round robin`() {
         val fetcher = ComicCatalogFetcher(
             CoroutineScope(Dispatchers.Unconfined), ComicCatalogRules()

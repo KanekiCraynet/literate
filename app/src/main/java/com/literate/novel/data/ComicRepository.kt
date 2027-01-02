@@ -541,16 +541,40 @@ object ComicRepository {
             if (adultJob != null && myReq == activeReqId) {
                 val capturedGeneration = catalogGeneration
                 repoScope.launch {
-                    val adultItems = try {
+                    val adultResult = try {
                         adultJob.await()
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         AppLog.swallowed("ComicRepository", e)
-                        emptyList()
+                        ComicCatalogFetcher.AdultResult(
+                            emptyList(), complete = false
+                        )
                     }
-                    val adultNormalized = normalizeComics(adultItems)
-                    if (adultNormalized.isEmpty()) return@launch
+                    val adultNormalized =
+                        normalizeComics(adultResult.items)
+                    // An adult source that failed/timed out leaves
+                    // the catalog incomplete: display what landed,
+                    // but clear the freshness stamp and skip the
+                    // cache store so same-key re-entry retries the
+                    // missing source instead of reusing this page.
+                    suspend fun clearStampIfIncomplete() {
+                        if (adultResult.complete || !reset) return
+                        catalogMutex.withLock {
+                            if (shouldApplyAdultCatalog(
+                                    capturedGeneration,
+                                    catalogGeneration,
+                                    key, lastQueryKey
+                                )
+                            ) {
+                                lastCatalogAtMs = 0L
+                            }
+                        }
+                    }
+                    if (adultNormalized.isEmpty()) {
+                        clearStampIfIncomplete()
+                        return@launch
+                    }
                     catalogMutex.withLock {
                         if (!shouldApplyAdultCatalog(
                                 capturedGeneration, catalogGeneration,
@@ -558,7 +582,12 @@ object ComicRepository {
                             )
                         ) return@withLock
                         val merge = mergeCatalogPage(comics, adultNormalized, reset = false)
-                        if (merge.items.size == comics.size) return@withLock
+                        if (merge.items.size == comics.size) {
+                            if (!adultResult.complete && reset) {
+                                lastCatalogAtMs = 0L
+                            }
+                            return@withLock
+                        }
                         registerComics(merge.items)
                         comics = merge.items
                         // New adult rows prove pagination is alive
@@ -568,9 +597,11 @@ object ComicRepository {
                         // next append reaches later adult pages.
                         hasMoreCatalog = true
                         currentPage = maxOf(currentPage, pagesToFetch.last())
-                        if (reset) {
+                        if (reset && adultResult.complete) {
                             lastCatalogAtMs = System.currentTimeMillis()
                             if (cacheable) CatalogCache.store(key, merge.items)
+                        } else if (reset) {
+                            lastCatalogAtMs = 0L
                         }
                     }
                 }

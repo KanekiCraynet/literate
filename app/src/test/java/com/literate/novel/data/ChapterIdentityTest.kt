@@ -240,4 +240,21 @@ class ChapterIdentityTest {
             duplicated.map { it.number }.distinct().size
         )
     }
+
+    @Test
+    fun `doujin provider order survives numberless titles`() {
+        val chapters = ComicRepository.sanitizeChapters(
+            listOf(
+                ComicChapter(1, "Prolog", "dd_ch_1"),
+                ComicChapter(2, "Chapter 2", "dd_ch_2"),
+                ComicChapter(3, "Chapter 3", "dd_ch_3")
+            )
+        )
+        assertEquals(
+            listOf("Prolog", "Chapter 2", "Chapter 3"),
+            chapters.map { it.title }
+        )
+        assertEquals(listOf(1, 2, 3), chapters.map { it.number })
+        assertEquals(listOf(1, 2, 3), chapters.map { it.position })
+    }
 }

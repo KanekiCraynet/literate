@@ -20,6 +20,22 @@ internal class ComicChapterResolver {
         if (list.size < 3) {
             return list.mapIndexed { idx, ch -> ch.copy(position = idx + 1) }
         }
+        // DoujinDesu (dd_ch_ paths) assigns stable identities and
+        // provider order itself (numeric chapter_number order;
+        // titles are independent, e.g. "Prolog" for chapter 1).
+        // Preserve both: title-based sorting below would move a
+        // numberless title last and renumbering would break saved
+        // identity when a decimal/duplicate chapter appears.
+        if (list.all { it.path.startsWith("dd_ch_") } &&
+            list.map { it.number }.let { numbers ->
+                numbers.distinct().size == numbers.size &&
+                    numbers.all { it > 0 }
+            }
+        ) {
+            return list.mapIndexed { idx, ch ->
+                ch.copy(position = idx + 1)
+            }
+        }
         val keyed = list.map { ch -> ch to chapterNum(ch.title) }
             .sortedBy { it.second ?: Double.MAX_VALUE }
         // Keep the provider's real chapter numbers when they parse
@@ -46,27 +62,7 @@ internal class ComicChapterResolver {
             keyed.all { it.first.path.startsWith("ms_ch_") } &&
                 keyed.map { it.first.number }.sorted() ==
                 (1..keyed.size).toList()
-        // DoujinDesu (dd_ch_ paths) assigns stable identities
-        // itself: integer chapters keep their number and
-        // decimal/duplicate chapters carry a synthetic identity
-        // (see DoujinDesuApi.orderChapters), so adding a decimal
-        // chapter must not renumber the rest. Preserve unique
-        // positive identities; position stays sorted order.
-        val doujinStable =
-            keyed.all { it.first.path.startsWith("dd_ch_") } &&
-                keyed.map { it.first.number }.let { numbers ->
-                    numbers.distinct().size == numbers.size &&
-                        numbers.all { it > 0 }
-                }
-        // DoujinDesu first: its provider-assigned identity must
-        // win over title parsing, or a title/number mismatch
-        // would flip identity when a decimal chapter appears
-        // and the list leaves the usable branch.
-        return if (doujinStable) {
-            keyed.mapIndexed { idx, (ch, _) ->
-                ch.copy(position = idx + 1)
-            }
-        } else if (usable) {
+        return if (usable) {
             keyed.mapIndexed { idx, (ch, num) ->
                 ch.copy(number = num!!.toInt(), position = idx + 1)
             }

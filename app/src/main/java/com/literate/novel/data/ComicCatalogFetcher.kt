@@ -31,7 +31,18 @@ internal class ComicCatalogFetcher(
 
     internal class Result(
         val fetched: List<ComicItem>,
-        val adultDeferred: Deferred<List<ComicItem>>?
+        val adultDeferred: Deferred<AdultResult>?
+    )
+
+    /**
+     * Adult rows plus whether every adult source answered: a
+     * failed/timed-out source is an empty shelf for display, but
+     * the catalog must stay eligible for retry instead of being
+     * stamped fresh and cached without that source.
+     */
+    internal class AdultResult(
+        val items: List<ComicItem>,
+        val complete: Boolean
     )
 
     private fun capped(
@@ -101,26 +112,37 @@ internal class ComicCatalogFetcher(
         // when they land: awaiting MangaSusuku (6s cap) and
         // nhentai (4s) before publishing anything kept the whole
         // catalog spinner up for the slowest source.
-        var adultDeferred: Deferred<List<ComicItem>>? = null
+        var adultDeferred: Deferred<AdultResult>? = null
         fun adultSources(
             page: Int,
             typeFilter: ComicType? = null
-        ): Deferred<List<ComicItem>> =
+        ): Deferred<AdultResult> =
             repoScope.async {
                 // MangaSusuku/nhentai are manga shelves;
                 // DoujinDesu also carries manhwa, so a
                 // Manhwa catalog fetches DoujinDesu only.
+                // Each source reports rows to completeness: a
+                // timeout/failure is an empty shelf for display
+                // but leaves the catalog incomplete for retry.
                 val ms = async {
-                    if (typeFilter == ComicType.MANHWA) emptyList()
-                    else withTimeoutOrNull(6000L) {
-                        MangaSusukuApi.fetchCatalog(page = page)
-                    }.orEmpty()
+                    if (typeFilter == ComicType.MANHWA) {
+                        emptyList<ComicItem>() to true
+                    } else {
+                        withTimeoutOrNull(6000L) {
+                            MangaSusukuApi.fetchCatalog(page = page)
+                        }?.let { it to true }
+                            ?: (emptyList<ComicItem>() to false)
+                    }
                 }
                 val nh = async {
-                    if (typeFilter == ComicType.MANHWA) emptyList()
-                    else withTimeoutOrNull(4000L) {
-                        NHentaiApi.fetchCatalog(page = page)
-                    }.orEmpty()
+                    if (typeFilter == ComicType.MANHWA) {
+                        emptyList<ComicItem>() to true
+                    } else {
+                        withTimeoutOrNull(4000L) {
+                            NHentaiApi.fetchCatalog(page = page)
+                        }?.let { it to true }
+                            ?: (emptyList<ComicItem>() to false)
+                    }
                 }
                 val dd = async {
                     // DoujinDesu throws on transport/parse failure
@@ -135,17 +157,22 @@ internal class ComicCatalogFetcher(
                                 ),
                                 typeFilter
                             )
-                        }.orEmpty()
+                        }?.let { it to true }
+                            ?: (emptyList<ComicItem>() to false)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         com.literate.novel.core.AppLog
                             .swallowed("ComicCatalogFetcher", e)
-                        emptyList()
+                        emptyList<ComicItem>() to false
                     }
                 }
-                interleaveSources(
-                    listOf(ms.await(), nh.await(), dd.await())
+                val (msRows, msComplete) = ms.await()
+                val (nhRows, nhComplete) = nh.await()
+                val (ddRows, ddComplete) = dd.await()
+                AdultResult(
+                    interleaveSources(listOf(msRows, nhRows, ddRows)),
+                    msComplete && nhComplete && ddComplete
                 )
             }
         // BacaKomik pages are one publish slot, fetched in
