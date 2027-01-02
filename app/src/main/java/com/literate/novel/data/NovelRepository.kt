@@ -283,9 +283,9 @@ object NovelRepository {
         reconcileOngoingShelfOnChapterUpdate = { novelId, total ->
             reconcileOngoingShelfOnChapterUpdate(novelId, total)
         },
-        // Visible rows only: a gate-hidden local copy must
-        // not suppress its remote twin in the loader.
-        novelsProvider = { visibleLocalNovels() },
+        // Complete catalog: ChapterLoader writes this list
+        // back, so a gate-filtered view would truncate it.
+        novelsProvider = { novels },
         novelsSetter = { novels = it },
         remoteNovelsProvider = { remoteNovels },
         remoteNovelsSetter = { remoteNovels = it },
