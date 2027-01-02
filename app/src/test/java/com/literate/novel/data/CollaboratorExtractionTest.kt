@@ -325,6 +325,18 @@ class CollaboratorExtractionTest {
         }
 
     @Test
+    fun `bounded throwing provider is partial not fatal`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            val partial = AtomicBoolean(false)
+            val result = engine.bounded(partial, 1_000L) {
+                throw IllegalStateException("provider down")
+            }
+            assertEquals(emptyList<ComicItem>(), result)
+            assertTrue(partial.get())
+        }
+
+    @Test
     fun `doujin decimal chapters keep order and unique identity`() {
         val chapters = DoujinDesuApi.orderChapters(
             listOf(

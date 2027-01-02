@@ -223,6 +223,12 @@ internal class ComicSearchEngine(
         val deferred = CoroutineScope(Dispatchers.IO).async { block() }
         return try {
             withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A throwing provider is a partial result, never a
+            // reason to discard siblings that already answered.
+            null
         } finally {
             // Timeout/replacement must reach cancellation-aware
             // providers (Kiryuu/Ikiru cancel their HTTP call).
