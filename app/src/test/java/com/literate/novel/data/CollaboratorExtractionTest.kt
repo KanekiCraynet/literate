@@ -233,6 +233,27 @@ class CollaboratorExtractionTest {
                 resolved = true, chapters = emptyList()
             )
         )
+        // A newer cloud row does not retain the older path: the
+        // chapter at the cloud position names it, or no path.
+        val newer = echo.copy(updatedAt = 200L)
+        assertEquals(
+            "dd_ch_other",
+            merger.mergedChapterPath(
+                newer, prev, identity = 11, cloudPosition = 2,
+                resolved = true,
+                chapters = listOf(
+                    ComicChapter(10, "Chapter 10", "dd_ch_10"),
+                    ComicChapter(11, "Chapter 11", "dd_ch_other")
+                )
+            )
+        )
+        assertEquals(
+            "",
+            merger.mergedChapterPath(
+                newer, prev, identity = 11, cloudPosition = 2,
+                resolved = true, chapters = emptyList()
+            )
+        )
         // A different resolved chapter takes its own path.
         assertEquals(
             "dd_ch_12",

@@ -67,7 +67,12 @@ internal class ComicCloudProgressMerger(
     ): String = when {
         entry.chapterPath.isNotBlank() &&
             entry.currentChapter == identity -> entry.chapterPath
+        // Only an equal-timestamp echo retains the local path: a
+        // newer cloud row may name a different chapter under the
+        // same identity/position after a provider renumbering,
+        // and path-first resume would open the older chapter.
         prev != null && identity > 0 &&
+            entry.updatedAt == prev.updatedAt &&
             identity == prev.currentChapter &&
             prev.effectivePosition == cloudPosition -> prev.chapterPath
         resolved -> chapters.getOrNull(cloudPosition - 1)?.path.orEmpty()
