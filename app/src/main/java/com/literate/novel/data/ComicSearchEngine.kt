@@ -51,42 +51,42 @@ internal class ComicSearchEngine(
                 trimmed.contains("umineko", ignoreCase = true)
             val tasks = when {
                 isUmineko -> listOf(
-                    async { withTimeoutOrNull(2500L) { ShinigamiApi.searchComics("Umineko", typeFilter, page = 1) }.orEmpty() },
-                    async { withTimeoutOrNull(2500L) { KomikIndoApi.searchComics("Umineko", typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(2500L) { BacaKomikApi.searchComics("Umineko", typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(2000L) { WurmzApi.searchComics("Umineko", typeFilter) }.orEmpty() },
+                    async { bounded(partial, 2500L) { ShinigamiApi.searchComics("Umineko", typeFilter, page = 1) } },
+                    async { bounded(partial, 2500L) { KomikIndoApi.searchComics("Umineko", typeFilter) } },
+                    async { bounded(partial, 2500L) { BacaKomikApi.searchComics("Umineko", typeFilter) } },
+                    async { bounded(partial, 2000L) { WurmzApi.searchComics("Umineko", typeFilter) } },
                 )
                 typeFilter == ComicType.WEBTOON -> listOf(
-                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() }
+                    async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) } },
+                    async { bounded(partial, 1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1400L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) } },
+                    async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } }
                 )
                 typeFilter == ComicType.MANHWA -> listOf(
-                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) } },
+                    async { bounded(partial, 1400L) { WurmzApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1800L) { IkiruApi.searchComics(primaryQuery, typeFilter) } },
                     async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
                 typeFilter == ComicType.MANGA -> listOf(
-                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) }.orEmpty() },
+                    async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, typeFilter, page = 1) } },
+                    async { bounded(partial, 1400L) { KomikIndoApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1400L) { BacaKomikApi.searchComics(primaryQuery, typeFilter) } },
+                    async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, typeFilter) } },
                     async { adultSourceResults(primaryQuery, susuku = true, partial) },
                     async { adultSourceResults(primaryQuery, susuku = false, partial) },
                     async { doujinDesuResults(primaryQuery, typeFilter, partial) }
                 )
                 else -> listOf(
-                    async { withTimeoutOrNull(1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { WurmzApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { KomikIndoApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { BacaKomikApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { KiryuuApi.searchComics(primaryQuery, null) }.orEmpty() },
-                    async { withTimeoutOrNull(1800L) { IkiruApi.searchComics(primaryQuery, null) }.orEmpty() },
+                    async { bounded(partial, 1800L) { ShinigamiApi.searchComics(primaryQuery, null, page = 1) } },
+                    async { bounded(partial, 1800L) { WurmzApi.searchComics(primaryQuery, null) } },
+                    async { bounded(partial, 1800L) { KomikIndoApi.searchComics(primaryQuery, null) } },
+                    async { bounded(partial, 1800L) { WebtoonsIdApi.fetchCatalog(page = 1, query = primaryQuery) } },
+                    async { bounded(partial, 1800L) { BacaKomikApi.searchComics(primaryQuery, null) } },
+                    async { bounded(partial, 1800L) { KiryuuApi.searchComics(primaryQuery, null) } },
+                    async { bounded(partial, 1800L) { IkiruApi.searchComics(primaryQuery, null) } },
                     async { adultSourceResults(primaryQuery, susuku = true, partial) },
                     async { adultSourceResults(primaryQuery, susuku = false, partial) },
                     async { doujinDesuResults(primaryQuery, typeFilter, partial) }
@@ -96,14 +96,18 @@ internal class ComicSearchEngine(
         }
 
         if (rawAll.isEmpty()) {
-            variants = withTimeoutOrNull(1000L) { SearchAliasHelper.resolveComicAliases(trimmed) } ?: variants
+            val resolved = withTimeoutOrNull(1000L) {
+                SearchAliasHelper.resolveComicAliases(trimmed)
+            }
+            if (resolved == null) partial.set(true)
+            variants = resolved ?: variants
             val altQuery = variants.getOrNull(1)
             val extra = coroutineScope {
                 val tasks = buildList {
                     if (altQuery != null) {
-                        add(async { withTimeoutOrNull(1200L) { WurmzApi.searchComics(altQuery, typeFilter) }.orEmpty() })
-                        add(async { withTimeoutOrNull(1200L) { KomikIndoApi.searchComics(altQuery, typeFilter) }.orEmpty() })
-                        add(async { withTimeoutOrNull(1200L) { BacaKomikApi.searchComics(altQuery, typeFilter) }.orEmpty() })
+                        add(async { bounded(partial, 1200L) { WurmzApi.searchComics(altQuery, typeFilter) } })
+                        add(async { bounded(partial, 1200L) { KomikIndoApi.searchComics(altQuery, typeFilter) } })
+                        add(async { bounded(partial, 1200L) { BacaKomikApi.searchComics(altQuery, typeFilter) } })
                     }
                 }
                 tasks.awaitAll().flatten()
@@ -147,6 +151,19 @@ internal class ComicSearchEngine(
      * the await at the deadline; the abandoned request
      * ends under its own HTTP call timeout.
      */
+    /** Bounded provider call: a timeout is partial, never a
+     * genuine empty result, so callers must not cache it as
+     * complete. */
+    private suspend fun bounded(
+        partial: AtomicBoolean,
+        timeoutMs: Long,
+        block: suspend () -> List<ComicItem>
+    ): List<ComicItem> {
+        val result = withTimeoutOrNull(timeoutMs) { block() }
+        if (result == null) partial.set(true)
+        return result.orEmpty()
+    }
+
     private suspend fun boundedAdult(
         partial: AtomicBoolean,
         block: suspend () -> List<ComicItem>
