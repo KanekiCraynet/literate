@@ -336,7 +336,7 @@ internal class ComicSearchEngine(
             if (adultSource) {
                 baseScore = maxOf(baseScore, if (genericAdult) 900 else 500)
             }
-            if (baseScore < 60) return@mapNotNull null
+            if (baseScore < 60) return@mapIndexedNotNull null
             // Chapter count is a tiebreak only: at *2 up to 2000
             // it added +4000 and buried exact title matches and
             // every 1-chapter adult row under long manhwa.
