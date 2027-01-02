@@ -79,11 +79,26 @@ fn utf16_len(s: &str) -> usize {
 /// `lowercase().replace([^\p{L}\p{N}\s], " ").replace(\s+, " ").trim()`
 pub fn normalize(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars().flat_map(char::to_lowercase) {
+    let chars: Vec<char> = raw.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        // JVM whole-string lowercase applies the Greek final
+        // sigma rule; char::to_lowercase does not.
+        if *ch == '\u{03a3}' {
+            let prev_letter = i > 0 && chars[i - 1].is_alphabetic();
+            let next_letter = chars.get(i + 1).is_some_and(|c| c.is_alphabetic());
+            out.push(if prev_letter && !next_letter {
+                '\u{03c2}'
+            } else {
+                '\u{03c3}'
+            });
+            continue;
+        }
+        for ch in ch.to_lowercase() {
         if ch.is_alphanumeric() {
             out.push(ch);
         } else if !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
+        }
         }
     }
     if out.ends_with(' ') {
@@ -128,7 +143,10 @@ fn stem_tokens(norm: &str) -> Vec<String> {
 }
 
 fn stem_alias(norm: &str) -> String {
-    stem_tokens(norm).join(" ")
+    // Article strip too: "Beginning After The End" must group
+    // with the curated "the beginning after the end" (the
+    // Kotlin aStem skipped this and split the two forms).
+    stemmed(norm)
 }
 
 fn stemmed(norm: &str) -> String {
@@ -145,7 +163,7 @@ fn episode_suffix(norm: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(rel) = norm[from..].find("episode") {
         let at = from + rel;
-        let boundary_before = at == 0 || bytes[at - 1] == b' ';
+        let boundary_before = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
         let mut end = at + "episode".len();
         while end < bytes.len() && bytes[end] == b' ' {
             end += 1;
@@ -156,7 +174,7 @@ fn episode_suffix(norm: &str) -> Option<&str> {
         }
         if boundary_before
             && end > digits_start
-            && (end == bytes.len() || bytes[end] == b' ')
+            && (end == bytes.len() || !bytes[end].is_ascii_alphanumeric())
         {
             return Some(&norm[at..end]);
         }
@@ -199,8 +217,8 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
     while let Some(rel) = haystack[from..].find(needle) {
         let at = from + rel;
         let end = at + needle.len();
-        let before_ok = at == 0 || haystack.as_bytes()[at - 1] == b' ';
-        let after_ok = end == haystack.len() || haystack.as_bytes()[end] == b' ';
+        let before_ok = at == 0 || !haystack.as_bytes()[at - 1].is_ascii_alphanumeric();
+        let after_ok = end == haystack.len() || !haystack.as_bytes()[end].is_ascii_alphanumeric();
         if before_ok && after_ok {
             return true;
         }
@@ -470,6 +488,7 @@ mod tests {
         assert_eq!(normalize("86 -Eighty Six-"), "86 eighty six");
         assert_eq!(normalize("!!!"), "");
         assert_eq!(normalize("Pokémon"), "pokémon");
+        assert_eq!(normalize("\u{039f}\u{03a3}"), "\u{03bf}\u{03c2}");
     }
 
     #[test]
@@ -487,6 +506,10 @@ mod tests {
         );
         assert_eq!(canonical_group_key("The Apothecary Diaries"), "kusuriya no hitorigoto");
         assert_eq!(canonical_group_key("Demon Slayer"), "kimetsu no yaiba");
+        assert_eq!(
+            canonical_group_key("Beginning After The End"),
+            canonical_group_key("The Beginning After The End")
+        );
     }
 
     #[test]
