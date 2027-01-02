@@ -292,36 +292,6 @@ internal class ComicSearchEngine(
     }
 
     /**
-     * Genre/tag match: "yuri" or "pregnant" is a tag query, and
-     * rows whose stated genres carry it are relevant even when
-     * the title never mentions it.
-     */
-    internal fun genreScore(item: ComicItem, variants: List<String>): Int {
-        var best = 0
-        for (variant in variants) {
-            val q = SearchAliasHelper.normalize(variant)
-            if (q.isBlank()) continue
-            for (genre in item.genres) {
-                val g = SearchAliasHelper.normalize(genre)
-                // Token-boundary phrase match only: raw
-                // substring gave genre points for "action"
-                // inside "reaction", "18" inside "2018", and
-                // title abbreviations ("sl", "ri") inside
-                // unrelated genres.
-                val score = when {
-                    g == q -> 640
-                    g.isNotBlank() &&
-                        (" $g ".contains(" $q ") ||
-                            " $q ".contains(" $g ")) -> 560
-                    else -> 0
-                }
-                if (score > best) best = score
-            }
-        }
-        return best
-    }
-
-    /**
      * Pure ranking of fetched rows: dedupe by id, score against
      * the alias variants (below 60 drops out), group by canonical
      * title keeping the best source, then cap. Null when nothing
@@ -342,11 +312,17 @@ internal class ComicSearchEngine(
             com.literate.novel.data.source.ComicSourceRegistry.priorityFor(id)
 
         val genericAdult = isGenericAdultQuery(trimmed)
-        val scored = dedupedById.mapNotNull { item ->
-            var baseScore = maxOf(
-                SearchAliasHelper.scoreTitleMatch(item.title, variants),
-                genreScore(item, variants)
-            )
+        // One JNI crossing for title score, genre score, and
+        // canonical group key for every row (RustSearch).
+        val ranked = RustSearch().rankBatch(
+            dedupedById.map { it.title },
+            dedupedById.map { it.genres },
+            variants
+        )
+        val groupKeys = HashMap<String, String>()
+        val scored = dedupedById.mapIndexedNotNull { index, item ->
+            var baseScore = maxOf(ranked[index].score, ranked[index].genreScore)
+            groupKeys[item.id] = ranked[index].groupKey
             // Whole-source adult rows state only genre "18+";
             // the source's own search already matched the query
             // against its tags/title, so a title-only score of 0
@@ -377,7 +353,7 @@ internal class ComicSearchEngine(
 
         val grouped = LinkedHashMap<String, MutableList<Pair<ComicItem, Int>>>()
         for (pair in scored) {
-            val key = SearchAliasHelper.canonicalGroupKey(pair.first.title)
+            val key = groupKeys[pair.first.id].orEmpty()
             if (key.isNotBlank()) {
                 grouped.getOrPut(key) { ArrayList() }.add(pair)
             }

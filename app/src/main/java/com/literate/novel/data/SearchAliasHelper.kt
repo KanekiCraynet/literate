@@ -9,122 +9,23 @@ import java.io.OutputStreamWriter
 import com.literate.novel.core.AppLog
 
 object SearchAliasHelper {
-    private val curatedAliasGroups: List<List<String>> = listOf(
-        listOf("kaoru hana wa rin to saku", "the fragrant flower blooms with dignity", "fragrant flower"),
-        listOf("detective conan", "meitantei conan", "detektif conan", "case closed"),
-        listOf("kimetsu no yaiba", "demon slayer", "kny"),
-        listOf("shingeki no kyojin", "attack on titan", "aot", "snk"),
-        listOf("boku no hero academia", "my hero academia", "mha", "bnha"),
-        listOf("ore dake level up na ken", "solo leveling", "na honjaman level up", "sl"),
-        listOf("omniscient reader's viewpoint", "omniscient reader", "orv", "pembaca mahatahu"),
-        listOf("sousou no frieren", "frieren beyond journey's end", "frieren"),
-        listOf("kusuriya no hitorigoto", "the apothecary diaries", "apothecary diaries"),
-        listOf("tensei shitara slime datta ken", "that time i got reincarnated as a slime", "tensura"),
-        listOf("mushoku tensei", "jobless reincarnation", "mokuen"),
-        listOf("the beginning after the end", "tbate"),
-        listOf("tokidoki bosotto russia-go de dereru tonari no alya-san", "roshidere", "alya sometimes hides her feelings in russian", "roshi-dere"),
-        listOf("otonari no tenshi-sama", "the angel next door spoils me rotten"),
-        listOf("gimai seikatsu", "days with my stepsister"),
-        listOf("keikenzumi", "our dating story", "kimizero"),
-        listOf("lord of the mysteries", "lord of mysteries", "lotm"),
-        listOf("trash of the count's family", "lout of count's family", "tcf"),
-        listOf("kaiju no 8", "8kaijuu", "kaijuu 8-gou"),
-        listOf("jujutsu kaisen", "sorcery fight", "jjk"),
-        listOf("one punch man", "wanpanman", "opm"),
-        listOf("wee!!!", "wee"),
-        listOf("my resentful husband lost his memories", "my husband who hates me has lost his memories", "suamiku yang membenciku kehilangan ingatannya"),
-        listOf("into the light", "into the light once again"),
-        listOf("classroom of the elite", "cote", "youkoso jitsuryoku", "youjitsu"),
-        listOf("re:zero", "re zero", "rezero", "re zero kara hajimeru isekai seikatsu", "rz"),
-        listOf("umineko no naku koro ni", "umineko when they cry", "umineko"),
-        listOf("reverend insanity", "reversed insanity", "gu zhen ren", "ri"),
-        listOf("86 eighty six", "86", "eighty six"),
-        listOf("no game no life", "ngnl"),
-        listOf("shadow slave", "sunny", "ss"),
-        listOf("akashic records of bastard magic instructor", "akashic records", "rokudenashi", "rokudenashi majutsu koushi"),
-        listOf("higehiro", "i shaved then i brought a high school girl home"),
-        listOf("konosuba", "god's blessing on this wonderful world"),
-        listOf("knight's & magic", "knights and magic"),
-        listOf("my food seems to be very cute", "my food looks very cute", "wo de shiwu kan qilai hen keai")
-    )
+    // Pure ranking/dedupe lives in Rust (RustSearch); only the
+    // AniList network code stays here. No Kotlin fallback.
+    private val rust = RustSearch()
 
-    fun normalize(raw: String): String {
-        return raw.lowercase()
-            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-    }
+    fun normalize(raw: String): String = rust.normalize(raw)
 
-    fun canonicalKey(title: String): String {
-        val norm = normalize(title)
-        if (norm.isBlank()) return ""
-        for (group in curatedAliasGroups) {
-            if (group.any { normalize(it) == norm }) {
-                return normalize(group.first())
-            }
-        }
-        return norm
-    }
+    fun canonicalKey(title: String): String = rust.canonicalKey(title)
 
-    fun canonicalGroupKey(title: String): String {
-        val norm = normalize(title)
-        if (norm.isBlank()) return ""
-        val epSuffix = Regex("""\bepisode\s*\d+\b""").find(norm)?.value
-        val stemmed = norm
-            .replace(Regex("""\b([a-z]{3,})s\b"""), "$1")
-            .replace(Regex("""\s+s\b"""), "")
-            .replace(Regex("""^(the|a|an)\s+"""), "")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-        for (group in curatedAliasGroups) {
-            if (group.any { alias ->
-                    val a = normalize(alias)
-                    val aStem = a.replace(Regex("""\b([a-z]{3,})s\b"""), "$1").replace(Regex("""\s+s\b"""), "")
-                    a.isNotBlank() && (
-                        norm == a ||
-                            stemmed == aStem ||
-                            (a.length >= 6 && (norm.contains(a) || stemmed.contains(aStem)))
-                        )
-                }
-            ) {
-                val base = normalize(group.first())
-                return if (epSuffix != null) "$base $epSuffix" else base
-            }
-        }
-        return stemmed.ifBlank { norm }
-    }
+    fun canonicalGroupKey(title: String): String = rust.canonicalGroupKey(title)
 
-    fun getCuratedAliases(query: String): List<String> {
-        val norm = normalize(query)
-        if (norm.isBlank()) return emptyList()
-        val out = LinkedHashSet<String>()
-        for (group in curatedAliasGroups) {
-            if (group.any { alias ->
-                    val a = normalize(alias)
-                    a == norm ||
-                        (a.length >= 5 && norm.length >= 4 && a.contains(norm)) ||
-                        (a.length >= 6 && Regex("""\b${Regex.escape(a)}\b""").containsMatchIn(norm))
-                }
-            ) {
+    fun getCuratedAliases(query: String): List<String> = rust.curatedAliases(query)
 
-                group.forEach { out.add(it) }
-            }
-        }
-        out.add(query.trim())
-        return out.toList()
-    }
+    fun matchesAcronym(title: String, query: String): Boolean =
+        rust.matchesAcronym(title, query)
 
-    fun matchesAcronym(title: String, query: String): Boolean {
-        val normQ = normalize(query).replace(" ", "")
-        if (normQ.length < 2 || normQ.length > 10) return false
-        val words = normalize(title).split(" ").filter { it.isNotBlank() }
-        if (words.size < 2) return false
-        val fullInitials = words.joinToString("") { it.take(1) }
-        if (fullInitials == normQ || fullInitials.startsWith(normQ)) return true
-        val stopWords = setOf("of", "the", "and", "in", "to", "a", "an", "on", "no", "wa", "ni", "kara")
-        val sigInitials = words.filterNot { it in stopWords }.joinToString("") { it.take(1) }
-        return sigInitials.length >= 2 && (sigInitials == normQ || sigInitials.startsWith(normQ))
-    }
+    fun scoreTitleMatch(title: String, variants: List<String>): Int =
+        rust.scoreTitleMatch(title, variants)
 
     suspend fun resolveComicAliases(query: String): List<String> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
@@ -273,38 +174,5 @@ object SearchAliasHelper {
             AppLog.swallowed("SearchAliasHelper", e)
         }
         return out.toList()
-    }
-
-    fun scoreTitleMatch(title: String, variants: List<String>): Int {
-        val normTitle = normalize(title)
-        if (normTitle.isBlank()) return 0
-        val titleWords = normTitle.split(" ").filter { it.isNotBlank() }.toSet()
-
-        var best = 0
-        variants.forEachIndexed { idx, variant ->
-            val normVar = normalize(variant)
-            if (normVar.isBlank()) return@forEachIndexed
-            val varWords = normVar.split(" ").filter { it.length >= 2 }
-            val primaryBonus = if (idx == 0) 40 else 0
-
-            val score = when {
-                normTitle == normVar -> 1000 + primaryBonus
-                normTitle.startsWith(normVar) -> 820 + primaryBonus
-                matchesAcronym(title, variant) -> 720 + primaryBonus
-                normTitle.contains(normVar) -> 660 + primaryBonus
-                varWords.isNotEmpty() && varWords.all { w ->
-                    titleWords.any { tw -> tw == w || tw.startsWith(w) }
-                } -> 480 + varWords.size * 25 + primaryBonus
-                else -> {
-                    val matched = varWords.count { w ->
-                        titleWords.any { tw -> tw == w || (w.length >= 3 && tw.contains(w)) }
-                    }
-                    if (matched == 0) 0
-                    else (matched * 120) / varWords.size.coerceAtLeast(1)
-                }
-            }
-            if (score > best) best = score
-        }
-        return best
     }
 }

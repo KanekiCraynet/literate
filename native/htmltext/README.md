@@ -5,9 +5,14 @@ Single-pass Rust core for the chapter HTML-to-text conversion that
 rescanned on every call, once per paragraph (`htmlText` /
 `htmlParagraphs`, 46 call sites).
 
-Scope is deliberately small: this crate only converts HTML
-fragments to reader text. UI, providers, storage, and translation
-stay Kotlin. There is no Kotlin fallback for this feature: the
+Scope is deliberately small: this crate converts HTML fragments
+to reader text and runs the search ranking/dedupe core
+(`src/search.rs`: normalize, canonical keys, curated aliases,
+acronym, title/genre scoring, one batch call per rankResults
+pass). UI, providers, storage, and translation stay Kotlin. The
+Kotlin search version compiled several regexes per call and
+re-normalized all 36 curated alias groups per title (44 ms per
+300 titles for group keys alone on a server JVM). There is no Kotlin fallback for this feature: the
 previous regex implementation was deleted, and a build without
 cargo fails in Gradle.
 
