@@ -128,4 +128,19 @@ class RustSearchParityTest {
         assertEquals("ore dake level up na ken", ranked[0].groupKey)
         assertEquals(0, ranked[1].score)
     }
+
+    @Test
+    fun emptyResultsAndPartialBonus() {
+        // Zero-field framed result is legitimate, not a rejection.
+        assertTrue(RustSearch().curatedAliases("").isEmpty())
+        assertTrue(
+            RustSearch().rankBatch(emptyList(), emptyList(), listOf("x")).isEmpty()
+        )
+        // Partial match on the primary variant keeps its bonus:
+        // 1 of 2 words matched = 60 + 40.
+        assertEquals(
+            100,
+            SearchAliasHelper.scoreTitleMatch("Alpha Beta", listOf("alpha gamma"))
+        )
+    }
 }

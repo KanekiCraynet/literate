@@ -500,7 +500,7 @@ pub fn score_title_match(title: &str, variants: &[String]) -> i32 {
             if matched == 0 {
                 0
             } else {
-                (matched as i32 * 120) / (var_words.len().max(1) as i32)
+                (matched as i32 * 120) / (var_words.len().max(1) as i32) + bonus
             }
         };
         if score > best {

@@ -307,6 +307,7 @@ internal class ComicSearchEngine(
     ): List<ComicItem>? {
         val seenIds = HashSet<String>()
         val dedupedById = rawAll.filter { seenIds.add(it.id) }
+        if (dedupedById.isEmpty()) return null
 
         fun sourcePriority(id: String): Int =
             com.literate.novel.data.source.ComicSourceRegistry.priorityFor(id)
