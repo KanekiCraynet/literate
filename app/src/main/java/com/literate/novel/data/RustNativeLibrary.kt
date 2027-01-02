@@ -11,34 +11,36 @@ import java.io.File
  * native symbols bind to this classloader. Any other failure
  * throws: there is no Kotlin fallback for either core.
  */
-internal object RustNativeLibrary {
-    @Volatile
-    private var loaded = false
+internal class RustNativeLibrary private constructor() {
+    companion object {
+        @Volatile
+        private var loaded = false
 
-    @Synchronized
-    fun load() {
-        if (loaded) return
-        try {
-            System.loadLibrary("literate_html")
-        } catch (e: UnsatisfiedLinkError) {
-            if (e.message?.contains("already loaded") != true) throw e
-            loadPrivateCopy(e)
+        @Synchronized
+        fun load() {
+            if (loaded) return
+            try {
+                System.loadLibrary("literate_html")
+            } catch (e: UnsatisfiedLinkError) {
+                if (e.message?.contains("already loaded") != true) throw e
+                loadPrivateCopy(e)
+            }
+            loaded = true
         }
-        loaded = true
-    }
 
-    private fun loadPrivateCopy(cause: UnsatisfiedLinkError) {
-        val names = listOf(
-            "libliterate_html.so", "libliterate_html.dylib", "literate_html.dll"
-        )
-        val dirs = System.getProperty("java.library.path").orEmpty()
-            .split(File.pathSeparator)
-        val source = dirs.asSequence()
-            .flatMap { dir -> names.asSequence().map { File(dir, it) } }
-            .firstOrNull { it.isFile }
-            ?: throw cause
-        val copy = File.createTempFile("literate_html-", ".${source.extension}")
-        source.copyTo(copy, overwrite = true)
-        System.load(copy.absolutePath)
+        private fun loadPrivateCopy(cause: UnsatisfiedLinkError) {
+            val names = listOf(
+                "libliterate_html.so", "libliterate_html.dylib", "literate_html.dll"
+            )
+            val dirs = System.getProperty("java.library.path").orEmpty()
+                .split(File.pathSeparator)
+            val source = dirs.asSequence()
+                .flatMap { dir -> names.asSequence().map { File(dir, it) } }
+                .firstOrNull { it.isFile }
+                ?: throw cause
+            val copy = File.createTempFile("literate_html-", ".${source.extension}")
+            source.copyTo(copy, overwrite = true)
+            System.load(copy.absolutePath)
+        }
     }
 }
