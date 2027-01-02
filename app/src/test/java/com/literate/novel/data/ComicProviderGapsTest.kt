@@ -359,6 +359,10 @@ class ComicProviderGapsTest {
             listOf("ms_ch_set-it-chapter-127", "ms_ch_set-it-chapter-128"),
             detail?.chapters?.map { it.path }
         )
+        // Short list keeps Sanka positional identities (1, 2),
+        // not labels (127, 128), so saved resume still resolves
+        // to the same path; estimate still uses the label.
+        assertEquals(listOf(1, 2), detail?.chapters?.map { it.number })
         // Wrong-work detail is rejected, caller falls back to Sanka.
         assertEquals(
             null,
@@ -415,6 +419,38 @@ class ComicProviderGapsTest {
             """.trimIndent()
         )
         assertEquals(listOf(1, 2), decimal?.chapters?.map { it.number })
+        // Two chapters labeled 2 and 3 keep Sanka identities
+        // 1 and 2: resume identity 2 stays chapter 3's path.
+        val short = detail(
+            """
+            <li data-num="3"><a href="https://mangasusuku.com/secret-class-chapter-3/">
+            <span class="chapternum">Chapter 3</span></a></li>
+            <li data-num="2"><a href="https://mangasusuku.com/secret-class-chapter-2/">
+            <span class="chapternum">Chapter 2</span></a></li>
+            """.trimIndent()
+        )
+        assertEquals(listOf(1, 2), short?.chapters?.map { it.number })
+        assertEquals(
+            "ms_ch_secret-class-chapter-3",
+            short?.chapters?.firstOrNull { it.number == 2 }?.path
+        )
+        // Suffix breaks equal-value ties only: 37 b (37) sorts
+        // before 37.01, not after it via a folded 37.02 key.
+        val suffixVsDecimal = detail(
+            """
+            <li data-num="37.01"><a href="https://mangasusuku.com/secret-class-chapter-37-01/">
+            <span class="chapternum">Chapter 37.01</span></a></li>
+            <li data-num="37 b"><a href="https://mangasusuku.com/secret-class-chapter-37-b/">
+            <span class="chapternum">Chapter 37 b</span></a></li>
+            """.trimIndent()
+        )
+        assertEquals(
+            listOf(
+                "ms_ch_secret-class-chapter-37-b",
+                "ms_ch_secret-class-chapter-37-01"
+            ),
+            suffixVsDecimal?.chapters?.map { it.path }
+        )
         // No parseable chapters: empty, not retained old list,
         // so caller attempts Sanka fallback.
         assertEquals(

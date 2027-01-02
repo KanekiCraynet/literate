@@ -393,11 +393,15 @@ object ComicRepository {
                     hasMoreCatalog = false
                     return
                 }
-                val ranked = normalizeComics(searchComicsRanked(query, typeFilter))
+                val outcome = searchComicsRankedOutcome(query, typeFilter)
+                val ranked = normalizeComics(outcome.items)
                 if (myReq != activeReqId) return
                 comics = ranked
                 hasMoreCatalog = false
-                markCatalogSuccess()
+                // Partial provider results display, but must not
+                // stamp the catalog fresh: same-key re-entry has
+                // to retry the missing providers.
+                if (outcome.complete) markCatalogSuccess()
                 return
             }
 

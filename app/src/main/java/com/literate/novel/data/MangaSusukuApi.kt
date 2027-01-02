@@ -251,7 +251,11 @@ object MangaSusukuApi {
         ).find(html)?.groupValues?.get(1).orEmpty()
         // data-num carries suffixes live ("325 End", "37 a"):
         // parse leading number, suffix breaks ordering ties.
-        data class RawChapter(val key: Double, val chapter: ComicChapter)
+        data class RawChapter(
+            val value: Double,
+            val suffixRank: Double,
+            val chapter: ComicChapter
+        )
         val rawChapters = ArrayList<RawChapter>()
         val seenChapters = HashSet<String>()
         Regex(
@@ -275,7 +279,8 @@ object MangaSusukuApi {
             }
             rawChapters.add(
                 RawChapter(
-                    key = (value ?: Double.MAX_VALUE) + tie,
+                    value = value ?: Double.MAX_VALUE,
+                    suffixRank = tie,
                     chapter = ComicChapter(
                         number = value?.toInt() ?: 0,
                         title = decodeHtml(m.groupValues[3]),
@@ -284,13 +289,23 @@ object MangaSusukuApi {
                 )
             )
         }
-        rawChapters.sortBy { it.key }
+        // Numeric value first; suffix only breaks equal-value
+        // ties (37 b sorts before 37.01, not after it).
+        rawChapters.sortWith(
+            compareBy<RawChapter> { it.value }
+                .thenBy { it.suffixRank }
+        )
         // Decimal/suffixed labels collapse to one integer
         // (1 and 1.5, 37 a and 37 b): distinct positional
         // numbers, as the Sanka path assigns, even for <3.
+        // Short lists always keep Sanka's positional identities:
+        // sanitizeChapters preserves provider numbers below 3,
+        // so label numbers (2, 3) would remap saved resume
+        // identity 2 from chapter 3 to chapter 2.
         val parsedNumbers = rawChapters.map { it.chapter.number }
-        val chapters = if (parsedNumbers.distinct().size ==
-            parsedNumbers.size && parsedNumbers.all { it > 0 }
+        val chapters = if (rawChapters.size >= 3 &&
+            parsedNumbers.distinct().size == parsedNumbers.size &&
+            parsedNumbers.all { it > 0 }
         ) {
             rawChapters.map { it.chapter }
         } else {
@@ -312,7 +327,11 @@ object MangaSusukuApi {
             chapters = chapters,
             estimatedChapters = maxOf(
                 comic.estimatedChapters,
-                chapters.maxOfOrNull { it.number } ?: 0
+                chapters.maxOfOrNull { it.number } ?: 0,
+                rawChapters.mapNotNull {
+                    it.value.takeIf { v -> v != Double.MAX_VALUE }
+                        ?.toInt()
+                }.maxOrNull() ?: 0
             ),
             isAdult = true,
             author = author
