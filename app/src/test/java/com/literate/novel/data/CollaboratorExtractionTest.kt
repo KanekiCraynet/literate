@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -289,14 +290,38 @@ class CollaboratorExtractionTest {
             // HTTP inside Dispatchers.IO: cancellation cannot
             // interrupt it, so bounded must abandon the await
             // instead of holding the caller past its budget.
+            val started = System.nanoTime()
             val result = withTimeout(5_000) {
                 engine.bounded(partial, 50L) {
                     Thread.sleep(2_000)
                     listOf(item("wz_9", "Too Late"))
                 }
             }
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
             assertEquals(emptyList<ComicItem>(), result)
             assertTrue(partial.get())
+            // Deadline regression guard: waiting out the sleep
+            // would take ~2s even though the result is empty.
+            assertTrue("elapsed ${elapsedMs}ms", elapsedMs < 1_000)
+        }
+
+    @Test
+    fun `bounded cancellation reaches detached provider`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            val partial = AtomicBoolean(false)
+            val cancelled = CompletableDeferred<Unit>()
+            val result = engine.bounded(partial, 50L) {
+                try {
+                    delay(10_000)
+                    listOf(item("wz_9", "Too Late"))
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+            assertEquals(emptyList<ComicItem>(), result)
+            assertTrue(partial.get())
+            withTimeout(5_000) { cancelled.await() }
         }
 
     @Test

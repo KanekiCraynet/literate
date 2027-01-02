@@ -407,9 +407,30 @@ class ComicProviderGapsTest {
             ),
             suffixed?.chapters?.map { it.path }
         )
+        // Display order is a, b, 325; identities stay legacy
+        // Sanka (b=1, a=2, 325=3) so saved resume identity 2
+        // still opens 37 a. No silent migration.
+        assertEquals(listOf(2, 1, 3), suffixed?.chapters?.map { it.number })
         assertEquals(
-            3, suffixed?.chapters?.map { it.number }?.distinct()?.size
+            "ms_ch_secret-class-chapter-37-a",
+            suffixed?.chapters?.firstOrNull { it.number == 2 }?.path
         )
+        // Sanka route: identical order and identities.
+        val sanka = MangaSusukuApi.parseSankaChapters(
+            org.json.JSONArray(
+                """[{"slug":"secret-class-chapter-325","title":"Chapter 325 End"},
+                    {"slug":"secret-class-chapter-37-b","title":"Chapter 37 b"},
+                    {"slug":"secret-class-chapter-37-a","title":"Chapter 37 a"}]"""
+            )
+        )
+        assertEquals(suffixed?.chapters, sanka)
+        // Sanitize must not renumber legacy identities to
+        // display position.
+        val sanitized = ComicRepository.sanitizeChapters(
+            suffixed!!.chapters
+        )
+        assertEquals(listOf(2, 1, 3), sanitized.map { it.number })
+        assertEquals(listOf(1, 2, 3), sanitized.map { it.position })
         val decimal = detail(
             """
             <li data-num="1.5"><a href="https://mangasusuku.com/secret-class-chapter-1-5/">

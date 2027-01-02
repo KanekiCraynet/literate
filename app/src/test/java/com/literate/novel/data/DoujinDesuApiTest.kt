@@ -67,6 +67,28 @@ class DoujinDesuApiTest {
     }
 
     @Test
+    fun `explicit json nulls are missing not text`() {
+        val row = JSONObject(
+            """
+            {"slug":"contoh","title":"Contoh","cover_url":null,
+             "status":null,"type":null,"author":null,
+             "artist":"Artis","description":null,
+             "manga_genres":[{"genres":{"name":null}},
+                             {"genres":{"name":"Yuri"}}],
+             "chapters":[{"id":null,"chapter_number":9,"title":null},
+                         {"id":"ch-1","chapter_number":1,"title":null}]}
+            """.trimIndent()
+        )
+        val item = DoujinDesuApi.parseList(JSONArray().put(row)).single()
+        assertEquals("", item.coverUrl)
+        assertEquals("", item.synopsis)
+        assertEquals("Artis", item.author)
+        assertEquals("Unknown", item.status)
+        assertEquals(listOf("18+", "Yuri"), item.genres)
+        assertEquals(listOf("Chapter 1"), item.chapters.map { it.title })
+    }
+
+    @Test
     fun `type filter drops manhwa from manga rows`() {
         val rows = DoujinDesuApi.parseList(JSONArray()
             .put(JSONObject(

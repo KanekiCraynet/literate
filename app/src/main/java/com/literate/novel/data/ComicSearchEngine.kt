@@ -221,7 +221,15 @@ internal class ComicSearchEngine(
         block: suspend () -> T
     ): T? {
         val deferred = CoroutineScope(Dispatchers.IO).async { block() }
-        return withTimeoutOrNull(timeoutMs) { deferred.await() }
+        return try {
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            // Timeout/replacement must reach cancellation-aware
+            // providers (Kiryuu/Ikiru cancel their HTTP call).
+            // Never join: blocking providers ignore cancellation
+            // and joining would restore the deadline failure.
+            deferred.cancel()
+        }
     }
 
     private suspend fun boundedAdult(

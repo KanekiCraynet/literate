@@ -32,9 +32,21 @@ internal class ComicChapterResolver {
         val usable = parsed.size == keyed.size &&
             parsed.distinct().size == parsed.size &&
             parsed.all { it == it.toInt().toDouble() && it >= 0 }
+        // Ambiguous titles (37 a / 37 b) with provider numbers
+        // forming a 1..N permutation carry legacy identities
+        // that may differ from display position (MangaSusuku
+        // saved resume). Preserve them; position stays sorted
+        // order. Other ambiguous lists renumber positionally.
+        val legacyPermutation =
+            keyed.map { it.first.number }.sorted() ==
+                (1..keyed.size).toList()
         return if (usable) {
             keyed.mapIndexed { idx, (ch, num) ->
                 ch.copy(number = num!!.toInt(), position = idx + 1)
+            }
+        } else if (legacyPermutation) {
+            keyed.mapIndexed { idx, (ch, _) ->
+                ch.copy(position = idx + 1)
             }
         } else {
             keyed.mapIndexed { idx, (ch, _) ->

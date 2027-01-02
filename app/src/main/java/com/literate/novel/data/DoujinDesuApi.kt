@@ -33,6 +33,11 @@ object DoujinDesuApi {
         "Referer" to "https://doujin.desu.xxx/"
     )
 
+    /** JSON null reads as the text "null" via optString; treat
+     * it as missing so ifBlank fallbacks and detail merges work. */
+    private fun JSONObject.stringOrEmpty(key: String): String =
+        if (isNull(key)) "" else optString(key)
+
     internal fun hourlyKey(hourBucket: Long): String {
         val seedText = SALT + "_" + hourBucket
         var hash = 0
@@ -78,7 +83,7 @@ object DoujinDesuApi {
         if (!trimmed.startsWith("{")) return trimmed
         val json = runCatching { JSONObject(trimmed) }.getOrNull()
             ?: return null
-        val enc = json.optString("_enc_resp_")
+        val enc = json.stringOrEmpty("_enc_resp_")
         if (enc.isBlank()) return trimmed
         return decryptResponse(enc, System.currentTimeMillis())
     }
@@ -150,7 +155,7 @@ object DoujinDesuApi {
             for (i in 0 until arr.length()) {
                 val name = arr.optJSONObject(i)
                     ?.optJSONObject("genres")
-                    ?.optString("name")?.trim().orEmpty()
+                    ?.stringOrEmpty("name")?.trim().orEmpty()
                 if (name.isNotBlank() && name !in genres && genres.size < 12) {
                     genres.add(name)
                 }
@@ -164,7 +169,7 @@ object DoujinDesuApi {
         val rows = ArrayList<Pair<Double, ComicChapter>>()
         for (i in 0 until arr.length()) {
             val ch = arr.optJSONObject(i) ?: continue
-            val id = ch.optString("id").trim()
+            val id = ch.stringOrEmpty("id").trim()
             if (id.isBlank()) continue
             val number = ch.optDouble("chapter_number", 0.0)
             val label = if (number == number.toInt().toDouble()) {
@@ -175,7 +180,7 @@ object DoujinDesuApi {
             rows.add(
                 number to ComicChapter(
                     number = number.toInt(),
-                    title = ch.optString("title").trim()
+                    title = ch.stringOrEmpty("title").trim()
                         .ifBlank { "Chapter $label" },
                     path = "dd_ch_$id"
                 )
@@ -202,16 +207,16 @@ object DoujinDesuApi {
     }
 
     internal fun parseItem(item: JSONObject): ComicItem? {
-        val slug = item.optString("slug").trim()
+        val slug = item.stringOrEmpty("slug").trim()
         val title = ComicRepository.cleanComicTitle(
-            item.optString("title")
+            item.stringOrEmpty("title")
         )
         if (slug.isBlank() || title.isBlank()) return null
-        val type = when (item.optString("type").lowercase()) {
+        val type = when (item.stringOrEmpty("type").lowercase()) {
             "manhwa", "webtoon" -> ComicType.MANHWA
             else -> ComicType.MANGA
         }
-        val status = when (item.optString("status").lowercase()) {
+        val status = when (item.stringOrEmpty("status").lowercase()) {
             "completed", "complete" -> "Completed"
             "publishing", "ongoing" -> "Ongoing"
             else -> "Unknown"
@@ -221,17 +226,17 @@ object DoujinDesuApi {
             title = title,
             type = type,
             path = "https://doujin.desu.xxx/manga/$slug",
-            coverUrl = item.optString("cover_url").trim(),
+            coverUrl = item.stringOrEmpty("cover_url").trim(),
             status = status,
             genres = parseGenres(item),
-            synopsis = item.optString("description")
+            synopsis = item.stringOrEmpty("description")
                 .replace(Regex("<[^>]+>"), " ")
                 .replace(Regex("\\s+"), " ").trim(),
             chapters = parseChapters(item),
             estimatedChapters = item.optInt("chapter_count", 0),
             isAdult = true,
-            author = item.optString("author").trim()
-                .ifBlank { item.optString("artist").trim() }
+            author = item.stringOrEmpty("author").trim()
+                .ifBlank { item.stringOrEmpty("artist").trim() }
         )
     }
 
@@ -284,7 +289,7 @@ object DoujinDesuApi {
                 ?: return@withContext emptyList()
             val pages = ArrayList<String>()
             for (i in 0 until urls.length()) {
-                val page = urls.optString(i).trim()
+                val page = if (urls.isNull(i)) "" else urls.optString(i).trim()
                 if (page.startsWith("https://")) pages.add(page)
             }
             pages

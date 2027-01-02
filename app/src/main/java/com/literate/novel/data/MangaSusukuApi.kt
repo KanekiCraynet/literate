@@ -141,6 +141,68 @@ object MangaSusukuApi {
         .replace(Regex("[^a-z0-9]+"), "-")
         .trim('-')
 
+    internal data class SusukuChapterRow(
+        val value: Double,
+        val suffixRank: Double,
+        val chapter: ComicChapter
+    )
+
+    /** Leading chapter value plus suffix tie-break ("37 b"). */
+    internal fun chapterValueAndSuffix(text: String): Pair<Double, Double> {
+        val match = Regex("""(\d+(?:\.\d+)?)""").find(text)
+            ?: return Double.MAX_VALUE to 0.0
+        val suffix = text.substring(match.range.last + 1)
+            .trim().lowercase()
+        val tie = when {
+            suffix.isBlank() -> 0.0
+            suffix.length == 1 && suffix[0] in 'a'..'z' ->
+                (suffix[0] - 'a' + 1) / 100.0
+            else -> 0.005
+        }
+        return (match.groupValues[1].toDoubleOrNull()
+            ?: Double.MAX_VALUE) to tie
+    }
+
+    /**
+     * Display order is value, then suffix (37 a before 37 b).
+     * Identity decision (2 Jan 2027): no silent migration.
+     * Saved progress keys on [ComicChapter.number] with no
+     * chapter path, and pre-direct Sanka assigned positional
+     * identities in numeric-only stable order over its
+     * newest-first list (37 b = 1, 37 a = 2). Ambiguous or
+     * short lists therefore keep that legacy identity per
+     * path while displaying in correct order; renumbering to
+     * display position would reopen the wrong chapter.
+     * Whole, distinct labels on 3+ lists keep label identity,
+     * which sanitizeChapters already assigned on both routes.
+     */
+    internal fun orderSusukuChapters(
+        rows: List<SusukuChapterRow>
+    ): List<ComicChapter> {
+        val legacyIdentity = HashMap<String, Int>()
+        rows.sortedBy { it.value }.forEachIndexed { idx, row ->
+            legacyIdentity[row.chapter.path] = idx + 1
+        }
+        val usableLabels = rows.size >= 3 &&
+            rows.all {
+                it.value > 0 &&
+                    it.value == it.value.toInt().toDouble()
+            } &&
+            rows.map { it.value }.distinct().size == rows.size
+        return rows.sortedWith(
+            compareBy<SusukuChapterRow> { it.value }
+                .thenBy { it.suffixRank }
+        ).map { row ->
+            if (usableLabels) {
+                row.chapter.copy(number = row.value.toInt())
+            } else {
+                row.chapter.copy(
+                    number = legacyIdentity[row.chapter.path] ?: 0
+                )
+            }
+        }
+    }
+
     suspend fun fetchCatalog(page: Int = 1): List<ComicItem> = withContext(Dispatchers.IO) {
         val directUrl = "https://mangasusuku.com/komik/" +
             "?order=update&page=${page.coerceAtLeast(1)}"
@@ -249,14 +311,8 @@ object MangaSusukuApi {
         val cover = Regex(
             """property="og:image" content="([^"]+)""""
         ).find(html)?.groupValues?.get(1).orEmpty()
-        // data-num carries suffixes live ("325 End", "37 a"):
-        // parse leading number, suffix breaks ordering ties.
-        data class RawChapter(
-            val value: Double,
-            val suffixRank: Double,
-            val chapter: ComicChapter
-        )
-        val rawChapters = ArrayList<RawChapter>()
+        // data-num carries suffixes live ("325 End", "37 a").
+        val rawChapters = ArrayList<SusukuChapterRow>()
         val seenChapters = HashSet<String>()
         Regex(
             """<li data-num="([^"]*)">[\s\S]*?<a href="https?://(?:www\.)?mangasusuku\.com/([^/"]+)/">\s*<span class="chapternum">([^<]+)</span>"""
@@ -265,54 +321,22 @@ object MangaSusukuApi {
             if (chSlug.isBlank() || !seenChapters.add(chSlug)) {
                 return@forEach
             }
-            val label = m.groupValues[1].trim()
-            val value = Regex("""^(\d+(?:\.\d+)?)""").find(label)
-                ?.groupValues?.get(1)?.toDoubleOrNull()
-            val suffix = label.removePrefix(
-                Regex("""^\d+(?:\.\d+)?""").find(label)?.value.orEmpty()
-            ).trim().lowercase()
-            val tie = when {
-                suffix.isBlank() -> 0.0
-                suffix.length == 1 && suffix[0] in 'a'..'z' ->
-                    (suffix[0] - 'a' + 1) / 100.0
-                else -> 0.005
-            }
+            val (value, tie) = chapterValueAndSuffix(
+                m.groupValues[1].trim()
+            )
             rawChapters.add(
-                RawChapter(
-                    value = value ?: Double.MAX_VALUE,
+                SusukuChapterRow(
+                    value = value,
                     suffixRank = tie,
                     chapter = ComicChapter(
-                        number = value?.toInt() ?: 0,
+                        number = 0,
                         title = decodeHtml(m.groupValues[3]),
                         path = "ms_ch_$chSlug"
                     )
                 )
             )
         }
-        // Numeric value first; suffix only breaks equal-value
-        // ties (37 b sorts before 37.01, not after it).
-        rawChapters.sortWith(
-            compareBy<RawChapter> { it.value }
-                .thenBy { it.suffixRank }
-        )
-        // Decimal/suffixed labels collapse to one integer
-        // (1 and 1.5, 37 a and 37 b): distinct positional
-        // numbers, as the Sanka path assigns, even for <3.
-        // Short lists always keep Sanka's positional identities:
-        // sanitizeChapters preserves provider numbers below 3,
-        // so label numbers (2, 3) would remap saved resume
-        // identity 2 from chapter 3 to chapter 2.
-        val parsedNumbers = rawChapters.map { it.chapter.number }
-        val chapters = if (rawChapters.size >= 3 &&
-            parsedNumbers.distinct().size == parsedNumbers.size &&
-            parsedNumbers.all { it > 0 }
-        ) {
-            rawChapters.map { it.chapter }
-        } else {
-            rawChapters.mapIndexed { idx, raw ->
-                raw.chapter.copy(number = idx + 1)
-            }
-        }
+        val chapters = orderSusukuChapters(rawChapters)
         val author = info("Author").takeIf {
             it.isNotBlank() && !it.equals("Unknown", true)
         } ?: info("Artist").takeIf {
@@ -346,6 +370,30 @@ object MangaSusukuApi {
             .map { it.groupValues[1].replace("\\/", "/") }
             .filter { it.startsWith("http") }
             .distinct().toList()
+    }
+
+    /** Sanka chapters: same order/identity rules as direct. */
+    internal fun parseSankaChapters(
+        chaptersArray: JSONArray?
+    ): List<ComicChapter> {
+        if (chaptersArray == null) return emptyList()
+        val rows = ArrayList<SusukuChapterRow>()
+        val seenSlugs = HashSet<String>()
+        for (i in 0 until chaptersArray.length()) {
+            val ch = chaptersArray.optJSONObject(i) ?: continue
+            val chSlug = ch.optString("slug").trim().trim('/')
+            if (chSlug.isBlank() || !seenSlugs.add(chSlug)) continue
+            val chTitle = ch.optString("title")
+                .replace(Regex("\\s+"), " ").trim()
+            val (value, tie) = chapterValueAndSuffix(chTitle)
+            rows.add(
+                SusukuChapterRow(
+                    value, tie,
+                    ComicChapter(0, chTitle, "ms_ch_$chSlug")
+                )
+            )
+        }
+        return orderSusukuChapters(rows)
     }
 
     suspend fun fetchComicDetail(comic: ComicItem): ComicItem = withContext(Dispatchers.IO) {
@@ -416,25 +464,7 @@ object MangaSusukuApi {
             }
         }
 
-        val numRegex = Regex("""(\d+(?:\.\d+)?)""")
-        val chaptersArray = json.optJSONArray("chapters")
-        val rawChapters = ArrayList<Triple<String, String, Double>>()
-        if (chaptersArray != null) {
-            val seenSlugs = HashSet<String>()
-            for (i in 0 until chaptersArray.length()) {
-                val ch = chaptersArray.optJSONObject(i) ?: continue
-                val chSlug = ch.optString("slug").trim().trim('/')
-                if (chSlug.isBlank() || !seenSlugs.add(chSlug)) continue
-                val chTitle = ch.optString("title").replace(Regex("\\s+"), " ").trim()
-                val num = numRegex.find(chTitle)?.groupValues?.get(1)?.toDoubleOrNull()
-                    ?: Double.MAX_VALUE
-                rawChapters.add(Triple(chSlug, chTitle, num))
-            }
-        }
-        rawChapters.sortBy { it.third }
-        val chapters = rawChapters.mapIndexed { idx, (chSlug, chTitle, _) ->
-            ComicChapter(number = idx + 1, title = chTitle, path = "ms_ch_$chSlug")
-        }
+        val chapters = parseSankaChapters(json.optJSONArray("chapters"))
 
         val rawStatus = json.optString("status").trim()
             .ifBlank { json.optJSONObject("detail")?.optString("status")?.trim().orEmpty() }
