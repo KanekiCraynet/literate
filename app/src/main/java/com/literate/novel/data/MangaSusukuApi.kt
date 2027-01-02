@@ -28,6 +28,15 @@ object MangaSusukuApi {
     var lastDetailError: String? = null
         private set
 
+    /** Normal catalog: 6 s cap, direct gets the first half. */
+    internal const val CATALOG_DIRECT_BUDGET_MS = 3000L
+
+    /** Generic-adult search catalog: 2.8 s adult bound. */
+    internal const val SEARCH_CATALOG_DIRECT_BUDGET_MS = 1400L
+
+    /** Reader: 18 s cap, direct gets the first half. */
+    internal const val READER_DIRECT_BUDGET_MS = 9000L
+
     private val apiHosts = setOf("www.sankavollerei.web.id")
     private val siteHosts = setOf("mangasusuku.com", "www.mangasusuku.com")
 
@@ -284,15 +293,16 @@ object MangaSusukuApi {
 
     suspend fun fetchCatalog(
         page: Int = 1,
-        failOnError: Boolean = false
+        failOnError: Boolean = false,
+        directBudgetMs: Long = CATALOG_DIRECT_BUDGET_MS
     ): List<ComicItem> = withContext(Dispatchers.IO) {
         val directUrl = "https://mangasusuku.com/komik/" +
             "?order=update&page=${page.coerceAtLeast(1)}"
         val url = "$API_BASE/latest/${page.coerceAtLeast(1)}"
-        // Catalog cap is 6 s in ComicCatalogFetcher; reserve
-        // the second half for Sanka.
+        // Catalog cap is 6 s in ComicCatalogFetcher (2.8 s
+        // for generic-adult search); reserve the rest for Sanka.
         directThenSanka(
-            directBudgetMs = 3000L,
+            directBudgetMs = directBudgetMs,
             failOnError = failOnError,
             direct = {
                 cachedHtml(
@@ -605,23 +615,62 @@ object MangaSusukuApi {
         )
     }
 
+    /**
+     * Reader pages: bound the direct stage below the reader's
+     * 18 s deadline so an uncached direct stall cannot exhaust
+     * it before a cached Sanka response can answer. Detached
+     * like [directThenSanka]; never join blocking HTTP.
+     */
+    internal suspend fun directPagesThenSanka(
+        directBudgetMs: Long,
+        direct: () -> List<String>,
+        sanka: () -> List<String>
+    ): List<String> {
+        val deferred = CoroutineScope(Dispatchers.IO).async {
+            runCatching { direct() }.getOrDefault(emptyList())
+        }
+        val directPages = try {
+            withTimeoutOrNull(directBudgetMs) { deferred.await() }
+        } catch (e: CancellationException) {
+            deferred.cancel()
+            throw e
+        } finally {
+            deferred.cancel()
+        }
+        if (!directPages.isNullOrEmpty()) return directPages
+        return runCatching { sanka() }.getOrDefault(emptyList())
+    }
+
     suspend fun fetchChapterPages(chapterPath: String): List<String> = withContext(Dispatchers.IO) {
         val slug = chapterPath.removePrefix("ms_ch_").trim().trim('/')
         if (slug.isBlank()) return@withContext emptyList()
         val directUrl = "https://mangasusuku.com/$slug/"
-        val direct = cachedHtml(
-            "mangasusuku_direct_pages_$slug", directUrl, "readerarea"
-        )?.let { parseDirectChapterPages(it) }.orEmpty()
-        if (direct.isNotEmpty()) return@withContext direct
         val url = "$API_BASE/chapter/$slug"
-        val json = cachedJson("sanka_mangasusuku_pages_$slug", url, { ProviderPayload.isSankaArray(it, "images") })
-            ?: return@withContext emptyList()
-        val images = json.optJSONArray("images") ?: return@withContext emptyList()
-        val result = ArrayList<String>()
-        for (i in 0 until images.length()) {
-            val imgUrl = images.optString(i).trim()
-            if (imgUrl.startsWith("http") && imgUrl !in result) result.add(imgUrl)
-        }
-        result
+        directPagesThenSanka(
+            directBudgetMs = READER_DIRECT_BUDGET_MS,
+            direct = {
+                cachedHtml(
+                    "mangasusuku_direct_pages_$slug",
+                    directUrl, "readerarea"
+                )?.let { parseDirectChapterPages(it) }.orEmpty()
+            },
+            sanka = {
+                val json = cachedJson(
+                    "sanka_mangasusuku_pages_$slug", url,
+                    { ProviderPayload.isSankaArray(it, "images") }
+                )
+                val images = json?.optJSONArray("images")
+                val result = ArrayList<String>()
+                if (images != null) {
+                    for (i in 0 until images.length()) {
+                        val imgUrl = images.optString(i).trim()
+                        if (imgUrl.startsWith("http") &&
+                            imgUrl !in result
+                        ) result.add(imgUrl)
+                    }
+                }
+                result
+            }
+        )
     }
 }

@@ -256,6 +256,8 @@ object NovelRepository {
 
     private val remoteCatalog = RemoteCatalogLoader(
         applySavedState = { applySavedState(it) },
+        // Full local catalog; the loader itself restricts
+        // dedupe to rows eligible under the active filters.
         novelsProvider = { novels }
     )
     private val chapterLoader = ChapterLoader(
@@ -265,6 +267,8 @@ object NovelRepository {
         reconcileOngoingShelfOnChapterUpdate = { novelId, total ->
             reconcileOngoingShelfOnChapterUpdate(novelId, total)
         },
+        // Complete catalog: ChapterLoader writes this list
+        // back, so a gate-filtered view would truncate it.
         novelsProvider = { novels },
         novelsSetter = { novels = it },
         remoteNovelsProvider = { remoteNovels },

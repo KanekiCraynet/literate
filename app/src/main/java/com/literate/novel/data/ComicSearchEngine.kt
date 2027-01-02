@@ -136,11 +136,17 @@ internal class ComicSearchEngine(
                     // HTTPS too: detach it like provider calls
                     // or it holds the fallback past the budget.
                     detachedTimeout(resolveBudget) {
-                        SearchAliasHelper.resolveComicAliases(trimmed)
+                        SearchAliasHelper
+                            .resolveComicAliasesOutcome(trimmed)
                     }
                 } else null
-                if (resolved == null) partial.set(true)
-                variants = resolved ?: variants
+                // Timeout or a failed AniList fetch (503,
+                // uncached) is partial: caching the empty
+                // outcome as complete hid alternate titles.
+                if (resolved == null || !resolved.complete) {
+                    partial.set(true)
+                }
+                variants = resolved?.variants ?: variants
                 val altQuery = variants.getOrNull(1)
                 val altBudget = minOf(1200L, remainingMs())
                 if (altQuery == null || altBudget <= 0) {
@@ -269,7 +275,14 @@ internal class ComicSearchEngine(
         val generic = isGenericAdultQuery(query)
         return boundedAdult(partial) {
             if (susuku) {
-                if (generic) MangaSusukuApi.fetchCatalog(page = 1, failOnError = true)
+                if (generic) MangaSusukuApi.fetchCatalog(
+                    page = 1, failOnError = true,
+                    // Inside the 2.8 s adult bound: reserve
+                    // the second half for Sanka instead of
+                    // the normal catalog's 3 s direct budget.
+                    directBudgetMs =
+                        MangaSusukuApi.SEARCH_CATALOG_DIRECT_BUDGET_MS
+                )
                 else MangaSusukuApi.searchComics(query, failOnError = true)
             } else {
                 if (generic) NHentaiApi.fetchCatalog(page = 1, failOnError = true)
