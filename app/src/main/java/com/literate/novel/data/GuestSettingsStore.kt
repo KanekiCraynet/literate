@@ -85,7 +85,16 @@ class GuestSettingsStore(
             themeName = p.getString("reader_theme", "DARK") ?: "DARK",
             fontSizeSp = p.getInt("reader_font_size", 16),
             lineHeightMultiplier = p.getFloat("reader_line_height", 1.7f),
-            useSerifFont = p.getBoolean("reader_serif", true)
+            // Serif is the new-reader default only when no font
+            // choice was ever saved. A restored MONO app setting
+            // is a saved choice: defaulting serif here made
+            // ReaderScreen pick Serif before checking MONO
+            // (PR #152 review).
+            useSerifFont = if (p.contains("reader_serif")) {
+                p.getBoolean("reader_serif", true)
+            } else {
+                p.getString("app_reader_font_style", null) != "MONO"
+            }
         )
     }
 
