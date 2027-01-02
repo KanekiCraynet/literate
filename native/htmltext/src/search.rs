@@ -3,9 +3,13 @@
 //! The Kotlin version compiled several regexes per call and
 //! re-normalized all 36 curated alias groups per title
 //! (measured 44 ms/300 titles on a server JVM for group keys
-//! alone). Semantics are preserved; see the tests. The one
-//! approximation is the `Case_Ignorable` range set in
-//! `is_case_ignorable` (no Unicode tables dependency).
+//! alone). Semantics are preserved; see the tests. The
+//! approximations (no Unicode tables dependency) are the
+//! range sets in `is_case_ignorable` and
+//! `is_alphabetic_mark`, episode digits accepting
+//! `is_numeric` (Nd/Nl/No) where Android's `\d` is Nd only,
+//! and word boundaries counting No characters as word
+//! characters where ICU `\w` does not.
 //! No Kotlin fallback: a failed load throws, like RustHtml.
 
 use std::collections::HashSet;
@@ -83,7 +87,7 @@ fn utf16_len(s: &str) -> usize {
 /// modifier-letter/symbol (Lm/Sk) and combining-mark (Mn/Me)
 /// ranges. A mark outside these ranges breaks the sigma
 /// context instead of being skipped; that only changes the
-/// sigma form next to such a mark, never word boundaries.
+/// sigma form next to such a mark.
 fn is_case_ignorable(ch: char) -> bool {
     matches!(ch,
         // Punctuation exceptions (Word_Break MidLetter /
@@ -120,11 +124,8 @@ fn is_case_ignorable(ch: char) -> bool {
 /// Combining marks (Mn/Me), approximated like
 /// `is_case_ignorable`: the diacritical, enclosing, half-mark
 /// and variation-selector blocks, plus the Hebrew/Arabic/
-/// Syriac mark ranges. Kotlin's `\p{L}`/`\p{N}` normalize
-/// pattern excludes marks, but Rust `is_alphanumeric` keeps
-/// the Other_Alphabetic ones (e.g. U+0345), so normalize
-/// drops these explicitly. Modifier letters (Lm) are `\p{L}`
-/// and stay.
+/// Syriac mark ranges. Used only for the sigma context;
+/// normalize drops marks via `is_alphabetic_mark`.
 fn is_combining_mark(ch: char) -> bool {
     matches!(ch,
         '\u{0300}'..='\u{036f}' | '\u{0483}'..='\u{0489}'
@@ -145,6 +146,62 @@ fn is_combining_mark(ch: char) -> bool {
         | '\u{a674}'..='\u{a67d}' | '\u{a69e}'..='\u{a69f}'
         | '\u{a6f0}'..='\u{a6f1}' | '\u{fe00}'..='\u{fe0f}'
         | '\u{fe20}'..='\u{fe2f}' | '\u{e0100}'..='\u{e01ef}'
+    )
+}
+
+/// Characters Rust `is_alphanumeric` keeps but Kotlin's
+/// `\p{L}`/`\p{N}` normalize pattern excludes: the
+/// Other_Alphabetic marks (Mn/Mc, e.g. Devanagari U+0947,
+/// Thai U+0E31) and alphabetic symbols (So, e.g. circled
+/// letters). Range set generated from the Unicode 15.1
+/// categories intersected with `is_alphanumeric`, merged
+/// across gaps with no alphanumeric character; marks added
+/// in later Unicode versions may stay. Modifier letters
+/// (Lm) are `\p{L}` and stay.
+fn is_alphabetic_mark(ch: char) -> bool {
+    matches!(ch,
+        '\u{0345}'..='\u{036f}' | '\u{05b0}'..='\u{05c7}' | '\u{0610}'..='\u{061a}' | '\u{064b}'..='\u{065f}'
+        | '\u{0670}' | '\u{06d6}'..='\u{06e4}' | '\u{06e7}'..='\u{06ed}' | '\u{0711}'
+        | '\u{0730}'..='\u{073f}' | '\u{07a6}'..='\u{07b0}' | '\u{0816}'..='\u{0817}' | '\u{081b}'..='\u{0823}'
+        | '\u{0825}'..='\u{0827}' | '\u{0829}'..='\u{082c}' | '\u{08d4}'..='\u{0903}' | '\u{093a}'..='\u{093b}'
+        | '\u{093e}'..='\u{094f}' | '\u{0955}'..='\u{0957}' | '\u{0962}'..='\u{0963}' | '\u{0981}'..='\u{0983}'
+        | '\u{09be}'..='\u{09cc}' | '\u{09d7}' | '\u{09e2}'..='\u{09e3}' | '\u{0a01}'..='\u{0a03}'
+        | '\u{0a3e}'..='\u{0a51}' | '\u{0a70}'..='\u{0a71}' | '\u{0a75}'..='\u{0a83}' | '\u{0abe}'..='\u{0acc}'
+        | '\u{0ae2}'..='\u{0ae3}' | '\u{0afa}'..='\u{0b03}' | '\u{0b3e}'..='\u{0b57}' | '\u{0b62}'..='\u{0b63}'
+        | '\u{0b82}' | '\u{0bbe}'..='\u{0bcc}' | '\u{0bd7}' | '\u{0c00}'..='\u{0c04}'
+        | '\u{0c3e}'..='\u{0c56}' | '\u{0c62}'..='\u{0c63}' | '\u{0c81}'..='\u{0c83}' | '\u{0cbe}'..='\u{0cd6}'
+        | '\u{0ce2}'..='\u{0ce3}' | '\u{0cf3}'..='\u{0d03}' | '\u{0d3e}'..='\u{0d4c}' | '\u{0d57}'
+        | '\u{0d62}'..='\u{0d63}' | '\u{0d81}'..='\u{0d83}' | '\u{0dcf}'..='\u{0ddf}' | '\u{0df2}'..='\u{0df3}'
+        | '\u{0e31}' | '\u{0e34}'..='\u{0e3a}' | '\u{0e4d}' | '\u{0eb1}'
+        | '\u{0eb4}'..='\u{0ebc}' | '\u{0ecd}' | '\u{0f71}'..='\u{0f83}' | '\u{0f8d}'..='\u{0fbc}'
+        | '\u{102b}'..='\u{103e}' | '\u{1056}'..='\u{1059}' | '\u{105e}'..='\u{1060}' | '\u{1062}'..='\u{1064}'
+        | '\u{1067}'..='\u{106d}' | '\u{1071}'..='\u{1074}' | '\u{1082}'..='\u{108d}' | '\u{108f}'
+        | '\u{109a}'..='\u{109d}' | '\u{1712}'..='\u{1713}' | '\u{1732}'..='\u{1733}' | '\u{1752}'..='\u{1753}'
+        | '\u{1772}'..='\u{1773}' | '\u{17b6}'..='\u{17c8}' | '\u{1885}'..='\u{1886}' | '\u{18a9}'
+        | '\u{1920}'..='\u{1938}' | '\u{1a17}'..='\u{1a1b}' | '\u{1a55}'..='\u{1a74}' | '\u{1abf}'..='\u{1b04}'
+        | '\u{1b35}'..='\u{1b43}' | '\u{1b80}'..='\u{1b82}' | '\u{1ba1}'..='\u{1bad}' | '\u{1be7}'..='\u{1bf1}'
+        | '\u{1c24}'..='\u{1c36}' | '\u{1dd3}'..='\u{1df4}' | '\u{24b6}'..='\u{24e9}' | '\u{2de0}'..='\u{2dff}'
+        | '\u{a674}'..='\u{a67b}' | '\u{a69e}'..='\u{a69f}' | '\u{a802}' | '\u{a80b}'
+        | '\u{a823}'..='\u{a827}' | '\u{a880}'..='\u{a881}' | '\u{a8b4}'..='\u{a8c5}' | '\u{a8ff}'
+        | '\u{a926}'..='\u{a92a}' | '\u{a947}'..='\u{a952}' | '\u{a980}'..='\u{a983}' | '\u{a9b4}'..='\u{a9bf}'
+        | '\u{a9e5}' | '\u{aa29}'..='\u{aa36}' | '\u{aa43}' | '\u{aa4c}'..='\u{aa4d}'
+        | '\u{aa7b}'..='\u{aa7d}' | '\u{aab0}' | '\u{aab2}'..='\u{aab4}' | '\u{aab7}'..='\u{aab8}'
+        | '\u{aabe}' | '\u{aaeb}'..='\u{aaef}' | '\u{aaf5}' | '\u{abe3}'..='\u{abea}'
+        | '\u{fb1e}' | '\u{10376}'..='\u{1037a}' | '\u{10a01}'..='\u{10a0f}' | '\u{10d24}'..='\u{10d27}'
+        | '\u{10eab}'..='\u{10eac}' | '\u{11000}'..='\u{11002}' | '\u{11038}'..='\u{11045}' | '\u{11073}'..='\u{11074}'
+        | '\u{11080}'..='\u{11082}' | '\u{110b0}'..='\u{110c2}' | '\u{11100}'..='\u{11102}' | '\u{11127}'..='\u{11132}'
+        | '\u{11145}'..='\u{11146}' | '\u{11180}'..='\u{11182}' | '\u{111b3}'..='\u{111bf}' | '\u{111ce}'..='\u{111cf}'
+        | '\u{1122c}'..='\u{1123e}' | '\u{11241}' | '\u{112df}'..='\u{112e8}' | '\u{11300}'..='\u{11303}'
+        | '\u{1133e}'..='\u{1134c}' | '\u{11357}' | '\u{11362}'..='\u{11363}' | '\u{11435}'..='\u{11445}'
+        | '\u{114b0}'..='\u{114c1}' | '\u{115af}'..='\u{115be}' | '\u{115dc}'..='\u{115dd}' | '\u{11630}'..='\u{11640}'
+        | '\u{116ab}'..='\u{116b5}' | '\u{1171d}'..='\u{1172a}' | '\u{1182c}'..='\u{11838}' | '\u{11930}'..='\u{1193c}'
+        | '\u{11940}' | '\u{11942}' | '\u{119d1}'..='\u{119df}' | '\u{119e4}'
+        | '\u{11a01}'..='\u{11a0a}' | '\u{11a35}'..='\u{11a39}' | '\u{11a3b}'..='\u{11a3e}' | '\u{11a51}'..='\u{11a5b}'
+        | '\u{11a8a}'..='\u{11a97}' | '\u{11c2f}'..='\u{11c3e}' | '\u{11c92}'..='\u{11cb6}' | '\u{11d31}'..='\u{11d43}'
+        | '\u{11d47}' | '\u{11d8a}'..='\u{11d96}' | '\u{11ef3}'..='\u{11f01}' | '\u{11f03}'
+        | '\u{11f34}'..='\u{11f40}' | '\u{16f4f}' | '\u{16f51}'..='\u{16f92}' | '\u{16ff0}'..='\u{16ff1}'
+        | '\u{1bc9e}' | '\u{1e000}'..='\u{1e02a}' | '\u{1e08f}' | '\u{1e947}'
+        | '\u{1f130}'..='\u{1f189}'
     )
 }
 
@@ -181,7 +238,7 @@ pub fn normalize(raw: &str) -> String {
             continue;
         }
         for ch in ch.to_lowercase() {
-        if ch.is_alphanumeric() && !is_combining_mark(ch) {
+        if ch.is_alphanumeric() && !is_alphabetic_mark(ch) {
             out.push(ch);
         } else if !out.is_empty() && !out.ends_with(' ') {
             out.push(' ');
@@ -244,25 +301,42 @@ fn stemmed(norm: &str) -> String {
     tokens.join(" ")
 }
 
+/// Word character for `\b` on normalized text. Android's
+/// ICU `\w` is Alphabetic + marks + Nd + Pc + join
+/// controls; normalized text keeps only letters, numbers
+/// and spaces, so alphanumeric is the same set except No
+/// characters (e.g. U+00B2), counted as word here.
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric()
+}
+
 /// First `\bepisode\s*\d+\b` in normalized text, verbatim.
+/// Android's `\d` is Unicode Nd, so fullwidth digits count;
+/// `is_numeric` also accepts Nl/No (see module header).
 fn episode_suffix(norm: &str) -> Option<&str> {
-    let bytes = norm.as_bytes();
     let mut from = 0;
     while let Some(rel) = norm[from..].find("episode") {
         let at = from + rel;
-        let boundary_before = at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
+        let boundary_before = norm[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !is_word_char(ch));
         let mut end = at + "episode".len();
-        while end < bytes.len() && bytes[end] == b' ' {
+        while norm[end..].starts_with(' ') {
             end += 1;
         }
         let digits_start = end;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
+        while let Some(ch) = norm[end..].chars().next() {
+            if !ch.is_numeric() {
+                break;
+            }
+            end += ch.len_utf8();
         }
-        if boundary_before
-            && end > digits_start
-            && (end == bytes.len() || !bytes[end].is_ascii_alphanumeric())
-        {
+        let boundary_after = norm[end..]
+            .chars()
+            .next()
+            .is_none_or(|ch| !is_word_char(ch));
+        if boundary_before && end > digits_start && boundary_after {
             return Some(&norm[at..end]);
         }
         from = at + 1;
@@ -298,15 +372,25 @@ pub fn canonical_group_key(title: &str) -> String {
     }
 }
 
-/// `\b<alias>\b` occurrence in normalized text.
+/// `\b<alias>\b` occurrence in normalized text. Boundaries
+/// are Unicode word boundaries: a Latin alias embedded
+/// between CJK characters does not match, as on Android.
 fn contains_word(haystack: &str, needle: &str) -> bool {
+    let first_word = needle.chars().next().is_some_and(is_word_char);
+    let last_word = needle.chars().next_back().is_some_and(is_word_char);
     let mut from = 0;
     while let Some(rel) = haystack[from..].find(needle) {
         let at = from + rel;
         let end = at + needle.len();
-        let before_ok = at == 0 || !haystack.as_bytes()[at - 1].is_ascii_alphanumeric();
-        let after_ok = end == haystack.len() || !haystack.as_bytes()[end].is_ascii_alphanumeric();
-        if before_ok && after_ok {
+        let before_word = haystack[..at]
+            .chars()
+            .next_back()
+            .is_some_and(is_word_char);
+        let after_word = haystack[end..]
+            .chars()
+            .next()
+            .is_some_and(is_word_char);
+        if before_word != first_word && after_word != last_word {
             return true;
         }
         from = at + 1;
@@ -628,6 +712,57 @@ mod tests {
         assert_eq!(score_title_match("a\u{0345}b", &variants(&["a b"])), 1040);
         // Modifier letters are \p{L} and stay.
         assert_eq!(normalize("a\u{02b9}b"), "a\u{02b9}b");
+        // Alphabetic marks outside the combining blocks:
+        // Devanagari vowel sign (Mc) and Thai mark (Mn) are
+        // not \p{L}/\p{N}, so Kotlin split the word there.
+        assert_eq!(normalize("\u{0926}\u{0947}\u{0935}"), "\u{0926} \u{0935}");
+        assert_eq!(
+            score_title_match("\u{0926}\u{0947}\u{0935}", &variants(&["\u{0926} \u{0935}"])),
+            1040
+        );
+        assert_eq!(normalize("a\u{0e31}b"), "a b");
+        assert_eq!(normalize("a\u{093e}b"), "a b");
+        // Circled letters are So, not \p{L}.
+        assert_eq!(normalize("a\u{24b6}b"), "a b");
+    }
+
+    #[test]
+    fn episode_suffix_accepts_unicode_digits() {
+        // Android \d is Unicode Nd: fullwidth-numbered
+        // episodes stay distinct instead of merging.
+        assert_eq!(
+            canonical_group_key("Umineko Episode \u{ff11}"),
+            "umineko no naku koro ni episode \u{ff11}"
+        );
+        assert_ne!(
+            canonical_group_key("Umineko Episode \u{ff11}"),
+            canonical_group_key("Umineko Episode \u{ff12}")
+        );
+        assert_eq!(
+            canonical_group_key("Umineko Episode \u{0661}"),
+            "umineko no naku koro ni episode \u{0661}"
+        );
+        // Boundaries still apply around the suffix.
+        assert_eq!(
+            canonical_group_key("Umineko Episode \u{ff11}x"),
+            "umineko no naku koro ni"
+        );
+        assert_eq!(
+            canonical_group_key("Umineko xepisode 1"),
+            "umineko no naku koro ni"
+        );
+    }
+
+    #[test]
+    fn alias_boundaries_are_unicode() {
+        // Embedded between CJK word characters there is no
+        // word boundary, so the alias group does not expand.
+        assert_eq!(
+            curated_aliases("\u{65b0}solo leveling\u{7248}"),
+            variants(&["\u{65b0}solo leveling\u{7248}"])
+        );
+        let spaced = curated_aliases("\u{65b0} solo leveling \u{7248}");
+        assert!(spaced.contains(&"ore dake level up na ken".to_string()));
     }
 
     #[test]

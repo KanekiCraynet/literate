@@ -28,10 +28,36 @@ class RustSearchParityTest {
             SearchAliasHelper.normalize("ΑΣ'ΤΟ")
         )
         assertEquals("α ς", SearchAliasHelper.normalize("Α'Σ"))
+        assertEquals(
+            SearchAliasHelper.normalize("α'ς"),
+            SearchAliasHelper.normalize("Α'Σ")
+        )
         assertEquals("οσ α", SearchAliasHelper.normalize("ΟΣ'Α"))
+        assertEquals(
+            SearchAliasHelper.normalize("οσ'α"),
+            SearchAliasHelper.normalize("ΟΣ'Α")
+        )
         assertEquals("中σ", SearchAliasHelper.normalize("中Σ"))
+        assertEquals(
+            SearchAliasHelper.normalize("中σ"),
+            SearchAliasHelper.normalize("中Σ")
+        )
         // Combining marks are not \p{L}/\p{N} and become spaces.
         assertEquals("a b", SearchAliasHelper.normalize("a\u0345b"))
+        assertEquals(
+            1040,
+            SearchAliasHelper.scoreTitleMatch("a\u0345b", listOf("a b"))
+        )
+        // Modifier letters are \p{L} and stay.
+        assertEquals("a\u02b9b", SearchAliasHelper.normalize("a\u02b9b"))
+        // Alphabetic marks (Devanagari Mc, Thai Mn) split
+        // like the Kotlin \p{L}/\p{N} pattern did.
+        assertEquals("द व", SearchAliasHelper.normalize("देव"))
+        assertEquals(
+            1040,
+            SearchAliasHelper.scoreTitleMatch("देव", listOf("द व"))
+        )
+        assertEquals("a b", SearchAliasHelper.normalize("a\u0e31b"))
         assertEquals("ore dake level up na ken", SearchAliasHelper.canonicalKey("Solo Leveling"))
         assertEquals(
             "heroe episode 12",
@@ -45,6 +71,16 @@ class RustSearchParityTest {
             "kusuriya no hitorigoto",
             SearchAliasHelper.canonicalGroupKey("The Apothecary Diaries")
         )
+        // Android \d is Unicode Nd: fullwidth episodes
+        // keep distinct group keys.
+        assertEquals(
+            "umineko no naku koro ni episode １",
+            SearchAliasHelper.canonicalGroupKey("Umineko Episode １")
+        )
+        assertEquals(
+            "umineko no naku koro ni episode ２",
+            SearchAliasHelper.canonicalGroupKey("Umineko Episode ２")
+        )
     }
 
     @Test
@@ -53,6 +89,16 @@ class RustSearchParityTest {
         assertTrue(aliases.contains("ore dake level up na ken"))
         assertTrue(aliases.contains("solo leveling"))
         assertEquals(emptyList<String>(), SearchAliasHelper.getCuratedAliases(""))
+        // No word boundary between CJK and Latin on Android,
+        // so the embedded alias does not expand.
+        assertEquals(
+            listOf("新solo leveling版"),
+            SearchAliasHelper.getCuratedAliases("新solo leveling版")
+        )
+        assertTrue(
+            SearchAliasHelper.getCuratedAliases("新 solo leveling 版")
+                .contains("ore dake level up na ken")
+        )
         assertTrue(SearchAliasHelper.matchesAcronym("Attack on Titan", "aot"))
         assertFalse(SearchAliasHelper.matchesAcronym("Solo", "sl"))
         assertEquals(
