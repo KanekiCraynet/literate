@@ -121,6 +121,93 @@ class CollaboratorExtractionTest {
     }
 
     @Test
+    fun `alias fetch failure is partial successful no-alias complete`() {
+        // AniList 503, uncached, no curated aliases: variants
+        // fall back to the query but the outcome is partial,
+        // so an empty search is not cached as complete.
+        val failed = SearchAliasHelper.aliasResolutionFrom(
+            "obscure title xyz", null, fetchAttempted = true
+        )
+        assertEquals(listOf("obscure title xyz"), failed.variants)
+        assertFalse(failed.complete)
+        // Successful fetch stating no media stays complete.
+        val noAlias = SearchAliasHelper.aliasResolutionFrom(
+            "obscure title xyz",
+            "{\"data\":{\"Page\":{\"media\":[]}}}",
+            fetchAttempted = true
+        )
+        assertEquals(listOf("obscure title xyz"), noAlias.variants)
+        assertTrue(noAlias.complete)
+        // Short query never fetches: complete.
+        assertTrue(
+            SearchAliasHelper.aliasResolutionFrom(
+                "ab", null, fetchAttempted = false
+            ).complete
+        )
+    }
+
+    @Test
+    fun `generic adult catalog reserves sanka inside adult bound`() {
+        // 2.8 s boundedAdult: direct budget leaves the second
+        // half for Sanka; normal catalog keeps its 3 s budget.
+        assertEquals(
+            1400L, MangaSusukuApi.SEARCH_CATALOG_DIRECT_BUDGET_MS
+        )
+        assertTrue(
+            MangaSusukuApi.SEARCH_CATALOG_DIRECT_BUDGET_MS * 2 <= 2800L
+        )
+        assertEquals(
+            3000L, MangaSusukuApi.CATALOG_DIRECT_BUDGET_MS
+        )
+        // Reader direct budget leaves half the 18 s deadline.
+        assertTrue(
+            MangaSusukuApi.READER_DIRECT_BUDGET_MS * 2 <= 18_000L
+        )
+    }
+
+    @Test
+    fun `reader direct stall reserves sanka pages`() {
+        val started = System.nanoTime()
+        val pages = runBlocking {
+            MangaSusukuApi.directPagesThenSanka(
+                directBudgetMs = 50L,
+                direct = {
+                    Thread.sleep(2_000L)
+                    listOf("https://example.invalid/direct.jpg")
+                },
+                sanka = {
+                    listOf("https://example.invalid/sanka.jpg")
+                }
+            )
+        }
+        val elapsedMs =
+            (System.nanoTime() - started) / 1_000_000L
+        assertEquals(
+            listOf("https://example.invalid/sanka.jpg"), pages
+        )
+        assertTrue("elapsed ${elapsedMs}ms", elapsedMs < 1_000L)
+        // Direct success wins without touching Sanka.
+        var sankaRan = false
+        val directPages = runBlocking {
+            MangaSusukuApi.directPagesThenSanka(
+                directBudgetMs = 1_000L,
+                direct = {
+                    listOf("https://example.invalid/direct.jpg")
+                },
+                sanka = {
+                    sankaRan = true
+                    emptyList()
+                }
+            )
+        }
+        assertEquals(
+            listOf("https://example.invalid/direct.jpg"),
+            directPages
+        )
+        assertFalse(sankaRan)
+    }
+
+    @Test
     fun `search ranking dedupes by id and drops low scores`() {
         val engine = ComicSearchEngine { }
         val ranked = engine.rankResults(
@@ -503,13 +590,22 @@ class CollaboratorExtractionTest {
         runBlocking {
             val engine = ComicSearchEngine { }
             val partial = AtomicBoolean(false)
+            val providerStarted = CompletableDeferred<Unit>()
+            val pastBounded = AtomicBoolean(false)
             val job = async {
-                engine.bounded(partial, 10_000L) {
+                val rows = engine.bounded(partial, 10_000L) {
+                    providerStarted.complete(Unit)
                     delay(10_000)
                     listOf(item("wz_9", "Too Late"))
                 }
+                // Reached only if bounded swallows the
+                // cancellation and returns normally.
+                pastBounded.set(true)
+                rows
             }
-            delay(50)
+            // Cancel only once the provider is really running,
+            // so the test cannot pass on a never-started job.
+            withTimeout(5_000) { providerStarted.await() }
             job.cancel()
             var cancelled = false
             try {
@@ -518,6 +614,7 @@ class CollaboratorExtractionTest {
                 cancelled = true
             }
             assertTrue(cancelled)
+            assertFalse(pastBounded.get())
         }
 
     @Test
