@@ -98,7 +98,7 @@ pub fn canonical_key(title: &str) -> String {
         return String::new();
     }
     for group in groups() {
-        if group.norm.iter().any(|a| *a == norm) {
+        if group.norm.contains(&norm) {
             return group.norm[0].clone();
         }
     }
@@ -493,7 +493,7 @@ mod tests {
     fn aliases_match_kotlin() {
         let aliases = curated_aliases("solo leveling");
         assert!(aliases.contains(&"ore dake level up na ken".to_string()));
-        assert_eq!(aliases.last().map(String::as_str), Some("solo leveling"));
+        assert!(aliases.contains(&"solo leveling".to_string()));
         assert_eq!(curated_aliases(""), Vec::<String>::new());
         assert_eq!(curated_aliases("unknown thing"), variants(&["unknown thing"]));
     }

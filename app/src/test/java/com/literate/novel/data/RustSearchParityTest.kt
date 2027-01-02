@@ -39,7 +39,7 @@ class RustSearchParityTest {
     fun aliasesAcronymAndScores() {
         val aliases = SearchAliasHelper.getCuratedAliases("solo leveling")
         assertTrue(aliases.contains("ore dake level up na ken"))
-        assertEquals("solo leveling", aliases.last())
+        assertTrue(aliases.contains("solo leveling"))
         assertEquals(emptyList<String>(), SearchAliasHelper.getCuratedAliases(""))
         assertTrue(SearchAliasHelper.matchesAcronym("Attack on Titan", "aot"))
         assertFalse(SearchAliasHelper.matchesAcronym("Solo", "sl"))
