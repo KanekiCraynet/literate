@@ -18,7 +18,27 @@ package com.literate.novel.data
  */
 internal class RustSearch {
     init {
-        System.loadLibrary("literate_html")
+        loadNativeLibrary()
+    }
+
+    companion object {
+        @Volatile
+        private var loaded = false
+
+        // One .so for both cores. JVM tests load it from two
+        // classloaders (plain + Robolectric sandbox); the second
+        // loadLibrary throws "already loaded" although the
+        // native symbols are present. Any other failure throws.
+        @Synchronized
+        fun loadNativeLibrary() {
+            if (loaded) return
+            try {
+                System.loadLibrary("literate_html")
+            } catch (e: UnsatisfiedLinkError) {
+                if (e.message?.contains("already loaded") != true) throw e
+            }
+            loaded = true
+        }
     }
 
     data class Ranked(val score: Int, val genreScore: Int, val groupKey: String)
