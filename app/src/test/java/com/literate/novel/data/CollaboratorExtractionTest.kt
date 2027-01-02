@@ -337,6 +337,52 @@ class CollaboratorExtractionTest {
         }
 
     @Test
+    fun `throwing provider keeps completed siblings`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            val partial = AtomicBoolean(false)
+            val merged = engine.collectWithAliasFallback(
+                ordinary = listOf(
+                    async {
+                        engine.bounded(partial, 1_000L) {
+                            throw IllegalStateException("down")
+                        }
+                    },
+                    async {
+                        engine.bounded(partial, 1_000L) {
+                            listOf(item("wz_1", "Survivor"))
+                        }
+                    }
+                ),
+                adult = emptyList()
+            ) { emptyList() }
+            assertEquals(listOf("wz_1"), merged.map { it.id })
+            assertTrue(partial.get())
+        }
+
+    @Test
+    fun `caller cancellation propagates through bounded`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            val partial = AtomicBoolean(false)
+            val job = async {
+                engine.bounded(partial, 10_000L) {
+                    delay(10_000)
+                    listOf(item("wz_9", "Too Late"))
+                }
+            }
+            delay(50)
+            job.cancel()
+            var cancelled = false
+            try {
+                job.await()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+            }
+            assertTrue(cancelled)
+        }
+
+    @Test
     fun `doujin decimal chapters keep order and unique identity`() {
         val chapters = DoujinDesuApi.orderChapters(
             listOf(

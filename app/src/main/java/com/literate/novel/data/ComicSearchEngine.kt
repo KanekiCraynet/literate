@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.literate.novel.core.AppLog
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Ranked rows plus whether every bounded provider answered;
@@ -228,6 +229,7 @@ internal class ComicSearchEngine(
         } catch (e: Exception) {
             // A throwing provider is a partial result, never a
             // reason to discard siblings that already answered.
+            AppLog.swallowed("ComicSearchEngine", e)
             null
         } finally {
             // Timeout/replacement must reach cancellation-aware
