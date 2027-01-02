@@ -134,6 +134,7 @@ class ComicReaderViewModel(
     private val comicId: String,
     private val initialChapterNumber: Int,
     private val initialChapterIsPosition: Boolean = false,
+    private val initialChapterPath: String = "",
     private val readerChanges: Flow<ComicReaderData> = snapshotFlow {
         // No catalogue fallback: an unknown/not-yet-loaded id
         // stays in the loading/error state instead of showing
@@ -193,6 +194,11 @@ class ComicReaderViewModel(
     // Consumed by the first chapter load; later navigation sets
     // currentChapterNumber to real identities.
     private var resumePosition = 0
+    // Stored chapter path for resume, consumed like
+    // resumePosition: it wins over identity/position when a
+    // provider refresh renumbered chapters.
+    private var resumePath = ""
+
     private var fullscreenTouched = false
 
     fun onEntry() {
@@ -202,6 +208,7 @@ class ComicReaderViewModel(
         resumePosition = if (initialChapterIsPosition) {
             initialChapterNumber.coerceAtLeast(1)
         } else 0
+        resumePath = initialChapterPath
         _uiState.value = ComicReaderUiState(
             data = _uiState.value.data,
             currentChapterNumber = initialChapterNumber.coerceAtLeast(1),
@@ -252,6 +259,8 @@ class ComicReaderViewModel(
         // Explicit selection wins over a resume position left
         // set by a failed positional entry load.
         resumePosition = 0
+        resumePath = ""
+
         _uiState.update {
             it.copy(currentChapterNumber = number, showChapterListDialog = false)
         }
@@ -392,7 +401,9 @@ class ComicReaderViewModel(
                     latest = loadDetail(comicId)
                 }
                 val chList = latest?.chapters.orEmpty()
-                val target = if (resumePosition > 0) {
+                val target = chList.firstOrNull {
+                    resumePath.isNotBlank() && it.path == resumePath
+                } ?: if (resumePosition > 0) {
                     // Consume only after a successful fetch
                     // below: a failed load must retry
                     // positionally, not identity-first.
@@ -412,6 +423,8 @@ class ComicReaderViewModel(
                 if (!active || gen != generation) return@launch
                 if (pages.isNotEmpty()) {
                     resumePosition = 0
+                    resumePath = ""
+
                     _uiState.update {
                         it.copy(
                             // State holds the resolved identity,

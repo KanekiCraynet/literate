@@ -126,6 +126,7 @@ class GuestComicLibraryStore(
                     put("currentChapter", e.currentChapter)
                     put("currentPosition", e.currentPosition)
                     put("identityResolved", e.identityResolved)
+                    put("chapterPath", e.chapterPath)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -152,6 +153,7 @@ class GuestComicLibraryStore(
                     put("currentChapter", e.currentChapter)
                     put("currentPosition", e.currentPosition)
                     put("identityResolved", e.identityResolved)
+                    put("chapterPath", e.chapterPath)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -174,6 +176,7 @@ class GuestComicLibraryStore(
                     put("currentChapter", e.currentChapter)
                     put("currentPosition", e.currentPosition)
                     put("identityResolved", e.identityResolved)
+                    put("chapterPath", e.chapterPath)
                     put("totalChapters", e.totalChapters)
                     put("path", e.path)
                     put("updatedAt", e.updatedAt)
@@ -213,7 +216,9 @@ class GuestComicLibraryStore(
                         },
                         totalChapters = obj.optInt("totalChapters", 1).coerceAtLeast(1),
                         path = obj.optString("path", ""),
-                        updatedAt = obj.optLong("updatedAt", 0L)
+                        updatedAt = obj.optLong("updatedAt", 0L),
+                        // Legacy rows predate the field.
+                        chapterPath = obj.optString("chapterPath", "")
                     )
                 )
             }

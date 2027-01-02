@@ -123,12 +123,26 @@ internal class ComicCatalogFetcher(
                     }.orEmpty()
                 }
                 val dd = async {
-                    withTimeoutOrNull(5000L) {
-                        DoujinDesuApi.filterByType(
-                            DoujinDesuApi.fetchCatalog(typeFilter, page = page),
-                            typeFilter
-                        )
-                    }.orEmpty()
+                    // DoujinDesu throws on transport/parse failure
+                    // (search must mark it partial); in the catalog
+                    // that failure is just an empty shelf and must
+                    // not drop the adult rows that did land.
+                    try {
+                        withTimeoutOrNull(5000L) {
+                            DoujinDesuApi.filterByType(
+                                DoujinDesuApi.fetchCatalog(
+                                    typeFilter, page = page
+                                ),
+                                typeFilter
+                            )
+                        }.orEmpty()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        com.literate.novel.core.AppLog
+                            .swallowed("ComicCatalogFetcher", e)
+                        emptyList()
+                    }
                 }
                 interleaveSources(
                     listOf(ms.await(), nh.await(), dd.await())

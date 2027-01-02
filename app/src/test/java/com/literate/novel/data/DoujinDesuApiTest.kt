@@ -89,6 +89,25 @@ class DoujinDesuApiTest {
     }
 
     @Test
+    fun `failed payload throws instead of reading as empty`() {
+        // Transport/parse failure with no cached response: the
+        // search engine must mark this partial, never cache it
+        // as a complete empty result.
+        var threw = false
+        try {
+            DoujinDesuApi.requireList(null)
+        } catch (e: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        // A genuine empty payload stays a complete empty result.
+        assertEquals(
+            emptyList<ComicItem>(),
+            DoujinDesuApi.requireList(JSONArray())
+        )
+    }
+
+    @Test
     fun `type filter drops manhwa from manga rows`() {
         val rows = DoujinDesuApi.parseList(JSONArray()
             .put(JSONObject(

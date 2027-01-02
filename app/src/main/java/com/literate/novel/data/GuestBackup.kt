@@ -198,6 +198,7 @@ object GuestBackup {
                     put("updatedAt", e.updatedAt)
                     put("currentPosition", e.currentPosition)
                     put("identityResolved", e.identityResolved)
+                    put("chapterPath", e.chapterPath)
                 })
             }
         })
@@ -442,7 +443,8 @@ object GuestBackup {
                     .coerceAtLeast(0L),
                 currentPosition = e.reqInt("currentPosition", 0)
                     .coerceAtLeast(0),
-                identityResolved = e.reqBool("identityResolved", true)
+                identityResolved = e.reqBool("identityResolved", true),
+                chapterPath = e.str("chapterPath")
             )
         }
     }

@@ -57,7 +57,8 @@ fun PerpustakaanScreen(
     onBookmarkClick: (Novel) -> Unit = {},
     onManageSavedClick: () -> Unit = {},
     onComicClick: (String) -> Unit = {},
-    onReadComicChapter: (String, Int, Boolean) -> Unit = { _, _, _ -> }
+    onReadComicChapter: (String, Int, Boolean, String) -> Unit =
+        { _, _, _, _ -> }
 ) {
     val viewModel: PerpustakaanViewModel = viewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -278,7 +279,8 @@ fun PerpustakaanScreen(
                                     onReadComicChapter(
                                         entry.comicId,
                                         entry.resumeChapterOrPosition,
-                                        entry.resumeIsPosition
+                                        entry.resumeIsPosition,
+                                        entry.chapterPath
                                     )
                                 }
                             )

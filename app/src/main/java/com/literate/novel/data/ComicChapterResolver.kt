@@ -34,13 +34,39 @@ internal class ComicChapterResolver {
             parsed.all { it == it.toInt().toDouble() && it >= 0 }
         // Ambiguous titles (37 a / 37 b) with provider numbers
         // forming a 1..N permutation carry legacy identities
-        // that may differ from display position (MangaSusuku
-        // saved resume). Preserve them; position stays sorted
-        // order. Other ambiguous lists renumber positionally.
+        // that may differ from display position only under the
+        // MangaSusuku identity contract (ms_ch_ paths, saved
+        // resume). A bare permutation proves nothing for other
+        // providers: Keiyoushi/KomikIndo sort volume-prefixed
+        // labels by volume before numbering 1..N, so preserving
+        // those numbers would silently retarget saved progress
+        // to a different chapter. They keep the historical
+        // positional renumbering in chapter-label order.
         val legacyPermutation =
-            keyed.map { it.first.number }.sorted() ==
+            keyed.all { it.first.path.startsWith("ms_ch_") } &&
+                keyed.map { it.first.number }.sorted() ==
                 (1..keyed.size).toList()
-        return if (usable) {
+        // DoujinDesu (dd_ch_ paths) assigns stable identities
+        // itself: integer chapters keep their number and
+        // decimal/duplicate chapters carry a synthetic identity
+        // (see DoujinDesuApi.orderChapters), so adding a decimal
+        // chapter must not renumber the rest. Preserve unique
+        // positive identities; position stays sorted order.
+        val doujinStable =
+            keyed.all { it.first.path.startsWith("dd_ch_") } &&
+                keyed.map { it.first.number }.let { numbers ->
+                    numbers.distinct().size == numbers.size &&
+                        numbers.all { it > 0 }
+                }
+        // DoujinDesu first: its provider-assigned identity must
+        // win over title parsing, or a title/number mismatch
+        // would flip identity when a decimal chapter appears
+        // and the list leaves the usable branch.
+        return if (doujinStable) {
+            keyed.mapIndexed { idx, (ch, _) ->
+                ch.copy(position = idx + 1)
+            }
+        } else if (usable) {
             keyed.mapIndexed { idx, (ch, num) ->
                 ch.copy(number = num!!.toInt(), position = idx + 1)
             }
@@ -87,13 +113,20 @@ internal class ComicChapterResolver {
     /**
      * Resume resolve with the kind known: an unresolved cloud
      * position must resolve by position only, never identity-first.
+     * A stored chapter path wins over both: identities can be
+     * renumbered when a provider adds a decimal/duplicate chapter,
+     * but the path still names the chapter that was read. A path
+     * that no longer exists falls back to identity/position.
      */
     internal fun resolveResumeChapter(
         chapters: List<ComicChapter>,
         chapterOrPosition: Int,
-        isPosition: Boolean
+        isPosition: Boolean,
+        chapterPath: String = ""
     ): ComicChapter? =
-        if (isPosition) {
+        chapters.firstOrNull {
+            chapterPath.isNotBlank() && it.path == chapterPath
+        } ?: if (isPosition) {
             chapters.getOrNull(chapterOrPosition - 1) ?: chapters.firstOrNull()
         } else {
             resolveComicChapter(chapters, chapterOrPosition)

@@ -226,6 +226,7 @@ fun LiterateApp(
     var comicReadingId by rememberSaveable { mutableStateOf<String?>(null) }
     var comicReadingChapter by rememberSaveable { mutableIntStateOf(1) }
     var comicReadingIsPosition by rememberSaveable { mutableStateOf(false) }
+    var comicReadingChapterPath by rememberSaveable { mutableStateOf("") }
     val readingTarget: Pair<String, Int>? =
         readingNovelId?.let { it to readingChapter }
     val comicReadingTarget: Triple<String, Int, Boolean>? =
@@ -234,10 +235,16 @@ fun LiterateApp(
         readingNovelId = novelId
         readingChapter = chapter
     }
-    fun openComicReader(comicId: String, chapter: Int, isPosition: Boolean) {
+    fun openComicReader(
+        comicId: String,
+        chapter: Int,
+        isPosition: Boolean,
+        chapterPath: String = ""
+    ) {
         comicReadingId = comicId
         comicReadingChapter = chapter
         comicReadingIsPosition = isPosition
+        comicReadingChapterPath = chapterPath
     }
 
     val tabs = remember { NavigationTab.entries }
@@ -305,6 +312,7 @@ fun LiterateApp(
             comicId = activeComicReading.first,
             initialChapterNumber = activeComicReading.second,
             initialChapterIsPosition = activeComicReading.third,
+            initialChapterPath = comicReadingChapterPath,
             onBackClick = { comicReadingId = null }
         )
         return
@@ -548,8 +556,8 @@ fun LiterateApp(
                                 onBookmarkClick = toggleNovelBookmark,
                                 onManageSavedClick = { showMessage("Daftar bacaan tersimpan") },
                                 onComicClick = { cid -> detailComicId = cid },
-                                onReadComicChapter = { cid, chNum, isPosition ->
-                                    openComicReader(cid, chNum, isPosition)
+                                onReadComicChapter = { cid, chNum, isPosition, chPath ->
+                                    openComicReader(cid, chNum, isPosition, chPath)
                                 }
                             )
                         }

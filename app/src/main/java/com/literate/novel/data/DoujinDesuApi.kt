@@ -118,7 +118,7 @@ object DoujinDesuApi {
         val type = typeParam(typeFilter)?.let { "&type=$it" }.orEmpty()
         val url = "$API_BASE/manga?limit=$limit&offset=$offset" +
             "&sort=latest_chapter$type"
-        parseList(cachedArray("doujindesu_catalog_$url", url))
+        requireList(cachedArray("doujindesu_catalog_$url", url))
     }
 
     suspend fun searchComics(
@@ -131,7 +131,7 @@ object DoujinDesuApi {
         val type = typeParam(typeFilter)?.let { "&type=$it" }.orEmpty()
         val url = "$API_BASE/manga?limit=24&search=$enc$type"
         filterByType(
-            parseList(cachedArray("doujindesu_search_$url", url)),
+            requireList(cachedArray("doujindesu_search_$url", url)),
             typeFilter
         )
     }
@@ -189,20 +189,44 @@ object DoujinDesuApi {
         return orderChapters(rows)
     }
 
+    /**
+     * Synthetic identities for decimal/duplicate/missing chapter
+     * numbers live at or above this base, clear of real chapter
+     * numbers, so display code can tell them apart.
+     */
+    internal const val SYNTHETIC_IDENTITY_BASE = 1_000_000
+
     internal fun orderChapters(
         rows: List<Pair<Double, ComicChapter>>
     ): List<ComicChapter> {
         val sorted = rows.sortedBy { it.first }
-        // Decimal/missing numbers truncate to duplicate Int
-        // identities (1 and 1.5 both 1), so the reader opened
-        // the first match. Keep real numbers only when they
-        // are unique integers; otherwise positional identity
-        // in full-value order, like sanitizeChapters.
-        val usable = sorted.all {
-            it.first == it.first.toInt().toDouble() && it.first > 0
-        } && sorted.map { it.first }.distinct().size == sorted.size
-        return sorted.mapIndexed { idx, (_, chapter) ->
-            if (usable) chapter else chapter.copy(number = idx + 1)
+        // Identities must survive a refresh that adds a decimal
+        // or duplicate chapter: renumbering positionally turned
+        // saved chapter 11 of [10, 11, 12] into identity 2 once
+        // 12.5 appeared, and resume opened the wrong chapter.
+        // Integer chapters always keep their real number (the
+        // identity saved progress already holds); decimal,
+        // duplicate, and missing numbers get a synthetic identity
+        // derived from the value itself, never from position, so
+        // neighbours keep theirs. sanitizeChapters preserves
+        // these under the dd_ch_ path contract, and saved
+        // progress also stores the chapter path as a backstop.
+        val used = HashSet<Int>()
+        return sorted.mapIndexed { idx, (value, chapter) ->
+            var identity = if (
+                value > 0 && value == value.toInt().toDouble() &&
+                value.toInt() !in used
+            ) {
+                value.toInt()
+            } else {
+                SYNTHETIC_IDENTITY_BASE +
+                    kotlin.math.round(
+                        value.coerceIn(0.0, 9_000_000.0) * 100
+                    ).toInt()
+            }
+            while (identity in used) identity++
+            used.add(identity)
+            chapter.copy(number = identity, position = idx + 1)
         }
     }
 
@@ -239,6 +263,19 @@ object DoujinDesuApi {
                 .ifBlank { item.stringOrEmpty("artist").trim() }
         )
     }
+
+    /**
+     * A null payload is a transport/parse failure with no cached
+     * response, not a successful empty result: throw so the
+     * search engine marks the outcome partial instead of caching
+     * it as complete. A genuine empty array stays empty.
+     * Catalog fetching catches this per source (see
+     * ComicCatalogFetcher) so one dead source cannot drop the
+     * adult rows that did land.
+     */
+    internal fun requireList(array: JSONArray?): List<ComicItem> =
+        array?.let { parseList(it) }
+            ?: throw IllegalStateException("DoujinDesu request failed")
 
     internal fun parseList(array: JSONArray?): List<ComicItem> {
         if (array == null) return emptyList()

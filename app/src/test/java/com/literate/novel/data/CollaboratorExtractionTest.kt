@@ -395,7 +395,17 @@ class CollaboratorExtractionTest {
             listOf("dd_ch_a", "dd_ch_b", "dd_ch_c"),
             chapters.map { it.path }
         )
-        assertEquals(listOf(1, 2, 3), chapters.map { it.number })
+        // Integer chapters keep their identity across the decimal
+        // insertion; the decimal carries a synthetic identity.
+        assertEquals(
+            listOf(
+                1,
+                DoujinDesuApi.SYNTHETIC_IDENTITY_BASE + 150,
+                2
+            ),
+            chapters.map { it.number }
+        )
+        assertEquals(listOf(1, 2, 3), chapters.map { it.position })
         assertEquals("Chapter 1.5", chapters[1].title)
     }
 

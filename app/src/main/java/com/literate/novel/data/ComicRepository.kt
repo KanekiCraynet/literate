@@ -146,7 +146,12 @@ object ComicRepository {
                 currentPosition = position,
                 totalChapters = safeTotal,
                 path = comic.path,
-                updatedAt = updatedAtMs
+                updatedAt = updatedAtMs,
+                // Path backstop for resume: identities can be
+                // renumbered by a provider refresh, paths cannot.
+                chapterPath = comic.chapters
+                    .firstOrNull { it.number == currentChapter }
+                    ?.path.orEmpty()
             )
         )
         SupabaseSync.pushReadingProgress(
@@ -615,9 +620,10 @@ object ComicRepository {
     internal fun resolveResumeChapter(
         chapters: List<ComicChapter>,
         chapterOrPosition: Int,
-        isPosition: Boolean
+        isPosition: Boolean,
+        chapterPath: String = ""
     ): ComicChapter? = chapterResolver.resolveResumeChapter(
-        chapters, chapterOrPosition, isPosition
+        chapters, chapterOrPosition, isPosition, chapterPath
     )
 
     internal fun cloudProgressIdentity(
@@ -732,7 +738,8 @@ object ComicRepository {
                                 stored.copy(
                                     currentChapter = ch.number,
                                     currentPosition = stored.effectivePosition,
-                                    identityResolved = true
+                                    identityResolved = true,
+                                    chapterPath = ch.path
                                 )
                             )
                         }
