@@ -176,12 +176,18 @@ class GlobalSearchViewModel(
                 }
                 if (includeComics && cachedComics == null) {
                     launch {
-                        val limit = if (remoteQuery.contains("umineko", ignoreCase = true)) 12 else 6
+                        // Keep the engine's full ranked cap:
+                        // truncating to a first screenful here
+                        // hid ranked R18/genre matches the
+                        // engine already returned. Dedupe
+                        // before taking so duplicates cannot
+                        // eat slots.
+                        val limit = if (remoteQuery.contains("umineko", ignoreCase = true)) 12 else 30
                         val comicResult = withTimeoutOrNull(3200L) {
                             searchComics(remoteQuery)
                         }
                         val comics = comicResult?.items.orEmpty()
-                            .take(limit).distinctBy { it.id }
+                            .distinctBy { it.id }.take(limit)
                         // Partial (adult provider timed out):
                         // display, never cache as complete.
                         if (comicResult?.complete == true) {

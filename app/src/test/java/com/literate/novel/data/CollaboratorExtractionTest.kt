@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Regression for the ComicRepository/MainActivity split
@@ -277,6 +278,55 @@ class CollaboratorExtractionTest {
                 listOf("nh_9", "wz_9"),
                 withTimeout(5_000) { merged.await() }.map { it.id }
             )
+        }
+
+    @Test
+    fun `bounded abandons hanging synchronous provider at deadline`() =
+        runBlocking {
+            val engine = ComicSearchEngine { }
+            val partial = AtomicBoolean(false)
+            // Synchronous blocking call, like every provider's
+            // HTTP inside Dispatchers.IO: cancellation cannot
+            // interrupt it, so bounded must abandon the await
+            // instead of holding the caller past its budget.
+            val result = withTimeout(5_000) {
+                engine.bounded(partial, 50L) {
+                    Thread.sleep(2_000)
+                    listOf(item("wz_9", "Too Late"))
+                }
+            }
+            assertEquals(emptyList<ComicItem>(), result)
+            assertTrue(partial.get())
+        }
+
+    @Test
+    fun `doujin decimal chapters keep order and unique identity`() {
+        val chapters = DoujinDesuApi.orderChapters(
+            listOf(
+                1.5 to ComicChapter(1, "Chapter 1.5", "dd_ch_b"),
+                1.0 to ComicChapter(1, "Chapter 1", "dd_ch_a"),
+                2.0 to ComicChapter(2, "Chapter 2", "dd_ch_c")
+            )
+        )
+        assertEquals(
+            listOf("dd_ch_a", "dd_ch_b", "dd_ch_c"),
+            chapters.map { it.path }
+        )
+        assertEquals(listOf(1, 2, 3), chapters.map { it.number })
+        assertEquals("Chapter 1.5", chapters[1].title)
+    }
+
+    @Test
+    fun `doujin detail is never enriched from other providers`() =
+        runBlocking {
+            val loaded = item(
+                "dd_1", "Adult Title",
+                chapters = listOf(chapter(1))
+            )
+            val enriched = ComicChapterEnrichment(
+                ComicChapterResolver()
+            ).enrich(loaded)
+            assertEquals(loaded, enriched)
         }
 
     @Test

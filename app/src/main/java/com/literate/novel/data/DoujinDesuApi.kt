@@ -161,22 +161,44 @@ object DoujinDesuApi {
 
     internal fun parseChapters(item: JSONObject): List<ComicChapter> {
         val arr = item.optJSONArray("chapters") ?: return emptyList()
-        val chapters = ArrayList<ComicChapter>()
+        val rows = ArrayList<Pair<Double, ComicChapter>>()
         for (i in 0 until arr.length()) {
             val ch = arr.optJSONObject(i) ?: continue
             val id = ch.optString("id").trim()
             if (id.isBlank()) continue
             val number = ch.optDouble("chapter_number", 0.0)
-            chapters.add(
-                ComicChapter(
+            val label = if (number == number.toInt().toDouble()) {
+                number.toInt().toString()
+            } else {
+                number.toString().trimEnd('0').trimEnd('.')
+            }
+            rows.add(
+                number to ComicChapter(
                     number = number.toInt(),
                     title = ch.optString("title").trim()
-                        .ifBlank { "Chapter ${number.toInt()}" },
+                        .ifBlank { "Chapter $label" },
                     path = "dd_ch_$id"
                 )
             )
         }
-        return chapters.sortedBy { it.number }
+        return orderChapters(rows)
+    }
+
+    internal fun orderChapters(
+        rows: List<Pair<Double, ComicChapter>>
+    ): List<ComicChapter> {
+        val sorted = rows.sortedBy { it.first }
+        // Decimal/missing numbers truncate to duplicate Int
+        // identities (1 and 1.5 both 1), so the reader opened
+        // the first match. Keep real numbers only when they
+        // are unique integers; otherwise positional identity
+        // in full-value order, like sanitizeChapters.
+        val usable = sorted.all {
+            it.first == it.first.toInt().toDouble() && it.first > 0
+        } && sorted.map { it.first }.distinct().size == sorted.size
+        return sorted.mapIndexed { idx, (_, chapter) ->
+            if (usable) chapter else chapter.copy(number = idx + 1)
+        }
     }
 
     internal fun parseItem(item: JSONObject): ComicItem? {

@@ -115,7 +115,10 @@ internal class ComicSearchEngine(
                 // search out of the caller's budget.
                 val resolveBudget = minOf(1000L, remainingMs() / 2)
                 val resolved = if (resolveBudget > 0) {
-                    withTimeoutOrNull(resolveBudget) {
+                    // Alias resolution blocks on synchronous
+                    // HTTPS too: detach it like provider calls
+                    // or it holds the fallback past the budget.
+                    detachedTimeout(resolveBudget) {
                         SearchAliasHelper.resolveComicAliases(trimmed)
                     }
                 } else null
@@ -189,37 +192,42 @@ internal class ComicSearchEngine(
             (fallbackDeferred?.await().orEmpty())
     }
 
-    /** Bounded provider call: a timeout is partial, never a
+    /**
+     * Bounded provider call: a timeout is partial, never a
      * genuine empty result, so callers must not cache it as
-     * complete. */
-    private suspend fun bounded(
+     * complete. Every provider blocks on synchronous HTTP
+     * inside Dispatchers.IO, which coroutine cancellation
+     * cannot interrupt: a plain withTimeoutOrNull still
+     * waits for the blocking call, so one hanging ordinary
+     * provider (or alternate-title search) could hold the
+     * merge past the global-search budget and discard the
+     * completed results. Run detached and abandon the
+     * await at the deadline; the abandoned request ends
+     * under its own HTTP call timeout.
+     */
+    internal suspend fun bounded(
         partial: AtomicBoolean,
         timeoutMs: Long,
         block: suspend () -> List<ComicItem>
     ): List<ComicItem> {
-        val result = withTimeoutOrNull(timeoutMs) { block() }
+        val result = detachedTimeout(timeoutMs, block)
         if (result == null) partial.set(true)
         return result.orEmpty()
     }
 
-    /**
-     * Adult providers block on synchronous HTTP, which
-     * coroutine cancellation cannot interrupt: a plain
-     * withTimeoutOrNull still waits for the blocking call
-     * and completed provider results never return inside
-     * the global-search budget. Run detached and abandon
-     * the await at the deadline; the abandoned request
-     * ends under its own HTTP call timeout.
-     */
+    /** Abandon a blocking call at [timeoutMs]; see [bounded]. */
+    internal suspend fun <T> detachedTimeout(
+        timeoutMs: Long,
+        block: suspend () -> T
+    ): T? {
+        val deferred = CoroutineScope(Dispatchers.IO).async { block() }
+        return withTimeoutOrNull(timeoutMs) { deferred.await() }
+    }
+
     private suspend fun boundedAdult(
         partial: AtomicBoolean,
         block: suspend () -> List<ComicItem>
-    ): List<ComicItem> {
-        val deferred = CoroutineScope(Dispatchers.IO).async { block() }
-        val result = withTimeoutOrNull(2800L) { deferred.await() }
-        if (result == null) partial.set(true)
-        return result.orEmpty()
-    }
+    ): List<ComicItem> = bounded(partial, 2800L, block)
 
     private suspend fun adultSourceResults(
         query: String,

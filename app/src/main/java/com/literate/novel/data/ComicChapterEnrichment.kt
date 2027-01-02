@@ -6,7 +6,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Cross-source chapter enrichment for comic detail, extracted
- * from ComicRepository. Adult sources (nh_/ms_) are never
+ * from ComicRepository. Adult sources (nh_/ms_/dd_) are never
  * enriched from other providers, the parallel candidate
  * searches and their timeouts are unchanged, and a candidate
  * only replaces chapters when it has more of them and the
@@ -22,6 +22,7 @@ internal class ComicChapterEnrichment(
     // serially these three searches+details added up to ~7s of
     // timeout budget to every detail open under 180 chapters.
     if (!loaded.id.startsWith("nh_") && !loaded.id.startsWith("ms_") &&
+        !loaded.id.startsWith("dd_") &&
         (loaded.id.startsWith("wt_") || loaded.chapters.size < 180)
     ) {
         val aliases = SearchAliasHelper.getCuratedAliases(loaded.title).take(2)

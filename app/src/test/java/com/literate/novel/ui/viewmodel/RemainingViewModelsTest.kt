@@ -2,7 +2,9 @@ package com.literate.novel.ui.viewmodel
 
 import com.literate.novel.data.AppSettings
 import com.literate.novel.data.BookshelfType
+import com.literate.novel.data.ComicItem
 import com.literate.novel.data.ComicSearchOutcome
+import com.literate.novel.data.ComicType
 import com.literate.novel.data.Novel
 import com.literate.novel.data.ReaderPrefs
 import kotlinx.coroutines.Dispatchers
@@ -204,6 +206,40 @@ class RemainingViewModelsTest {
             Thread.sleep(20)
         }
         assertEquals(1, remoteLoads)
+    }
+
+    @Test
+    fun globalSearchKeepsFullRankedComicCapDedupedFirst() {
+        fun comic(id: String) = ComicItem(
+            id = id, title = id, type = ComicType.MANGA,
+            path = id, coverUrl = "", status = "Ongoing",
+            genres = listOf("18+")
+        )
+        // 35 ranked rows, first five duplicated: dedupe
+        // before taking must still surface 30 unique rows,
+        // not the old 6-row truncation that hid ranked
+        // R18/genre matches.
+        val ranked = (1..5).map { comic("dd_$it") } +
+            (1..30).map { comic("dd_$it") }
+        val vm = GlobalSearchViewModel(
+            localNovelPool = { emptyList() },
+            remoteNovels = { emptyList() },
+            loadRemoteNovels = { },
+            searchComics = { ComicSearchOutcome(ranked, true) }
+        )
+        vm.onSearchInputChanged("18+", "Komik")
+        repeat(50) {
+            dispatcher.scheduler.advanceTimeBy(200)
+            dispatcher.scheduler.runCurrent()
+            if (!vm.uiState.value.isSearching &&
+                vm.uiState.value.comicResults.isNotEmpty()
+            ) return@repeat
+            Thread.sleep(20)
+        }
+        assertEquals(
+            (1..30).map { "dd_$it" },
+            vm.uiState.value.comicResults.map { it.id }
+        )
     }
 
     @Test
